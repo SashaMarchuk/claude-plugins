@@ -109,10 +109,16 @@ setp '.limits.thresholds = {five_hour: {at: 95, action: "hard_stop"}}'
 r=$("$h" run new)
 feed "$r" acct-a "{\"five_hour\":$(win 96)}" > /dev/null
 feed "$r" acct-b "{\"seven_day\":$(win 1)}" > /dev/null
-out=$("$h" limits "$r" check)
-assert_contains "H-110: a hard_stop threshold says it is not built yet" "$out" "hard_stop is not built yet"
-assert_exit "H-110: until hard stops exist, hard_stop pauses spawns" 74 "$h" limits "$r" gate worker
-assert_eq "H-110: the hard_stop fallback is recorded as a decision" 1 "$(events "$r" decision)"
+rc=0; out=$("$h" limits "$r" check 2>&1) || rc=$?
+assert_eq "H-110: a hard_stop threshold is refused, never a quiet pause (78)" 78 "$rc"
+assert_contains "H-110: the refusal says hard_stop is not built in this beta" "$out" "hard_stop is not built in this beta"
+assert_contains "H-110: the refusal names the actions to use" "$out" "soft_stop_step, soft_stop_ticket or pause_spawns"
+assert_eq "H-110: no pause decision is recorded for hard_stop" 0 "$(events "$r" decision)"
+rc=0; out=$(cd "$proj" && "$h" config check 2>&1) || rc=$?
+assert_eq "H-110: config check refuses a hard_stop threshold (78)" 78 "$rc"
+assert_contains "H-110: config check names hard_stop" "$out" "hard_stop is not built in this beta"
+setp '.limits.thresholds = {five_hour: {at: 95, action: "soft_stop_ticket"}}'
+assert_exit "H-110: config check accepts a soft stop threshold" 0 sh -c "cd '$proj' && '$h' config check"
 
 # ---- H-111 / D28b: an unreadable limit does not stop work ----
 setp '.limits.thresholds = {"*": 90}'

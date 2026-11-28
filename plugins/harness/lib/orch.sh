@@ -200,7 +200,8 @@ ho_orch_start() {
   # H-067, D37-FLOW-2: the hints the run passes to a chosen system's steps are listed at start.
   ho_ledger_append flow-hints flow "$flow" count "$(printf '%s' "$hints" | grep -c . || true)" \
     hints "$(printf '%s' "$hints" | tr '\t' ' ' | paste -sd ';' - | sed 's/;/; /g')"
-  ho_session_bind_project || return $?
+  rc=0; ho_session_bind_project || rc=$?
+  [ "$rc" -eq 0 ] || { ho_orch_start_refused "project binding" "$rc"; return "$rc"; }
   # D42l: the hooks check names hooks with no time limit; it never stops the start.
   ho_orch_h session "$HO_RUN_DIR" hooks-check >&2 || true
   rc=0; ho_orch_h limits "$HO_RUN_DIR" gate orchestrator >/dev/null || rc=$?
@@ -212,7 +213,7 @@ ho_orch_start() {
   [ "$rc" -eq 0 ] || { ho_orch_start_refused integration "$rc"; return "$rc"; }
   # D23, D24: the handoff prompt is the orchestrator's whole state outside the engine records;
   # a restart with no resumable session ID starts from it.
-  ho_orch_prompt orchestrator "$HO_RUN_DIR/handoff.md" || return 1
+  ho_orch_prompt orchestrator "$HO_RUN_DIR/handoff.md" || { ho_orch_start_refused "handoff prompt" 1; return 1; }
   rc=0; ho_orch_orchestrator || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused "orchestrator launch" "$rc"; return "$rc"; }
   ho_orch_watch_start
@@ -237,10 +238,13 @@ ho_orch_gate_check() {
 }
 
 # A start refused after the run was created ends that run, so the next start does not resume a
-# run that never passed its checks.
+# run that never passed its checks. ho_life_end_once reads the lifecycle settings (the standby
+# flag it records), so they are set first; under "set -u" an unset flag ended the shell before
+# the run-end line was written (pre-release finding 3a.2 item 4). A failure to end is shown.
 ho_orch_start_refused() {
   ho_ledger_append start-refused check "$1" rc "$2"
-  ho_life_end_once start-refused >/dev/null 2>&1 || true
+  ho_life_settings >/dev/null || true
+  ho_life_end_once start-refused >/dev/null || true
 }
 
 # ---- tick: one ticket ---------------------------------------------------------------------

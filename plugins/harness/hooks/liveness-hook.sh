@@ -1,12 +1,17 @@
 #!/bin/bash
 # Liveness hook (H-089; design S8-SESSIONS, D37-SESSIONS-2, D42l). One script for seven
-# events; hooks.json passes the event name as the only argument. It appends one short line
+# events; hooks.json passes the event name as the first argument. It appends one short line
 # per event to the run's hook log and does nothing else:
 #   - It prints nothing and always exits 0, so it adds no text to the session's conversation
 #     and never blocks a tool call. It makes no model call and no terminal call.
 #   - It acts only in a session the harness launched: the launcher sets HO_HOOK_LOG (the
 #     absolute path of <run>/hooks.jsonl) and HO_HOOK_EVENTS (liveness.hook_events). Without
 #     the mark it exits at once, so the user's other sessions are untouched.
+#   - H-142: the engine also puts these hooks into the run settings file every launched session
+#     gets, calling this script with a second argument, run-settings, and the launcher exports
+#     HO_HOOK_VIA=settings. When that mark is set, a call without the marker (the plugin's own
+#     copy, in a session that also has the plugin installed) writes nothing, so each event is
+#     logged once. Without the mark both forms write, so no event is ever lost.
 #   - A line holds the time (t, epoch seconds; ts), the event, the session ID, the tool name
 #     and tool call ID when the event has them, and for StopFailure the error type (a short
 #     word, else "unknown"). It never stores tool input, tool output or failure text. It
@@ -18,6 +23,7 @@ ho_hook_drain() { [ -t 0 ] || cat >/dev/null 2>&1 || true; }
 ho_hook_main() {
   local log=${HO_HOOK_LOG-} ev=${1-} line
   case $log in /*.jsonl) ;; *) return 0 ;; esac
+  [ "${HO_HOOK_VIA-}" != settings ] || [ "${2-}" = run-settings ] || return 0
   case " SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd " in
     *" $ev "*) ;;
     *) return 0 ;;

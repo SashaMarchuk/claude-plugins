@@ -38,6 +38,45 @@ assert_eq "#129: the launcher passes the resolved user config folder to the sess
   "$(grep '^export HO_USER_DIR=' "$launcher" | tr -d "'")"
 assert_eq "#129: the run records the user config folder it was started with" "$user" "$(jq -r '.userDir // ""' "$run/run.json")"
 assert_eq "#129: the session record names it too" "$user" "$(rec w1 '.user_dir // ""')"
+
+# ---- H-142 (H-089, D37-SESSIONS-2): the run settings file carries the liveness hooks ------------
+# A launched session may not have the plugin installed, so the hooks ride in the settings file the
+# engine passes to every session, next to the status line, built from hooks/hooks.json.
+sl="$run/status-line-settings.json"
+seven_sorted="PostToolUse PostToolUseFailure PreToolUse SessionEnd SessionStart Stop StopFailure"
+assert_contains "H-089: the session starts with the run settings file" "$args" "--settings	$sl"
+assert_contains "D28: the run settings file keeps the status line record command" "$(jq -r '.statusLine.command // ""' "$sl")" "limits record"
+assert_eq "H-089 (H-142): the run settings file declares the seven hook events" "$seven_sorted" \
+  "$(jq -r '.hooks // {} | keys | join(" ")' "$sl")"
+assert_eq "H-089 (D42l): every hook in the run settings file has a 2 s limit" "2" \
+  "$(jq -r '[.hooks // {} | .[][].hooks[].timeout] | unique | map(tostring) | join(",")' "$sl")"
+assert_eq "H-089 (H-142): each event calls the plugin's own hook script by absolute path with its name" "7" \
+  "$(jq -r --arg s "'$HO_PLUGIN_ROOT/hooks/liveness-hook.sh'" '.hooks // {} | to_entries
+    | map(.key as $k | select(.value | length == 1 and (.[0].hooks | length == 1) and .[0].hooks[0].type == "command"
+      and .[0].hooks[0].command == ($s + " " + $k + " run-settings"))) | length' "$sl")"
+assert_eq "H-089 (H-142): no plugin-root token is left in the run settings file" "" "$(grep -F 'CLAUDE_PLUGIN_ROOT' "$sl" || true)"
+assert_eq "H-142: the launcher marks that the hooks come from the run settings file" "export HO_HOOK_VIA=settings" \
+  "$(grep '^export HO_HOOK_VIA=' "$launcher" | tr -d "'")"
+# Running the configured command the way the runtime would writes a hook line.
+hl="$run/hooks.jsonl"
+n0=$(wc -l < "$hl" 2>/dev/null | tr -d ' ' || echo 0)
+cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$sl")
+printf '{"session_id":"%s","tool_name":"Bash","tool_use_id":"toolu_launch"}' "$sid" \
+  | HO_HOOK_LOG="$hl" HO_HOOK_VIA=settings /bin/sh -c "$cmd"
+assert_eq "H-142: the hook command from the run settings file writes one hook line" "PreToolUse toolu_launch" \
+  "$(grep -F toolu_launch "$hl" | jq -r '"\(.event) \(.tool_use_id)"')"
+assert_eq "H-142: one line only" "$((n0 + 1))" "$(wc -l < "$hl" | tr -d ' ')"
+# A plugin copy whose hooks file is missing still launches: no run settings hooks and no mark,
+# so an installed plugin copy keeps logging (agent decision, D37).
+hp="$base/hplug"; mkdir -p "$hp"
+cp -R "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/runtimes" "$HO_PLUGIN_ROOT/.claude-plugin" "$hp/"
+r2=$("$h" run new)
+rc=0; out=$("$hp/bin/harness" session "$r2" launch --role worker --name wnh --cwd "$proj/src" --prompt "$base/prompt.md" 2>&1) || rc=$?
+assert_eq "H-142: a missing hooks file does not stop the launch" 0 "$rc"
+assert_contains "H-142: the launch says it starts without the run settings hooks" "$out" "starts without the run settings hooks"
+assert_eq "H-142: then the run settings file holds no hooks" "null" "$(jq -c '.hooks' "$r2/status-line-settings.json")"
+assert_eq "H-142: and the launcher sets no mark" "export HO_HOOK_VIA=" "$(grep '^export HO_HOOK_VIA=' "$(rec wnh .launcher "$r2")" | tr -d "'")"
+assert_eq "H-142: the skip is in the run ledger" 1 "$(jq -c 'select(.kind == "session-hooks-skipped" and .name == "wnh")' "$r2/ledger.jsonl" | wc -l | tr -d ' ')"
 mkdir -p "$base/other-user" && cp "$user/config.json" "$base/other-user/config.json"
 out=$(HO_USER_DIR="$base/other-user" launch wx 2>&1) && rc=0 || rc=$?
 assert_eq "#129: a launch from another user config folder than the run's is refused (exit 65)" 65 "$rc"

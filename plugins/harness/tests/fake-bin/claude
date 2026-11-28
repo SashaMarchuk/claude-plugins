@@ -19,8 +19,8 @@
 # HO_FAKE_CLAUDE_DEAF=1 keeps the transcript but records nothing that is typed.
 # HO_FAKE_CLAUDE_IDLE=1 (with a hold): when the hold starts, show an idle screen (an empty input
 # box with the prompt in the idle colour, synthetic text). With HO_FAKE_CLAUDE_STOP_HOOK=1 as
-# well, and HO_HOOK_LOG set by the launcher, it appends a Stop event for the session there, as a
-# finished turn would.
+# well, and HO_HOOK_LOG set by the launcher, it runs the Stop hook commands of its --settings
+# file, as a finished turn would; it never writes a hook line itself.
 set -euo pipefail
 if [ "${1:-}" = "--version" ]; then
   # HO_FAKE_CLAUDE_VERSION_SLEEP=<s>: answer --version only after that many seconds.
@@ -159,14 +159,19 @@ case ${HO_FAKE_CLAUDE_HOLD:-} in
       rule="────────────────────"
       printf '%s\n\033[39m> \n%s\n' "$rule" "$rule"
       [ "${HO_FAKE_CLAUDE_STOP_HOOK:-}" = 1 ] || HO_HOOK_LOG=""
-      case ${HO_HOOK_LOG:-} in
-        /*.jsonl)
-          hsid="" prev=""
-          for a in "$@"; do case $prev in --session-id | --resume) hsid=$a ;; esac; prev=$a; done
-          [ -z "$hsid" ] || [ ! -d "${HO_HOOK_LOG%/*}" ] \
-            || jq -cn --arg s "$hsid" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "Stop", session_id: $s}' >> "$HO_HOOK_LOG"
-          ;;
-      esac
+      if [ -n "${HO_HOOK_LOG:-}" ]; then
+        # Like the real runtime: run the Stop hooks of the settings file the session was given
+        # (--settings), with the event as JSON on stdin. Nothing is written here directly, so a
+        # settings file without the hooks leaves no hook line (the H-142 defect).
+        hsid="" hset="" prev=""
+        for a in "$@"; do case $prev in --session-id | --resume) hsid=$a ;; --settings) hset=$a ;; esac; prev=$a; done
+        if [ -n "$hsid" ] && [ -f "$hset" ]; then
+          jq -r '.hooks.Stop // [] | .[].hooks // [] | .[] | select(.type == "command") | .command' "$hset" 2>/dev/null \
+            | while IFS= read -r hcmd; do
+                jq -cn --arg s "$hsid" '{session_id: $s, hook_event_name: "Stop", stop_hook_active: false}' | sh -c "$hcmd" || true
+              done
+        fi
+      fi
     fi
     while [ "$SECONDS" -lt "$end" ]; do
       [ -z "${HO_FAKE_CLAUDE_STEP_LOG:-}" ] || echo tick >> "$HO_FAKE_CLAUDE_STEP_LOG"

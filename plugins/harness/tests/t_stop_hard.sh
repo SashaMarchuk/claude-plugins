@@ -20,10 +20,16 @@ set_stop 3 true
 
 trof() { ls "$HOME"/.claude/projects/*/"$(rec "$1" .session_id "$2").jsonl" 2>/dev/null | head -n 1; }
 wl() { local r=$1 n=$2; shift 2; "$h" session "$r" launch --role worker --name "$n" --cwd "$proj/src" --prompt "$base/prompt.md" "$@" >/dev/null; }
-start() { # <run> <name>: launch and wait for the fake's transcript
-  local i=0
+start() { # <run> <name>: launch and wait for the fake's transcript and its first Stop hook line
+  local i=0 sid t
   wl "$1" "$2"
   while [ -z "$(trof "$2" "$1")" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  # The fake's idle screen runs the Stop hook of the run settings file (H-142). A stop that starts
+  # in the same second as that line would read it as parked, so it must exist before a stop starts.
+  sid=$(rec "$2" .session_id "$1"); i=0
+  while ! grep -qF "\"$sid\"" "$1/hooks.jsonl" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  t=$(grep -F "\"$sid\"" "$1/hooks.jsonl" 2>/dev/null | jq -r .t | tail -n 1); i=0
+  while [ "$(date +%s)" -le "${t:-0}" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 }
 pid_of() { rec "$2" .pid "$1"; }
 gone() { wait_gone "$1" && echo yes || echo no; }

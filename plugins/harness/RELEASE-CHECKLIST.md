@@ -1,6 +1,6 @@
 # Release checklist — Harness Orchestrator
 
-Run this list in full before every release of the harness plugin (H-141). The requirement text is in `openspec/changes/harness-stable-beta/specs/harness/distribution-and-setup/spec.md` (H-141, H-142, H-143) and `.../setup/spec.md` (H-153); this file only says how to run each item and where to record it.
+Run this list in full before every release of the harness plugin (H-141). The requirement text is in `openspec/changes/harness-stable-beta/specs/harness/distribution-and-setup/spec.md` (H-141, H-142, H-143 and H-153); this file only says how to run each item and where to record it.
 
 Rules:
 
@@ -19,7 +19,7 @@ Run everything from the repository root of a clean clone of the release head, un
 | 1.2 | Harness suite on the oldest supported jq (1.7.1, the macOS system jq) | `HO_TEST_JQ=/usr/bin/jq bash plugins/harness/tests/run.sh` | `harness tests: ... FAIL=0` |
 | 1.3 | Harness suite on the newest supported jq (1.8.x) | `HO_TEST_JQ=<absolute path of jq 1.8> bash plugins/harness/tests/run.sh` | `harness tests: ... FAIL=0` |
 | 1.4 | Spec is valid | `openspec validate --all --strict` | no errors |
-| 1.5 | Manifests load | `claude plugin validate plugins/harness` and `claude plugin validate .` | no new error for the harness plugin or its marketplace entry |
+| 1.5 | Manifests load | `claude plugin validate plugins/harness` and `claude plugin validate .` | the first prints `Validation passed`; the report of the second has no line about the harness entry (`plugins[<n>]` where `.plugins[<n>].name` is `harness`) |
 
 Run only one full suite at a time on the machine. Record the PASS and FAIL counts of 1.1 to 1.3, and the jq version each one used (`jq --version`).
 
@@ -29,7 +29,7 @@ H-142. Each backend runs on the real terminal app with the real, logged-in agent
 
 Setup, once for both backends:
 
-1. Make a throwaway repository outside any real project: `git init -b main <tmp>/rc-term`, add one commit, and run `/harness:config` there (take the default, profile `safe`).
+1. Make a throwaway repository outside any real project: `git init -b main <tmp>/rc-term`. Commit `.harness/config.json` with `{"schemaVersion": 2, "runtime": {"main": "claude-code"}}`; a launch needs `runtime.main`. Open Claude Code there once and trust the folder. Then run `/harness:config` there and select that config (profile `safe`).
 2. Create a run: `bin/harness run new`. Note the run folder it prints as `<run>`.
 3. Write a short prompt file, for example "Wait for instructions." Note its path as `<prompt>`.
 
@@ -44,7 +44,7 @@ The four steps for each backend:
 
 Set `"terminal": {"app": "tmux"}` in the user config (`~/.claude/harness/config.json`). Run the four steps.
 
-- **deliver** on tmux: `bin/harness session <run> deliver rc-tmux --text "Reply with the word ready."`. Note the id it prints, then run the proof.
+- **deliver** on tmux: `bin/harness session <run> deliver rc-tmux --id rc-tmux-1 --text "Reply with the word ready."`. It prints `DELIVERED id=rc-tmux-1 ...`. Then run the proof with that id.
 - Watch the pane while it runs: `tmux -L ho-harness attach -t ho-<run-id>`.
 
 ### 2b. iTerm2
@@ -62,7 +62,7 @@ Record per backend: the app and its version (`tmux -V`, or iTerm2 > About), the 
 H-143. One ready ticket goes from pickup to a merge the engine checked itself, with the real runtime, and with no human action from pickup to merge.
 
 1. Make a throwaway repository with a remote you own and may push to (a scratch repository, never a real project). Give it a test command that passes.
-2. Run `/harness:config` there. Pick a profile that allows the merge (`draft-pr` or looser) and configure the gate it needs.
+2. Commit a `.harness/config.json` that sets `runtime.main` and `"autonomy": {"profile": "full"}`, then run `/harness:config` there and select it. `full` is the only shipped profile that merges into the target branch without a human: `draft-pr` stops at a draft PR, and `gated` and `safe` never merge (`bin/harness autonomy list`). Configure the gate a merging profile needs (`gate.use` and its user-config command).
 3. Add one small, clear ticket: `/harness:add <a one-file change>`. Check it reads `ready`: `bin/harness tickets list ready`.
 4. Start: `/harness:run --workers 1`. From now on, do not type into any session and do not fix any step by hand.
 5. Watch with `/harness:status` until the ticket is `done` or the run stops.

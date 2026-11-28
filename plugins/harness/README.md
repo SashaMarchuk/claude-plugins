@@ -21,8 +21,8 @@ What 0.6.0 settings map to:
 |---|---|
 | `schemaVersion: 1` | `schemaVersion: 2`, required in every config file |
 | `guardrails.never_push` | `autonomy.profile`: `true` or absent is `safe`, `false` is `draft-pr`. `bin/harness autonomy migrate <old config file>` prints the profile for an old file |
-| `guardrails.owner_gated` | the autonomy profile and its "always a human" paths (`autonomy.always_human_paths`) |
-| `workflow` (`gsd` or `generic`) | `flow.use` (`gsd` or `basic`), chosen in `/harness:config` |
+| `guardrails.owner_gated` | no direct equivalent: the autonomy profile decides what waits for a human, and `autonomy.always_human_paths` lists file path patterns whose changes always wait |
+| `workflow` (`gsd` or `generic`) | `flow.use`, chosen in `/harness:config`: `gsd` stays `gsd`; there is no `generic` flow, and the nearest is the shipped `basic` flow |
 | `parallel.max_workers` | `limits.workers` (default now 1), or `/harness:run --workers N` |
 | `limits.pause_next_spawn_at`, `limits.weekly_pause_at`, `limits.stop_at` | `limits.thresholds.<window>` or `limits.thresholds["*"]`, with an action (`pause_spawns`, `soft_stop_step`, `soft_stop_ticket`, `hard_stop`); off unless set |
 | `limits.resume_margin_seconds` | same key |
@@ -32,9 +32,10 @@ What 0.6.0 settings map to:
 | `terminal.app` (`auto`, `iterm2`, `terminal`, `tmux`) | same key; `auto`, `iterm2` or `tmux`. Terminal.app is no longer supported |
 | `session.permissions`, `session.boot_grace_seconds`, `session.close_timeout_seconds` | same keys; `session.permissions` belongs in the user config |
 | `tickets.source`, `tickets.repo`, `tickets.label_prefix` | the environment: `HO_TICKETS_SOURCE`, `HO_TICKETS_REPO`, `HO_STATE_PREFIX` (default `harness`) |
-| `terminal.windows`, `terminal.fullscreen`, `guidance`, `guardrails.sonnet_validation`, `guardrails.sonnet_trust_check`, `run.caffeinate`, `run.watch_interval_seconds`, `run.stall_minutes` | no equivalent in this beta |
+| `run.watch_interval_seconds` | `watch.cycle_seconds` (default 15), the watch script's check interval |
+| `terminal.windows`, `terminal.fullscreen`, `guidance`, `guardrails.sonnet_validation`, `guardrails.sonnet_trust_check`, `run.caffeinate`, `run.stall_minutes` | no equivalent in this beta |
 
-**Rollback.** The 0.6.0 code is tagged `harness--v0.6.0`. To go back, disable the new version (`/plugin disable harness`), clone the repository at that tag (`git clone --branch harness--v0.6.0 https://github.com/SashaMarchuk/claude-plugins`), start Claude Code with `claude --plugin-dir <clone>/plugins/harness`, and put your saved `schemaVersion` 1 configs back. Remove `.harness/local.json`, which 0.6.0 does not use.
+**Rollback.** The 0.6.0 code is tagged `harness--v0.6.0`. To go back, disable the new version (`/plugin disable harness`), clone this repository at that tag (`git clone --branch harness--v0.6.0 <repository URL>`), start Claude Code with `claude --plugin-dir <clone>/plugins/harness`, and put your saved `schemaVersion` 1 configs back. Remove `.harness/local.json`, which 0.6.0 does not use.
 
 ## Tested with
 

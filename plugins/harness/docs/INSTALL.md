@@ -41,7 +41,7 @@ Optional: run `/harness:ai-ready` to prepare the repository for AI development (
 bin/harness run new
 ```
 
-`/harness:add` asks until the ticket is clear, then files it. `bin/harness run new` checks your confirmed config and creates a run. The command that starts the whole unattended run in terminals is not part of this pre-release yet. To stop a run, create the file `.harness/STOP` in the project. To report a problem with the harness, use `/harness:feedback`.
+`/harness:add` asks until the ticket is clear, then files it. `bin/harness run new` checks your confirmed config and creates a run. `/harness:run` starts the whole unattended run in terminals; `/harness:status`, `/harness:stop` and `/harness:resume` control it. To stop a run, create the file `.harness/STOP` in the project. To report a problem with the harness, use `/harness:feedback`.
 
 ## Several workers at once
 

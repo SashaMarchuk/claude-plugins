@@ -1,8 +1,40 @@
 # Harness Orchestrator
 
-This branch holds the stable-beta rebuild of the harness plugin. The 0.6.0 engine is removed here, and the new engine is not usable yet. Parts of the old engine come back only from the reuse list in the design, each with a behaviour test shown failing first. The released 0.6.0 code stays on `main`.
+Harness Orchestrator (plugin id `harness`) runs agent sessions in real terminals, tmux or iTerm2, to work through a ticket queue unattended: pickup, a readiness grill, the flow's steps, an independent validator and an engine-checked merge under an autonomy profile. This is version `1.0.0-beta.1`, the stable beta that replaces 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full.
 
 Install: [docs/INSTALL.md](docs/INSTALL.md) (short guide, with a multi-worker recipe).
+
+## Upgrading from 0.6.0
+
+This release replaces the 0.6.0 engine. Your configs and runs from 0.6.0 are not read as they are. Steps for a 0.6.0 user:
+
+1. **Finish or stop any 0.6.0 run first.** The new engine refuses a 0.6.0 run folder (exit 66) and changes nothing in it.
+2. **Update the plugin.** Run `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update harness`, and restart Claude Code. No reinstall is needed. The plugin id stays `harness`; the display name is now "Harness Orchestrator".
+3. **Check jq.** jq 1.7 or newer is required (the macOS system jq is 1.7.1). Every verb but `help` refuses an older jq (exit 78). Check with `jq --version`.
+4. **Move your configs to schema 2.** Both `~/.claude/harness/config.json` and `<project>/.harness/config.json` must have `"schemaVersion": 2`. A 0.6.0 file (`schemaVersion` 1) is refused with exit 78, and the message names the file. Keep a copy of each old file for a rollback. Start from `templates/user-config.example.json` and `templates/project-config.example.json`, and carry your settings over with the table below.
+5. **Confirm the config once per machine.** In each project, run `/harness:config` once. It writes `.harness/local.json` (git ignores it) and records the autonomy profile you approved. A run does not start until this is done (exit 73).
+6. **Use the new commands.** `/harness:config` sets the harness up for a project. `/harness:init` and `/harness:onboard` are its old names and work for this one release. New: `/harness:ai-ready` (prepare a repository for AI development) and `/harness:feedback` (report a harness problem). `/harness:add`, `/harness:run`, `/harness:status`, `/harness:stop` and `/harness:resume` keep their names.
+
+What 0.6.0 settings map to:
+
+| 0.6.0 setting | In this release |
+|---|---|
+| `schemaVersion: 1` | `schemaVersion: 2`, required in every config file |
+| `guardrails.never_push` | `autonomy.profile`: `true` or absent is `safe`, `false` is `draft-pr`. `bin/harness autonomy migrate <old config file>` prints the profile for an old file |
+| `guardrails.owner_gated` | the autonomy profile and its "always a human" paths (`autonomy.always_human_paths`) |
+| `workflow` (`gsd` or `generic`) | `flow.use` (`gsd` or `basic`), chosen in `/harness:config` |
+| `parallel.max_workers` | `limits.workers` (default now 1), or `/harness:run --workers N` |
+| `limits.pause_next_spawn_at`, `limits.weekly_pause_at`, `limits.stop_at` | `limits.thresholds.<window>` or `limits.thresholds["*"]`, with an action (`pause_spawns`, `soft_stop_step`, `soft_stop_ticket`, `hard_stop`); off unless set |
+| `limits.resume_margin_seconds` | same key |
+| `accounts.env_command` (user) | a label in `accounts.list.<label>.env_command` (the command prints `KEY=VALUE` lines) or `accounts.list.<label>.normal_login: true`, chosen per role with `accounts.roles.<role>` or `accounts.roles.default` |
+| `accounts.<role>.env_command` (project) | the project names a label only, in `accounts.roles.<role>`; a command in a project config is refused |
+| `models.<role>` | same key, same `a\|b` fallback syntax |
+| `terminal.app` (`auto`, `iterm2`, `terminal`, `tmux`) | same key; `auto`, `iterm2` or `tmux`. Terminal.app is no longer supported |
+| `session.permissions`, `session.boot_grace_seconds`, `session.close_timeout_seconds` | same keys; `session.permissions` belongs in the user config |
+| `tickets.source`, `tickets.repo`, `tickets.label_prefix` | the environment: `HO_TICKETS_SOURCE`, `HO_TICKETS_REPO`, `HO_STATE_PREFIX` (default `harness`) |
+| `terminal.windows`, `terminal.fullscreen`, `guidance`, `guardrails.sonnet_validation`, `guardrails.sonnet_trust_check`, `run.caffeinate`, `run.watch_interval_seconds`, `run.stall_minutes` | no equivalent in this beta |
+
+**Rollback.** The 0.6.0 code is tagged `harness--v0.6.0`. To go back, disable the new version (`/plugin disable harness`), clone the repository at that tag (`git clone --branch harness--v0.6.0 https://github.com/SashaMarchuk/claude-plugins`), start Claude Code with `claude --plugin-dir <clone>/plugins/harness`, and put your saved `schemaVersion` 1 configs back. Remove `.harness/local.json`, which 0.6.0 does not use.
 
 ## Tested with
 

@@ -14,7 +14,7 @@ mkt="$root/../../.claude-plugin/marketplace.json"
 assert_eq "H-141: the release checklist ships in the plugin" yes "$([ -f "$list" ] && echo yes || echo no)"
 c=$(cat "$list" 2>/dev/null || true)
 for s in "## 1. Automated tests" "## 2. Real terminals with the real runtime" "### 2a. tmux" "### 2b. iTerm2" \
-  "## 3. Main success flow end to end" "## 4. Setup evaluation" "## 5. Version, rollback tag and release" "## Recording the results"; do
+  "## 3. Main success flow end to end" "## 3a. Pre-release evaluation runs" "## 4. Setup evaluation" "## 5. Version, rollback tag and release" "## Recording the results"; do
   assert_contains "H-141: the checklist has the section '$s'" "$c" "$s"
 done
 assert_contains "H-141: a failed or skipped item blocks the release" "$c" "skipped item counts as not passed"
@@ -27,14 +27,25 @@ for step in launch deliver alive close; do
 done
 assert_contains "H-142: a backend run only against fakes does not count" "$t" "fake"
 assert_contains "H-142: iTerm2 gets no typed delivery" "$(sed -n '/^### 2b\. iTerm2/,/^## 3\./p' "$list" 2>/dev/null || true)" "never typed"
-f=$(sed -n '/^## 3\. Main success flow/,/^## 4\./p' "$list" 2>/dev/null || true)
+f=$(sed -n '/^## 3\. Main success flow/,/^## 3a\./p' "$list" 2>/dev/null || true)
 assert_contains "H-143: the flow runs in a throwaway repository" "$f" "throwaway repository"
 assert_contains "H-143: git confirms the merge" "$f" "git merge-base --is-ancestor"
 assert_contains "H-143: a human hand fails the item" "$f" "human"
-assert_contains "H-153: the setup evaluation is a checklist item" "$(sed -n '/^## 4\. Setup evaluation/,/^## 5\./p' "$list" 2>/dev/null || true)" "H-153"
+se=$(sed -n '/^## 4\. Setup evaluation/,/^## 5\./p' "$list" 2>/dev/null || true)
+assert_contains "H-153: the setup evaluation is a checklist item" "$se" "H-153"
+assert_contains "H-153 D64: the beta release 1.0.0-beta.1 does not wait for the setup evaluation" "$se" "1.0.0-beta.1 does not wait for it"
+assert_contains "H-153 D64: the setup evaluation runs before every later release" "$se" "every release after the beta"
+assert_eq "H-153 D64: the checklist no longer says the release waits for the setup evaluation" "" "$(printf '%s\n' "$se" | grep -i 'release waits for it' || true)"
+pr=$(sed -n '/^## 3a\. Pre-release evaluation runs/,/^## 4\./p' "$list" 2>/dev/null || true)
+assert_contains "D64: the checklist has the pre-release evaluation runs" "$pr" "D64"
+assert_contains "D64: a clean install by the guide in a separate config folder is required" "$pr" "Clean install"
+assert_contains "D64: the clean install uses a separate config folder" "$pr" "separate config folder"
+assert_contains "D64: one typical scenario end to end is required" "$pr" "One typical scenario"
 v=$(sed -n '/^## 5\. Version/,/^## Recording/p' "$list" 2>/dev/null || true)
 assert_contains "task 22.1: the checklist names the rollback tag" "$v" "harness--v0.6.0"
 assert_contains "task 22.3: the checklist names the archive step" "$v" "openspec archive harness-stable-beta --yes"
+assert_contains "D64: the release waits for items 1 to 3a" "$v" "Items 1 to 3a pass first"
+assert_eq "D64: the release does not wait for item 4 on the beta" "" "$(printf '%s\n' "$v" | grep 'Items 1 to 4 pass first' || true)"
 
 # Every command the checklist names exists.
 missing=""

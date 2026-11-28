@@ -2,6 +2,8 @@
 # Hook records add facts; they never change a verdict, so a dead process ID always wins.
 # Every time in a hook line is crafted relative to now, so the time edges are exact.
 # shellcheck source=sessions-setup.sh
+# This file counts hook records itself: the fake session writes none of its own.
+export HO_FAKE_CLAUDE_STOP_HOOK=0
 . "$HO_TESTS_DIR/sessions-setup.sh"
 st() { "$h" session "$run" status "$@"; }
 hk() { st "$1" | jq -c "$2"; }

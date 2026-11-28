@@ -22,6 +22,10 @@ export HO_PROJECT_DIR="$proj" HO_USER_DIR="$user"
 # hold up to 10 min (cleanup stops every process by its exact PID anyway) and allow a
 # 30 s boot. Tests that need a boot failure set their own short timeout.
 export HO_FAKE_TERM_DIR="$base/term" HO_FAKE_CLAUDE_LOG="$base/claude.log" HO_FAKE_CLAUDE_HOLD=exit HO_FAKE_CLAUDE_HOLD_MAX=600
+# A held fake session shows a proven-idle screen and logs a Stop hook event, so a close may type
+# its exit command (D42g screen gate; on iTerm2 the hook log proves idle). A test that needs
+# another screen writes its own; a test that counts hook records sets HO_FAKE_CLAUDE_STOP_HOOK=0.
+export HO_FAKE_CLAUDE_IDLE=1 HO_FAKE_CLAUDE_STOP_HOOK=${HO_FAKE_CLAUDE_STOP_HOOK:-1}
 # trust_root: the person has trusted the project folder once in the runtime (the runtime's
 # own state file in the scratch HOME). Pre-trust of a working folder needs that consent.
 trust_root() { jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$HOME/.claude.json"; }

@@ -55,6 +55,15 @@ assert_eq "H-135: its process has ended" yes "$(wait_gone "$p" && echo yes || ec
 
 # ---- iTerm2: no colour, so idle comes from the hook log -------------------------------------------
 jq '.terminal.app = "iterm2"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+# H-142: a fresh session with no hand-written hook line closes through the hook proof alone: the
+# fake runtime runs the Stop hook of the run settings file it was given, as the real one would.
+launch i0 >/dev/null; shown i0
+p=$(rec i0 .pid) s=$(rec i0 .session_id)
+i=0; while ! grep -qF "\"$s\"" "$run/hooks.jsonl" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "H-142: the Stop hook of the run settings file wrote the session's Stop line" Stop \
+  "$(grep -F "\"$s\"" "$run/hooks.jsonl" 2>/dev/null | jq -r .event | tail -n 1)"
+assert_exit "H-142: on iTerm2 the close of a launched session passes with the hook proof via the run settings file" 0 "$h" session "$run" close i0
+assert_eq "H-142: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
 launch i1 >/dev/null; shown i1
 p=$(rec i1 .pid) s=$(rec i1 .session_id)
 # A tool call opened after the last Stop: the hook log does not prove idle.

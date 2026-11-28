@@ -202,6 +202,8 @@ out=$(deliver t2 --text "run the unit tests" 2>&1) && rc=0 || rc=$?
 assert_eq "H-101: typed text with no transcript entry is not delivered (exit 1)" "1" "$rc"
 assert_contains "H-101: the reason names the missing transcript entry" "$out" "no transcript entry carries the instruction id"
 assert_eq "H-101: the typed line went in once and was not typed again" "1" "$(grep -c . "$(fin t2)")"
+id2=$(printf '%s' "$out" | sed -n 's/.*id=\(ho-[0-9a-f]*\).*/\1/p')
+assert_eq "D37-SESSIONS-6: on tmux too, typed but not sent writes one owner-action line" "1" "$(ledger | jq -r 'select(.kind == "owner-action") | .title' | grep -c -F "$id2" || true)"
 # The screen looked idle, but the session only queued the line: reported as queued, so the
 # caller checks again instead of sending a second copy.
 start t3

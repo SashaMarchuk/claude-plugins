@@ -28,8 +28,8 @@
 #      Its screen text keeps no colours, so idle is proven in two parts: the screen text shows
 #      an empty input line, and the session's hook log shows Stop as the newest event with no
 #      open tool call (ho_deliver_hooks_idle). The hook log is read again before Enter. On
-#      iTerm2 every refusal of the typed route, except a turn in progress, and typed text with
-#      no proof each write one owner-action line.
+#      iTerm2 every refusal of the typed route, except a turn in progress, writes one
+#      owner-action line. On every terminal, typed text with no proof writes one too.
 #   3. If neither proves delivery, the instruction is reported as not delivered. The engine
 #      types an id at most once and never retries by itself.
 # With no readable transcript, nothing is sent at all: delivery could not be checked, and an
@@ -995,9 +995,9 @@ ho_session_deliver() {
       ;;
   esac
   ho_deliver_pending "$id" "$name" "$st" || return 1
-  # Typed but not sent (D37-SESSIONS-6): not delivered, nothing more is typed, and on iTerm2
-  # the owner gets one line.
-  [ "$iterm" -eq 0 ] || ho_deliver_owner "$id" "$name" "the instruction was typed through iTerm2 and no transcript entry carries it; it is not typed again"
+  # Typed but not sent (D37-SESSIONS-6): not delivered, nothing more is typed, and the owner
+  # gets one line, on every terminal.
+  ho_deliver_owner "$id" "$name" "the instruction was typed and no transcript entry carries it; it is not typed again"
   ho_deliver_not "$id" "$name" "no transcript entry carries the instruction id" "" state "$st" \
     transcript_grew "$(ho_deliver_grew "$tr" "$off")"
 }

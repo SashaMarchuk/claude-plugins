@@ -672,8 +672,8 @@ ho_session_hooks_settings() {
     (.hooks | select(type == "object" and length > 0))
     | map_values(map(.hooks |= map(
         if .type == "command" and (.command | type) == "string"
-          and (.command | test("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}/[^\"]+\" [A-Za-z]+$"))
-        then .command |= (capture("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}(?<p>/[^\"]+)\" (?<e>[A-Za-z]+)$")
+          and (.command | test("^\"\\$\\{[A-Z][A-Z0-9_]*_PLUGIN_ROOT\\}/[^\"]+\" [A-Za-z]+$"))
+        then .command |= (capture("^\"\\$\\{[A-Z][A-Z0-9_]*_PLUGIN_ROOT\\}(?<p>/[^\"]+)\" (?<e>[A-Za-z]+)$")
                | (($root + .p) | q) + " " + .e + " run-settings")
         else error("unexpected hook command") end)))' "$1" 2>/dev/null
 }

@@ -308,8 +308,8 @@ ho_ship_revert() {
   # as a parent, or the squash commit the PR names. Anything else is left for a person. That
   # includes a fast-forward (no S_MERGE): the engine's own merge always makes a merge commit, so
   # another hand moved the base, and this shipment never recorded the base tip that S_SHA
-  # replaced. A range from an earlier tip could take another shipment's commits with it (Codex
-  # P1 on PR #136).
+  # replaced. A range from an earlier tip could take another shipment's commits with it (external
+  # review P1 on PR #136).
   [ -n "$S_MERGE" ] && [ "$S_MERGE_KIND" != unknown ] || return 1
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/ho-revert.XXXXXX")
   git -C "$S_WT" worktree add -q --detach "$tmp" "$tip" 2>/dev/null || { rm -rf "$tmp"; return 1; }

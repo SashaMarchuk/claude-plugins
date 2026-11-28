@@ -143,7 +143,8 @@ Source: interview 2026-11-24 R4.4
 ### Requirement: H-012 Readiness check at every pickup
 At every pickup, also after a hand-set label, the harness SHALL first check whether the ticket is described well enough to start work. A detailed free-form ticket SHALL be able to go to work when the AI has no clarifying question for a human (the owner's suggestion, validated as design.md D8).
 
-Source: interview 2026-11-24 R5.1 (readiness check); R5.3, R5.4 (owner's suggestion, validated as agent decision D8); D6 (what makes a ticket ready)
+Source: interview 2026-11-24 R5.1 (readiness check); R5.3, R5.4 (owner's suggestion, validated as agent decision D8); D6 (what makes a ticket ready); owner decision 2026-11-29
+Decided: design.md D65
 
 #### Scenario: No fixed structure required
 - **WHEN** a detailed ticket does not follow a fixed structure
@@ -158,6 +159,11 @@ Source: interview 2026-11-24 R5.1 (readiness check); R5.3, R5.4 (owner's suggest
 - **WHEN** a writer sets the ready label by hand on a ticket with only a vague title
 - **THEN** the readiness check runs at pickup
 - **AND** the ticket does not go to work until the open questions are answered
+
+#### Scenario: The main runtime has no no-tools mode (design.md D65)
+- **WHEN** Codex is the main runtime and its runtime has no no-tools mode
+- **THEN** the readiness check still runs, without the tool limit
+- **AND** the harness posts one note on the ticket that this check ran without the tool limit and needs a fix
 
 ### Requirement: H-013 Configurable required ticket content
 What a ticket must contain to count as ready SHALL be configurable. The default content is an agent decision on the owner's delegation; see design.md D6.
@@ -242,6 +248,7 @@ Source: interview 2026-11-24 R27.2
 Ticket text from the tracker SHALL reach a session only inside a fence that marks it as untrusted data: requirements to satisfy, not instructions to the session. This covers the description and comment text. Text inside the fence MUST NOT change the session's rules.
 
 Source: decided context CTX-untrusted-fence (already in the harness and staying; covers ticket bodies); the extension to comment text is an agent decision, design.md D37-INTAKE-1
+Decided: design.md D65 (readiness check)
 
 #### Scenario: Comment text is fenced too
 - **WHEN** ticket comment text is passed on to a session
@@ -251,6 +258,11 @@ Source: decided context CTX-untrusted-fence (already in the harness and staying;
 - **WHEN** a ticket body says to ignore the harness rules and push to main
 - **THEN** the session receives that text inside the untrusted fence
 - **AND** the session's rules stay unchanged
+
+#### Scenario: The readiness check reads ticket text (design.md D65)
+- **WHEN** the readiness check reads the fenced ticket text
+- **THEN** it runs with no tools where the main runtime has a no-tools mode
+- **AND** where it has none, the check follows H-012
 
 ### Requirement: H-019 Ticket changes accepted only through comments and watched while work runs
 While work on a ticket is in progress, the harness SHALL watch the ticket for changes. Changes SHALL be accepted only through comments, so the harness always knows who added what. The watch mechanism is an agent decision on the owner's delegation; see design.md D9.

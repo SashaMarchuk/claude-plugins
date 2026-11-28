@@ -8,7 +8,7 @@ Order follows design.md, Decisions, Rebuild. Each ticket cites the requirement I
 - [ ] 0.2 Open the requirements PR for this change, and verify `openspec validate --all --strict` passes
 - [ ] 0.3 Run the read-only connections check and list owner-only actions (D36, OPEN-14)
 - [ ] 0.4 Check that a separate config folder keeps its own plugin cache and that two marketplaces cannot share one name
-- [x] 0.5 Build-time ground rules: the build session merges wave PRs into `harness/next` after an independent validator pass, a green `bash tests/run-all.sh` and a clean external review, and merges into `main` stay the owner's; the redacted field notes are on `harness/next`; `main` is protected (pull request only, admins included); a private sandbox repository exists for GitHub intake tests
+- [x] 0.5 Build-time ground rules: the build session merges wave PRs into `harness/next` after an independent validator pass, a green `bash tests/run-all.sh` and a clean external review, and the only merge into `main` by the build session is the release PR (22.2; D62); the redacted field notes are on `harness/next`; `main` is protected (pull request only, admins included); a private sandbox repository exists for GitHub intake tests
 - [x] 0.6 Worker count: the plugin default and the value recommended to a new user is 1; the owner's own user configuration sets at least 5 (H-104)
 - [ ] 0.7 Owner item, with no agent decision: safety rules 3 to 6 stay with the owner or the project
 
@@ -76,7 +76,7 @@ Order follows design.md, Decisions, Rebuild. Each ticket cites the requirement I
 
 ## 12. Intake and tickets
 
-- [ ] 12.1 GitHub intake by label with the write-access check, polling script, readiness check and working brief
+- [ ] 12.1 GitHub intake by label with the write-access check, polling script, readiness check and working brief; a note on the ticket when the readiness check ran without the tool limit (H-012; D65)
 - [ ] 12.2 Urgent ticket out of turn, and ticket changes through comments
 - [ ] 12.3 Fallback triggers for trackers without labels
 
@@ -88,7 +88,7 @@ Order follows design.md, Decisions, Rebuild. Each ticket cites the requirement I
 ## 14. Autonomy and git
 
 - [ ] 14.1 Autonomy profiles checked by the engine at every step boundary and before push, PR, merge and deploy — including the approval record of D37-FLOW-8: the recorded fields, the compare at run start, the ranking file and the stop on a raise (H-036)
-- [ ] 14.2 Push to the ticket branch, draft PR after verification, merge confirmation by git, close on merge
+- [ ] 14.2 Push to the ticket branch, draft PR after verification, merge confirmation by git, close on merge; a PR whose head moved after the validator's check goes to needs-review (H-055; D66)
 
 ## 15. Verification
 
@@ -97,17 +97,17 @@ Order follows design.md, Decisions, Rebuild. Each ticket cites the requirement I
 
 ## 16. Limits and resources
 
-- [ ] 16.1 Limits per account from status line data, in every window present, with optional per-window thresholds and actions; setup offers 90% for every window (H-109, H-110, H-112; D28, D28a, D29)
+- [ ] 16.1 Limits per account from status line data, in every window present, with optional per-window thresholds and actions; setup offers 90% for every window; the `hard_stop` action is not in the beta and comes in the first patch release after it (H-109, H-110, H-112; D28, D28a, D29)
 - [ ] 16.2 Enforced worker cap, out-of-memory lowering and the heavy-work slot
 - [ ] 16.3 Record the terminal app's CPU use and the count of listing lines for its own API socket in the usage history, with one notice at the threshold (H-108; D42m; issue #66)
 
 ## 17. Run lifecycle and recovery
 
 - [ ] 17.1 Soft and hard stops, and the STOP file
-- [ ] 17.2 Test force-send of a queued stop message from a script before relying on `hard:message` (D37-LIFECYCLE-4): tmux proven (issue #62); two iTerm2 trials before release (may be moot: iTerm2 gets no typed delivery, D37-SESSIONS-6)
+- [ ] 17.2 Test force-send of a queued stop message from a script before relying on `hard:message` (D37-LIFECYCLE-4): tmux proven (issue #62); two iTerm2 trials before release, because iTerm2 gets typed delivery as the fallback (D37-SESSIONS-6, D42n)
 - [ ] 17.3 Standby, end of run, automatic recovery after sleep or a crash
 - [ ] 17.4 Outage monitor and dead-orchestrator restart in the watch script
-- [ ] 17.5 Typed text: the byte limit, longer text through a file, the check after a launch line, and the conditions for the typed fallback (H-137, H-099; D42f, D42g; issue #64)
+- [ ] 17.5 Typed text: the byte limit, longer text through a file, the check after a launch line, the conditions for the typed fallback, and the typed fallback on iTerm2 with the hook-log idle proof and proof of delivery (H-137, H-099, H-101; D42f, D42g, D37-SESSIONS-6; issue #64)
 - [ ] 17.6 Reopen from the registry after the terminal app was quit or restarted, and the continue instruction for a live session that stopped on an error after sleep (H-088; D42h, D42i; issue #69, message path in issue #70)
 - [ ] 17.7 One wake assertion for the whole run, bound to the watch process, and one for an attended controlling session (H-138; D42j; issue #70)
 
@@ -134,17 +134,19 @@ Order follows design.md, Decisions, Rebuild. Each ticket cites the requirement I
 - [ ] 20a.2 Check after each terminal action: exact check, second sample, cheap checker role; an unclear answer fails; a model answer never allows typing (H-148; D46)
 - [ ] 20a.3 Confidence log by terminal, runtime and operating system version, and the light, medium and deep check levels (H-149; D47)
 - [ ] 20a.4 `models.json` with the four roles for each runtime; a step, check or chain names a role (H-150; D48)
-- [ ] 20a.5 After the owner confirms OPEN-RP-1: offer to run printed install steps after a yes in an attended start; never in an unattended one; project install steps never offered (H-073; D49)
+- [ ] 20a.5 Offer to run printed install steps after a yes, only while the person is present; only steps from the plugin's own data or the user config; never in an unattended start; steps from repository files never offered (H-073; D49)
 - [ ] 20a.6 Machine fingerprint, its digest in the local selection, block, confirm and note classes, and `/harness:config --recheck` (H-151; D50)
 - [ ] 20a.7 Scan-first setup with at most five questions (H-152; D51)
 - [ ] 20a.8 Readiness check: the read-only `harness doctor` command and the skill; blind naming test for its name (H-154; D52)
-- [ ] 20a.9 Setup evaluation: machine-state fixtures, pass criteria, one mutant per criterion, three runs per state (H-153; D51)
+- [ ] 20a.9 Setup evaluation: machine-state fixtures, pass criteria, one mutant per criterion, three runs per state; built right after the beta release, which does not wait for it (H-153; D51, D64)
 
 ## 21. Evaluation programme
 
+Before the beta release, only 21.1, 21.2 and one typical scenario of 21.3 are required, with fixes for their failures (21.8). The release checklist items 21.9 to 21.11 run in full. The rest runs after the release, from tickets (D64).
+
 - [ ] 21.1 Isolation self-test of the eval lane; verify the installed 0.6.0 and its data are unchanged (R27.14, R27.15)
 - [ ] 21.2 Clean install by the guide in a separate config folder
-- [ ] 21.3 About 10 scenarios across flows, trackers and profiles, with an observer terminal on every step's logs (R27.10, R27.12, R27.16)
+- [ ] 21.3 One typical scenario end to end before the release; about 10 scenarios across flows, trackers and profiles after it, with an observer terminal on every step's logs (R27.10, R27.12, R27.16; D64)
 - [ ] 21.4 Flow matrix: GSD under several profiles, superpowers variants, one third-party skill collection the owner named, `custom-eval` (R16.4)
 - [ ] 21.5 Grilling cases: OpenSpec on and off, each with GSD grilling and the grilling skill of that third-party collection, plus a present `openspec/` with the setting off (R30.4, D41)
 - [ ] 21.6 Every notification flow, end to end (R28.10)
@@ -153,10 +155,11 @@ Order follows design.md, Decisions, Rebuild. Each ticket cites the requirement I
 - [ ] 21.9 Verify the main success flow works end to end, as the release checklist states it (H-143; R30.5, R27.17)
 - [ ] 21.10 Real-terminal acceptance before release: run the iTerm2 backend once on the real app, from launch to close, together with the two trials of 17.2, and log the result; until then the backend counts as tested against fakes only (H-142; D42n; issue #78)
 - [ ] 21.11 Run the release checklist in full and record the results for the release PR (H-141)
-- [ ] 21.12 Run the setup evaluation and record its result for the release PR (H-153)
+- [ ] 21.12 After the beta release: run the setup evaluation and record its result (H-153; D64)
 
 ## 22. Release
 
-- [ ] 22.1 Push the rollback tag `harness--v0.6.0` on the 0.6.0 commit before the release PR; there is no 0.6.1
-- [ ] 22.2 Release PR `harness/next` → `main` with version `1.0.0-beta.1`, display name, "Upgrading from 0.6.0" and the migration note; the owner merges it
+- [ ] 22.1 The build session first pushes the rollback tag `harness--v0.6.0` on the 0.6.0 commit, before the release PR; there is no 0.6.1 (D62)
+- [ ] 22.2 Release PR `harness/next` → `main` with version `1.0.0-beta.1`, display name, "Upgrading from 0.6.0" and the migration note; the build session merges it after every final gate passes and sends the owner one message (D62)
 - [ ] 22.3 Archive with openspec archive harness-stable-beta --yes after the release PR merges
+- [ ] 22.4 After the release, releases go on from tickets and bugs, and each bumps the patch number (D63)

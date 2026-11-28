@@ -177,7 +177,8 @@ Source: owner decision 2026-11-26
 ### Requirement: H-142 Every release is checked on the real terminals with the real runtime
 Before every release, each supported terminal backend, tmux and iTerm2, MUST be checked on the real terminal app with the real agent runtime, not a fake. For each backend, the check SHALL launch a session, deliver an instruction to it, read that it is alive, and close it gracefully. A backend that ran only against fakes MUST NOT count as checked.
 
-Source: owner decision 2026-11-26; owner message 2026-11-25 (iTerm2 incident)
+Source: owner decision 2026-11-26; owner message 2026-11-25 (iTerm2 incident); owner decision 2026-11-29
+Decided: design.md D37-SESSIONS-6
 
 #### Scenario: tmux is checked
 - **WHEN** the release checklist reaches the terminal checks
@@ -186,7 +187,7 @@ Source: owner decision 2026-11-26; owner message 2026-11-25 (iTerm2 incident)
 #### Scenario: iTerm2 is checked
 - **WHEN** the release checklist reaches the terminal checks
 - **THEN** a session of the real runtime is launched in the real iTerm2 app, receives an instruction by the message route, reads as alive and is closed gracefully
-- **AND** typed delivery is not part of the iTerm2 check: iTerm2 never gets typed delivery, because its screen capture keeps no colours and an idle screen cannot be proven there
+- **AND** the typed fallback is checked on the real app too: the session is proven idle from its hook log and an empty input line, the instruction is typed, and the transcript proves delivery
 
 #### Scenario: A backend ran only against fakes
 - **WHEN** a backend passed its automated tests against a fake terminal and was not run on the real app
@@ -305,10 +306,15 @@ Decided: design.md D51
 - **THEN** no file is written
 
 ### Requirement: H-153 A separate evaluation proves the setup flow before release
-The plugin SHALL have an evaluation of the setup flow over a fixed set of machine states, run before every release. For each state it SHALL check the number of questions, that nothing the machine shows is asked, that no default is wrong, and that nothing is installed or written without a yes.
+The plugin SHALL have an evaluation of the setup flow over a fixed set of machine states, run before every release after the beta; the beta release `1.0.0-beta.1` SHALL NOT wait for it. For each state it SHALL check the number of questions, that nothing the machine shows is asked, that no default is wrong, and that nothing is installed or written without a yes.
 
-Source: owner decision 2026-11-26 (review page, item 4): RP4.3
-Decided: design.md D51
+Source: owner decision 2026-11-26 (review page, item 4): RP4.3; owner decision 2026-11-29
+Decided: design.md D51, D64
+
+#### Scenario: The beta release (design.md D64)
+- **WHEN** the beta release `1.0.0-beta.1` is prepared
+- **THEN** it does not wait for the setup evaluation
+- **AND** the setup evaluation is built right after that release
 
 #### Scenario: The evaluation runs before a release
 - **WHEN** the release checklist (H-141) runs

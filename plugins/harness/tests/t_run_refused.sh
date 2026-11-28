@@ -63,3 +63,25 @@ assert_eq "3a.2-4: the next start creates a new run" 2 "$(runs)"
 run2=$(sed -n 's/^run //p' "$base/out2")
 assert_eq "3a.2-4: the new run has no owner action" "" \
   "$(HO_SESSION_NAME= "$h" run status "$run2" 2>/dev/null | sed -n '/^owner actions:/,$p' | sed 1d)"
+
+# ---- 3a.2 item 5: the trust owner action leaves the status once a launch passes the check ----
+printf '{}\n' > "$HOME/.claude.json"
+mkdir -p "$proj/sub"
+printf 'hi\n' > "$base/p.md"
+rc=0; "$h" session "$run2" launch --role worker --name w1 --cwd "$proj" --prompt "$base/p.md" >/dev/null 2>"$base/err3" || rc=$?
+assert_eq "D37-SESSIONS-7: a launch in an untrusted project is refused (exit 77)" 77 "$rc"
+assert_contains "D37-SESSIONS-7: run status lists the trust owner action" \
+  "$("$h" run status "$run2" 2>/dev/null | sed -n '/^owner actions:/,$p')" "project not trusted in the runtime"
+jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$HOME/.claude.json"
+rc=0; "$h" session "$run2" launch --role worker --name w1 --cwd "$proj" --prompt "$base/p.md" >/dev/null 2>"$base/err4" || rc=$?
+assert_eq "3a.2-5: the launch after the trust starts (exit 0)" 0 "$rc"
+assert_eq "3a.2-5: run status no longer lists the trust owner action" "" \
+  "$("$h" run status "$run2" 2>/dev/null | sed -n '/^owner actions:/,$p' | grep 'project not trusted' || true)"
+assert_eq "3a.2-5: the ledger keeps the owner action and records that it no longer holds" "1 1" \
+  "$(jq -c 'select(.kind == "owner-action" and .title == "project not trusted in the runtime")' "$run2/ledger.jsonl" | wc -l | tr -d ' ') $(jq -c 'select(.kind == "owner-action-resolved" and .title == "project not trusted in the runtime")' "$run2/ledger.jsonl" | wc -l | tr -d ' ')"
+# A later refusal shows the owner action again (the filter keeps the order).
+printf '{}\n' > "$HOME/.claude.json"
+rc=0; "$h" session "$run2" launch --role validator --name w2 --cwd "$proj" --prompt "$base/p.md" >/dev/null 2>&1 || rc=$?
+assert_eq "3a.2-5: a later refusal is refused again (exit 77)" 77 "$rc"
+assert_contains "3a.2-5: a later refusal lists the trust owner action again" \
+  "$("$h" run status "$run2" 2>/dev/null | sed -n '/^owner actions:/,$p')" "project not trusted in the runtime"

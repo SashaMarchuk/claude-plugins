@@ -954,6 +954,13 @@ ho_session_launch_one() {
     return 77
   fi
   [ "$trust_rc" -eq 0 ] || ho_ledger_append pretrust-skipped name "$name" cwd "$cwd" reason "$trust_why"
+  # Pre-release finding 3a.2 item 5 (agent decision under D37): once a launch passes the trust
+  # check, the trust owner action of an earlier refusal in this run no longer holds. One line
+  # records that, and "run status" stops listing it; the ledger keeps the owner action.
+  if [ "$trust_rc" -eq 0 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
+      and .title == "project not trusted in the runtime") | .kind' | tail -n 1)" = owner-action ]; then
+    ho_ledger_append owner-action-resolved title "project not trusted in the runtime" name "$name"
+  fi
   # D28: the status line of each session records its account's limits (lib/limits.sh). The
   # settings file comes from runtime data (status_line.settings); a runtime without it gets none.
   # H-142 (H-089): the same file carries the liveness hooks of the plugin hooks file named by

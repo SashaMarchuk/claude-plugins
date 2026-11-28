@@ -833,7 +833,12 @@ ho_orch_status() {
   echo "limits:"
   ho_orch_h limits "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
   echo "owner actions:"
-  ho_ledger_events | jq -r 'select(.kind == "owner-action") | "  \(.title): \(.command)"'
+  # An owner action with a later "owner-action-resolved" line of the same title no longer holds
+  # and is not listed; a newer owner action of that title is listed again.
+  ho_ledger_events | jq -rs '. as $all | to_entries[] | .key as $i | .value
+    | select(.kind == "owner-action") | .title as $t
+    | select(any($all[$i + 1:][]; .kind == "owner-action-resolved" and .title == $t) | not)
+    | "  \(.title): \(.command)"'
 }
 
 # ---- stop ----------------------------------------------------------------------------------

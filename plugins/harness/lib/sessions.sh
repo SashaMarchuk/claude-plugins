@@ -1162,9 +1162,16 @@ ho_session_close() {
   fi
   if [ -n "$why" ]; then
     rm -f "$closing"
+    # One owner-action line per hold: a retry (each orchestrator pass) on the same hold, with no
+    # close attempt of this session in between, adds none.
+    local last
+    last=$(jq -rc --arg n "$name" 'select(.name == $n and (.kind | startswith("session-close"))) | [.kind, (.reason // "")] | @tsv' \
+      "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null | tail -n 1) || last=""
+    if [ "$last" != "$(printf 'session-close-held\t%s' "$why")" ]; then
+      ho_ledger_append owner-action title "close session $name" why "$why; the exit command was not typed and the session is left open" \
+        command "harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
+    fi
     ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$why"
-    ho_ledger_append owner-action title "close session $name" why "$why; the exit command was not typed and the session is left open" \
-      command "harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
     printf 'harness: session %s was not closed: %s; nothing typed, left open. Close it again later.\n' "$name" "$why" >&2
     return 1
   fi

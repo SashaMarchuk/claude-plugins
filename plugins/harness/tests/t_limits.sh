@@ -114,6 +114,8 @@ assert_eq "H-110: a hard_stop threshold is refused, never a quiet pause (78)" 78
 assert_contains "H-110: the refusal says hard_stop is not built in this beta" "$out" "hard_stop is not built in this beta"
 assert_contains "H-110: the refusal names the actions to use" "$out" "soft_stop_step, soft_stop_ticket or pause_spawns"
 assert_eq "H-110: no pause decision is recorded for hard_stop" 0 "$(events "$r" decision)"
+rc=0; "$h" limits "$r" gate worker >/dev/null 2>&1 || rc=$?
+assert_eq "H-110: a worker start under a hard_stop threshold is refused as a config error (78), never let through" 78 "$rc"
 rc=0; out=$(cd "$proj" && "$h" config check 2>&1) || rc=$?
 assert_eq "H-110: config check refuses a hard_stop threshold (78)" 78 "$rc"
 assert_contains "H-110: config check names hard_stop" "$out" "hard_stop is not built in this beta"

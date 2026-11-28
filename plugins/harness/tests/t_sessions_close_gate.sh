@@ -26,6 +26,9 @@ assert_eq "D42g: the drafted session keeps running" "yes running" "$(alive "$p" 
 assert_contains "D42g: the refusal names the draft" "$out" "text typed by a person"
 assert_eq "D42g: one owner-action line and one held record" "1 1" "$(owner_actions d1) $(held d1)"
 assert_eq "D42g: no close request was recorded" "" "$(jq -c 'select(.kind == "session-close-request" and .name == "d1")' "$run/ledger.jsonl")"
+rc=0; "$h" session "$run" close d1 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: a retry on the same draft is held again (exit 1)" 1 "$rc"
+assert_eq "D42g: the retry adds no second owner-action line" "1 2" "$(owner_actions d1) $(held d1)"
 
 # ---- a dialog (no idle input line) --------------------------------------------------------------
 launch g1 >/dev/null; shown g1

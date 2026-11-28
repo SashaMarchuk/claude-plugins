@@ -775,9 +775,18 @@ ho_orch_tick() {
   # a detached check closes it a little later, after its turn ends (D37-LIFECYCLE-3).
   case $life in end | ended)
     if [ -n "${HO_SESSION_NAME-}" ]; then
+      # The close types nothing while the orchestrator's screen is not idle (D42g), for example
+      # while this turn still runs; so the check is tried again, at most 12 times 10 s apart,
+      # until the orchestrator's record reads closed.
+      local orec="$HO_RUN_DIR/sessions/$HO_SESSION_NAME.json"
       ( sleep 5
-        env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE HO_PROJECT_DIR="$HO_PROJECT_DIR" \
-          "$HO_ROOT/bin/harness" lifecycle "$HO_RUN_DIR" check ) >/dev/null 2>&1 < /dev/null &
+        i=0
+        while [ "$i" -lt 12 ]; do
+          env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE HO_PROJECT_DIR="$HO_PROJECT_DIR" \
+            "$HO_ROOT/bin/harness" lifecycle "$HO_RUN_DIR" check
+          [ "$(jq -r '.status // ""' "$orec" 2>/dev/null)" != closed ] || break
+          i=$((i + 1)); sleep 10
+        done ) >/dev/null 2>&1 < /dev/null &
     fi ;;
   esac
 }

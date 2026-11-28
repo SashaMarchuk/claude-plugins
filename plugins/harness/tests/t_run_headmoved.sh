@@ -73,6 +73,7 @@ ho_test_cleanup() {
     kill "$p" 2>/dev/null || true
   done
 }
+trap ho_test_cleanup EXIT
 
 select_config "$proj"
 t=$(cd "$proj" && "$h" tickets add "Add a greeting" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')

@@ -1,0 +1,73 @@
+# Release documents of the stable beta (tasks.md 20.5, 22.2): H-141 (a release checklist in
+# the plugin that covers the automated tests, the real terminals and the main success flow),
+# H-142 (tmux and iTerm2 on the real app with the real runtime), H-143 (the main success flow
+# end to end), H-153 (the setup evaluation runs with the checklist), H-125 (display name in the
+# manifest, the marketplace entry and the README title, and a migration note).
+root=$HO_PLUGIN_ROOT
+list="$root/RELEASE-CHECKLIST.md"
+readme="$root/README.md"
+log="$root/CHANGELOG.md"
+m="$root/.claude-plugin/plugin.json"
+mkt="$root/../../.claude-plugin/marketplace.json"
+
+# ---- H-141: the checklist file and its sections -------------------------------------------
+assert_eq "H-141: the release checklist ships in the plugin" yes "$([ -f "$list" ] && echo yes || echo no)"
+c=$(cat "$list" 2>/dev/null || true)
+for s in "## 1. Automated tests" "## 2. Real terminals with the real runtime" "### 2a. tmux" "### 2b. iTerm2" \
+  "## 3. Main success flow end to end" "## 4. Setup evaluation" "## 5. Version, rollback tag and release" "## Recording the results"; do
+  assert_contains "H-141: the checklist has the section '$s'" "$c" "$s"
+done
+assert_contains "H-141: a failed or skipped item blocks the release" "$c" "skipped item counts as not passed"
+assert_contains "H-141: the automated tests run the whole suite" "$c" "bash tests/run-all.sh"
+assert_contains "H-141: the automated tests run on the oldest supported jq" "$c" "HO_TEST_JQ=/usr/bin/jq"
+assert_contains "H-141: the automated tests validate the spec" "$c" "openspec validate"
+t=$(sed -n '/^## 2\. Real terminals/,/^## 3\./p' "$list" 2>/dev/null || true)
+for step in launch deliver alive close; do
+  assert_contains "H-142: the terminal checks name the '$step' step" "$t" "**$step**"
+done
+assert_contains "H-142: a backend run only against fakes does not count" "$t" "fake"
+assert_contains "H-142: iTerm2 gets no typed delivery" "$(sed -n '/^### 2b\. iTerm2/,/^## 3\./p' "$list" 2>/dev/null || true)" "never typed"
+f=$(sed -n '/^## 3\. Main success flow/,/^## 4\./p' "$list" 2>/dev/null || true)
+assert_contains "H-143: the flow runs in a throwaway repository" "$f" "throwaway repository"
+assert_contains "H-143: git confirms the merge" "$f" "git merge-base --is-ancestor"
+assert_contains "H-143: a human hand fails the item" "$f" "human"
+assert_contains "H-153: the setup evaluation is a checklist item" "$(sed -n '/^## 4\. Setup evaluation/,/^## 5\./p' "$list" 2>/dev/null || true)" "H-153"
+v=$(sed -n '/^## 5\. Version/,/^## Recording/p' "$list" 2>/dev/null || true)
+assert_contains "task 22.1: the checklist names the rollback tag" "$v" "harness--v0.6.0"
+assert_contains "task 22.3: the checklist names the archive step" "$v" "openspec archive harness-stable-beta --yes"
+
+# Every command the checklist names exists.
+missing=""
+for x in $(printf '%s\n' "$c" | grep -oE '/harness:[a-z-]+' | sort -u); do
+  [ -f "$root/commands/${x#/harness:}.md" ] || missing="$missing $x"
+done
+assert_eq "H-141: every /harness command in the checklist exists" "" "$missing"
+verbs=$("$root/bin/harness" help | sed -n 's/^  \([a-z]*\) .*/\1/p' | tr '\n' ' ')
+missing=""
+for x in $(printf '%s\n' "$c" | grep -oE 'bin/harness [a-z]+' | awk '{print $2}' | sort -u); do
+  case " $verbs " in *" $x "*) ;; *) missing="$missing $x" ;; esac
+done
+assert_eq "H-141: every bin/harness verb in the checklist exists" "" "$missing"
+assert_eq "T43: the checklist holds no local path" "" "$(grep -nE '/(Users|home)/[A-Za-z]' "$list" 2>/dev/null || true)"
+
+# ---- task 22.2, H-125: version, display name, upgrade notes ---------------------------------
+assert_eq "task 22.2: the manifest version is 1.0.0-beta.1" "1.0.0-beta.1" "$(jq -r .version "$m")"
+assert_eq "task 22.2: the newest CHANGELOG entry is the manifest version" "## 1.0.0-beta.1" "$(grep -m1 '^## ' "$log" | awk '{print $1, $2}')"
+assert_eq "H-125: the marketplace entry keeps the id harness" harness "$(jq -r '.plugins[] | select(.source == "./plugins/harness") | .name' "$mkt")"
+assert_eq "H-125: the marketplace entry shows Harness Orchestrator" "Harness Orchestrator" "$(jq -r '.plugins[] | select(.name == "harness") | .displayName' "$mkt")"
+assert_eq "H-125: the README title is Harness Orchestrator" "# Harness Orchestrator" "$(head -n 1 "$readme")"
+assert_eq "task 22.2: the manifest no longer says it is unusable" "" "$(jq -r .description "$m" | grep -i 'not usable' || true)"
+e=$(sed -n '/^## 1\.0\.0-beta\.1/,/^## 0\.6\.0/p' "$log")
+mig=$(printf '%s\n' "$e" | grep '^- Migration:' || true)
+assert_eq "H-125: the release entry has one Migration line" 1 "$(printf '%s\n' "$e" | grep -c '^- Migration:' || true)"
+assert_contains "H-125: the migration note names the new display name" "$mig" "Harness Orchestrator"
+assert_contains "H-125: the migration note says /plugin update" "$mig" "/plugin update"
+assert_contains "H-125: the migration note says no reinstall" "$mig" "no reinstall"
+for d in "$log" "$readme"; do
+  u=$(awk '/^##+ Upgrading from 0\.6\.0/ {on=1; print; next} on && /^##+ / {exit} on' "$d")
+  n=$(basename "$d")
+  assert_contains "task 22.2: $n has an Upgrading from 0.6.0 section" "$u" "Upgrading from 0.6.0"
+  for w in "/plugin update" "jq 1.7" "/harness:config" "schemaVersion" "harness autonomy migrate" "harness--v0.6.0"; do
+    assert_contains "task 22.2: the $n upgrade steps name '$w'" "$u" "$w"
+  done
+done

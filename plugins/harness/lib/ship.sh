@@ -387,7 +387,7 @@ ho_ship_merged() {
 # The engine checks the profile and every mechanical merge condition first (S8-08b), and the
 # verdict for the exact pushed commit; then gh merges the PR, and `merged` confirms it by git.
 ho_ship_merge() {
-  local lane=${1-} facts="" rc worker
+  local lane=${1-} facts="" rc worker head
   shift || true
   [ "${1-}" = --facts ] && [ -n "${2-}" ] && [ $# -eq 2 ] || { ho_ship_usage; return 64; }
   facts=$2
@@ -400,7 +400,22 @@ ho_ship_merge() {
   ho_vf_tests_ok "$lane" || { ho_ship_err "no merge: $HO_VF_WHY"; return 65; }
   rc=0; ho_au_check merge --for "$S_TICKET" --facts "$facts" >/dev/null || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  if ! gh pr merge "$S_PR" --merge $(ho_ship_gh_repo) >"$HO_RUN_DIR/logs/ship-merge.log" 2>&1; then
+  # H-055, H-047: the verdict, the tests and the changed paths all describe S_SHA. The PR head must
+  # be that commit, or a commit pushed after the pass would be merged unverified; a moved head
+  # goes back for a new verdict and never closes the ticket. gh pins the merge to S_SHA as well,
+  # so a push between this read and the merge fails the merge.
+  # An unreadable head fails closed as a plain retry; only another commit counts as moved, and the
+  # ship record keeps it (.head_moved) so the orchestrator can tell it from other refusals.
+  head=$(gh pr view "$S_PR" --json headRefOid $(ho_ship_gh_repo) 2>/dev/null | jq -r '.headRefOid // ""' 2>/dev/null) || head=""
+  [ -n "$head" ] || { ho_ship_err "no merge: gh reports no head commit for PR #$S_PR; ticket $S_TICKET stays open"; return 70; }
+  if [ "$head" != "$S_SHA" ]; then
+    ho_ship_set "$lane" '.head_moved = $h' --arg h "$head" || return 1
+    ho_ledger_append ship-head-moved lane "$lane" ticket "$S_TICKET" pr "$S_PR" verified "$S_SHA" head "$head"
+    ho_ship_err "no merge: the PR head moved after the validator pass (verified $S_SHA, head $head); a new verdict is needed; ticket $S_TICKET stays open"
+    return "$HO_EXIT_GATE"
+  fi
+  [ "$(jq -r '.head_moved // ""' "$(ho_ship_rec "$lane")")" = "" ] || ho_ship_set "$lane" 'del(.head_moved)' || return 1
+  if ! gh pr merge "$S_PR" --merge --match-head-commit "$S_SHA" $(ho_ship_gh_repo) >"$HO_RUN_DIR/logs/ship-merge.log" 2>&1; then
     ho_ledger_append ship-merge-failed lane "$lane" pr "$S_PR"
     ho_ship_err "gh pr merge of PR #$S_PR failed (see $HO_RUN_DIR/logs/ship-merge.log); ticket $S_TICKET stays open"
     return 70

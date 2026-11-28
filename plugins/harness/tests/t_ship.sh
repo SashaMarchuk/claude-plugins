@@ -128,6 +128,8 @@ assert_eq "H-050: a profile that never merges does not merge (77)" 77 "$(ship_rc
 mkrun full
 t8=$(issue "eighth")
 ship push "$lane" --ticket "$t8" --title eighth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+# no fake remote here: GitHub's report of the PR head is stored in the PR file
+pf8="$HO_FAKE_GH_DIR/prs/$(jq -r .pr "$run/ship/$lane.json").json"; jq --arg s "$sha" '.headRefOid = $s' "$pf8" > "$pf8.t" && mv "$pf8.t" "$pf8"
 assert_eq "H-046: a merge gh reports but git does not show is not done (70)" 70 "$(ship_rc merge "$lane" --facts "$base/facts.json")"
 assert_eq "H-046: the ticket stays open" "OPEN harness:in-progress" "$(istate "$t8")"
 mkrun full

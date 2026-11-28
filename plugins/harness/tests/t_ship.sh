@@ -93,7 +93,7 @@ ship push "$lane" --ticket "$t5" --title fifth >/dev/null; pass_ok; ship pr "$la
 merge_into main merge >/dev/null
 assert_eq "H-051: a failed smoke test fails the post-merge step (72)" 72 "$(ship_rc merged "$lane")"
 assert_eq "H-051: reaction fix: a fix is due for the ticket" "$t5" "$(jq -r 'select(.kind == "smoke-fix-due") | .ticket' "$run/ledger.jsonl")"
-assert_eq "H-045: after a failed smoke test the ticket is not done" "OPEN harness:in-progress" "$(istate "$t5")"
+assert_eq "H-045: after a failed smoke test the ticket is not done; it waits in blocked" "OPEN harness:blocked" "$(istate "$t5")"
 mkrun full '{"smoke": {"on_fail": "revert"}}'
 t6=$(issue "sixth")
 ship push "$lane" --ticket "$t6" --title sixth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
@@ -103,7 +103,7 @@ git -C "$proj" fetch -q origin
 assert_eq "H-051: reaction revert: the change is reverted on the base" "no" \
   "$(git -C "$proj" cat-file -e "origin/main:f$n.txt" 2>/dev/null && echo yes || echo no)"
 assert_eq "H-051: the earlier merged changes stay" yes "$(git -C "$proj" cat-file -e "origin/main:f2.txt" 2>/dev/null && echo yes || echo no)"
-assert_eq "H-051: the reverted ticket is not done" "OPEN harness:in-progress" "$(istate "$t6")"
+assert_eq "H-051: the reverted ticket is not done; it waits in blocked" "OPEN harness:blocked" "$(istate "$t6")"
 
 # ---- a push after a fix keeps the open PR and refreshes its Verification block ----------------
 mkrun draft-pr
@@ -128,6 +128,8 @@ assert_eq "H-050: a profile that never merges does not merge (77)" 77 "$(ship_rc
 mkrun full
 t8=$(issue "eighth")
 ship push "$lane" --ticket "$t8" --title eighth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+# no fake remote here: GitHub's report of the PR head is stored in the PR file
+pf8="$HO_FAKE_GH_DIR/prs/$(jq -r .pr "$run/ship/$lane.json").json"; jq --arg s "$sha" '.headRefOid = $s' "$pf8" > "$pf8.t" && mv "$pf8.t" "$pf8"
 assert_eq "H-046: a merge gh reports but git does not show is not done (70)" 70 "$(ship_rc merge "$lane" --facts "$base/facts.json")"
 assert_eq "H-046: the ticket stays open" "OPEN harness:in-progress" "$(istate "$t8")"
 mkrun full

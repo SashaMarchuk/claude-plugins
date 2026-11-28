@@ -16,7 +16,8 @@
 # Pull requests: pr create (--draft, --head, --base, --title, --body-file, --repo; prints the
 # URL https://github.com/<repo>/pull/<n>), pr view <n> --json <fields> (number, state, isDraft,
 # headRefName, baseRefName, body, mergeCommit, reviews, comments), pr edit <n> --body-file F,
-# pr merge <n> (see below) and pr ready <n>. A test adds reviews
+# pr merge <n> [--merge] [--match-head-commit <sha>] (see below) and pr ready <n>. pr view also
+# answers headRefOid (see below); without a remote a test stores .headRefOid in the PR file. A test adds reviews
 # as [{author: {login}, body}] to the PR file. State lives in
 # $HO_FAKE_GH_DIR/prs/<n>.json; a test merges a PR by writing state MERGED and mergeCommit.
 # "issue comment --edit-last" rewrites the account's last comment, as real gh does,
@@ -255,7 +256,14 @@ case "$group $cmd" in
     while [ $# -gt 0 ]; do
       case $1 in --json) fields=$2; shift 2 ;; --repo) shift 2 ;; *) fail "pr view: unsupported flag $1" ;; esac
     done
-    jq -c --arg f "$fields" '. as $p | reduce ($f | split(",")[]) as $k ({}; .[$k] = $p[$k])' "$dir/prs/$n.json"
+    # headRefOid: HO_FAKE_GH_STALE_HEAD when set (a read that races a push), else the head
+    # branch tip in HO_FAKE_GH_REMOTE, else a stored .headRefOid, else null.
+    head=${HO_FAKE_GH_STALE_HEAD:-}
+    if [ -z "$head" ] && [ -n "${HO_FAKE_GH_REMOTE:-}" ]; then
+      head=$(git -C "$HO_FAKE_GH_REMOTE" rev-parse -q --verify "refs/heads/$(jq -r .headRefName "$dir/prs/$n.json")" 2>/dev/null) || head=""
+    fi
+    jq -c --arg f "$fields" --arg h "$head" '(if $h != "" then .headRefOid = $h else . end) as $p
+      | reduce ($f | split(",")[]) as $k ({}; .[$k] = $p[$k])' "$dir/prs/$n.json"
     ;;
   "pr edit")
     n=${1:-}; shift
@@ -272,8 +280,21 @@ case "$group $cmd" in
     # With HO_FAKE_GH_REMOTE (a bare repository) the merge is real: a no-ff merge of the head
     # branch into the base, pushed there. Without it, the PR only reads MERGED (a merge that
     # "reports success" but changed nothing).
-    n=${1:-}
+    n=${1:-}; shift || true
     [ -f "$dir/prs/$n.json" ] || fail "no pull request $n"
+    pin=""
+    while [ $# -gt 0 ]; do
+      case $1 in --merge) shift ;; --match-head-commit) pin=$2; shift 2 ;; --repo) shift 2 ;; *) fail "pr merge: unsupported flag $1" ;; esac
+    done
+    # --match-head-commit as GitHub does: the merge fails when the head is another commit.
+    if [ -n "$pin" ]; then
+      if [ -n "${HO_FAKE_GH_REMOTE:-}" ]; then
+        head=$(git -C "$HO_FAKE_GH_REMOTE" rev-parse -q --verify "refs/heads/$(jq -r .headRefName "$dir/prs/$n.json")" 2>/dev/null) || head=""
+      else head=$(jq -r '.headRefOid // ""' "$dir/prs/$n.json"); fi
+      if [ "$head" != "$pin" ]; then
+        printf 'fake gh: GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)\n' >&2; exit 1
+      fi
+    fi
     oid=""
     if [ -n "${HO_FAKE_GH_REMOTE:-}" ]; then
       w=$(mktemp -d "$dir/.merge.XXXXXX")

@@ -1040,6 +1040,32 @@ ho_session_launch_one() {
   printf 'OK name=%s pid=%s session=%s handle=%s\n' "$name" "$pid" "$sid" "$handle"
 }
 
+# ho_session_close_gate <record> <profile>: prints nothing when the exit command may be typed,
+# "unreadable" when the terminal gives no screen for this launch, else a fixed reason (never
+# screen text). The screen must prove an idle session with an empty
+# input line, the same reading as the typed fallback (lib/deliver.sh ho_deliver_screen). Where
+# the screen cannot prove idle only for want of colour (iTerm2 gives none), the session's hook
+# log may prove it (H-089): its newest event is Stop, and no tool call is open. The screen still
+# showed no draft, busy mark or hold then. Anything else fails closed.
+ho_session_close_gate() {
+  local screen hooks
+  screen=$(ho_deliver_screen "$1" "$2")
+  case $screen in
+    empty) return 0 ;;
+    "unknown the screen could not be read") echo "unreadable" ;;
+    "unknown the screen shows no colour, so idle is not proven")
+      hooks=$(ho_live_hooks "$1" working 2>/dev/null) || hooks=""
+      if [ "$(printf '%s' "$hooks" | jq -r '.hooks | select(.state == "present" and .last_event == "Stop" and .tools_tracked == true and (.open_tools | length) == 0) | "idle"' 2>/dev/null)" = idle ]; then
+        return 0
+      fi
+      echo "the screen shows no colour and the hook log does not prove the session idle" ;;
+    draft*) echo "the input line holds text typed by a person" ;;
+    hold*) echo "the screen shows a ${screen#hold } hold" ;;
+    busy*) echo "the session is busy" ;;
+    *) echo "the screen shows no idle input line" ;;
+  esac
+}
+
 # Graceful close: refuse another run's session; a gone process is only marked closed (PR-3);
 # a live one is asked to exit through its own terminal, and the close counts only when that
 # exact process has ended. A session still busy at the timeout is left open, never forced.
@@ -1121,6 +1147,34 @@ ho_session_close() {
   [ -n "$exitcmd" ] || { rm -f "$closing"; printf 'harness: no exit command for session %s; left open\n' "$name" >&2; return 78; }
   # Reach the session through the backend it was launched with.
   HO_TERM_BACKEND=$(jq -r '.backend // ""' "$rec")
+  # The exit command is typed with an Enter, so it gets the screen gate of the typed fallback
+  # first (D42g, H-135): a draft, a hold such as a dialog, a busy or an unknown screen gets
+  # nothing typed, one owner-action line, and the session stays open.
+  local why
+  why=$(ho_session_close_gate "$rec" "$profile")
+  if [ "$why" = unreadable ]; then
+    # The terminal answers no capture through this launch's tag and session ID (gone, or
+    # another session's): the same refusal as a terminal that cannot be reached.
+    rm -f "$closing"
+    ho_ledger_append session-close-failed name "$name" reason "the screen of terminal $handle cannot be read as this session's; nothing typed"
+    printf 'harness: could not read the terminal of session %s; nothing typed, left open\n' "$name" >&2
+    return 70
+  fi
+  if [ -n "$why" ]; then
+    rm -f "$closing"
+    # One owner-action line per hold: a retry (each orchestrator pass) on the same hold, with no
+    # close attempt of this session in between, adds none.
+    local last
+    last=$(jq -rc --arg n "$name" 'select(.name == $n and (.kind | startswith("session-close"))) | [.kind, (.reason // "")] | @tsv' \
+      "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null | tail -n 1) || last=""
+    if [ "$last" != "$(printf 'session-close-held\t%s' "$why")" ]; then
+      ho_ledger_append owner-action title "close session $name" why "$why; the exit command was not typed and the session is left open" \
+        command "harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
+    fi
+    ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$why"
+    printf 'harness: session %s was not closed: %s; nothing typed, left open. Close it again later.\n' "$name" "$why" >&2
+    return 1
+  fi
   ho_ledger_append session-close-request name "$name" session_id "$sid" pid "$pid"
   local rc=0
   ho_term_send "$handle" "$tag" "$sid" "$exitcmd" || rc=$?

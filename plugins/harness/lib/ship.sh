@@ -278,8 +278,11 @@ ho_ship_confirm() {
 # ho_ship_smoke_cmd: the smoke command, from the user config only (D37-FLOW-8), or nothing.
 ho_ship_smoke_cmd() {
   local proj label cmd
-  proj="$HO_PROJECT_DIR/.harness/config.json"
-  if [ "$(jq -r '[(.smoke.list? // {}) | to_entries[]? | .value.command? // empty] | length' "$proj" 2>/dev/null || echo 1)" != 0 ]; then
+  # The project config the lookup reads: the selected named config, .harness/config.json, or
+  # none (/dev/null) for a project on the confirmed default. A file that cannot be read fails
+  # closed; no project config holds no smoke command.
+  proj=$(ho_project_config_file "$HO_PROJECT_DIR")
+  if [ "$proj" != /dev/null ] && [ "$(jq -r '[(.smoke.list? // {}) | to_entries[]? | .value.command? // empty] | length' "$proj" 2>/dev/null || echo 1)" != 0 ]; then
     ho_ship_err "the project config holds a smoke command; a command is read only from smoke.list.<label>.command of the user config"
     return 65
   fi
@@ -324,6 +327,14 @@ ho_ship_merged() {
   ho_loop_lane_ok "$lane" || return 65
   ho_ship_load "$lane" || return $?
   [ -n "$S_PR" ] && [ -n "$S_BASE" ] || { ho_ship_err "lane $lane has no PR yet"; return 65; }
+  # H-051: a shipment whose smoke test failed (reverted, or a fix due) never completes; only a
+  # new push, which writes a new ship record, starts a shipment that can.
+  local failed
+  failed=$(jq -r '.smoke_failed // ""' "$(ho_ship_rec "$lane")" 2>/dev/null) || failed=""
+  if [ -n "$failed" ]; then
+    ho_ship_err "the smoke test failed after the merge of PR #$S_PR (reaction $failed); this shipment never completes and ticket $S_TICKET is not done; a new push starts a new shipment"
+    return "$HO_EXIT_GATE"
+  fi
   ho_ship_stop "$S_TICKET" soft || return $?
   if ! git -C "$S_WT" fetch -q "$S_REMOTE" "refs/heads/$S_BASE" 2>/dev/null || ! tip=$(git -C "$S_WT" rev-parse -q --verify FETCH_HEAD); then
     ho_ledger_append ship-merge-unconfirmed lane "$lane" ticket "$S_TICKET" reason "cannot fetch $S_BASE from $S_REMOTE"
@@ -370,6 +381,12 @@ ho_ship_merged() {
           printf 'smoke test FAILED (exit %s): a fix is due for ticket %s (log %s); the ticket is not done\n' "$rc" "$S_TICKET" "$log" ;;
         *) ho_ship_err "smoke.on_fail must be fix or revert: $react"; return 78 ;;
       esac
+      # The failed shipment is recorded, so a later "merged" call (the next orchestrator pass)
+      # cannot mark it done, and the ticket waits for a person in blocked (H-051, H-045).
+      ho_ship_set "$lane" '.smoke_failed = $r' --arg r "$react" || return 1
+      local whyf="$HO_RUN_DIR/ship/$lane.smoke-why.md"
+      printf 'Reason: the smoke test failed after the merge (exit %s, reaction %s).\nNext: A person checks the failure; a fix ships as a new push.\n' "$rc" "$react" > "$whyf"
+      ho_tickets block "$S_TICKET" "$whyf" >/dev/null || ho_ship_err "ticket $S_TICKET could not be moved to blocked"
       return "$HO_EXIT_GATE"
     fi
     ho_ledger_append smoke-passed lane "$lane" ticket "$S_TICKET"
@@ -387,7 +404,7 @@ ho_ship_merged() {
 # The engine checks the profile and every mechanical merge condition first (S8-08b), and the
 # verdict for the exact pushed commit; then gh merges the PR, and `merged` confirms it by git.
 ho_ship_merge() {
-  local lane=${1-} facts="" rc worker
+  local lane=${1-} facts="" rc worker head
   shift || true
   [ "${1-}" = --facts ] && [ -n "${2-}" ] && [ $# -eq 2 ] || { ho_ship_usage; return 64; }
   facts=$2
@@ -400,7 +417,22 @@ ho_ship_merge() {
   ho_vf_tests_ok "$lane" || { ho_ship_err "no merge: $HO_VF_WHY"; return 65; }
   rc=0; ho_au_check merge --for "$S_TICKET" --facts "$facts" >/dev/null || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  if ! gh pr merge "$S_PR" --merge $(ho_ship_gh_repo) >"$HO_RUN_DIR/logs/ship-merge.log" 2>&1; then
+  # H-055, H-047: the verdict, the tests and the changed paths all describe S_SHA. The PR head must
+  # be that commit, or a commit pushed after the pass would be merged unverified; a moved head
+  # goes back for a new verdict and never closes the ticket. gh pins the merge to S_SHA as well,
+  # so a push between this read and the merge fails the merge.
+  # An unreadable head fails closed as a plain retry; only another commit counts as moved, and the
+  # ship record keeps it (.head_moved) so the orchestrator can tell it from other refusals.
+  head=$(gh pr view "$S_PR" --json headRefOid $(ho_ship_gh_repo) 2>/dev/null | jq -r '.headRefOid // ""' 2>/dev/null) || head=""
+  [ -n "$head" ] || { ho_ship_err "no merge: gh reports no head commit for PR #$S_PR; ticket $S_TICKET stays open"; return 70; }
+  if [ "$head" != "$S_SHA" ]; then
+    ho_ship_set "$lane" '.head_moved = $h' --arg h "$head" || return 1
+    ho_ledger_append ship-head-moved lane "$lane" ticket "$S_TICKET" pr "$S_PR" verified "$S_SHA" head "$head"
+    ho_ship_err "no merge: the PR head moved after the validator pass (verified $S_SHA, head $head); a new verdict is needed; ticket $S_TICKET stays open"
+    return "$HO_EXIT_GATE"
+  fi
+  [ "$(jq -r '.head_moved // ""' "$(ho_ship_rec "$lane")")" = "" ] || ho_ship_set "$lane" 'del(.head_moved)' || return 1
+  if ! gh pr merge "$S_PR" --merge --match-head-commit "$S_SHA" $(ho_ship_gh_repo) >"$HO_RUN_DIR/logs/ship-merge.log" 2>&1; then
     ho_ledger_append ship-merge-failed lane "$lane" pr "$S_PR"
     ho_ship_err "gh pr merge of PR #$S_PR failed (see $HO_RUN_DIR/logs/ship-merge.log); ticket $S_TICKET stays open"
     return 70

@@ -17,6 +17,10 @@
 # "queued_command" attachments when the bytes 0x18 0x13 arrive (the send-now chord) or when
 # <h>.busy is removed. HO_FAKE_CLAUDE_NOISE=1 adds unrelated "assistant" records all the time.
 # HO_FAKE_CLAUDE_DEAF=1 keeps the transcript but records nothing that is typed.
+# HO_FAKE_CLAUDE_IDLE=1 (with a hold): when the hold starts, show an idle screen (an empty input
+# box with the prompt in the idle colour, synthetic text). With HO_FAKE_CLAUDE_STOP_HOOK=1 as
+# well, and HO_HOOK_LOG set by the launcher, it appends a Stop event for the session there, as a
+# finished turn would.
 set -euo pipefail
 if [ "${1:-}" = "--version" ]; then
   # HO_FAKE_CLAUDE_VERSION_SLEEP=<s>: answer --version only after that many seconds.
@@ -151,6 +155,19 @@ case ${HO_FAKE_CLAUDE_HOLD:-} in
     end=$((SECONDS + ${HO_FAKE_CLAUDE_HOLD_MAX:-20}))
     seen="" cur="" busy_was="" busy_now=""
     first=1
+    if [ "${HO_FAKE_CLAUDE_IDLE:-}" = 1 ]; then
+      rule="────────────────────"
+      printf '%s\n\033[39m> \n%s\n' "$rule" "$rule"
+      [ "${HO_FAKE_CLAUDE_STOP_HOOK:-}" = 1 ] || HO_HOOK_LOG=""
+      case ${HO_HOOK_LOG:-} in
+        /*.jsonl)
+          hsid="" prev=""
+          for a in "$@"; do case $prev in --session-id | --resume) hsid=$a ;; esac; prev=$a; done
+          [ -z "$hsid" ] || [ ! -d "${HO_HOOK_LOG%/*}" ] \
+            || jq -cn --arg s "$hsid" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "Stop", session_id: $s}' >> "$HO_HOOK_LOG"
+          ;;
+      esac
+    fi
     while [ "$SECONDS" -lt "$end" ]; do
       [ -z "${HO_FAKE_CLAUDE_STEP_LOG:-}" ] || echo tick >> "$HO_FAKE_CLAUDE_STEP_LOG"
       cur="" busy_now=0

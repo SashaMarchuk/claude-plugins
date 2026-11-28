@@ -1,8 +1,8 @@
 {
   "name": "harness",
   "displayName": "Harness Orchestrator",
-  "version": "1.0.0-next.0",
-  "description": "(beta rebuild, not usable yet) Harness Orchestrator runs Claude Code sessions to work through a ticket queue unattended. This pre-release holds the empty engine skeleton of the stable-beta rebuild.",
+  "version": "1.0.0-beta.1",
+  "description": "(beta) Harness Orchestrator runs agent sessions in real terminals (tmux or iTerm2) to work through your ticket queue unattended, end to end: GitHub-issue or local-file tickets with a readiness grill, configurable flows (GSD by default), an independent validator, and an engine-checked merge under an autonomy profile. Deterministic bash engine with rate-limit pausing, graceful stops and a safe terminal lifecycle.",
   "author": {
     "name": "Sasha Marchuk",
     "url": "https://github.com/SashaMarchuk"

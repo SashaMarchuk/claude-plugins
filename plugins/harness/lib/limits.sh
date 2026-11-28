@@ -19,8 +19,8 @@
 # {"at": <percent>, "action": <action>}. Lookup per window: project <window>, project "*",
 # user <window>, user "*". Nothing set means off: no threshold action and no reserve (D29).
 # A value above 100 never triggers.
-# Actions: pause_spawns (the default), soft_stop_step, soft_stop_ticket, hard_stop. hard_stop
-# arrives with the hard stops of a later release; until then it pauses spawns and records why.
+# Actions: pause_spawns (the default), soft_stop_step, soft_stop_ticket. hard_stop is not built
+# in this beta: the config check refuses it (exit 78), so it never acts as a quiet pause.
 #
 # Unknown (D28b): no reading, an unreadable one, a window whose used percent is not a number,
 # or a window whose reset time has passed (the reading no longer says anything) reads
@@ -37,7 +37,7 @@
 #
 # Requires lib/config.sh, lib/run.sh and lib/sessions.sh (ho_cfg_user, ho_runtime_profile).
 
-HO_LIMITS_ACTIONS="pause_spawns soft_stop_step soft_stop_ticket hard_stop"
+HO_LIMITS_ACTIONS="pause_spawns soft_stop_step soft_stop_ticket"
 HO_EXIT_PAUSED=74
 
 ho_limits_user_dir() { printf '%s/limits\n' "${HO_USER_DIR:-$HOME/.claude/harness}"; }
@@ -130,6 +130,24 @@ ho_limits_reading() {
   printf '%s\n' "$best"
 }
 
+# ho_limits_check_config: every window key under limits.thresholds of every config file reads as
+# a valid threshold (config check, H-110). Exit 78 on the first bad one.
+ho_limits_check_config() {
+  local files f key
+  files=$(ho_config_files) || return 78
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    for key in $(jq -r '(.limits.thresholds // {}) | if type == "object" then keys[] else "!" end | select(test("^[A-Za-z0-9_*-]+$") or . == "!")' "$f" 2>/dev/null); do
+      [ "$key" != "!" ] || { printf 'harness: config %s limits.thresholds must be an object\n' "$f" >&2; return 78; }
+      [ "$key" = '*' ] && continue
+      ho_limits_threshold "$key" >/dev/null || return 78
+    done
+    ho_limits_threshold '*' >/dev/null || return 78
+  done <<EOF_FILES
+$files
+EOF_FILES
+}
+
 # ho_limits_threshold <window>: {"at": N, "action": A} or null. Exit 78 on a bad value.
 ho_limits_threshold() {
   local w=$1 files f key v
@@ -142,6 +160,10 @@ ho_limits_threshold() {
       v=$(printf '%s' "$v" | jq -c 'if type == "number" then {at: ., action: "pause_spawns"}
           elif type == "object" and (.at | type) == "number" then {at, action: (.action // "pause_spawns")}
           else error("bad") end' 2>/dev/null) || v=bad
+      if [ "$v" != bad ] && [ "$(printf '%s' "$v" | jq -r .action)" = hard_stop ]; then
+        printf 'harness: config %s limits.thresholds["%s"]: action hard_stop is not built in this beta; use soft_stop_step, soft_stop_ticket or pause_spawns\n' "$f" "$key" >&2
+        return 78
+      fi
       if [ "$v" = bad ] || ! printf '%s' "$v" | jq -e --arg acts "$HO_LIMITS_ACTIONS" '.at >= 0 and (.action | IN($acts | split(" ")[]))' >/dev/null 2>&1; then
         printf 'harness: config %s limits.thresholds["%s"] must be a percent or {"at": <percent>, "action": one of %s}\n' "$f" "$key" "$HO_LIMITS_ACTIONS" >&2
         return 78
@@ -210,11 +232,6 @@ ho_limits_apply() {
               ho_state_stop --type "$type" "limit threshold: account $a window $w at ${used}% (threshold ${at}%)"
             fi
             ;;
-          hard_stop)
-            ho_ledger_append decision title "limit threshold set to hard_stop" \
-              reason "hard stops are not part of this engine yet; spawns are paused instead (account $a window $w at ${used}%)"
-            echo "limits: account $a window $w at ${used}% (threshold ${at}%): hard_stop is not built yet; spawns paused"
-            ;;
           *) echo "limits: account $a window $w at ${used}% (threshold ${at}%): spawns paused" ;;
         esac
         ;;
@@ -230,7 +247,7 @@ EOF_ROWS
 
 # ho_limits_paused <verdict>: 0 when a window is over a threshold whose action pauses spawns.
 ho_limits_paused() {
-  printf '%s' "$1" | jq -e 'any(.rows[]; .state == "over" and (.action == "pause_spawns" or .action == "hard_stop"))' >/dev/null 2>&1
+  printf '%s' "$1" | jq -e 'any(.rows[]; .state == "over" and .action == "pause_spawns")' >/dev/null 2>&1
 }
 
 # ho_limits_gate <role>: may a session of this role start? Only workers are gated (the worker cap

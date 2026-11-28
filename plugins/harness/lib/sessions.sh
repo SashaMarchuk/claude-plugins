@@ -1087,16 +1087,13 @@ ho_session_launch_one() {
 # log may prove it (H-089): its newest event is Stop, and no tool call is open. The screen still
 # showed no draft, busy mark or hold then. Anything else fails closed.
 ho_session_close_gate() {
-  local screen hooks
+  local screen
   screen=$(ho_deliver_screen "$1" "$2")
   case $screen in
     empty) return 0 ;;
     "unknown the screen could not be read") echo "unreadable" ;;
-    "unknown the screen shows no colour, so idle is not proven")
-      hooks=$(ho_live_hooks "$1" working 2>/dev/null) || hooks=""
-      if [ "$(printf '%s' "$hooks" | jq -r '.hooks | select(.state == "present" and .last_event == "Stop" and .tools_tracked == true and (.open_tools | length) == 0) | "idle"' 2>/dev/null)" = idle ]; then
-        return 0
-      fi
+    "$HO_DELIVER_NO_COLOUR")
+      [ "$(ho_deliver_hooks_idle "$1")" != idle ] || return 0
       echo "the screen shows no colour and the hook log does not prove the session idle" ;;
     draft*) echo "the input line holds text typed by a person" ;;
     hold*) echo "the screen shows a ${screen#hold } hold" ;;

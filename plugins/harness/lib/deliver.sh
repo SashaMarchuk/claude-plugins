@@ -967,11 +967,13 @@ ho_session_deliver() {
   # A hold, or a busy mark on a delivery that is not a forced stop, gets no Enter; the typed
   # text stays on the input line, which the owner is told (validator, round 8).
   # On iTerm2 the hook log is read again too: a turn that started in between gets no Enter.
-  local seen="a busy mark"
-  if [ "$iterm" -eq 1 ] && [ "$rbusy" != busy ] && [ "$(ho_deliver_hooks_idle "$rec")" != idle ]; then
-    rbusy=busy seen="a hook log that no longer proves idle"
+  # A forced stop may pass a busy screen mark, never a lost hook proof: on iTerm2 that proof is
+  # the only idle check, so losing it refuses Enter even with --force-send.
+  local seen="a busy mark" lost=0
+  if [ "$iterm" -eq 1 ] && [ "$(ho_deliver_hooks_idle "$rec")" != idle ]; then
+    lost=1 seen="a hook log that no longer proves idle"
   fi
-  if [ "${screen%% *}" = hold ] || { [ "$rbusy" = busy ] && [ "$force" -eq 0 ]; }; then
+  if [ "${screen%% *}" = hold ] || [ "$lost" -eq 1 ] || { [ "$rbusy" = busy ] && [ "$force" -eq 0 ]; }; then
     # The ledger gets a fixed phrase and the class word only, never screen text (round 9, B7).
     case $screen in "hold limit" | "hold trust" | "hold password") seen="a ${screen#hold } hold" ;; esac
     ho_ledger_append owner-action title "typed text waits on the input line of session $name" \

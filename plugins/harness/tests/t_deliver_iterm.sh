@@ -121,4 +121,16 @@ rc=0; wait "$dp" || rc=$?
 assert_eq "D37-SESSIONS-6: a hook event that ends the idle proof before Enter gets no Enter (exit 1)" "1 1 0" "$rc $(inlines f1) $(enters f1)"
 assert_contains "D42g: the owner is told the typed text waits on the input line" \
   "$(jq -r 'select(.kind == "owner-action") | .title' "$run/ledger.jsonl")" "typed text waits on the input line of session f1"
+# The same race on a forced stop delivery (--force-send, as a hard stop sends): losing the hook
+# proof still gets no Enter, because a forced send may pass a busy screen mark, not a lost proof.
+start f2
+idle_screen f2
+HO_FAKE_MSG_MODE=fail "$h" session "$run" deliver f2 --force-send --text "stop after this step" > "$base/f2.out" 2>&1 &
+dp=$!
+i=0; while [ ! -s "$(fin f2)" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+hook f2 PreToolUse toolu_f2
+rc=0; wait "$dp" || rc=$?
+assert_eq "D37-SESSIONS-6: with --force-send, a lost hook proof before Enter still gets no Enter (exit 1)" "1 1 0" "$rc $(inlines f2) $(enters f2)"
+assert_contains "D42g: the forced delivery tells the owner the typed text waits on the input line" \
+  "$(jq -r 'select(.kind == "owner-action") | .title' "$run/ledger.jsonl")" "typed text waits on the input line of session f2"
 cp "$base/c.bak" "$proj/.harness/config.json"

@@ -199,6 +199,8 @@
       "hasCompletedProjectOnboarding": true
     }
   },
+  "_comment_session_hooks": "H-142 (H-089, D37-SESSIONS-2): the plugin hooks file whose hooks the engine merges into the run settings file of status_line (the file passed by status_line.argv), so every launched session fires the liveness hooks even when the plugin is not installed for its account. Each command's plugin-root token becomes the absolute plugin folder and gets the marker argument run-settings; the launcher exports HO_HOOK_VIA=settings, and the plugin's own copy then writes nothing, so no event is logged twice. That the runtime runs hooks from a settings file passed this way is not yet exercised by a real run.",
+  "session_hooks": "hooks/hooks.json",
   "_comment_hooks_settings": "The settings files a session loads, read (never written) by the start check of D42l to name hooks with no time limit. {config_dir} as in config_dir; {project} is the project folder.",
   "hooks_settings": [
     "{config_dir}/settings.json",

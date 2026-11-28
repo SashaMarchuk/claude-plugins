@@ -67,6 +67,23 @@ assert_eq "H-089 (D37-SESSIONS-2): a line holds only the named fields" "error ev
   "$(jq -r 'keys[]' "$log" | sort -u | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "H-089: a line is short (under 300 bytes)" "0" "$(awk 'length($0) >= 300' "$log" | wc -l | tr -d ' ')"
 
+# ---- H-142: a session with the plugin installed and the run settings hooks logs each event once ----
+# The engine puts the same hooks into the run settings file with a "run-settings" marker and the
+# launcher exports HO_HOOK_VIA=settings; the plugin's own copy then stands down. Without that mark
+# (no run settings hooks) the plugin copy writes as before.
+dlog="$base/run/dedup.jsonl"
+for e in $seven; do
+  input "$e" | HO_HOOK_LOG="$dlog" HO_HOOK_VIA=settings /bin/sh -c "$(hook_cmd "$e")"
+  input "$e" | HO_HOOK_LOG="$dlog" HO_HOOK_VIA=settings "$script" "$e" run-settings
+done
+assert_eq "H-142: with both copies firing, each event is logged once (by the run settings copy)" "$seven" \
+  "$(jq -r .event "$dlog" | tr '\n' ' ' | sed 's/ $//')"
+rm -f "$dlog"
+input Stop | HO_HOOK_LOG="$dlog" "$script" Stop run-settings
+input Stop | HO_HOOK_LOG="$dlog" /bin/sh -c "$(hook_cmd Stop)"
+assert_eq "H-142: without the launcher's mark, both forms write (no event is lost)" "2" "$(wc -l < "$dlog" | tr -d ' ')"
+rm -f "$dlog"
+
 # ---- no mark: other sessions of the same user are untouched ----
 rm -f "$log"
 before=$(snap)

@@ -151,7 +151,7 @@ assert_exit "H-113 (I1): a capture that cannot be read exits 66" 66 "$h" screen 
 
 # ---- no pattern data at all reads as unknown (field notes I1 and I3) -------------------
 mkdir -p "$base/nodata"
-cp -R "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/runtimes" "$base/nodata/"
+cp -R "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/runtimes" "$HO_PLUGIN_ROOT/hooks" "$base/nodata/"
 rm -f "$base/nodata/runtimes/claude-code.screen.json"
 assert_eq "H-113 (I1): with no pattern file a screen reads as unknown" "unknown" \
   "$("$base/nodata/bin/harness" screen "$run" classify "$fix/limit-notice-boxed.txt" 2>/dev/null)"

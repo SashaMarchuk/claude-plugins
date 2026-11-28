@@ -121,6 +121,15 @@ rc=0; out=$("$h" flow install f --yes 2>&1) || rc=$?
 assert_eq "D49: nothing missing, nothing runs (exit 0)" "0" "$rc"
 assert_eq "D49: an install already done is not run again" "1" "$(ran skill)"
 
+# D61: run from the project checkout without an exported HO_PROJECT_DIR. The guards still know
+# the project: the trusted installer outside it runs, a helper inside it is never run, and the
+# final check passes.
+rm -f "$base/rtbin/ho-acme-rt"; rm -rf "$base/cx/skills/acme-plan"; : > "$log"
+rc=0; out=$(cd "$proj" && env -u HO_PROJECT_DIR "$h" flow install f --yes 2>&1) || rc=$?
+assert_eq "D61: without HO_PROJECT_DIR the trusted installer outside the project runs" "1" "$(ran acme)"
+assert_eq "D61: without HO_PROJECT_DIR a helper inside the project is never run" "0" "$(ran helper-repo)"
+assert_eq "D49: without HO_PROJECT_DIR the final check passes (exit 0)" "0" "$rc"
+
 # A bad install command in a runtime profile is refused.
 jq '.install_command = "npm install"' "$user/runtimes/acme.json" > "$base/a.json" && mv "$base/a.json" "$user/runtimes/acme.json"
 assert_exit "D49: install_command must be a list of arguments (exit 78)" 78 "$h" flow plan f

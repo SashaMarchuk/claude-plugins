@@ -394,6 +394,10 @@ ho_flow_install() {
   fi
   [ "$yes" = 1 ] || { echo "harness: flow install runs install commands only after the person's yes (--yes); nothing was installed" >&2; exit "$HO_EXIT_USAGE"; }
   proj=$(ho_project_root 2>/dev/null) || { echo "harness: flow install needs a project (a folder with .harness/config.json)" >&2; exit "$HO_EXIT_FLOW"; }
+  # The guards below (ho_session_clean_path, ho_session_runtime_path_ok) read HO_PROJECT_DIR in
+  # this process; the start check sets it only in its subshell (D61).
+  # shellcheck disable=SC2034
+  HO_PROJECT_DIR=$proj
   pcfg=$(ho_project_config_file "$proj")
   if [ -f "$pcfg" ] && jq -e '(.setup // {}) | has("install_commands")' "$pcfg" >/dev/null 2>&1; then
     echo "harness: the project config $pcfg holds setup.install_commands; an install command comes only from the user config or a runtime profile (D37-FLOW-8). Move it to the user config; nothing was installed" >&2

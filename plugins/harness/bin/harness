@@ -91,7 +91,7 @@ verbs:
   ship       ship <run-dir> push|pr|merged|status: ticket branch, draft PR, merge confirmed by git
   verify     verify <run-dir> record|tests|block|comment|remarks|reviews: the Verification block and verdict paths
   autonomy   autonomy show|list|migrate, or autonomy <run-dir> check|approve|end: profile checks
-  flow       flows: list | check | steps | plan | preflight <flow> | copy <flow> <new> | render <flow> <role> ...
+  flow       flows: list | check | steps | plan | preflight <flow> | install <flow> --yes | copy <flow> <new> | render <flow> <role> ...
   screen     screen text: classify a capture, watch a session, pre-trust a folder, wait
   intake     intake <run-dir> interval|tick|poll: take labelled tickets, check access and readiness
   lifecycle  lifecycle <run-dir> check|done <name>: end of run, standby, closing finished sessions

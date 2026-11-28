@@ -177,10 +177,8 @@ ho_in_judge() {
     ho_in_err "runtime profile $prof cannot run without a terminal; the readiness check has no verdict"
     return 0
   fi
-  if ! jq -e '.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string")' "$prof" >/dev/null 2>&1; then
-    ho_in_err "runtime profile $prof gives no sandbox.no-tools flags; the readiness check runs without the tool limit (D65)"
-    HO_IN_NO_TOOL_LIMIT=1
-  fi
+  local none=0
+  jq -e '.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string")' "$prof" >/dev/null 2>&1 || none=1
   timeout=$(ho_in_seconds readiness_timeout_seconds 300 10 1800) || return 0
   sid=$(ho_session_new_id)
   tmpl="$HO_ROOT/templates/readiness-prompt.md"
@@ -207,7 +205,7 @@ ho_in_judge() {
     done < "$tmpl"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$HO_IN_NO_TOOL_LIMIT" '
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$none" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
     + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$prof")
@@ -215,6 +213,11 @@ ho_in_judge() {
   out=$(mktemp "${TMPDIR:-/tmp}/ho-judge.XXXXXX") || return 0
   err=$(mktemp "${TMPDIR:-/tmp}/ho-judge-err.XXXXXX") || { rm -f "$out"; return 0; }
   cwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-judge-cwd.XXXXXX") || { rm -f "$out" "$err"; return 0; }
+  # D65: the flag is set only when the judge is really launched without the tool limit.
+  if [ "$none" = 1 ]; then
+    ho_in_err "runtime profile $prof gives no sandbox.no-tools flags; the readiness check runs without the tool limit (D65)"
+    HO_IN_NO_TOOL_LIMIT=1
+  fi
   # The judge runs in its own empty folder, without a terminal, and is stopped by its exact
   # process group when it runs past the limit.
   (cd "$cwd" && ho_group_start "${argv[@]}" < /dev/null > "$out" 2> "$err"

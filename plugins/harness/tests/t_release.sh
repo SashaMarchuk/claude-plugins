@@ -45,6 +45,11 @@ v=$(sed -n '/^## 5\. Version/,/^## Recording/p' "$list" 2>/dev/null || true)
 assert_contains "task 22.1: the checklist names the rollback tag" "$v" "harness--v0.6.0"
 assert_contains "task 22.3: the checklist names the archive step" "$v" "openspec archive harness-stable-beta --yes"
 assert_contains "D64: the release waits for items 1 to 3a" "$v" "Items 1 to 3a pass first"
+assert_contains "D62: the build session merges the release PR itself" "$v" "The build session merges it itself (D62)"
+assert_contains "D62: the merge waits for every final gate" "$v" "only after every final gate passes"
+assert_contains "D62: the owner gets one message after the merge" "$v" "sends the owner one message"
+assert_eq "D62: the checklist no longer says the owner merges the release PR" "" "$(printf '%s\n' "$v" | grep 'The owner merges it' || true)"
+assert_contains "D64 task 21.1: the isolation self-test comes before the pre-release runs" "$pr" "task 21.1"
 assert_eq "D64: the release does not wait for item 4 on the beta" "" "$(printf '%s\n' "$v" | grep 'Items 1 to 4 pass first' || true)"
 
 # Every command the checklist names exists.

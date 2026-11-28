@@ -372,10 +372,11 @@ EOF_ANEED
 # cannot add one) or from the user config (setup.install_commands, key <kind>:<name>). An install
 # step from a repository file is shown as not checked and never run, and a project config that
 # holds install commands is refused (D37-FLOW-8 a). The program is looked up on the clean PATH and
-# is never one inside the project (D61). No shell reads the command. The whole check runs again
+# is never one inside the project (D61); it runs with the clean PATH from a new empty folder. No
+# shell reads the command. The whole check runs again
 # afterwards, and its exit code is the result.
 ho_flow_install() {
-  local flow="" yes=0 unatt=0 proj pcfg ucfg offers rc key src argv prog path seen=""
+  local flow="" yes=0 unatt=0 proj pcfg ucfg offers rc key src argv prog path seen="" icwd irc
   local -a args
   while [ $# -gt 0 ]; do
     case $1 in
@@ -427,7 +428,13 @@ ho_flow_install() {
       echo "not run: $key: the install program $path is inside the project; it is never run"; continue
     fi
     echo "install: $key ($src): $(printf '%s' "$argv" | jq -r 'join(" ")')"
-    if "$path" "${args[@]:1}" < /dev/null >&2; then echo "installed: $key"; else echo "install failed: $key (exit $?)"; fi
+    # It runs with the clean PATH, so a helper it calls by name never comes from the project,
+    # and from a new empty folder outside the project (D61).
+    icwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-install.XXXXXX") || ho_die "mktemp failed"
+    irc=0
+    (cd "$icwd" && /usr/bin/env PATH="$(ho_session_clean_path)" "$path" "${args[@]:1}" < /dev/null >&2) || irc=$?
+    rm -rf "$icwd"
+    if [ "$irc" -eq 0 ]; then echo "installed: $key"; else echo "install failed: $key (exit $irc)"; fi
   done < "$offers"
   rm -f "$offers"
   echo "checking again:"

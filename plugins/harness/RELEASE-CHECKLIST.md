@@ -87,6 +87,8 @@ D64 (tasks 21.2, 21.3). Of the evaluation programme, the beta release waits for 
 | 3a.1 | Clean install by the guide | Make a new, empty config folder for the runtime (for Claude Code: start it with `CLAUDE_CONFIG_DIR=<tmp>/rc-clean claude`). Follow [docs/INSTALL.md](docs/INSTALL.md) step by step in that separate config folder, then run `/harness:config` in a throwaway repository. | every step of the guide works as written, with no step added or changed by hand |
 | 3a.2 | One typical scenario end to end | In a throwaway repository with a remote you may push to, add one typical ticket with `/harness:add`, then start with `/harness:run` and watch with `/harness:status` until the ticket is `done` or the run stops. | the ticket ends `done` under the configured profile, with no hand fix on the way |
 
+Before these runs, the evaluation lane's isolation self-test passes (task 21.1): the installed 0.6.0 and its data are unchanged.
+
 Record per run: the config folder or repository, the runtime version, the steps that did not work as written (none for a pass), and the result.
 
 ## 4. Setup evaluation
@@ -113,7 +115,7 @@ Tasks 22.1 to 22.3. Items 1 to 3a pass first, and item 4 too for every release a
    git ls-remote --tags origin refs/tags/harness--v0.6.0                        # must print one line
    ```
    There is no 0.6.1.
-3. **Release PR (22.2).** Open `harness/next` → `main`. Its body carries the results of items 1 to 4 (item 4 as "not required (D64)" for the beta) and the migration note from the CHANGELOG. The owner merges it.
+3. **Release PR (22.2).** Open `harness/next` → `main`. Its body carries the results of items 1 to 4 (item 4 as "not required (D64)" for the beta) and the migration note from the CHANGELOG. The build session merges it itself (D62), and only after every final gate passes: this checklist in full (items 1 to 3), the two runs of 3a, an independent validator pass, a green `bash tests/run-all.sh` and a clean external review. No 0.6.0 run may be live, and the backup must be in place. The rollback tag of step 2 is pushed first. After the merge, the build session sends the owner one message. This is the only merge into `main` that the build session makes; every other merge into `main` stays the owner's.
 4. **Archive (22.3)**, after the merge: `openspec archive harness-stable-beta --yes`, in its own PR.
 
 Rollback for users: the "Upgrading from 0.6.0" section of the plugin README says how to go back to the `harness--v0.6.0` tag.
@@ -122,7 +124,7 @@ Rollback for users: the "Upgrading from 0.6.0" section of the plugin README says
 
 Write the results into the release PR body, under a heading "Release checklist results", one row per item:
 
-| Item | Result (pass / fail / skipped) | Evidence (counts, versions, SHA, output lines) | Run at (date, head SHA) |
+| Item | Result (pass / fail / skipped / not required (D64), item 4 on the beta only) | Evidence (counts, versions, SHA, output lines) | Run at (date, head SHA) |
 |---|---|---|---|
 
 Rules for the record:

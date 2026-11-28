@@ -146,3 +146,24 @@ q=$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t13.json")
 assert_contains "H-018 a judge question without the home path is posted" "$q" "1. Which page should change?"
 assert_eq "H-018 a judge question that holds the home path is dropped" "" "$(printf '%s\n' "$q" | grep -F "$HOME" || true)"
 assert_eq "H-018 only the one clean question is posted" "" "$(printf '%s\n' "$q" | grep -E '^2\. ' || true)"
+
+# Pre-release finding 3a.2 item 6 (H-150, D48; agent decision under D37): the readiness check
+# names the cheap checker role. Its model comes from models.checker (the first entry of the
+# chain); unset, the judge gets no model flag and the runtime's default applies. A bad chain
+# stops the tick as a config error before any pickup.
+assert_eq "H-150 with models.checker unset the judge gets no model flag" "" "$(printf '%s' "$args" | grep -e '--model' || true)"
+jq '.models.checker = "small-model-a | small-model-b"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+t14=$(ticket "Judge on the checker model")
+label alice "$t14" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+out=$(tick 2>/dev/null)
+args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
+assert_contains "H-150 D48 the judge runs on the first model of models.checker" "$args" "--model	small-model-a	"
+assert_eq "H-150 the judge gets one model flag only" "1" "$(printf '%s' "$args" | tr '\t' '\n' | grep -c -e '^--model$')"
+jq '.models.checker = "-x"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+t15=$(ticket "Bad checker chain")
+label alice "$t15" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+rc=0; tick >/dev/null 2>"$base/err15" || rc=$?
+assert_eq "H-150 a bad models.checker chain stops the tick as a config error (exit 78)" 78 "$rc"
+assert_eq "H-150 a bad chain runs no judge" "0" "$(judge_calls)"

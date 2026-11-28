@@ -148,6 +148,20 @@ ho_in_record() { # <errors>: write the poll record; its time is now
   jq -cn --argjson e "$1" '{errors: $e}' | ho_atomic_write "$(ho_in_state)"
 }
 
+# ho_in_judge_model: the model the readiness judge runs on, or nothing. The readiness check is a
+# check, so it names the cheap checker role of H-150, `checker` in design D48. Until the D48
+# mapping file exists (tasks.md 20a.4) the role's model comes from the existing chain setting,
+# models.checker (same "a|b" syntax as models.<role>; the judge takes the first entry). Not set:
+# no model flag, so the runtime's default model applies. A bad chain exits 78 (pre-release
+# finding 3a.2 item 6; agent decision under D37).
+ho_in_judge_model() {
+  local chain models
+  chain=$(ho_cfg '.models["checker"]' '') || return 78
+  [ -n "$chain" ] || return 0
+  models=$(ho_model_chain "$chain") || return 78
+  printf '%s\n' "$models" | head -n 1
+}
+
 # ---- readiness judge -------------------------------------------------------------------------
 # ho_in_judge <id> <out-questions-file>: sets HO_IN_VERDICT to ready, not-ready or unknown.
 # The ticket text is untrusted, and the judge's questions are posted to the ticket. So the judge
@@ -165,7 +179,7 @@ HO_IN_MAX_BRIEF=6000
 # judge returns is replaced by a fixed mark before anything is posted; the text itself stays.
 HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]"); '
 ho_in_judge() {
-  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd
+  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model
   local -a argv
   HO_IN_VERDICT=unknown
   HO_IN_NO_TOOL_LIMIT=0
@@ -180,6 +194,7 @@ ho_in_judge() {
   local none=0
   jq -e '.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string")' "$prof" >/dev/null 2>&1 || none=1
   timeout=$(ho_in_seconds readiness_timeout_seconds 300 10 1800) || return 0
+  model=$(ho_in_judge_model) || return 0
   sid=$(ho_session_new_id)
   tmpl="$HO_ROOT/templates/readiness-prompt.md"
   ticket=$(ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
@@ -205,8 +220,9 @@ ho_in_judge() {
     done < "$tmpl"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$none" '
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$none" --arg m "$model" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
+    + (if $m == "" then [] else (.argv.model // [] | map(if . == "{model}" then $m else . end)) end)
     + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$prof")
   [ "${#argv[@]}" -gt 1 ] || { ho_in_err "runtime profile $prof gives no command line"; return 0; }
@@ -926,6 +942,7 @@ ho_in_tick() {
   ho_in_required >/dev/null || return
   ho_in_targets >/dev/null || return
   ho_in_seconds readiness_timeout_seconds 300 10 1800 >/dev/null || return
+  ho_in_judge_model >/dev/null || return
   HO_IN_NORM=$(ho_in_normalize) || return
   HO_IN_MODE=$(ho_in_mode) || return
   HO_IN_CHANGES=$(ho_in_changes_mode) || return

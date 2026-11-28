@@ -221,6 +221,9 @@ ho_au_decide() {
   merge=$(printf '%s' "$prof" | jq -r .merge)
   case $action in
     start | step)
+      # A start check without a ticket (run start) has no ticket to gate: the start gate is
+      # checked per ticket at pickup (--for), where a human can approve it (H-037).
+      if [ "$action" = start ] && [ -z "$for" ]; then HO_AU_WHY="the start gate is checked per ticket at pickup"; return; fi
       [ "$action" = start ] && step=start
       ho_au_gate_point "$prof" "$for" "$step" || { HO_AU_RC=$?; HO_AU_WHY="$step is a human gate: a human approves it with harness autonomy approve"; return; }
       if [ "$(printf '%s' "$prof" | jq -r --arg p "$step" '.gates[$p] // "auto"')" = human ]; then HO_AU_WHY="$step was approved by a human"

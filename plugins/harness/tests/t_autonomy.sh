@@ -139,6 +139,7 @@ assert_eq "H-037 custom: the step before it is not gated" 0 "$(check_rc step --s
 custom "$(printf '%s' "$base" | jq -c '.gates = {"start": "human"}')"
 newrun
 assert_eq "H-037 custom: a ticket may not start without a human" 76 "$(check_rc start --for 4)"
+assert_eq "H-037 custom: a start check with no ticket (run start) is not refused; the gate is per ticket" 0 "$(check_rc start)"
 custom "$(printf '%s' "$base" | jq -c 'del(.remarks)')"
 assert_exit "H-038 custom: a custom profile with a missing field is refused" 78 "$h" autonomy show
 custom "$(printf '%s' "$base" | jq -c '.mergee = "always"')"

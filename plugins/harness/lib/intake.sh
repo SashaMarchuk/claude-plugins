@@ -410,6 +410,29 @@ $named
 EOF_REPOS
   fi
 
+  # H-037 (S8-08a): the profile's start and readiness points are human gates per ticket. They are
+  # checked here, before the claim and before the readiness judge, so a gated ticket stays ready
+  # with no worker; each poll checks again, and the pickup goes on once a human approves with
+  # "autonomy approve <ticket> <point>". One owner-action line per ticket and point.
+  local point arc title
+  for point in start readiness; do
+    HO_IN_STEP=gate-$point arc=0
+    if [ "$point" = start ]; then ho_au_check start --for "$id" >/dev/null 2>&1 || arc=$?
+    else ho_au_check step --step readiness --for "$id" >/dev/null 2>&1 || arc=$?; fi
+    case $arc in
+      0) ;;
+      "$HO_EXIT_HUMAN")
+        title="approve $point of ticket $id"
+        if ! jq -e --arg t "$title" 'select(.kind == "owner-action" and .title == $t)' "$HO_RUN_DIR/ledger.jsonl" >/dev/null 2>&1; then
+          ho_ledger_append owner-action title "$title" why "the autonomy profile makes $point a human gate; the ticket stays ready and is not claimed" \
+            command "harness autonomy $HO_RUN_DIR approve $id $point" verify "the next poll picks the ticket up"
+        fi
+        echo "wait-human $id $point"
+        return 1 ;;
+      *) ho_in_err "the $point gate of ticket $id cannot be checked (exit $arc)"; return 2 ;;
+    esac
+  done
+
   # 2. Claim and comment.
   HO_IN_STEP=claim
   if ho_tk_gh; then

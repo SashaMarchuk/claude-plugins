@@ -14,6 +14,7 @@ The engine commands below all start with `"${CLAUDE_PLUGIN_ROOT}/bin/harness"`. 
    - exit 73 (config gate): nothing is confirmed for this project. Offer `/harness:config`; never pick a flow or a requirements format yourself.
    - exit 74 (limits gate): a usage window is over its threshold. Say when it resets, from the message.
    - exit 76 or 77 (autonomy): the profile waits for a person or does not allow the start; name the profile and the point.
+   - exit 69 (flow preflight): a runtime, skill or agent the flow names is missing; the message lists each one with its install step. If it ends with the offer `harness flow install <flow> --yes`, ask the person with AskUserQuestion whether to run the trusted install commands now (design D49). Only on their yes in this session, run `flow install <flow> --yes` and show its output: it runs only install commands from the plugin's runtime profiles or the user config, shows a step from a project file as not checked, and checks again. On exit 0, run `run start $ARGUMENTS` again. On no, or with no offer, stop and let the person install the items by hand. Never pass `--yes` without that answer.
    - exit 78: a config error; show the setting the message names.
    - any other exit: show the message and suggest `/harness:feedback` if it looks like a harness fault.
 

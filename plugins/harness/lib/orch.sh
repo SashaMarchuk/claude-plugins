@@ -189,7 +189,9 @@ ho_orch_start() {
   # Each start check stops the start with its own exit code; nothing is created before them.
   ho_orch_h config gate || return $?
   flow=$(ho_orch_flow) || return 78
-  ho_orch_h flow preflight "$flow" >/dev/null || return $?
+  # The start check's list of missing items reaches the person (on stderr), with the D49 offer.
+  local pf
+  pf=$(ho_orch_h flow preflight "$flow") || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
   ho_orch_gate_check || return $?
   local hints
   hints=$(ho_orch_h flow hints "$flow") || return $?

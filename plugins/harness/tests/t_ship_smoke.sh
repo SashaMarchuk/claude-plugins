@@ -53,3 +53,27 @@ ship push "$lane" --ticket "$t4" --title fourth >/dev/null; pass_ok; ship pr "$l
 merge_into main merge >/dev/null
 assert_eq "D37-FLOW-8: a smoke command in the selected named config is refused (65)" 65 "$(ship_rc merged "$lane")"
 assert_contains "D37-FLOW-8: the refusal names the project config" "$(cat "$base/out")" "project config holds a smoke command"
+
+# ---- H-070, D37-FLOW-8: a project on the confirmed default, with no project config at all ----------
+# The smoke command comes from the user config and runs; nothing in the project can hold one.
+user_cfg "{\"autonomy\": {\"profile\": \"full\"}, \"smoke\": {\"use\": \"s\", \"list\": {\"s\": {\"command\": \"touch $base/smoke-ran; test ! -e $base/smoke-fail\"}}}}"
+cfg() { rm -f "$proj/.harness/config.json" "$proj/.harness/config.team.json"; (cd "$proj" && "$h" config select --default >/dev/null); }
+mkrun full
+assert_eq "H-070 setup: the project holds no config file" "" "$(ls "$proj/.harness"/config*.json 2>/dev/null || true)"
+t8=$(issue "eighth")
+ship push "$lane" --ticket "$t8" --title eighth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+merge_into main merge >/dev/null
+rm -f "$base/smoke-ran" "$base/smoke-fail"
+assert_eq "H-070: on the confirmed default the merged shipment completes after its smoke test" 0 "$(ship_rc merged "$lane")"
+assert_eq "H-070: the user config's smoke command ran" yes "$([ -e "$base/smoke-ran" ] && echo yes || echo no)"
+assert_eq "H-051: the smoke test passed in the ledger" 1 "$(jq -c --arg l "$lane" 'select(.kind == "smoke-passed" and .lane == $l)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_eq "H-045: its ticket is done and closed" "CLOSED harness:done" "$(istate "$t8")"
+# The same default with a failing smoke test: the ticket is not done.
+: > "$base/smoke-fail"
+mkrun full
+t9=$(issue "ninth")
+ship push "$lane" --ticket "$t9" --title ninth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+merge_into main merge >/dev/null
+assert_eq "H-051: on the confirmed default a failed smoke test gives 72" 72 "$(ship_rc merged "$lane")"
+assert_eq "H-045: that ticket is blocked, not done" "OPEN harness:blocked" "$(istate "$t9")"
+rm -f "$base/smoke-fail"

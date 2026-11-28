@@ -78,7 +78,7 @@ Not in this beta. These come from items the owner answered "no" or "later", from
 ## Impact
 
 - `plugins/harness/` is rebuilt on the long-lived branch `harness/next`, cut from `main` after this change merges. Code returns only from a closed reuse list (design.md, Decisions, rebuild).
-- `main` keeps `plugins/harness` at 0.6.0, unchanged, until one release PR from `harness/next`. The owner merges that PR.
+- `main` keeps `plugins/harness` at 0.6.0, unchanged, until one release PR from `harness/next`. The build session merges that PR after every final gate passes and sends the owner one message (design.md D62).
 - The release version is `1.0.0-beta.1`. A rollback tag, `harness--v0.6.0`, is pushed on the 0.6.0 commit before the release PR. There is no 0.6.1. The release PR carries the display name, an "Upgrading from 0.6.0" section and the migration note this repository requires, so users update with `/plugin update`.
 - Kept for users at release: plugin id `harness`, the `/harness:*` command prefix, the `harness:*` label prefix, user and project config, and the STOP file. Old run data is never deleted or rewritten.
 - `openspec/specs/harness/orchestrator-workflow` takes the H-001 delta at archive. The new capabilities join it under `openspec/specs/harness/` at the same time.

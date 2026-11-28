@@ -249,7 +249,7 @@ Decided: design.md D37-FLOW-4
 ### Requirement: H-073 Flow systems are linked, never vendored, and checked present at start
 Flow systems, such as GSD, SHALL NOT be stored in the project repo; configs SHALL only link to them. At start, the harness MUST check that every technology and skill the flow names is present for each runtime that uses it. If one is missing, it SHALL stop before work starts and name it with its install step. It SHALL run only a trusted install step, and only after a person's yes.
 
-Source: interview 2026-11-24 R17.5, R17.6; agent reading of RP3.13, RP3.14
+Source: interview 2026-11-24 R17.5, R17.6; owner decision 2026-11-29
 Decided: design.md D37-RUNTIME-3, D49
 
 #### Scenario: All named tools are present
@@ -261,15 +261,15 @@ Decided: design.md D37-RUNTIME-3, D49
 - **THEN** the harness stops before any work starts and prints the missing skill with its install step
 
 #### Scenario: The person agrees to set it up
-- **WHEN** an attended start finds a missing skill and the person says yes to the offer to set it up
+- **WHEN** an attended start finds a missing skill and the person, present at the start, says yes to the offer to set it up
 - **THEN** the harness runs the printed install step, checks again, and starts only when the check passes
 
 #### Scenario: A trusted install step
-- **WHEN** the missing item's install step comes from the shipped defaults or the user config, and the start is attended
+- **WHEN** the missing item's install step comes from the plugin's own data or the user config, and the start is attended
 - **THEN** the harness may offer to run it
 
-#### Scenario: An install step from a project config
-- **WHEN** the missing item's install step comes from a project flow config
+#### Scenario: An install step from a repository file
+- **WHEN** the missing item's install step comes from a repository file, such as a project flow config
 - **THEN** the harness shows the step as "not checked" and never offers to run it
 
 #### Scenario: The person declines, or nobody answers

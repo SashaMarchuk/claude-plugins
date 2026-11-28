@@ -212,9 +212,9 @@ Source: interview 2026-11-24 R3.4, R3.5, R3.8; D23, D32
 ### Requirement: H-099 Nothing is ever typed into a session to wake it, and text typed by the user is told apart from suggested text
 The harness MUST NEVER write keystrokes, such as spaces, into a session to wake it. In interactive terminals, the harness SHALL tell text typed by the user into the input apart from text that the tool only suggests.
 
-Decided: design.md D42g (when the typed fallback may run)
+Decided: design.md D42g (when the typed fallback may run), D37-SESSIONS-6 (idle on iTerm2)
 
-Source: interview 2026-11-24 R18.10, R24.7; S8-24; owner message 2026-11-25 (iTerm2 incident)
+Source: interview 2026-11-24 R18.10, R24.7; S8-24; owner message 2026-11-25 (iTerm2 incident); owner decision 2026-11-29
 
 #### Scenario: A quiet session
 - **WHEN** a session is quiet and the harness wants it to act
@@ -249,6 +249,11 @@ Source: interview 2026-11-24 R18.10, R24.7; S8-24; owner message 2026-11-25 (iTe
 - **WHEN** the harness checks whether a session's input line is empty
 - **THEN** it reads the screen and types no test character
 
+#### Scenario: Idle on iTerm2 (design.md D37-SESSIONS-6)
+- **WHEN** the typed fallback targets a session that runs directly in iTerm2
+- **THEN** the harness counts the session as idle only when its hook log shows `Stop` as the newest event with no open tool call, and its screen text shows an empty input line
+- **AND** otherwise it types nothing and sends no Enter key
+
 ### Requirement: H-100 Interactive terminal sessions are the preferred mode
 The harness SHALL prefer interactive terminal sessions to run workers. Other modes MAY be used only as H-102 allows.
 
@@ -259,11 +264,11 @@ Source: interview 2026-11-24 R24.1; D30
 - **THEN** the worker runs as an interactive session in a terminal
 
 ### Requirement: H-101 Instructions go as messages first, with terminal typing as the fallback
-In terminal mode, the harness SHALL send instructions to a session as a message between sessions first. Only a proven failure of the message SHALL fall back to typing the instruction into the session. A message whose outcome is unknown MUST NOT be typed. iTerm2 SHALL never get typed delivery. The message mechanism, the delivery proof and the action when both fail are an agent decision; see design.md S8-24.
+In terminal mode, the harness SHALL send instructions to a session as a message between sessions first. Only a proven failure of the message SHALL fall back to typing the instruction into the session. A message whose outcome is unknown MUST NOT be typed. The message mechanism, the delivery proof and the action when both fail are an agent decision; see design.md S8-24.
 
 Decided: design.md D42b, D42g, D37-SESSIONS-6
 
-Source: interview 2026-11-24 R24.2; S8-24
+Source: interview 2026-11-24 R24.2; S8-24; owner decision 2026-11-29
 
 #### Scenario: Message delivered
 - **WHEN** the orchestrator sends an instruction to a worker and the message is delivered
@@ -279,8 +284,14 @@ Source: interview 2026-11-24 R24.2; S8-24
 - **AND** it records one owner action that the instruction may not have arrived
 
 #### Scenario: The session runs in iTerm2 (design.md D37-SESSIONS-6)
-- **WHEN** an instruction goes to a session whose screen is in iTerm2 and not in the session host
-- **THEN** the message route is the only route, and nothing is typed, because an idle screen cannot be proven there
+- **WHEN** the message fails with proof and the session runs directly in iTerm2, not in the session host
+- **THEN** the harness types the instruction through iTerm2, under the conditions of H-099 and with the idle proof of design.md D37-SESSIONS-6
+- **AND** it counts the instruction as delivered only by a transcript entry that carries the instruction or its id
+
+#### Scenario: Typed but not sent (design.md D37-SESSIONS-6)
+- **WHEN** the harness typed an instruction and the transcript shows no entry that carries it or its id
+- **THEN** the instruction counts as not delivered
+- **AND** the harness types nothing more and records one owner action
 
 #### Scenario: The session runs in the session host (design.md D42b, D42g)
 - **WHEN** the message between sessions fails and the session runs in the session host

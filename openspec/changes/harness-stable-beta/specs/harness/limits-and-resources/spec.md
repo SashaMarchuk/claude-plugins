@@ -141,8 +141,8 @@ Source: interview 2026-11-24 R23.1, R23.2, R23.4; D28, S8-23; owner decision 202
 - **THEN** the harness reads that window too, under the name the account reports
 
 ### Requirement: H-110 Optional per-window thresholds, set by the user, and the stop action at each
-Thresholds on limit usage SHALL be optional and set by the user, one per window: 5-hour, weekly and any other window present. When switched on, the harness SHALL read them and apply the user's values. A project MAY set its own, and the project setting SHALL beat the user setting. Setup SHALL offer 90% for every window. The action at each threshold SHALL be configurable: a soft or a hard stop, and which kind.
-Source: interview 2026-11-24 R23.3, R20.13; D28, D28a; owner decision 2026-11-26
+Thresholds on limit usage SHALL be optional and set by the user, one per window: 5-hour, weekly and any other window present. When switched on, the harness SHALL read them and apply the user's values. A project MAY set its own, and the project setting SHALL beat the user setting. Setup SHALL offer 90% for every window. The action at each threshold SHALL be configurable: a soft stop, and which kind.
+Source: interview 2026-11-24 R23.3, R20.13; D28, D28a; owner decisions 2026-11-26, 2026-11-29
 
 #### Scenario: Thresholds are switched off
 - **WHEN** neither the project settings nor the user settings switch a threshold on
@@ -163,9 +163,10 @@ Source: interview 2026-11-24 R23.3, R20.13; D28, D28a; owner decision 2026-11-26
 - **WHEN** a project sets "weekly window at 90%, soft stop after the current step" and an account reaches 90% of its weekly window
 - **THEN** the harness runs that soft stop
 
-#### Scenario: A threshold set to a hard stop
-- **WHEN** the owner's settings set "5-hour window at 95%, hard stop" and an account reaches 95% of its 5-hour window
-- **THEN** the harness runs the configured hard stop variant
+#### Scenario: A threshold set to a hard stop in the beta (design.md D28)
+- **WHEN** the settings set "5-hour window at 95%, hard stop" in the beta
+- **THEN** the harness refuses the setting, and the message names the threshold actions the beta has
+- **AND** the hard stop as a threshold action comes in the first patch release after the beta
 
 #### Scenario: Project and user settings both exist
 - **WHEN** the user settings and the project settings both set a threshold for the same window

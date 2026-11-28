@@ -239,8 +239,6 @@ ho_ship_pr() {
   n=${url##*/}
   case $n in '' | *[!0-9]*) ho_ship_err "gh pr create gave no PR number: $url"; return 70 ;; esac
   ho_ship_set "$lane" '.pr = ($n | tonumber) | .url = $u | .base = $b' --arg n "$n" --arg u "$url" --arg b "$base" || return 1
-  S_BASE=$base
-  ho_ship_keep_base "$lane" "$(ho_ship_fetch_base)" || return 1
   ho_ledger_append ship-pr-opened lane "$lane" ticket "$S_TICKET" pr "$n" base "$base" draft true
   printf 'draft PR #%s opened: %s (base %s)\n' "$n" "$url" "$base"
   # D10: only a profile that may merge marks it ready.
@@ -283,21 +281,6 @@ ho_ship_confirm() {
   S_MERGE=$mc S_MERGE_KIND=squash
 }
 
-# ho_ship_keep_base <lane> <base tip>: keep the base tip from before the merge (.pre_merge_base)
-# while the change is not in it yet. A rollback after a fast-forward merge reverts from there
-# (H-051). Written at the PR, before the engine's own merge, and at every merged call that git
-# does not confirm, so a person's later fast-forward still finds it.
-ho_ship_keep_base() {
-  [ -n "$2" ] || return 0
-  ! git -C "$S_WT" merge-base --is-ancestor "$S_SHA" "$2" 2>/dev/null || return 0
-  ho_ship_set "$1" '.pre_merge_base = $b' --arg b "$2"
-}
-
-# ho_ship_fetch_base: the fetched tip of S_BASE, or nothing.
-ho_ship_fetch_base() {
-  git -C "$S_WT" fetch -q "$S_REMOTE" "refs/heads/$S_BASE" 2>/dev/null && git -C "$S_WT" rev-parse -q --verify FETCH_HEAD 2>/dev/null
-}
-
 # ho_ship_smoke_cmd: the smoke command, from the user config only (D37-FLOW-8), or nothing.
 ho_ship_smoke_cmd() {
   local proj label cmd
@@ -317,37 +300,23 @@ ho_ship_smoke_cmd() {
   printf '%s\n' "$cmd"
 }
 
-# ho_ship_revert <tip> <lane>: revert the merged change on the base and push it back (H-051).
+# ho_ship_revert <tip>: revert the merged change on the base and push it back (H-051).
 ho_ship_revert() {
-  local tip=$1 lane=$2 tmp rc=0
+  local tip=$1 tmp rc=0
   ho_ship_au push "$S_TICKET" || { ho_ship_err "the profile allows no push, so the revert cannot reach $S_BASE"; return 77; }
+  # Only a commit that brought the change in is reverted: a merge commit with the pushed commit
+  # as a parent, or the squash commit the PR names. Anything else is left for a person. That
+  # includes a fast-forward (no S_MERGE): the engine's own merge always makes a merge commit, so
+  # another hand moved the base, and this shipment never recorded the base tip that S_SHA
+  # replaced. A range from an earlier tip could take another shipment's commits with it (Codex
+  # P1 on PR #136).
+  [ -n "$S_MERGE" ] && [ "$S_MERGE_KIND" != unknown ] || return 1
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/ho-revert.XXXXXX")
   git -C "$S_WT" worktree add -q --detach "$tmp" "$tip" 2>/dev/null || { rm -rf "$tmp"; return 1; }
-  # Only a commit that brought the change in is reverted: a merge commit with the pushed commit
-  # as a parent, or the squash commit the PR names. Anything else is left for a person.
-  if [ -n "$S_MERGE" ] && [ "$S_MERGE_KIND" = unknown ]; then
-    git -C "$S_WT" worktree remove --force "$tmp" >/dev/null 2>&1 || rm -rf "$tmp"
-    return 1
-  fi
-  if [ -n "$S_MERGE" ]; then
-    if [ "$(git -C "$tmp" rev-list --parents -n 1 "$S_MERGE" | wc -w)" -gt 2 ]; then
-      git -C "$tmp" revert --no-edit -m 1 "$S_MERGE" >/dev/null 2>&1 || rc=1
-    else
-      git -C "$tmp" revert --no-edit "$S_MERGE" >/dev/null 2>&1 || rc=1
-    fi
+  if [ "$(git -C "$tmp" rev-list --parents -n 1 "$S_MERGE" | wc -w)" -gt 2 ]; then
+    git -C "$tmp" revert --no-edit -m 1 "$S_MERGE" >/dev/null 2>&1 || rc=1
   else
-    # A fast-forward: the lane's commits sit on the base's own line, from the base kept before
-    # the merge (.pre_merge_base) to S_SHA. They are reverted as one commit (a commit-by-commit
-    # revert stops at the lane's empty finalize commit). With no kept base that is a strict
-    # ancestor of S_SHA, the rollback is left to a person (Codex P2 on PR #131, issue #133).
-    local pre
-    pre=$(jq -r '.pre_merge_base // ""' "$(ho_ship_rec "$lane")" 2>/dev/null) || pre=""
-    if [ -z "$pre" ] || [ "$pre" = "$S_SHA" ] || ! git -C "$tmp" merge-base --is-ancestor "$pre" "$S_SHA" 2>/dev/null; then
-      rc=1
-    else
-      { git -C "$tmp" revert --no-commit "$pre..$S_SHA" >/dev/null 2>&1 \
-          && git -C "$tmp" commit -q -m "Revert the change of ticket $S_TICKET ($pre..$S_SHA): the smoke test failed" >/dev/null 2>&1; } || rc=1
-    fi
+    git -C "$tmp" revert --no-edit "$S_MERGE" >/dev/null 2>&1 || rc=1
   fi
   [ "$rc" -ne 0 ] || git -C "$tmp" push -q "$S_REMOTE" "HEAD:refs/heads/$S_BASE" 2>/dev/null || rc=1
   git -C "$S_WT" worktree remove --force "$tmp" >/dev/null 2>&1 || rm -rf "$tmp"
@@ -376,7 +345,6 @@ ho_ship_merged() {
     return 70
   fi
   if ! ho_ship_confirm "$tip"; then
-    ho_ship_keep_base "$lane" "$tip" || return 1
     ho_ledger_append ship-merge-unconfirmed lane "$lane" ticket "$S_TICKET" pr "$S_PR" base "$S_BASE" tip "$tip" reason "git does not show the change in the base"
     ho_ship_err "merge FAILED: git does not show the change of PR #$S_PR in $S_BASE; it does not count as done and ticket $S_TICKET stays open"
     return 70
@@ -403,7 +371,7 @@ ho_ship_merged() {
       ho_ledger_append smoke-failed lane "$lane" ticket "$S_TICKET" exit "$rc" reaction "$react"
       case $react in
         revert)
-          if ho_ship_revert "$tip" "$lane"; then
+          if ho_ship_revert "$tip"; then
             ho_ledger_append smoke-reverted lane "$lane" ticket "$S_TICKET" base "$S_BASE"
             printf 'smoke test FAILED (exit %s): the change was reverted on %s; ticket %s is not done\n' "$rc" "$S_BASE" "$S_TICKET"
           else
@@ -467,7 +435,6 @@ ho_ship_merge() {
     return "$HO_EXIT_GATE"
   fi
   [ "$(jq -r '.head_moved // ""' "$(ho_ship_rec "$lane")")" = "" ] || ho_ship_set "$lane" 'del(.head_moved)' || return 1
-  ho_ship_keep_base "$lane" "$(ho_ship_fetch_base)" || return 1
   if ! gh pr merge "$S_PR" --merge --match-head-commit "$S_SHA" $(ho_ship_gh_repo) >"$HO_RUN_DIR/logs/ship-merge.log" 2>&1; then
     ho_ledger_append ship-merge-failed lane "$lane" pr "$S_PR"
     ho_ship_err "gh pr merge of PR #$S_PR failed (see $HO_RUN_DIR/logs/ship-merge.log); ticket $S_TICKET stays open"

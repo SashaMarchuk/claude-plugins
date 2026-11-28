@@ -6,7 +6,7 @@
 . "$HO_TESTS_DIR/sessions-setup.sh"
 plug="$base/plugin"
 mkdir -p "$plug"
-cp -R "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/runtimes" "$HO_PLUGIN_ROOT/.claude-plugin" "$plug/"
+cp -R "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/runtimes" "$HO_PLUGIN_ROOT/hooks" "$HO_PLUGIN_ROOT/.claude-plugin" "$plug/"
 jq '.screen_file = "zzsyn.screen.json"' "$plug/runtimes/claude-code.json" > "$plug/runtimes/zzsyn.json"
 # The second hold shape has the same marks as the learned status line: learning must never let
 # it pass as the status area (it reads as a hold or as unknown; nothing is typed).

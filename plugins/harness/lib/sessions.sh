@@ -598,6 +598,10 @@ ho_session_launcher_text() {
   local hook_events
   hook_events=$(ho_live_hook_events) || hook_events=$HO_LIVE_HOOK_EVENTS_ALL
   printf 'export HO_HOOK_LOG=%s HO_HOOK_EVENTS=%s\n' "$(ho_q "$(ho_live_hook_log)")" "$(ho_q "$hook_events")"
+  # H-142: set only when the run settings file the session is given carries the hooks; then the
+  # plugin's own copy (if installed) writes nothing, so each event is logged once. Always
+  # written, so a value from an outer session never leaks in.
+  printf 'export HO_HOOK_VIA=%s\n' "$(ho_q "$([ "${HO_SL_HOOKS-}" = 1 ] && echo settings)")"
   # H-105: before anything slow, the launcher records itself (PID and start time), then reads
   # the close flag. A slot is freed only after its close flag is written and no process of the
   # session is found (lib/slots.sh), so a launcher either counts as alive or starts nothing.
@@ -655,6 +659,23 @@ ho_session_launcher_text() {
     printf 'ho_note "start failed rc=$ho_rc after ${ho_dt}s; trying the next model"\n'
   done
   printf 'ho_fatal 69 "every model in the chain failed to start"\n'
+}
+
+# ho_session_hooks_settings <hooks.json>: its "hooks" object with each command made to run from
+# the plugin folder in any session (H-142): a command must start with the quoted plugin-root
+# token, which becomes the shell-quoted absolute path, and gains the marker run-settings. Any
+# other command fails the call, so a changed hooks file is never half copied.
+ho_session_hooks_settings() {
+  [ -f "$1" ] || return 1
+  jq -ce --arg root "$HO_ROOT" '
+    def q: "\u0027" + gsub("\u0027"; "\u0027\\\u0027\u0027") + "\u0027";
+    (.hooks | select(type == "object" and length > 0))
+    | map_values(map(.hooks |= map(
+        if .type == "command" and (.command | type) == "string"
+          and (.command | test("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}/[^\"]+\" [A-Za-z]+$"))
+        then .command |= (capture("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}(?<p>/[^\"]+)\" (?<e>[A-Za-z]+)$")
+               | (($root + .p) | q) + " " + .e + " run-settings")
+        else error("unexpected hook command") end)))' "$1" 2>/dev/null
 }
 
 # ho_session_attempts <profile> <sid> <title> <perm-mode> <resume 0|1> <models>: one line per
@@ -935,11 +956,29 @@ ho_session_launch_one() {
   [ "$trust_rc" -eq 0 ] || ho_ledger_append pretrust-skipped name "$name" cwd "$cwd" reason "$trust_why"
   # D28: the status line of each session records its account's limits (lib/limits.sh). The
   # settings file comes from runtime data (status_line.settings); a runtime without it gets none.
-  local sl_file=""
+  # H-142 (H-089): the same file carries the liveness hooks of the plugin hooks file named by
+  # session_hooks, so a session fires them whether or not the plugin is installed for its
+  # account. HO_SL_HOOKS tells the launcher to export the mark the plugin's own copy stands
+  # down on (lib/sessions.sh launcher text; hooks/liveness-hook.sh).
+  local sl_file="" hooks_rel hooks_json="null" HO_SL_HOOKS=""
   if jq -e '(.status_line.settings | type) == "object" and (.status_line.argv | type) == "array"' "$profile" >/dev/null 2>&1; then
     sl_file="$HO_RUN_DIR/status-line-settings.json"
-    jq --arg cmd "$(ho_q "$HO_ROOT/bin/harness") limits record" \
-      '.status_line.settings | walk(if type == "string" then gsub("\\{record_command\\}"; $cmd) else . end)' "$profile" \
+    hooks_rel=$(jq -r '.session_hooks // "" | strings' "$profile" 2>/dev/null) || hooks_rel=""
+    if [ -n "$hooks_rel" ]; then
+      # A missing or changed hooks file never stops a launch: the session starts without the
+      # run settings hooks and without the mark, so an installed plugin copy still logs, and a
+      # close that needs the hook log stays held (fail closed).
+      if hooks_json=$(ho_session_hooks_settings "$HO_ROOT/$hooks_rel"); then
+        HO_SL_HOOKS=1
+      else
+        hooks_json=null
+        ho_ledger_append session-hooks-skipped name "$name" file "$hooks_rel" reason "the hooks file cannot be turned into run settings"
+        printf 'harness: the hooks file %s cannot be turned into run settings; session %s starts without the run settings hooks\n' "$hooks_rel" "$name" >&2
+      fi
+    fi
+    jq --arg cmd "$(ho_q "$HO_ROOT/bin/harness") limits record" --argjson hooks "$hooks_json" \
+      '.status_line.settings | walk(if type == "string" then gsub("\\{record_command\\}"; $cmd) else . end)
+      | if $hooks == null then . else .hooks = (reduce ($hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))) end' "$profile" \
       | ho_atomic_write "$sl_file" || { rm -f "$rec"; return 1; }
   fi
   attempts=$(HO_SL_FILE=$sl_file ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
@@ -1167,7 +1206,10 @@ ho_session_close() {
     local last
     last=$(jq -rc --arg n "$name" 'select(.name == $n and (.kind | startswith("session-close"))) | [.kind, (.reason // "")] | @tsv' \
       "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null | tail -n 1) || last=""
-    if [ "$last" != "$(printf 'session-close-held\t%s' "$why")" ]; then
+    # A draft right after a close that typed the exit command and sent no Enter is that exit
+    # command: the owner already has the line that says so.
+    if [ "$last" != "$(printf 'session-close-held\t%s' "$why")" ] \
+        && ! { [ "$why" = "the input line holds text typed by a person" ] && case $last in session-close-held*" before Enter") true ;; *) false ;; esac; }; then
       ho_ledger_append owner-action title "close session $name" why "$why; the exit command was not typed and the session is left open" \
         command "harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
     fi
@@ -1175,9 +1217,14 @@ ho_session_close() {
     printf 'harness: session %s was not closed: %s; nothing typed, left open. Close it again later.\n' "$name" "$why" >&2
     return 1
   fi
+  # The exit command is typed without Enter and the screen is read again, as delivery does
+  # (D42g, lib/deliver.sh): Enter goes only when the input line holds exactly the exit command and
+  # no hold or busy mark appeared in between (issue #133).
+  local delay
+  delay=$(ho_term_enter_delay) || { rm -f "$closing"; return 78; }
   ho_ledger_append session-close-request name "$name" session_id "$sid" pid "$pid"
   local rc=0
-  ho_term_send "$handle" "$tag" "$sid" "$exitcmd" || rc=$?
+  ho_term_type "$handle" "$tag" "$sid" "$exitcmd" || rc=$?
   if [ "$rc" -ne 0 ]; then
     rm -f "$closing"
     if [ "$rc" -eq 66 ]; then
@@ -1186,6 +1233,40 @@ ho_session_close() {
       ho_ledger_append session-close-failed name "$name" reason "exit command not delivered"
     fi
     printf 'harness: could not reach the terminal of session %s; left open\n' "$name" >&2
+    return 70
+  fi
+  sleep "$delay"
+  local screen rbusy="" seen=""
+  screen=$(ho_deliver_screen "$rec" "$profile" reread)
+  case $screen in
+    busy"
+"* | idle"
+"*) rbusy=${screen%%"
+"*}; screen=${screen#*"
+"} ;;
+  esac
+  # Fixed phrases only: the ledger never gets screen text.
+  case $screen in
+    "hold limit" | "hold trust" | "hold password") seen="a ${screen#hold } hold appeared before Enter" ;;
+    hold*) seen="a hold appeared before Enter" ;;
+  esac
+  [ -n "$seen" ] || [ "$rbusy" != busy ] || seen="a busy mark appeared before Enter"
+  [ -n "$seen" ] || ho_deliver_line_is "$screen" "$exitcmd" || seen="the input line did not hold exactly the exit command before Enter"
+  if [ -n "$seen" ]; then
+    rm -f "$closing"
+    ho_ledger_append owner-action title "close session $name" \
+      why "$seen; the exit command was typed, no Enter was sent, and it sits on the input line; the session is left open" \
+      command "clear the input line of session $name, then: harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
+    ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$seen"
+    printf 'harness: session %s was not closed: %s; no Enter was sent, and the typed exit command sits on the input line. Close it again later.\n' "$name" "$seen" >&2
+    return 1
+  fi
+  rc=0
+  ho_term_key "$handle" "$tag" "$sid" enter || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$closing"
+    ho_ledger_append session-close-failed name "$name" reason "the Enter key after the exit command was not delivered"
+    printf 'harness: could not send Enter to the terminal of session %s; left open\n' "$name" >&2
     return 70
   fi
   local deadline

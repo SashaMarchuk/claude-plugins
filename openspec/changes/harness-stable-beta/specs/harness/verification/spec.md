@@ -48,8 +48,8 @@ Decided: design.md D37-VERIFICATION-4 (block layout)
 ### Requirement: H-055 Merge requires an independent validator pass verdict
 Before it merges, the harness merge step MUST check that the independent validator gave the change a "passed" verdict, and MUST NOT merge without one. "Passed with remarks" alone does not satisfy this gate; H-058 governs it.
 
-Source: interview 2026-11-24 R13.1; the independent validator is existing harness behaviour that stays (decided context of the interview, not asked); remarks handling: design.md D15
-Decided: design.md D37-VERIFICATION-6; D37-VERIFICATION-8 (verdict author)
+Source: interview 2026-11-24 R13.1; the independent validator stays (decided context of the interview, not asked); remarks handling: design.md D15; owner decision 2026-11-29
+Decided: design.md D37-VERIFICATION-6; D37-VERIFICATION-8 (verdict author); D66
 
 #### Scenario: Pass verdict present
 - **WHEN** the merge step runs and a "passed" verdict from the independent validator exists for the change
@@ -74,6 +74,11 @@ Decided: design.md D37-VERIFICATION-6; D37-VERIFICATION-8 (verdict author)
 #### Scenario: The verdict has no valid author (design.md D37-VERIFICATION-8)
 - **WHEN** the verdict was not recorded by a session of this run whose only role is validator, for example a file written in the repository
 - **THEN** the merge step refuses to merge
+
+#### Scenario: The PR head moved after the validator's check (design.md D66)
+- **WHEN** the merge step runs and the PR head is not the commit the validator checked
+- **THEN** the merge step refuses to merge
+- **AND** the ticket goes to a person in the needs-review state
 
 ### Requirement: H-056 By default at least one test runs and all tests pass
 By default, verification SHALL check that all tests passed and that the number of tests run is not zero.

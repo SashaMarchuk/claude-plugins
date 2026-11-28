@@ -154,7 +154,7 @@ ho_in_record() { # <errors>: write the poll record; its time is now
 # gets nothing to read secrets with: it runs with the runtime profile's sandbox.no-tools flags
 # (no tools at all), from a new empty folder outside the project, and its questions are cut to
 # HO_IN_MAX_Q of at most HO_IN_MAX_QLEN characters; a question holding the home folder path is dropped.
-# D65: a profile without no-tools flags (Codex has no such mode) still runs the judge, without the
+# D65: a profile without no-tools flags (a runtime with no such mode) still runs the judge, without the
 # tool limit, and its verdict counts as usual; HO_IN_NO_TOOL_LIMIT=1 tells the pickup to post one
 # note on the ticket. A profile with no noninteractive mode gives no verdict (needs-review).
 HO_IN_MAX_Q=10

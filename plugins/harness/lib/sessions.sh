@@ -1206,7 +1206,10 @@ ho_session_close() {
     local last
     last=$(jq -rc --arg n "$name" 'select(.name == $n and (.kind | startswith("session-close"))) | [.kind, (.reason // "")] | @tsv' \
       "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null | tail -n 1) || last=""
-    if [ "$last" != "$(printf 'session-close-held\t%s' "$why")" ]; then
+    # A draft right after a close that typed the exit command and sent no Enter is that exit
+    # command: the owner already has the line that says so.
+    if [ "$last" != "$(printf 'session-close-held\t%s' "$why")" ] \
+        && ! { [ "$why" = "the input line holds text typed by a person" ] && case $last in session-close-held*" before Enter") true ;; *) false ;; esac; }; then
       ho_ledger_append owner-action title "close session $name" why "$why; the exit command was not typed and the session is left open" \
         command "harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
     fi
@@ -1214,9 +1217,14 @@ ho_session_close() {
     printf 'harness: session %s was not closed: %s; nothing typed, left open. Close it again later.\n' "$name" "$why" >&2
     return 1
   fi
+  # The exit command is typed without Enter and the screen is read again, as delivery does
+  # (D42g, lib/deliver.sh): Enter goes only when the input line holds exactly the exit command and
+  # no hold or busy mark appeared in between (issue #133).
+  local delay
+  delay=$(ho_term_enter_delay) || { rm -f "$closing"; return 78; }
   ho_ledger_append session-close-request name "$name" session_id "$sid" pid "$pid"
   local rc=0
-  ho_term_send "$handle" "$tag" "$sid" "$exitcmd" || rc=$?
+  ho_term_type "$handle" "$tag" "$sid" "$exitcmd" || rc=$?
   if [ "$rc" -ne 0 ]; then
     rm -f "$closing"
     if [ "$rc" -eq 66 ]; then
@@ -1225,6 +1233,40 @@ ho_session_close() {
       ho_ledger_append session-close-failed name "$name" reason "exit command not delivered"
     fi
     printf 'harness: could not reach the terminal of session %s; left open\n' "$name" >&2
+    return 70
+  fi
+  sleep "$delay"
+  local screen rbusy="" seen=""
+  screen=$(ho_deliver_screen "$rec" "$profile" reread)
+  case $screen in
+    busy"
+"* | idle"
+"*) rbusy=${screen%%"
+"*}; screen=${screen#*"
+"} ;;
+  esac
+  # Fixed phrases only: the ledger never gets screen text.
+  case $screen in
+    "hold limit" | "hold trust" | "hold password") seen="a ${screen#hold } hold appeared before Enter" ;;
+    hold*) seen="a hold appeared before Enter" ;;
+  esac
+  [ -n "$seen" ] || [ "$rbusy" != busy ] || seen="a busy mark appeared before Enter"
+  [ -n "$seen" ] || ho_deliver_line_is "$screen" "$exitcmd" || seen="the input line did not hold exactly the exit command before Enter"
+  if [ -n "$seen" ]; then
+    rm -f "$closing"
+    ho_ledger_append owner-action title "close session $name" \
+      why "$seen; the exit command was typed, no Enter was sent, and it sits on the input line; the session is left open" \
+      command "clear the input line of session $name, then: harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
+    ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$seen"
+    printf 'harness: session %s was not closed: %s; no Enter was sent, and the typed exit command sits on the input line. Close it again later.\n' "$name" "$seen" >&2
+    return 1
+  fi
+  rc=0
+  ho_term_key "$handle" "$tag" "$sid" enter || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$closing"
+    ho_ledger_append session-close-failed name "$name" reason "the Enter key after the exit command was not delivered"
+    printf 'harness: could not send Enter to the terminal of session %s; left open\n' "$name" >&2
     return 70
   fi
   local deadline

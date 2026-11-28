@@ -85,3 +85,49 @@ printf '%s\n> half a sentence\n%s\n' "$rule" "$rule" > "$(fout i2)"
 rc=0; "$h" session "$run" close i2 >/dev/null 2>&1 || rc=$?
 assert_eq "D42g: on iTerm2 a draft gets nothing typed even when the hook log shows Stop (exit 1)" "1 " "$rc $(typed_into i2)"
 assert_eq "D42g: that session keeps running" yes "$(alive "$p" && echo yes || echo no)"
+
+# ---- issue #133 item 1: the exit command is typed, the screen is read again, then Enter ----------
+# As delivery does (D42g): Enter goes only when the input line holds exactly the typed exit
+# command and no hold or busy mark appeared; otherwise no Enter, one owner-action line, and the
+# session stays open.
+sent_exit() { calls | grep -cE "send-text $(rec "$1" .handle) /exit$" || true; }
+enter_to() { calls | grep -E "key $(rec "$1" .handle) Enter" || true; }
+jq '.terminal.app = "tmux"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+launch e1 >/dev/null; shown e1
+p=$(rec e1 .pid)
+rc=0; out=$(HO_FAKE_TERM_ECHO_EXTRA=x "$h" session "$run" close e1 2>&1) || rc=$?
+assert_eq "D42g: a key that lands next to the typed exit command gets no Enter (exit 1)" "1 " "$rc $(enter_to e1)"
+assert_eq "D42g: the exit command was typed once, without its Enter" 1 "$(sent_exit e1)"
+assert_eq "D42g: that session keeps running and stays open" "yes running" "$(alive "$p" && echo yes || echo no) $(rec e1 .status)"
+assert_contains "D42g: the refusal says no Enter was sent" "$out" "no Enter was sent"
+assert_eq "D42g: one owner-action line and one held record" "1 1" "$(owner_actions e1) $(held e1)"
+assert_eq "D42g: the closing flag is removed" no "$([ -e "$run/sessions/e1.closing" ] && echo yes || echo no)"
+# A retry finds the typed exit command on the input line: nothing is typed again, and the owner
+# already has the line that tells them so.
+rc=0; "$h" session "$run" close e1 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: a retry over the typed exit command types nothing (exit 1)" "1 1 " "$rc $(sent_exit e1) $(enter_to e1)"
+assert_eq "D42g: the retry adds no second owner-action line" 1 "$(owner_actions e1)"
+
+# A busy mark that appears during the Enter delay gets no Enter.
+cp "$proj/.harness/config.json" "$base/c133.bak"
+jq '.terminal.enter_delay_seconds = 2' "$base/c133.bak" > "$proj/.harness/config.json"
+launch e2 >/dev/null; shown e2
+p=$(rec e2 .pid)
+"$h" session "$run" close e2 > "$base/e2.out" 2>&1 &
+cp2=$!
+i=0; while [ ! -s "$(fin e2)" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+printf 'Thinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout e2)"
+rc=0; wait "$cp2" || rc=$?
+cp "$base/c133.bak" "$proj/.harness/config.json"
+assert_eq "D42g: a busy mark during the Enter delay gets no Enter (exit 1)" "1 " "$rc $(enter_to e2)"
+assert_eq "D42g: that session keeps running" yes "$(alive "$p" && echo yes || echo no)"
+assert_eq "D42g: one owner-action line for it" 1 "$(owner_actions e2)"
+assert_eq "D42g: no ledger line holds screen text" "" "$(grep -F e2 "$run/ledger.jsonl" | grep -F 'Thinking' || true)"
+
+# The normal case: the line holds exactly the exit command, so Enter goes and the session ends.
+launch e3 >/dev/null; shown e3
+p=$(rec e3 .pid)
+assert_exit "D42g: on an exact input line the close sends Enter and goes through" 0 "$h" session "$run" close e3
+ops=$(calls | awk -v h="$(rec e3 .handle)" '$3 == h && ($2 == "send-text" || $2 == "capture" || $2 == "key") { print $2 }' | sed -n '/send-text/,$p' | uniq | paste -sd ' ' -)
+assert_eq "D42g: the text and the Enter are separate calls, with a screen read between them" "send-text capture key" "$ops"
+assert_eq "D42g: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"

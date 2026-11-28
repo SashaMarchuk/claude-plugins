@@ -260,7 +260,13 @@ ho_ship_confirm() {
     S_MERGE=$(git -C "$S_WT" rev-list --first-parent --ancestry-path --reverse "$S_SHA..$tip" 2>/dev/null | head -n 1)
     S_MERGE_KIND=fast-forward
     if [ -n "$S_MERGE" ]; then
-      if git -C "$S_WT" rev-list --parents -n 1 "$S_MERGE" | tr ' ' '\n' | tail -n +2 | grep -qx "$S_SHA"; then S_MERGE_KIND=merge
+      # The first commit after S_SHA on the base's first-parent line. S_SHA as a later parent: a
+      # merge commit brought it in. S_SHA as the first parent: S_SHA itself is on the base's line
+      # (a fast-forward, perhaps with commits on top), so there is no merge commit to revert.
+      local parents
+      parents=$(git -C "$S_WT" rev-list --parents -n 1 "$S_MERGE" | tr ' ' '\n' | tail -n +2)
+      if [ "$(printf '%s\n' "$parents" | head -n 1)" = "$S_SHA" ]; then S_MERGE=""
+      elif printf '%s\n' "$parents" | tail -n +2 | grep -qx "$S_SHA"; then S_MERGE_KIND=merge
       else S_MERGE_KIND=unknown; fi
     fi
     return 0
@@ -298,22 +304,19 @@ ho_ship_smoke_cmd() {
 ho_ship_revert() {
   local tip=$1 tmp rc=0
   ho_ship_au push "$S_TICKET" || { ho_ship_err "the profile allows no push, so the revert cannot reach $S_BASE"; return 77; }
+  # Only a commit that brought the change in is reverted: a merge commit with the pushed commit
+  # as a parent, or the squash commit the PR names. Anything else is left for a person. That
+  # includes a fast-forward (no S_MERGE): the engine's own merge always makes a merge commit, so
+  # another hand moved the base, and this shipment never recorded the base tip that S_SHA
+  # replaced. A range from an earlier tip could take another shipment's commits with it (Codex
+  # P1 on PR #136).
+  [ -n "$S_MERGE" ] && [ "$S_MERGE_KIND" != unknown ] || return 1
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/ho-revert.XXXXXX")
   git -C "$S_WT" worktree add -q --detach "$tmp" "$tip" 2>/dev/null || { rm -rf "$tmp"; return 1; }
-  # Only a commit that brought the change in is reverted: a merge commit with the pushed commit
-  # as a parent, or the squash commit the PR names. Anything else is left for a person.
-  if [ -n "$S_MERGE" ] && [ "$S_MERGE_KIND" = unknown ]; then
-    git -C "$S_WT" worktree remove --force "$tmp" >/dev/null 2>&1 || rm -rf "$tmp"
-    return 1
-  fi
-  if [ -n "$S_MERGE" ]; then
-    if [ "$(git -C "$tmp" rev-list --parents -n 1 "$S_MERGE" | wc -w)" -gt 2 ]; then
-      git -C "$tmp" revert --no-edit -m 1 "$S_MERGE" >/dev/null 2>&1 || rc=1
-    else
-      git -C "$tmp" revert --no-edit "$S_MERGE" >/dev/null 2>&1 || rc=1
-    fi
+  if [ "$(git -C "$tmp" rev-list --parents -n 1 "$S_MERGE" | wc -w)" -gt 2 ]; then
+    git -C "$tmp" revert --no-edit -m 1 "$S_MERGE" >/dev/null 2>&1 || rc=1
   else
-    git -C "$tmp" revert --no-edit "$(git -C "$tmp" merge-base "$S_SHA" "$tip~0" 2>/dev/null)..$S_SHA" >/dev/null 2>&1 || rc=1
+    git -C "$tmp" revert --no-edit "$S_MERGE" >/dev/null 2>&1 || rc=1
   fi
   [ "$rc" -ne 0 ] || git -C "$tmp" push -q "$S_REMOTE" "HEAD:refs/heads/$S_BASE" 2>/dev/null || rc=1
   git -C "$S_WT" worktree remove --force "$tmp" >/dev/null 2>&1 || rm -rf "$tmp"

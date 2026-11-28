@@ -236,6 +236,10 @@ rc=$(merge_rc g)
 assert_eq "H-055: a refusal whose ledger line fails is not exit 0" "yes" "$([ "$rc" -ne 0 ] && echo yes || echo no)"
 chmod u+w "$run/ledger.jsonl"; verdict g passed; chmod a-w "$run/ledger.jsonl"
 g_before=$(tip)
+# Pinned commit dates keep this deterministic (issue #133 item 4): a merge made again in the same
+# second, with the same parents, tree and message, is the same commit. Here the two merges get
+# different dates; the same-second case is checked below.
+export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
 rc=$(merge_rc g)
 assert_eq "H-046: a merge whose confirmed line cannot be written is not exit 0" "yes" "$([ "$rc" -ne 0 ] && echo yes || echo no)"
 assert_eq "H-046: without its ledger line the recorded tip does not move" "$g_before" "$(jq -r .tip "$run/integration.json")"
@@ -244,7 +248,9 @@ chmod u+w "$run/ledger.jsonl"
 # ledger write between the merge and its record) is rolled back by the next merge, which then
 # merges again through the gate. It never blocks the lane for good.
 g_unrec=$(tip)
+export GIT_AUTHOR_DATE=2026-01-01T00:00:01Z GIT_COMMITTER_DATE=2026-01-01T00:00:01Z
 assert_eq "#129 H-046: the next merge of the lane recovers the unconfirmed merge and merges again" 0 "$(merge_rc g)"
+unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 assert_eq "#129 H-046: the recovery is recorded" 1 "$(ledger_has merge-recovered)"
 assert_eq "#129 H-046: the new merge starts from the last confirmed tip" "$g_before" "$(git -C "$proj" rev-parse "$(tip)^1")"
 assert_eq "#129 H-046: the new merge holds the lane's finalize commit" "$(lsha g)" "$(git -C "$proj" rev-parse "$(tip)^2")"
@@ -261,6 +267,28 @@ assert_eq "#129 H-046: the missing tip write is recorded" 1 "$(ledger_has merge-
 assert_eq "#129 H-046: the next merge starts from the confirmed tip" "$g_tip" "$(git -C "$proj" rev-parse "$(tip)^1")"
 assert_eq "#129 H-046: the recorded tip follows the branch again" "$(tip)" "$(jq -r .tip "$run/integration.json")"
 # The tests below start from the tip before lane g.
+git -C "$int" reset -q --hard "$g_before"
+jq --arg t "$g_before" '.tip = $t' "$run/integration.json" > "$PWD/ij.t" && mv "$PWD/ij.t" "$run/integration.json"
+# Issue #133 item 4: the recovered merge made in the same second as the unconfirmed one is the
+# same commit (same parents, tree, message and dates). It is still rolled back, gated again and
+# confirmed; only the hash cannot tell the two apart.
+lane g3 g3.txt "from g3"; verdict g3 passed
+printf '%s\n' "{\"schemaVersion\":2,\"gate\":{\"use\":\"t\",\"list\":{\"t\":{\"command\":\"echo x >> $PWD/gate-runs; test ! -e BROKEN && test -f shared.txt\"}}}}" > "$PWD/user/config.json"
+export GIT_AUTHOR_DATE=2026-01-01T00:00:02Z GIT_COMMITTER_DATE=2026-01-01T00:00:02Z
+chmod a-w "$run/ledger.jsonl"; rc=$(merge_rc g3); chmod u+w "$run/ledger.jsonl"
+g3_unrec=$(tip)
+assert_eq "#133 H-046 same second: the unconfirmed merge is not exit 0 and left a merge commit" "yes yes" \
+  "$([ "$rc" -ne 0 ] && echo yes || echo no) $([ "$g3_unrec" != "$g_before" ] && echo yes || echo no)"
+runs0=$(wc -l < "$PWD/gate-runs" | tr -d ' ')
+assert_eq "#133 H-046 same second: the next merge recovers and merges again" 0 "$(merge_rc g3)"
+unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+assert_eq "#133 H-046 same second: the new merge is the same commit" "$g3_unrec" "$(tip)"
+assert_eq "#133 H-046 same second: the recovery is recorded for that commit" 1 \
+  "$(jq -c --arg t "$g3_unrec" 'select(.kind == "merge-recovered" and .tip == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_eq "#133 H-046 same second: the gate ran again" "$((runs0 + 1))" "$(wc -l < "$PWD/gate-runs" | tr -d ' ')"
+assert_eq "#133 H-046 same second: the merge is confirmed in the ledger" "$(tip)" \
+  "$(jq -r 'select(.kind == "merge-confirmed" and .lane == "g3") | .tip' "$run/ledger.jsonl")"
+user_gate
 git -C "$int" reset -q --hard "$g_before"
 jq --arg t "$g_before" '.tip = $t' "$run/integration.json" > "$PWD/ij.t" && mv "$PWD/ij.t" "$run/integration.json"
 

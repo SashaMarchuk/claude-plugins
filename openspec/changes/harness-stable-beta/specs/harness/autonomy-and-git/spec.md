@@ -279,12 +279,18 @@ Source: interview 2026-11-24 R9.4, R9.7
 - **THEN** the harness does not release to stage
 
 ### Requirement: H-051 Configurable reaction to a failed smoke test: revert or fix
-The reaction to a failed smoke test after a release SHALL be a setting. The options MUST include reverting all changes and making a fix.
+The reaction to a failed smoke test after a release SHALL be a setting. The options MUST include reverting all changes and making a fix. The automatic revert SHALL revert only a merge commit or a squash commit that the harness's own merge made for the ticket. When the base branch was fast-forwarded instead, the harness SHALL leave the revert to a person: it writes one owner-action line and blocks the ticket.
 Source: interview 2026-11-24 R2.7, R9.5
+Decided: design.md D37-AUTONOMY-3
 
 #### Scenario: Reaction set to revert
 - **WHEN** a smoke test fails after a release and the reaction is set to revert
-- **THEN** the harness reverts all changes
+- **THEN** the harness reverts all changes of the ticket's merge, by reverting the merge commit or squash commit it made
+
+#### Scenario: Reaction set to revert, the base was fast-forwarded
+- **WHEN** a smoke test fails after a release, the reaction is set to revert, and the ticket's change reached the base branch by a fast-forward, not by a merge commit or squash commit the harness made
+- **THEN** the harness reverts nothing
+- **AND** it writes one owner-action line to the run ledger and sets the ticket to blocked
 
 #### Scenario: Reaction set to fix
 - **WHEN** a smoke test fails after a release and the reaction is set to fix

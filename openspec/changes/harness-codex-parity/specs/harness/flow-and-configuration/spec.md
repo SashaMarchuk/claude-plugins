@@ -62,26 +62,32 @@ Decided: design.md D55
 - **THEN** the harness offers to set it up for Claude Code or to run the step on Codex
 
 ### Requirement: H-160 The orchestrator may shift load between runtimes inside limits the person set
-At setup, the person SHALL be able to set a preferred split of steps between runtimes, steps fixed to one runtime, and whether the orchestrator may change the split during a run. With that permission, it MAY move movable steps by skill availability and by limits left, and SHALL record and report each move. Without it, an attended run SHALL ask, and an unattended run SHALL keep the split.
+At setup, the person SHALL be able to set a preferred split of steps, steps fixed to one runtime, and one permission to move steps during a run, bounded by which steps and which runtimes. Within the bounds, the orchestrator SHALL move steps by itself and SHALL record and report each move. Without the permission, or outside its bounds, it SHALL ask and wait.
 
-Source: owner decision 2026-11-26 (review page, item 3): RP3.15, RP3.16
-Decided: design.md D56
+Source: owner decision 2026-11-26 (review page, item 3): RP3.15, RP3.16; owner decision 2026-11-29
+Decided: design.md D56, D61
 
 #### Scenario: Limits run low on one runtime
-- **WHEN** the person allowed changes to the split and the Claude Code account reaches its threshold while Codex has limits left
-- **THEN** the orchestrator moves the next movable steps to Codex, records the change and tells the person
+- **WHEN** the permission lets review steps move between Claude Code and Codex, and the Claude Code account reaches its threshold while Codex has limits left
+- **THEN** the orchestrator moves the next review step to Codex by itself
+- **AND** it records the move and tells the person
 
 #### Scenario: A fixed step stays
 - **WHEN** execution is fixed to Claude Code and the Claude Code account reaches its threshold
 - **THEN** execution waits for the reset (H-114) and does not move to Codex
 
 #### Scenario: No permission to change the split
-- **WHEN** the person did not allow changes to the split and the orchestrator sees a reason to move work
-- **THEN** an attended run asks the person, and an unattended run keeps the split and records the reason
+- **WHEN** the person gave no permission to move steps and the orchestrator sees a reason to move work
+- **THEN** the orchestrator asks the person and waits for the answer
+- **AND** the step does not move without a yes
+
+#### Scenario: A move outside the bounds
+- **WHEN** the permission covers only review steps and the orchestrator sees a reason to move the execution step
+- **THEN** the orchestrator asks the person and waits for the answer, as without the permission
 
 #### Scenario: Steps fixed for a flow system
 - **WHEN** the person fixes the GSD planning step to Claude Code and the superpowers review step to Codex
-- **THEN** those steps never move, and other steps may move within the permission
+- **THEN** those steps never move, and other steps may move within the bounds of the permission
 
 ### Requirement: H-161 The model role mapping stays current from a maintained public source
 The harness SHALL keep the role mapping of H-150 current. It SHALL check the mapping against a maintained public model list and against the runtimes' own model lists, at setup and at most once a day. A gone or deprecated model, or a newer model of the same family, SHALL be shown as a proposed change, applied only after a yes. An unreadable list SHALL NOT fail a run.

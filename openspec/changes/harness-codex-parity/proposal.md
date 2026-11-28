@@ -9,10 +9,10 @@ The stable beta (`harness-stable-beta`) keeps interactive Codex sessions out (it
 ## What Changes
 
 - **Codex as orchestrator and worker:** Codex runs interactive terminal sessions at the same level as Claude Code, under the same safety rules (H-155, H-156). Execution on Codex stops being experimental once its success path and a comparison run pass (H-075 modified).
-- **Test depth:** Claude Code as orchestrator is tested fully; Codex is tested on its main success path for terminal control; a Codex orchestrator launching Claude Code exists but is not tested (H-157).
+- **Test depth:** Claude Code as orchestrator is tested fully; Codex is tested on its main path in full (launch, prompt delivery, screen read, close) plus one comparison run with Claude Code; a Codex orchestrator launching Claude Code exists but is not tested; error, limit and recovery cases are tested only with Claude Code as orchestrator (H-157).
 - **Self-correcting terminal control:** off, ask or automatic learning from failed terminal actions, with corrections recorded by version combination, and a learning pass on command (H-158).
 - **Missing skill on one runtime:** set it up there, after a yes, or move those steps to the runtime that has it (H-159, H-078 modified).
-- **Load routing:** a preferred split, fixed steps, and a permission given at setup to change the split during a run within those limits (H-160).
+- **Load routing:** a preferred split, fixed steps, and one permission given at setup to move steps during a run, with bounds (which steps, which runtimes). Within the bounds the orchestrator moves steps by itself, records each move and tells the owner; without the permission it asks and waits (H-160).
 - **Current model list:** the role mapping of H-150 is checked against a maintained public model list and the runtimes' own lists; changes need a yes (H-161).
 - **Subscription routing:** only across providers by default; within one provider only with a deliberate API billing opt-in, which also lets a Codex orchestrator launch Claude Code (H-162).
 - **Other models inside a runtime:** a routing target too, with the provider and model recorded per session (H-163).
@@ -38,6 +38,7 @@ This change modifies requirements that `harness-stable-beta` adds. It is archive
 
 - Claude desktop or web sessions as a runtime mode (the owner: «останнє мене мало цікавить»).
 - Testing a Codex orchestrator that launches Claude Code sessions (the owner: «його тестувати не потрібно»).
+- Testing error, limit and recovery cases with Codex as the orchestrator; they are tested with Claude Code as the orchestrator (design.md D61).
 - Rotating between subscriptions of one provider to get around limits, without the API billing opt-in.
 - Assigning model roles automatically from a leaderboard or a public list without the person's yes.
 - An npm installer as the first distribution step; the native Codex marketplace comes first (design.md D60).

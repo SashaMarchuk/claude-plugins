@@ -112,7 +112,9 @@ q=$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t11.json")
 assert_contains "H-032 the judge's questions still reach the ticket" "$q" "2. Question 1?"
 assert_eq "H-018 at most 10 questions of the judge are posted" "" "$(printf '%s\n' "$q" | grep -E '^11\. ' || true)"
 assert_eq "H-018 a question of the judge is cut to 300 characters" "300" "$(printf '%s\n' "$q" | sed -n 's/^1\. //p' | tr -d '\n' | wc -c | tr -d ' ')"
-# A runtime profile without sandbox.no-tools cannot judge: no verdict, so needs-review.
+# H-012 H-018 D65: a main runtime whose profile has no no-tools mode (as Codex) still runs the
+# readiness check, without the tool limit, and its verdict counts as usual. The harness posts one
+# note on the ticket that the check ran without the tool limit and needs a fix.
 mkdir -p "$user/runtimes"
 jq 'del(.sandbox["no-tools"])' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$user/runtimes/claude-open.json"
 jq '.runtime.main = "claude-open"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
@@ -120,8 +122,14 @@ t12=$(ticket "Profile without isolation")
 label alice "$t12" ready
 : > "$HO_FAKE_CLAUDE_LOG"
 out=$(tick 2>/dev/null)
-assert_contains "H-018 a runtime with no no-tools flags gives no verdict (needs-review)" "$out" "needs-review $t12"
-assert_eq "H-018 a runtime with no no-tools flags is never started as the judge" "0" "$(judge_calls)"
+assert_contains "H-012 D65 with no no-tools mode the readiness verdict counts as usual (the ticket starts)" "$out" "start $t12"
+assert_eq "H-012 D65 with no no-tools mode the readiness check still runs once" "1" "$(judge_calls)"
+args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
+assert_eq "D65 the check runs without the tool limit (no --tools flag)" "" "$(printf '%s' "$args" | grep -e '--tools' || true)"
+notes=$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t12.json")
+assert_eq "H-012 D65 one note on the ticket says the check ran without the tool limit" "1" "$notes"
+assert_contains "H-012 D65 the note says it needs a fix" "$(jq -r '.comments[].body' "$HO_FAKE_GH_DIR/issues/$t12.json")" "needs a fix"
+assert_eq "D65 a profile with a no-tools mode posts no such note" "0" "$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t10.json")"
 
 # H-018 security: the judge loads no user or project settings and no CLAUDE.md (an empty
 # --setting-sources), and a judge question that holds the person's home folder path is dropped

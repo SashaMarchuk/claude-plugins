@@ -17,7 +17,8 @@
 #      own access, with no allow-list (H-008 interim rule until OPEN-INTAKE-1 is answered).
 #   2. Claim: ready -> in-progress, then one "picked up" comment.
 #   3. Readiness: the main runtime, run without a terminal and with no tools (sandbox.no-tools
-#      of its runtime profile), from an empty folder, judges the fenced ticket text against the
+#      of its runtime profile; a profile with no no-tools mode runs it without the tool limit and
+#      the ticket gets one note that this needs a fix, D65), from an empty folder, judges the fenced ticket text against the
 #      required content (tickets.required_content, default D6). Its verdict goes to the run ledger at every pickup. ready -> "start <id>" for
 #      the orchestrator; not ready -> numbered questions on the ticket and blocked (H-032);
 #      no readable verdict -> needs-review. The mode (H-016, D37-INTAKE-5) is
@@ -152,8 +153,10 @@ ho_in_record() { # <errors>: write the poll record; its time is now
 # The ticket text is untrusted, and the judge's questions are posted to the ticket. So the judge
 # gets nothing to read secrets with: it runs with the runtime profile's sandbox.no-tools flags
 # (no tools at all), from a new empty folder outside the project, and its questions are cut to
-# HO_IN_MAX_Q of at most HO_IN_MAX_QLEN characters; a question holding the home folder path is dropped. A profile without no-tools flags gives no
-# verdict, and the ticket goes to needs-review.
+# HO_IN_MAX_Q of at most HO_IN_MAX_QLEN characters; a question holding the home folder path is dropped.
+# D65: a profile without no-tools flags (Codex has no such mode) still runs the judge, without the
+# tool limit, and its verdict counts as usual; HO_IN_NO_TOOL_LIMIT=1 tells the pickup to post one
+# note on the ticket. A profile with no noninteractive mode gives no verdict (needs-review).
 HO_IN_MAX_Q=10
 HO_IN_MAX_QLEN=300
 HO_IN_MAX_BRIEF=6000
@@ -165,14 +168,18 @@ ho_in_judge() {
   local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd
   local -a argv
   HO_IN_VERDICT=unknown
+  HO_IN_NO_TOOL_LIMIT=0
   : > "$qf"
   : > "$qf.assumptions"
   : > "$qf.brief"
   prof=$(ho_runtime_profile) || return 0
-  if ! jq -e '(.modes | index("noninteractive")) != null
-      and (.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string"))' "$prof" >/dev/null 2>&1; then
-    ho_in_err "runtime profile $prof gives no sandbox.no-tools flags, so it cannot judge untrusted ticket text without tools; the readiness check has no verdict"
+  if ! jq -e '(.modes | index("noninteractive")) != null' "$prof" >/dev/null 2>&1; then
+    ho_in_err "runtime profile $prof cannot run without a terminal; the readiness check has no verdict"
     return 0
+  fi
+  if ! jq -e '.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string")' "$prof" >/dev/null 2>&1; then
+    ho_in_err "runtime profile $prof gives no sandbox.no-tools flags; the readiness check runs without the tool limit (D65)"
+    HO_IN_NO_TOOL_LIMIT=1
   fi
   timeout=$(ho_in_seconds readiness_timeout_seconds 300 10 1800) || return 0
   sid=$(ho_session_new_id)
@@ -200,9 +207,9 @@ ho_in_judge() {
     done < "$tmpl"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" '
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$HO_IN_NO_TOOL_LIMIT" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
-    + .sandbox["no-tools"] + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
+    + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$prof")
   [ "${#argv[@]}" -gt 1 ] || { ho_in_err "runtime profile $prof gives no command line"; return 0; }
   out=$(mktemp "${TMPDIR:-/tmp}/ho-judge.XXXXXX") || return 0
@@ -463,6 +470,12 @@ EOF_REPOS
   ho_in_judge "$id" "$qf"
   ho_ledger_append readiness ticket "$id" verdict "$HO_IN_VERDICT" mode "$HO_IN_MODE" \
     questions "$(grep -c . "$qf" || true)" assumptions "$(grep -c . "$qf.assumptions" || true)"
+  if [ "$HO_IN_NO_TOOL_LIMIT" = 1 ]; then
+    # D65: one note per check that ran without the tool limit; the verdict still counts.
+    HO_IN_STEP=readiness-note
+    printf 'The readiness check ran without the tool limit, because the main runtime has no no-tools mode. That needs a fix.\n' |
+      ho_tk_post "$id" orchestrator readiness-note "readiness check without the tool limit" - || { ho_in_rm_q "$qf"; return 2; }
+  fi
   case $HO_IN_VERDICT in
     ready)
       # assume: every assumption is listed on the ticket before the work starts (H-016).

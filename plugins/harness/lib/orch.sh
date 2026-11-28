@@ -621,16 +621,26 @@ ho_orch_facts() {
   printf '%s\n' "$out"
 }
 
-# ho_orch_head_moved <ticket> <lane>: 0 (and the ticket handed to a person) when the merge was
-# refused because the PR head moved after the validator pass (H-055, H-047). The verdict, the
+# ho_orch_ship_held <ticket> <lane>: 0 (and the ticket left to a person) when ship refused for
+# good: the PR head moved after the validator pass (H-055, H-047), or the smoke test failed
+# after the merge (H-051, below). The verdict, the
 # tests and the always-a-human paths describe the verified commit only, so the new head needs a
 # new verdict. Agent decision (D37): the commit was not made in the ticket's worktree, so no
 # worker or validator of this run owns it; the ticket goes to needs-review and is never done.
-ho_orch_head_moved() {
-  local moved
+ho_orch_ship_held() {
+  local moved failed
   moved=$(jq -r '.head_moved // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || moved=""
-  [ -n "$moved" ] || return 1
-  ho_orch_block "$1" review "the PR head moved after the validator pass (head $moved, verified $(ho_orch_get "$1" sha)); a new verdict is needed"
+  if [ -n "$moved" ]; then
+    ho_orch_block "$1" review "the PR head moved after the validator pass (head $moved, verified $(ho_orch_get "$1" sha)); a new verdict is needed"
+    return 0
+  fi
+  # H-051: a failed smoke test after the merge; ship already moved the ticket to blocked, so the
+  # run stops asking about this shipment.
+  failed=$(jq -r '.smoke_failed // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || failed=""
+  [ -n "$failed" ] || return 1
+  ho_orch_set "$1" '.phase = "blocked" | .why = $w' --arg w "the smoke test failed after the merge (reaction $failed)"
+  ho_ledger_append orch-ticket-left ticket "$1" state blocked reason "the smoke test failed after the merge (reaction $failed)"
+  echo "blocked $1 the smoke test failed after the merge (reaction $failed)"
 }
 
 ho_orch_ship() {
@@ -657,7 +667,7 @@ ho_orch_ship() {
   merge=$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')
   [ "$merge" != never ] || { ho_orch_end "$t"; return 0; }
   rc=0; ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
-  [ "$rc" -eq 0 ] || ! ho_orch_head_moved "$t" "$lane" || return 0
+  [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
   case $rc in
     0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
     75) echo "wait $t stopped ship-merge" ;;
@@ -673,7 +683,7 @@ ho_orch_wait_merge() {
   if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ]; then
     ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
-    [ "$rc" -eq 0 ] || ! ho_orch_head_moved "$t" "$lane" || return 0
+    [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in
       0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
       *) echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" ;;
@@ -681,6 +691,7 @@ ho_orch_wait_merge() {
     return 0
   fi
   ho_orch_h ship "$HO_RUN_DIR" merged "$lane" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
   if [ "$rc" -eq 0 ]; then ho_orch_set "$t" '.phase = "done"'; echo "end $t done"; else echo "wait $t merge by a person"; fi
 }
 

@@ -24,6 +24,12 @@
 #      Text of at most terminal.typed_max_bytes bytes (default 800, D42f) inside the safe
 #      character set is typed as it is; any other text goes into <run>/messages/<id>.txt and a
 #      short line that names the file is typed instead (H-137). Then the proof.
+#      A session that runs directly in iTerm2 gets the same typed fallback (D37-SESSIONS-6).
+#      Its screen text keeps no colours, so idle is proven in two parts: the screen text shows
+#      an empty input line, and the session's hook log shows Stop as the newest event with no
+#      open tool call (ho_deliver_hooks_idle). The hook log is read again before Enter. On
+#      iTerm2 every refusal of the typed route, except a turn in progress, writes one
+#      owner-action line. On every terminal, typed text with no proof writes one too.
 #   3. If neither proves delivery, the instruction is reported as not delivered. The engine
 #      types an id at most once and never retries by itself.
 # With no readable transcript, nothing is sent at all: delivery could not be checked, and an
@@ -346,6 +352,8 @@ ho_deliver_scan() {
 #     is empty only when the prompt shows the runtime's idle colour (idle_prompt_sgr in the
 #     profile). A prompt line with no colour code at all (a plain capture, as iTerm2 gives) or
 #     with any other colour reads as unknown, so nothing is typed. A draft is still a draft.
+#     The one exit is ho_deliver_gate: on a session that runs in iTerm2, the "no colour" answer
+#     plus a hook log that proves idle counts as empty (D37-SESSIONS-6).
 # For the check before Enter, "draft <text>" carries the box text, its lines joined. With the
 # third argument "reread", a first line "busy" or "idle" tells whether a busy mark shows. With
 # "learn" (issue #108, harness screen learn), lines under the box that are not the status area
@@ -526,7 +534,7 @@ EOF_BUSY2
   # Idle is proven by the idle prompt colour; anything else reads as unknown.
   case ${R[k]-} in
     *"$esc["*) ;;
-    *) echo "unknown the screen shows no colour, so idle is not proven"; return 0 ;;
+    *) echo "$HO_DELIVER_NO_COLOUR"; return 0 ;;
   esac
   [ -n "$isgr" ] || { echo "unknown the runtime data names no idle prompt colour, so idle is not proven"; return 0; }
   case ${R[k]-} in
@@ -540,6 +548,45 @@ EOF_BUSY2
     return 0
   fi
   echo "empty"
+}
+
+HO_DELIVER_NO_COLOUR="unknown the screen shows no colour, so idle is not proven"
+
+# ho_deliver_hooks_idle <record>: what the session's hook log says (H-089, D37-SESSIONS-6):
+# "idle" when the log can be read, tool calls are tracked, the newest event is Stop and no tool
+# call is open; "busy" when it can be read and shows a turn in progress (another newest event or
+# an open call); "unproven" in every other case (no log, no line of the session, calls not
+# tracked). Only "idle" proves anything.
+ho_deliver_hooks_idle() {
+  local hooks
+  hooks=$(ho_live_hooks "$1" working 2>/dev/null) || hooks=""
+  printf '%s' "$hooks" | jq -r '.hooks // {} | if .state != "present" or .tools_tracked != true then "unproven"
+    elif .last_event == "Stop" and ((.open_tools // [1]) | length) == 0 then "idle" else "busy" end' 2>/dev/null | grep -x -e idle -e busy || echo unproven
+}
+
+# ho_deliver_gate <record> <profile>: ho_deliver_screen, with the idle proof of a session that
+# runs directly in iTerm2 (D37-SESSIONS-6): where the screen text shows an empty input line and
+# only the colour is missing, the hook log decides. It prints "empty" when it proves idle,
+# "busy <why>" for a turn in progress, and "unproven <why>" otherwise. Any other backend gets the
+# screen's own answer, unchanged.
+ho_deliver_gate() {
+  local screen
+  screen=$(ho_deliver_screen "$1" "$2")
+  if [ "$screen" = "$HO_DELIVER_NO_COLOUR" ] && [ "$(jq -r '.backend // ""' "$1")" = iterm2 ]; then
+    case $(ho_deliver_hooks_idle "$1") in
+      idle) screen=empty ;;
+      busy) screen="busy the hook log shows a turn in progress" ;;
+      *) screen="unproven the hook log does not prove the session idle" ;;
+    esac
+  fi
+  printf '%s\n' "$screen"
+}
+
+# ho_deliver_owner <id> <name> <why>: one owner-action line for an instruction that did not
+# arrive. Fixed phrases only, never screen text.
+ho_deliver_owner() {
+  ho_ledger_append owner-action title "check instruction $1 of session $2" why "$3" \
+    command "harness session $HO_RUN_DIR proof $2 $1" verify "proof prints delivered, or the owner sends the instruction again by hand"
 }
 
 # ho_deliver_classify <profile> <plain-text> [<box-name>]: the engine's screen reader on that
@@ -872,22 +919,36 @@ ho_session_deliver() {
       ;;
   esac
 
-  # ---- 2. the typed fallback (D42g, H-099, H-137) ----
-  screen=$(ho_deliver_screen "$rec" "$profile")
+  # ---- 2. the typed fallback (D42g, H-099, H-137; on iTerm2 D37-SESSIONS-6) ----
+  local typed mode line h tag sid backend iterm=0
+  backend=$(jq -r '.backend // ""' "$rec")
+  [ "$backend" != iterm2 ] || iterm=1
+  screen=$(ho_deliver_gate "$rec" "$profile")
+  # On iTerm2, every refusal but a turn in progress gets one owner-action line: neither route
+  # can deliver the instruction (D37-SESSIONS-6).
+  [ "$iterm" -eq 0 ] || case $screen in
+    empty | busy*) ;;
+    draft*) ho_deliver_owner "$id" "$name" "the message failed and the input line holds text typed by a person; nothing was typed" ;;
+    hold*) ho_deliver_owner "$id" "$name" "the message failed and the screen shows a ${screen#hold } hold; nothing was typed" ;;
+    unproven*) ho_deliver_owner "$id" "$name" "the message failed and the hook log does not prove the session idle; nothing was typed" ;;
+    *) ho_deliver_owner "$id" "$name" "the message failed and the screen shows no idle input line; nothing was typed" ;;
+  esac
   case $screen in
     empty) ;;
     draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft || return 1 ;;
     hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" || return 1 ;;
+    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven || return 1 ;;
     busy*)
-      [ "$force" -eq 1 ] || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy || return 1
+      # A turn seen only in the hook log is never the forced-stop exception: that needs a busy
+      # screen the chord gate can read.
+      { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy || return 1
       ;;
     *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown || return 1 ;;
   esac
-  local typed mode line h tag sid backend
   typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" || return 1
   mode=${typed%%"$(printf '\t')"*}
   line=${typed#*"$(printf '\t')"}
-  h=$(jq -r '.handle // ""' "$rec") tag=$(jq -r '.term_tag // ""' "$rec") sid=$(jq -r '.session_id' "$rec") backend=$(jq -r '.backend // ""' "$rec")
+  h=$(jq -r '.handle // ""' "$rec") tag=$(jq -r '.term_tag // ""' "$rec") sid=$(jq -r '.session_id' "$rec")
   rc=0
   HO_TERM_BACKEND=$backend ho_term_type "$h" "$tag" "$sid" "$line" 2>/dev/null || rc=$?
   [ "$rc" -eq 0 ] || ho_deliver_not "$id" "$name" "the terminal refused the typed line (exit $rc)" "" || return 1
@@ -905,9 +966,15 @@ ho_session_deliver() {
   esac
   # A hold, or a busy mark on a delivery that is not a forced stop, gets no Enter; the typed
   # text stays on the input line, which the owner is told (validator, round 8).
-  if [ "${screen%% *}" = hold ] || { [ "$rbusy" = busy ] && [ "$force" -eq 0 ]; }; then
+  # On iTerm2 the hook log is read again too: a turn that started in between gets no Enter.
+  # A forced stop may pass a busy screen mark, never a lost hook proof: on iTerm2 that proof is
+  # the only idle check, so losing it refuses Enter even with --force-send.
+  local seen="a busy mark" lost=0
+  if [ "$iterm" -eq 1 ] && [ "$(ho_deliver_hooks_idle "$rec")" != idle ]; then
+    lost=1 seen="a hook log that no longer proves idle"
+  fi
+  if [ "${screen%% *}" = hold ] || [ "$lost" -eq 1 ] || { [ "$rbusy" = busy ] && [ "$force" -eq 0 ]; }; then
     # The ledger gets a fixed phrase and the class word only, never screen text (round 9, B7).
-    local seen="a busy mark"
     case $screen in "hold limit" | "hold trust" | "hold password") seen="a ${screen#hold } hold" ;; esac
     ho_ledger_append owner-action title "typed text waits on the input line of session $name" \
       why "$seen appeared before Enter; instruction $id was typed and no Enter was sent" \
@@ -930,6 +997,9 @@ ho_session_deliver() {
       ;;
   esac
   ho_deliver_pending "$id" "$name" "$st" || return 1
+  # Typed but not sent (D37-SESSIONS-6): not delivered, nothing more is typed, and the owner
+  # gets one line, on every terminal.
+  ho_deliver_owner "$id" "$name" "the instruction was typed and no transcript entry carries it; it is not typed again"
   ho_deliver_not "$id" "$name" "no transcript entry carries the instruction id" "" state "$st" \
     transcript_grew "$(ho_deliver_grew "$tr" "$off")"
 }

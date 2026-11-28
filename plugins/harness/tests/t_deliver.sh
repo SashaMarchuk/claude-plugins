@@ -202,6 +202,8 @@ out=$(deliver t2 --text "run the unit tests" 2>&1) && rc=0 || rc=$?
 assert_eq "H-101: typed text with no transcript entry is not delivered (exit 1)" "1" "$rc"
 assert_contains "H-101: the reason names the missing transcript entry" "$out" "no transcript entry carries the instruction id"
 assert_eq "H-101: the typed line went in once and was not typed again" "1" "$(grep -c . "$(fin t2)")"
+id2=$(printf '%s' "$out" | sed -n 's/.*id=\(ho-[0-9a-f]*\).*/\1/p')
+assert_eq "D37-SESSIONS-6: on tmux too, typed but not sent writes one owner-action line" "1" "$(ledger | jq -r 'select(.kind == "owner-action") | .title' | grep -c -F "$id2" || true)"
 # The screen looked idle, but the session only queued the line: reported as queued, so the
 # caller checks again instead of sending a second copy.
 start t3
@@ -988,12 +990,15 @@ start rr1-nohint
   index($0, "❯") { sub(/^\033\[[0-9;]*m/, "\033[1m"); print; next } { print }' "$real/idle-full.txt"; } > "$(fout rr1-nohint)"
 out=$(deliver rr1-nohint --text "run the unit tests" 2>&1) && rc=0 || rc=$?
 assert_eq "PR #105 round 1: a cut status line with no hint and no idle prompt colour gets 0 bytes (exit 1)" "1 0" "$rc $(inbytes rr1-nohint)"
-# The real idle screen on iTerm2 (no colours): nothing is typed.
+# The real idle screen on iTerm2 (no colours): the screen alone does not prove idle. Since the
+# owner decision of 2026-11-29 (D37-SESSIONS-6) the hook log may prove it; here a tool call is
+# open after the session's Stop line, so nothing is typed (t_deliver_iterm.sh has the rest).
 jq '.terminal.app = "iterm2"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 start rr1-iterm
 rscreen rr1-iterm idle-full
+jq -cn --arg s "$(rec rr1-iterm .session_id)" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PreToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_rr1"}' >> "$run/hooks.jsonl"
 out=$(deliver rr1-iterm --text "run the unit tests" 2>&1) && rc=0 || rc=$?
-assert_eq "PR #105 round 1: on iTerm2 the real idle screen gets 0 bytes, idle cannot be proven (exit 1)" "1 0" "$rc $(inbytes rr1-iterm)"
+assert_eq "PR #105 round 1, D37-SESSIONS-6: on iTerm2 the real idle screen with an open tool call gets 0 bytes (exit 1)" "1 0" "$rc $(inbytes rr1-iterm)"
 jq '.terminal.app = "tmux"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 # M1: a hold between the empty box and the status lines gets nothing typed. Only status-area
 # lines may sit under the box.

@@ -70,5 +70,6 @@
     "{config_dir}/agents/{agent}.toml"
   ],
   "install": "install Codex with: npm install -g @openai/codex, then log in with: codex login",
+  "install_command": ["npm", "install", "-g", "@openai/codex"],
   "exit_command": "/quit"
 }

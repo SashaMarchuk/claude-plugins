@@ -11,7 +11,8 @@
 #   "argv"           interactive launch: new, resume, model, title, prompt (lib/sessions.sh)
 #   "noninteractive" {"argv": [...], "prompt": [...], "resume": [...]}: launch without a terminal
 #   "sandbox"        {"read-only": [...]}: flags for a review step that runs without a terminal;
-#                    "no-tools": [...] runs with no tool at all (the readiness judge, lib/intake.sh)
+#                    "no-tools": [...] runs with no tool at all (the readiness judge, lib/intake.sh;
+#                    without it the judge runs without the tool limit and notes that, D65)
 #   "skill_call", "session_log", "limits", "capabilities": the other D31 fields (data only here)
 #   "config_dir"     {"env": "<VAR>", "default": "{home}/..."}: the tool's own folder
 #   "check"          {"argv": [...], "expect": "<regex>", "timeout_seconds": n}: present and
@@ -19,7 +20,9 @@
 #   "skill_paths"    path patterns ({config_dir}, {home}, {skill}); "plugin_skill_paths" for a
 #                    "plugin:name" skill ({plugin}, {name}). A skill is installed when one matches.
 #   "agent_paths"    path patterns ({config_dir}, {home}, {agent}) for an agent a flow names.
-#   "install"        the install and login step to print. Nothing is ever installed.
+#   "install"        the install and login step to print.
+#   "install_command" optional argument list that installs the command (D49); run only by
+#                    "flow install" after a person's yes, never by the start check.
 #
 # Mode (D30, H-102): a step runs interactively in a terminal when its runtime can. Otherwise
 # it runs without a terminal: a review step (kind "review") runs read-only; any other step is
@@ -65,6 +68,8 @@ ho_rt_check() {
       "sandbox must map names to argument lists"
     elif ([.skill_call, .session_log, .limits, .install] | any(line | not)) then
       "skill_call, session_log, limits and install must be one line of text each"
+    elif has("install_command") and ((.install_command | strs | not) or (.install_command | length) == 0 or (.install_command[0] == "")) then
+      "install_command must be a non-empty list of arguments (D49)"
     elif (.capabilities | type) != "object" then "capabilities must be an object"
     elif (.config_dir.default | line | not)
       or ((.config_dir | has("env")) and (.config_dir.env | (type != "string") or (test("\\A[A-Z_][A-Z0-9_]*\\z") | not))) then
@@ -219,6 +224,24 @@ EOF_ENV
   fi
   add() { missing="$missing- $1
 "; }
+  # D49: each missing item that an install could fix is also written to the offer list, with
+  # where its install command comes from: the user config (setup.install_commands, key
+  # <kind>:<name>), a runtime profile (install_command; a project cannot add one), the project
+  # flow (not checked, never run) or nowhere. Only "flow install" reads the list.
+  local offers="${HO_FLOW_OFFER_FILE:-$tmpd/offers}" ucfg
+  ucfg=$(ho_user_config)
+  : > "$offers"
+  offer() { # <key> [<runtime profile>]
+    local key=$1 prof=${2-} argv
+    argv=$( { [ ! -f "$ucfg" ] || jq -c --arg k "$key" '.setup.install_commands[$k] // empty' "$ucfg" 2>/dev/null; } | head -n 1)
+    if [ -n "$argv" ]; then printf '%s\tuser config\t%s\n' "$key" "$argv" >> "$offers"; return; fi
+    if [ -n "$prof" ]; then
+      argv=$(jq -c '.install_command // empty' "$prof")
+      [ -z "$argv" ] || { printf '%s\truntime profile %s\t%s\n' "$key" "$prof" "$argv" >> "$offers"; return; }
+    fi
+    if [ "$HO_FLOW_ORIGIN" = project ]; then printf '%s\tproject\t\n' "$key" >> "$offers"
+    else printf '%s\tnone\t\n' "$key" >> "$offers"; fi
+  }
   local src_note=""
   [ "$HO_FLOW_ORIGIN" != project ] || src_note=" (from the project flow $HO_FLOW_JSON, not checked)"
 
@@ -231,7 +254,7 @@ EOF_ENV
     cmdpath=$(PATH=$(ho_session_clean_path) command -v "$cmd" 2>/dev/null || true)
     case $cmdpath in
       /*) ;;
-      *) add "runtime $rt: command $cmd not found. Install step: $t"; continue ;;
+      *) add "runtime $rt: command $cmd not found. Install step: $t"; offer "runtime:$rt" "$f"; continue ;;
     esac
     if ! ho_session_runtime_path_ok "$cmdpath" 2>/dev/null; then
       add "runtime $rt: command $cmd resolves to $cmdpath, inside the project; it is never run. Install step: $t"
@@ -292,6 +315,7 @@ EOF_PAT
       install=$(jq -r --arg s "$skill" '.install[$s] // (if ((.system.skills // []) | index($s)) != null then .system.install else null end) // ""' "$HO_FLOW_JSON")
       if [ -n "$install" ]; then install="Install step: $install$src_note"; else install="No install step given in the flow."; fi
       add "skill $skill for runtime $rt: not installed in $dir. $install"
+      offer "skill:$skill"
     fi
   done <<EOF_NEED
 $need
@@ -322,7 +346,7 @@ EOF_NEED
 $(jq -r --arg d "$dir" --arg home "$(ho_rt_home "$pairs")" --arg a "$skill" '.agent_paths[]
   | gsub("\\{config_dir\\}"; $d) | gsub("\\{home\\}"; $home) | gsub("\\{agent\\}"; $a)' "$f")
 EOF_APAT
-    [ "$found" -eq 1 ] || add "agent $skill for runtime $rt: not installed in $dir. $install"
+    [ "$found" -eq 1 ] || { add "agent $skill for runtime $rt: not installed in $dir. $install"; offer "agent:$skill"; }
   done <<EOF_ANEED
 $need
 EOF_ANEED
@@ -331,7 +355,94 @@ EOF_ANEED
     | "experimental, untested: step \(.id) runs on \(.runtime) without a terminal and is not a review step (D37-RUNTIME-2)"'
   if [ -n "$missing" ]; then
     printf 'start check for flow %s: %s missing; nothing was installed:\n%s' "$flow" "$(printf '%s' "$missing" | grep -c '^- ')" "$missing"
+    if cut -f2 "$offers" | grep -qv -e '^project$' -e '^none$'; then
+      printf 'A person present at the start may set up the items with a trusted install command after a yes: harness flow install %s --yes\n' "$flow"
+    fi
     exit "$HO_EXIT_UNAVAILABLE"
   fi
   printf 'start check OK: flow %s, runtimes %s\n' "$flow" "$(printf '%s\n' "$rows" | jq -r '.runtime' | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/ $//')"
+}
+
+# harness flow install <flow> --yes [--unattended]: D49 (H-073, closes OPEN-RP-1). An attended
+# start may set up what the start check found missing, only after the person's yes (--yes, which
+# the /harness:run session passes after it asked) and only while the person is present. An
+# unattended start, a restart, a resume and any call from inside a harness run or session never
+# install: they stop (exit 73) with an attention notice. Only a trusted install command runs: an
+# argument list from a runtime profile (install_command; a shipped or user profile, a project
+# cannot add one) or from the user config (setup.install_commands, key <kind>:<name>). An install
+# step from a repository file is shown as not checked and never run, and a project config that
+# holds install commands is refused (D37-FLOW-8 a). The program is looked up on the clean PATH and
+# is never one inside the project (D61); it runs with the clean PATH from a new empty folder. No
+# shell reads the command. The whole check runs again
+# afterwards, and its exit code is the result.
+ho_flow_install() {
+  local flow="" yes=0 unatt=0 proj pcfg ucfg offers rc key src argv prog path seen="" icwd irc
+  local -a args
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) yes=1 ;;
+      --unattended) unatt=1 ;;
+      -*) ho_flow_usage; exit "$HO_EXIT_USAGE" ;;
+      *) [ -z "$flow" ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; flow=$1 ;;
+    esac
+    shift
+  done
+  [ -n "$flow" ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }
+  if [ "$unatt" = 1 ] || [ -n "${HO_SESSION_ROLE:-}" ] || [ -n "${HO_RUN_DIR:-}" ]; then
+    echo "harness: attention: an unattended start, a restart or a resume never installs anything. A person runs /harness:run and says yes to set up the missing items; nothing was installed" >&2
+    exit "$HO_EXIT_CONFIRM"
+  fi
+  [ "$yes" = 1 ] || { echo "harness: flow install runs install commands only after the person's yes (--yes); nothing was installed" >&2; exit "$HO_EXIT_USAGE"; }
+  proj=$(ho_project_root 2>/dev/null) || { echo "harness: flow install needs a project (a folder with .harness/config.json)" >&2; exit "$HO_EXIT_FLOW"; }
+  # The guards below (ho_session_clean_path, ho_session_runtime_path_ok) read HO_PROJECT_DIR in
+  # this process; the start check sets it only in its subshell (D61).
+  # shellcheck disable=SC2034
+  HO_PROJECT_DIR=$proj
+  pcfg=$(ho_project_config_file "$proj")
+  if [ -f "$pcfg" ] && jq -e '(.setup // {}) | has("install_commands")' "$pcfg" >/dev/null 2>&1; then
+    echo "harness: the project config $pcfg holds setup.install_commands; an install command comes only from the user config or a runtime profile (D37-FLOW-8). Move it to the user config; nothing was installed" >&2
+    exit "$HO_EXIT_FLOW"
+  fi
+  ucfg=$(ho_user_config)
+  if [ -f "$ucfg" ] && ! jq -e '(.setup.install_commands // {}) | type == "object" and (to_entries | all(
+      (.key | test("\\A(runtime|skill|agent):[a-z0-9][a-z0-9:-]*\\z"))
+      and (.value | type == "array" and length > 0 and all(type == "string") and .[0] != ""
+           and all(test("[[:cntrl:]]") | not))))' "$ucfg" >/dev/null 2>&1; then
+    echo "harness: setup.install_commands in $ucfg must map <runtime|skill|agent>:<name> to a non-empty list of arguments" >&2
+    exit "$HO_EXIT_FLOW"
+  fi
+  offers=$(mktemp "${TMPDIR:-/tmp}/ho-offers.XXXXXX") || ho_die "mktemp failed"
+  rc=0
+  ( HO_FLOW_OFFER_FILE=$offers ho_flow_preflight "$flow" ) || rc=$?
+  if [ "$rc" -ne "$HO_EXIT_UNAVAILABLE" ]; then rm -f "$offers"; exit "$rc"; fi
+  while IFS="$(printf '\t')" read -r key src argv; do
+    [ -n "$key" ] || continue
+    case $src in
+      project) echo "not run: $key: its install step comes from the project flow, which is not checked; install it by hand"; continue ;;
+      none) echo "not run: $key: no install command in the plugin data or the user config; install it by hand"; continue ;;
+    esac
+    case " $seen " in *" $argv "*) continue ;; esac
+    seen="$seen $argv"
+    args=()
+    while IFS= read -r -d '' a; do args+=("$a"); done < <(printf '%s' "$argv" | jq -j '.[] | ., "\u0000"')
+    prog=${args[0]}
+    path=$(PATH=$(ho_session_clean_path) command -v "$prog" 2>/dev/null || true)
+    case $path in /*) ;; *) echo "not run: $key: the install program $prog is not found"; continue ;; esac
+    if ! ho_session_runtime_path_ok "$path" 2>/dev/null; then
+      echo "not run: $key: the install program $path is inside the project; it is never run"; continue
+    fi
+    echo "install: $key ($src): $(printf '%s' "$argv" | jq -r 'join(" ")')"
+    # It runs with the clean PATH, so a helper it calls by name never comes from the project,
+    # and from a new empty folder outside the project (D61).
+    icwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-install.XXXXXX") || ho_die "mktemp failed"
+    irc=0
+    (cd "$icwd" && /usr/bin/env PATH="$(ho_session_clean_path)" "$path" "${args[@]:1}" < /dev/null >&2) || irc=$?
+    rm -rf "$icwd"
+    if [ "$irc" -eq 0 ]; then echo "installed: $key"; else echo "install failed: $key (exit $irc)"; fi
+  done < "$offers"
+  rm -f "$offers"
+  echo "checking again:"
+  rc=0
+  ( ho_flow_preflight "$flow" ) || rc=$?
+  exit "$rc"
 }

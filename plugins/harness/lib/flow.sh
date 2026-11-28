@@ -62,6 +62,8 @@ usage: harness flow list
        harness flow steps <flow>      one line per step: <n> TAB <id> TAB <when> TAB <title>
        harness flow plan <flow>       steps plus TAB <runtime> TAB <mode> TAB <owner> TAB <note> TAB <launch>
        harness flow preflight <flow>  start check: runtimes logged in, skills installed; installs nothing
+       harness flow install <flow> --yes [--unattended]
+                                      after a person's yes, while present: run the trusted install commands, then check again
        harness flow hints <flow>      harness settings a chosen system's step gets as a hint: <step> TAB <setting>
        harness flow copy <flow> <new> copy a flow into <project>/.harness/flows/<new> as an own flow
        harness flow render <flow> <role> [--step <id>] [--set NAME VALUE]... [--file NAME PATH]...
@@ -492,6 +494,7 @@ ho_flow_main() {
     steps) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_steps "$1" ;;
     plan) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_plan "$1" ;;
     preflight) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_preflight "$1" ;;
+    install) ho_flow_install "$@" ;;
     hints) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_hints "$1" ;;
     copy) [ $# -eq 2 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_copy "$1" "$2" ;;
     render) ho_flow_render "$@" ;;

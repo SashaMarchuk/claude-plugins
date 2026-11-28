@@ -95,6 +95,18 @@ assert_eq "#129 H-046: a merging profile with no gate is refused at run start (e
 assert_contains "#129 H-046: the refusal names the missing gate" "$(cat "$base/err")" "gate.use"
 assert_eq "#129 H-046: the refused start created no run" 0 "$(ls "$proj/.harness/runs" 2>/dev/null | wc -l | tr -d ' ')"
 mv "$base/user-config.keep" "$user/config.json"
+# H-073 D49: a start stopped by the start check shows the missing list and the attended install
+# offer on stderr (it went to /dev/null before), and creates no run.
+mkdir -p "$user/runtimes"
+jq '.command = "ho-no-such-rt" | .install_command = ["true"]' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$user/runtimes/ghostrt.json"
+cp "$user/config.json" "$base/user-config.keep"
+jq '.runtime.main = "ghostrt"' "$base/user-config.keep" > "$user/config.json"
+rc=0; "$h" run start >/dev/null 2>"$base/err" || rc=$?
+assert_eq "H-073: run start stops at the start check on a missing runtime (exit 69)" 69 "$rc"
+assert_contains "H-073: the stopped start shows the missing item" "$(cat "$base/err")" "runtime ghostrt: command ho-no-such-rt not found"
+assert_contains "D49: the stopped start shows the attended install offer" "$(cat "$base/err")" "harness flow install mini --yes"
+assert_eq "H-073: the start stopped by the start check created no run" 0 "$(ls "$proj/.harness/runs" 2>/dev/null | wc -l | tr -d ' ')"
+mv "$base/user-config.keep" "$user/config.json"
 out=$("$h" run start 2>"$base/err") || true
 run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
 assert_eq "#129: the orchestrator gets the run's user config folder" "export HO_USER_DIR=$user" \

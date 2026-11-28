@@ -65,7 +65,7 @@ printf 'body\n' > "$PWD/body.md"
 "$h" autonomy "$run" end 1 >/dev/null
 assert_contains "H-040 H-042 safe: the ticket ends in needs-review" "$("$h" tickets show 1)" "needs-review"
 
-# ---- gated: human gates after readiness, plan and PR; push and draft PR; no merge -------------
+# ---- gated: human gates before the readiness judge, at the plan and the PR; push and draft PR; no merge
 profile gated
 newrun
 assert_eq "D12 gated: push is allowed" 0 "$(check_rc push)"
@@ -75,6 +75,10 @@ assert_eq "D12 gated: a merge is refused" 77 "$(check_rc merge)"
 assert_eq "H-037 gated: the plan step waits for a human" 76 "$(check_rc step --step plan --for 1)"
 assert_eq "H-037 gated: the readiness point waits for a human" 76 "$(check_rc step --step readiness --for 1)"
 assert_eq "H-037 gated: the execute step is not gated" 0 "$(check_rc step --step execute --for 1)"
+# Issue #133 item 2: the readiness gate is checked at pickup, before the readiness judge runs, and
+# the profile's description says so.
+assert_contains "H-037 gated: the description puts the readiness approval before the readiness judge" \
+  "$(jq -r .description "$HO_PLUGIN_ROOT/autonomy/gated.json")" "before the readiness judge"
 rc=0; HO_SESSION_NAME=w HO_SESSION_ID=x "$h" autonomy "$run" approve 1 plan >/dev/null 2>&1 || rc=$?
 assert_eq "H-037: an approval from inside a harness session is refused" 77 "$rc"
 assert_eq "H-037: the gate still waits after the refused approval" 76 "$(check_rc step --step plan --for 1)"

@@ -345,7 +345,7 @@ The setting is read once at run start into `<run>/settings.json`. `bin/harness s
 An autonomy profile holds gates and permissions only; the steps stay in the flow config (D12, D37-FLOW-3). Four ready-made profiles ship in `autonomy/`. None of them deploys to production, and none names a stage environment.
 
 - `safe` (the default): plan, execution, review and verification run on this machine. No push, no PR and no merge, not even a local integration merge. The ticket ends in needs-review.
-- `gated`: a human approves the readiness point, the plan and the PR. It pushes, opens a draft PR and stops. No merge.
+- `gated`: a human approves each ticket before the readiness judge runs, then the plan and the PR. It pushes, opens a draft PR and stops. No merge.
 - `draft-pr`: no human gates. It pushes, opens a draft PR and stops. A human marks it ready and merges.
 - `full`: no human gates. It pushes, opens the PR, marks it ready and merges only when every mechanical condition holds (S8-08b). Then it runs the project's post-merge steps.
 - `custom`: set `autonomy.profile` to `custom` and every field in `autonomy.custom`, at your own risk. Only here may `merge` be `classifier`, and only here may `deploy_production` be true. A missing or unknown field is refused.

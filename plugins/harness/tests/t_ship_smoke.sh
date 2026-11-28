@@ -77,3 +77,53 @@ merge_into main merge >/dev/null
 assert_eq "H-051: on the confirmed default a failed smoke test gives 72" 72 "$(ship_rc merged "$lane")"
 assert_eq "H-045: that ticket is blocked, not done" "OPEN harness:blocked" "$(istate "$t9")"
 rm -f "$base/smoke-fail"
+
+# ---- Codex P2 (issue #133 item 5): the rollback of a fast-forward merge ---------------------------
+# A person fast-forwards the base to the pushed commit. The rollback reverts the lane's commits from
+# the base kept before the merge (.pre_merge_base), not the empty range S_SHA..S_SHA.
+# The project config again (the confirmed-default case above replaced cfg).
+cfg() { jq -n --arg p "$1" --argjson extra "${2:-$E}" '{schemaVersion: 2, autonomy: {profile: $p}} * $extra' > "$proj/.harness/config.json"; select_config "$proj"; }
+ff_main() { git -C "$base/remote.git" update-ref refs/heads/main "$1"; }
+on_main() { git -C "$base/remote.git" cat-file -e "main:$1" 2>/dev/null && echo yes || echo no; }
+reverted() { jq -c --arg l "$lane" 'select(.kind == "smoke-reverted" and .lane == $l)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+smoke_user
+: > "$base/smoke-fail"
+mkrun full '{"smoke": {"on_fail": "revert"}}'
+t5=$(issue "fifth")
+ship push "$lane" --ticket "$t5" --title fifth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+s5=$(jq -r .sha "$run/ship/$lane.json"); old5=$(remote_sha main)
+assert_eq "H-051 setup: the base can fast-forward to the pushed commit" 0 "$(git -C "$base/remote.git" merge-base --is-ancestor "$old5" "$s5" && echo 0 || echo 1)"
+ff_main "$s5"
+assert_eq "H-051: after a fast-forward merge the failed smoke test still gives 72" 72 "$(ship_rc merged "$lane")"
+assert_eq "H-051: the fast-forward merge is reverted" 1 "$(reverted)"
+assert_eq "H-051: the lane's file is gone from the base" no "$(on_main "f$n.txt")"
+assert_eq "H-051: the files from before the merge stay" yes "$(on_main shared.txt)"
+assert_eq "H-051: the revert sits on top of the merged commit" 0 "$(git -C "$base/remote.git" merge-base --is-ancestor "$s5" main && echo 0 || echo 1)"
+
+# A fast-forward, then one more commit on the base: that commit is not the one reverted.
+: > "$base/smoke-fail"
+mkrun full '{"smoke": {"on_fail": "revert"}}'
+t6=$(issue "sixth")
+ship push "$lane" --ticket "$t6" --title sixth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+s6=$(jq -r .sha "$run/ship/$lane.json")
+ff_main "$s6"
+git clone -q "$base/remote.git" "$base/o6" 2>/dev/null
+printf 'other\n' > "$base/o6/other6.txt"; git -C "$base/o6" add other6.txt; git -C "$base/o6" commit -qm other; git -C "$base/o6" push -q origin main
+assert_eq "H-051: a fast-forward followed by another commit: 72" 72 "$(ship_rc merged "$lane")"
+assert_eq "H-051: that shipment is reverted" 1 "$(reverted)"
+assert_eq "H-051: the lane's file is gone from the base" no "$(on_main "f$n.txt")"
+assert_eq "H-051: the later commit's file stays" yes "$(on_main other6.txt)"
+
+# With no base kept from before the merge, the rollback is left to a person.
+: > "$base/smoke-fail"
+mkrun full '{"smoke": {"on_fail": "revert"}}'
+t7=$(issue "seventh")
+ship push "$lane" --ticket "$t7" --title seventh >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+s7=$(jq -r .sha "$run/ship/$lane.json")
+jq 'del(.pre_merge_base)' "$run/ship/$lane.json" > "$base/r7.json" && mv "$base/r7.json" "$run/ship/$lane.json"
+ff_main "$s7"
+assert_eq "H-051: no kept base: still 72" 72 "$(ship_rc merged "$lane")"
+assert_eq "H-051: no kept base: nothing is reverted, the base is unchanged" "0 $s7" "$(reverted) $(remote_sha main)"
+assert_eq "H-051: no kept base: a person is asked to revert" 1 \
+  "$(jq -c --arg t "revert of ticket $t7 failed" 'select(.kind == "owner-action" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+rm -f "$base/smoke-fail"

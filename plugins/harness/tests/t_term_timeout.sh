@@ -11,7 +11,8 @@ base=$(cd -P "$PWD" && pwd)
 proj="$base/proj"
 mkdir -p "$proj/.harness" "$base/hang"
 export HO_PROJECT_DIR="$proj" HO_USER_DIR="$base/user"
-printf '{"schemaVersion":2,"terminal":{"app":"iterm2","enter_delay_seconds":0,"call_timeout_seconds":1}}\n' > "$proj/.harness/config.json"
+printf '{"schemaVersion":2,"terminal":{"app":"iterm2","call_timeout_seconds":1}}\n' > "$proj/.harness/config.json"
+mkdir -p "$HO_USER_DIR"; printf '{"schemaVersion":2,"terminal":{"enter_delay_seconds":0}}\n' > "$HO_USER_DIR/config.json"
 select_config "$proj"
 HO_RUN_DIR=$("$HO_PLUGIN_ROOT/bin/harness" run new) HO_RUN_ID=$(basename "$HO_RUN_DIR")
 printf '#!/bin/bash\necho $$ > %q\nexec sleep 600\n' "$base/hang/pid" > "$base/hang/osascript"

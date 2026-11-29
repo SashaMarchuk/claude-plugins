@@ -11,7 +11,10 @@ base=$(cd -P "$PWD" && pwd)
 proj="$base/proj"
 mkdir -p "$proj/.harness"
 export HO_PROJECT_DIR="$proj" HO_USER_DIR="$base/user"
-set_app() { printf '{"schemaVersion":2,"terminal":{"app":"%s","enter_delay_seconds":0}}\n' "$1" > "$proj/.harness/config.json"; }
+set_app() {
+  printf '{"schemaVersion":2,"terminal":{"app":"%s"}}\n' "$1" > "$proj/.harness/config.json"
+  mkdir -p "$HO_USER_DIR"; printf '{"schemaVersion":2,"terminal":{"enter_delay_seconds":0}}\n' > "$HO_USER_DIR/config.json"
+}
 set_app tmux
 select_config "$proj"
 HO_RUN_DIR=$("$HO_PLUGIN_ROOT/bin/harness" run new) HO_RUN_ID=$(basename "$HO_RUN_DIR")
@@ -63,7 +66,7 @@ for backend in tmux iterm2; do
   : > "$f1.in"
   # Codex P2 (PR #95, round 4): an Enter delay above 10 s, or not a number, is refused (78)
   # before anything is typed.
-  jq '.terminal.enter_delay_seconds = 11' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+  jq '.terminal.enter_delay_seconds = 11' "$HO_USER_DIR/config.json" > "$base/c.json" && mv "$base/c.json" "$HO_USER_DIR/config.json"
   assert_exit "$t: an Enter delay above 10 s is refused (78)" 78 ho_term_send "$h1" "$o1" "$s1" "/exit"
   assert_eq "$t: with a refused Enter delay nothing is typed" "" "$(cat "$f1.in")"
   set_app "$backend"
@@ -213,3 +216,22 @@ assert_exit "Rebuild terminal adapter: an unknown backend is refused" 65 ho_term
 # outside the ho_flat handler, no iTerm2 script may use "contents of" or "repeat with x in".
 bad=$(awk '/^on ho_flat/,/^end ho_flat/ {next} /contents of|repeat with [a-z0-9_]+ in /' "$HO_PLUGIN_ROOT/lib/term.sh" | grep -v '^ *#' | grep -v '^-- ' || true)
 assert_eq "iTerm2 scripts: no 'contents of' or 'repeat with x in' inside the app tell" "" "$bad"
+
+# terminal.enter_delay_seconds is read from the user config only, like the delivery settings: a
+# project value is ignored with one line on stderr (owner interview answer; build lead item E).
+printf '{"schemaVersion":2,"terminal":{"app":"tmux","enter_delay_seconds":7}}\n' > "$proj/.harness/config.json"
+mkdir -p "$HO_USER_DIR"
+printf '{"schemaVersion":2,"terminal":{"enter_delay_seconds":3}}\n' > "$HO_USER_DIR/config.json"
+d=$(ho_term_enter_delay 2>"$base/ed.err") || d="rc$?"
+assert_eq "E: the Enter delay comes from the user config, not the project config" "3" "$d"
+assert_contains "E: the ignored project value is named on stderr" "$(cat "$base/ed.err")" "ignored"
+assert_eq "E: the ignored project value gives one line" "1" "$(wc -l < "$base/ed.err" | tr -d ' ')"
+printf '{"schemaVersion":2,"terminal":{"app":"tmux","enter_delay_seconds":11}}\n' > "$proj/.harness/config.json"
+d=$(ho_term_enter_delay 2>/dev/null) || d="rc$?"
+assert_eq "E: a bad project value is ignored too (the user value counts)" "3" "$d"
+printf '{"schemaVersion":2}\n' > "$HO_USER_DIR/config.json"
+d=$(ho_term_enter_delay 2>/dev/null) || d="rc$?"
+assert_eq "E: with no user value the default (2) applies" "2" "$d"
+printf '{"schemaVersion":2,"terminal":{"app":"tmux"}}\n' > "$proj/.harness/config.json"
+d=$(ho_term_enter_delay 2>"$base/ed2.err") || d="rc$?"
+assert_eq "E: no project value gives no stderr line" "" "$(cat "$base/ed2.err")"

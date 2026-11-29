@@ -104,12 +104,24 @@ ho_term_open() {
   "ho_term_${backend}_open" "$group" "$title" "$launcher" "$owner" "$sid"
 }
 
-# ho_term_enter_delay: terminal.enter_delay_seconds as a JSON number, whole, from 0 to 10. A
-# string, a non-number or a larger value is refused (78) before anything is typed, so a config value
-# cannot hold a send open for long (PR #95 review).
+# ho_term_enter_delay: terminal.enter_delay_seconds as a JSON number, whole, from 0 to 10, from
+# the user config only, like the delivery settings: a repository must not change how long a typed
+# line waits before Enter. A project value is ignored, with one line on stderr (owner interview
+# answer; build lead item E). A string, a non-number or a larger value in the user config is
+# refused (78) before anything is typed, so a config value cannot hold a send open for long
+# (PR #95 review).
 ho_term_enter_delay() {
-  local v
-  v=$(ho_cfg '.terminal.enter_delay_seconds | if . == null then null elif type == "number" then tostring else "x" end' 2) || return 78
+  local v u
+  if [ -n "$(jq -c '.terminal.enter_delay_seconds | if . == null then empty else tojson end' \
+      "$(ho_project_config_file "${HO_PROJECT_DIR:-}")" 2>/dev/null)" ]; then
+    printf 'harness: the project config sets terminal.enter_delay_seconds; it is read from the user config %s only, so the project value is ignored\n' "$(ho_user_config)" >&2
+  fi
+  u=$(ho_user_config)
+  ho_config_file_check "$u"
+  v=2
+  if [ -f "$u" ]; then
+    v=$(jq -r '.terminal.enter_delay_seconds | if . == null then "2" elif type == "number" then tostring else "x" end' "$u" 2>/dev/null) || return 78
+  fi
   case $v in '' | *[!0-9]*) v=x ;; esac
   if [ "$v" = x ] || [ "${#v}" -gt 2 ] || [ "$((10#$v))" -gt 10 ]; then
     echo "harness: terminal.enter_delay_seconds must be a whole number from 0 to 10" >&2

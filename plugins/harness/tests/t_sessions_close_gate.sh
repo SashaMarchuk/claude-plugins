@@ -5,6 +5,8 @@
 # session open and exits 1, as a busy close does. All screen text here is synthetic.
 export HO_FAKE_CLAUDE_IDLE=1
 . "$HO_TESTS_DIR/sessions-setup.sh"
+# The Enter delay is a user-config setting (build lead item E).
+set_delay() { jq --argjson d "$1" '.terminal.enter_delay_seconds = $d' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"; }
 fin() { printf '%s/%s.in' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
 fout() { printf '%s/%s.out' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
 # shown <name>: wait until the fake session has drawn its first screen.
@@ -110,7 +112,7 @@ assert_eq "D42g: the retry adds no second owner-action line" 1 "$(owner_actions 
 
 # A busy mark that appears during the Enter delay gets no Enter.
 cp "$proj/.harness/config.json" "$base/c133.bak"
-jq '.terminal.enter_delay_seconds = 2' "$base/c133.bak" > "$proj/.harness/config.json"
+set_delay 2
 launch e2 >/dev/null; shown e2
 p=$(rec e2 .pid)
 "$h" session "$run" close e2 > "$base/e2.out" 2>&1 &
@@ -118,7 +120,7 @@ cp2=$!
 i=0; while [ ! -s "$(fin e2)" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
 printf 'Thinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout e2)"
 rc=0; wait "$cp2" || rc=$?
-cp "$base/c133.bak" "$proj/.harness/config.json"
+cp "$base/c133.bak" "$proj/.harness/config.json"; set_delay 0
 assert_eq "D42g: a busy mark during the Enter delay gets no Enter (exit 1)" "1 " "$rc $(enter_to e2)"
 assert_eq "D42g: that session keeps running" yes "$(alive "$p" && echo yes || echo no)"
 assert_eq "D42g: one owner-action line for it" 1 "$(owner_actions e2)"

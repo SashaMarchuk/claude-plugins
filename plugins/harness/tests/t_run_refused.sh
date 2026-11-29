@@ -27,13 +27,13 @@ cat > "$proj/.harness/config.json" <<'JSON'
 {"schemaVersion": 2,
  "flow": {"use": "basic"}, "requirements": {"format": "none"},
  "autonomy": {"profile": "safe"},
- "terminal": {"app": "tmux", "enter_delay_seconds": 0},
+ "terminal": {"app": "tmux"},
  "session": {"boot_timeout_seconds": 30, "close_timeout_seconds": 5, "boot_grace_seconds": 5, "fatal_hold_seconds": 0},
  "watch": {"service_url": "https://service.invalid/", "internet_url": "https://net.invalid/", "cycle_seconds": 1},
  "limits": {"workers": 1}}
 JSON
 cat > "$user/config.json" <<'JSON'
-{"schemaVersion": 2, "runtime": {"main": "claude-code"},
+{"schemaVersion": 2, "runtime": {"main": "claude-code"}, "terminal": {"enter_delay_seconds": 0},
  "delivery": {"wait_seconds": 2, "message_timeout_seconds": 1}}
 JSON
 select_config "$proj"

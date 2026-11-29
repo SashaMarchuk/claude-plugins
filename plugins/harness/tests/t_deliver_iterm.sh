@@ -6,6 +6,8 @@
 # log that proves nothing gets 0 bytes. Typed text counts only with a transcript entry that
 # carries its id. All screen text here is synthetic.
 . "$HO_TESTS_DIR/sessions-setup.sh"
+# The Enter delay is a user-config setting (build lead item E).
+set_delay() { jq --argjson d "$1" '.terminal.enter_delay_seconds = $d' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"; }
 run=$("$h" run new --workers 50)
 
 # A copy of the plugin with a test runtime whose message command is the fake sender.
@@ -110,7 +112,7 @@ assert_eq "D37-SESSIONS-6: typed but not sent writes one owner-action line" 1 "$
 
 # ---- D37-SESSIONS-6: a turn that starts between the typing and Enter gets no Enter ----------
 cp "$proj/.harness/config.json" "$base/c.bak"
-jq '.terminal.enter_delay_seconds = 2' "$base/c.bak" > "$proj/.harness/config.json"
+set_delay 2
 start f1
 idle_screen f1
 HO_FAKE_MSG_MODE=fail "$h" session "$run" deliver f1 --text "run the unit tests" > "$base/f1.out" 2>&1 &
@@ -133,4 +135,4 @@ rc=0; wait "$dp" || rc=$?
 assert_eq "D37-SESSIONS-6: with --force-send, a lost hook proof before Enter still gets no Enter (exit 1)" "1 1 0" "$rc $(inlines f2) $(enters f2)"
 assert_contains "D42g: the forced delivery tells the owner the typed text waits on the input line" \
   "$(jq -r 'select(.kind == "owner-action") | .title' "$run/ledger.jsonl")" "typed text waits on the input line of session f2"
-cp "$base/c.bak" "$proj/.harness/config.json"
+cp "$base/c.bak" "$proj/.harness/config.json"; set_delay 0

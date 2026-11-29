@@ -44,7 +44,7 @@
 # Settings: terminal.typed_max_bytes (800, at most 1000), delivery.wait_seconds (30, how long
 # each route waits for the proof), delivery.message_timeout_seconds (30, for the message
 # command itself), delivery.message_kill_grace_seconds (2, between SIGTERM and SIGKILL of a
-# stopped message command), terminal.enter_delay_seconds (2, 0 to 10; anything else exits 78).
+# stopped message command), terminal.enter_delay_seconds (2, 0 to 10, user config only; anything else exits 78).
 # Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger),
 # 64 usage, 65 refused, 66 no such session of this run, 78 runtime data missing or a setting
 # out of range.

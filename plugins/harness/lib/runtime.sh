@@ -376,8 +376,7 @@ EOF_ANEED
 # shell reads the command. The whole check runs again
 # afterwards, and its exit code is the result.
 ho_flow_install() {
-  local flow="" yes=0 unatt=0 proj pcfg ucfg offers rc key src argv prog path seen="" icwd irc
-  local -a args
+  local flow="" yes=0 unatt=0 proj ucfg offers rc key src argv seen=""
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1 ;;
@@ -388,21 +387,14 @@ ho_flow_install() {
     shift
   done
   [ -n "$flow" ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }
-  if [ "$unatt" = 1 ] || [ -n "${HO_SESSION_ROLE:-}" ] || [ -n "${HO_RUN_DIR:-}" ]; then
-    echo "harness: attention: an unattended start, a restart or a resume never installs anything. A person runs /harness:run and says yes to set up the missing items; nothing was installed" >&2
-    exit "$HO_EXIT_CONFIRM"
-  fi
+  ho_install_attended_check "$unatt" "/harness:run"
   [ "$yes" = 1 ] || { echo "harness: flow install runs install commands only after the person's yes (--yes); nothing was installed" >&2; exit "$HO_EXIT_USAGE"; }
   proj=$(ho_project_root 2>/dev/null) || { echo "harness: flow install needs a project (a folder with .harness/config.json)" >&2; exit "$HO_EXIT_FLOW"; }
   # The guards below (ho_session_clean_path, ho_session_runtime_path_ok) read HO_PROJECT_DIR in
   # this process; the start check sets it only in its subshell (D61).
   # shellcheck disable=SC2034
   HO_PROJECT_DIR=$proj
-  pcfg=$(ho_project_config_file "$proj")
-  if [ -f "$pcfg" ] && jq -e '(.setup // {}) | has("install_commands")' "$pcfg" >/dev/null 2>&1; then
-    echo "harness: the project config $pcfg holds setup.install_commands; an install command comes only from the user config or a runtime profile (D37-FLOW-8). Move it to the user config; nothing was installed" >&2
-    exit "$HO_EXIT_FLOW"
-  fi
+  ho_install_project_config_check "$proj"
   ucfg=$(ho_user_config)
   if [ -f "$ucfg" ] && ! jq -e '(.setup.install_commands // {}) | type == "object" and (to_entries | all(
       (.key | test("\\A(runtime|skill|agent):[a-z0-9][a-z0-9:-]*\\z"))
@@ -423,26 +415,110 @@ ho_flow_install() {
     esac
     case " $seen " in *" $argv "*) continue ;; esac
     seen="$seen $argv"
-    args=()
-    while IFS= read -r -d '' a; do args+=("$a"); done < <(printf '%s' "$argv" | jq -j '.[] | ., "\u0000"')
-    prog=${args[0]}
-    path=$(PATH=$(ho_session_clean_path) command -v "$prog" 2>/dev/null || true)
-    case $path in /*) ;; *) echo "not run: $key: the install program $prog is not found"; continue ;; esac
-    if ! ho_session_runtime_path_ok "$path" 2>/dev/null; then
-      echo "not run: $key: the install program $path is inside the project; it is never run"; continue
-    fi
-    echo "install: $key ($src): $(printf '%s' "$argv" | jq -r 'join(" ")')"
-    # It runs with the clean PATH, so a helper it calls by name never comes from the project,
-    # and from a new empty folder outside the project (D61).
-    icwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-install.XXXXXX") || ho_die "mktemp failed"
-    irc=0
-    (cd "$icwd" && /usr/bin/env PATH="$(ho_session_clean_path)" "$path" "${args[@]:1}" < /dev/null >&2) || irc=$?
-    rm -rf "$icwd"
-    if [ "$irc" -eq 0 ]; then echo "installed: $key"; else echo "install failed: $key (exit $irc)"; fi
+    ho_install_run "$key" "$src" "$argv" || true
   done < "$offers"
   rm -f "$offers"
   echo "checking again:"
   rc=0
   ( ho_flow_preflight "$flow" ) || rc=$?
   exit "$rc"
+}
+
+# ho_install_attended_check <unattended 0|1> <command a person runs>: D49. An unattended start, a
+# restart, a resume and any call from inside a harness run or session never install: exit 73
+# with an attention notice.
+ho_install_attended_check() {
+  if [ "$1" = 1 ] || [ -n "${HO_SESSION_ROLE:-}" ] || [ -n "${HO_RUN_DIR:-}" ]; then
+    echo "harness: attention: an unattended start, a restart or a resume never installs anything. A person runs $2 and says yes to set it up; nothing was installed" >&2
+    exit "$HO_EXIT_CONFIRM"
+  fi
+}
+
+# ho_install_project_config_check <project>: D37-FLOW-8 a. A project config that holds install
+# commands is refused (exit 78); an install command never comes from a repository file.
+ho_install_project_config_check() {
+  local pcfg
+  pcfg=$(ho_project_config_file "$1")
+  if [ -f "$pcfg" ] && jq -e '(.setup // {}) | has("install_commands")' "$pcfg" >/dev/null 2>&1; then
+    echo "harness: the project config $pcfg holds setup.install_commands; an install command comes only from the user config or the plugin's own data (D37-FLOW-8). Move it to the user config; nothing was installed" >&2
+    exit "$HO_EXIT_FLOW"
+  fi
+}
+
+# ho_install_run <key> <source> <argv JSON>: run one trusted install command (D49, D61). The
+# program is looked up on the clean PATH and is never one inside the project (HO_PROJECT_DIR);
+# it runs with the clean PATH, from a new empty folder outside the project, with no input, and
+# no shell reads the command. Prints one result line. 0 installed, 1 failed, 2 not run.
+ho_install_run() {
+  local key=$1 src=$2 argv=$3 prog path icwd irc a
+  local -a args=()
+  while IFS= read -r -d '' a; do args+=("$a"); done < <(printf '%s' "$argv" | jq -j '.[] | ., "\u0000"')
+  prog=${args[0]}
+  path=$(PATH=$(ho_session_clean_path) command -v "$prog" 2>/dev/null || true)
+  case $path in /*) ;; *) echo "not run: $key: the install program $prog is not found"; return 2 ;; esac
+  if ! ho_session_runtime_path_ok "$path" 2>/dev/null; then
+    echo "not run: $key: the install program $path is inside the project; it is never run"; return 2
+  fi
+  echo "install: $key ($src): $(printf '%s' "$argv" | jq -r 'join(" ")')"
+  # It runs with the clean PATH, so a helper it calls by name never comes from the project,
+  # and from a new empty folder outside the project (D61).
+  icwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-install.XXXXXX") || ho_die "mktemp failed"
+  irc=0
+  (cd "$icwd" && /usr/bin/env PATH="$(ho_session_clean_path)" "$path" "${args[@]:1}" < /dev/null >&2) || irc=$?
+  rm -rf "$icwd"
+  if [ "$irc" -eq 0 ]; then echo "installed: $key"; return 0; fi
+  echo "install failed: $key (exit $irc)"; return 1
+}
+
+# harness config openspec [--yes] [--unattended]: the OpenSpec CLI for /harness:config (H-076 with
+# H-073, D49). The install command is fixed plugin data, pinned to one version
+# (tools/openspec.json, install_command); a project file never gives it, and the user config
+# does not override it (agent decision under D37). Without --yes it prints whether the CLI is on
+# the clean PATH and, if not, the exact install command, and installs nothing (exit 69 when
+# missing). With --yes, the person's separate yes, it runs that command while the person is
+# present, then checks again. Unattended it never installs (exit 73).
+ho_config_openspec() {
+  local yes=0 unatt=0 data argv cmd proj found irc
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) yes=1 ;;
+      --unattended) unatt=1 ;;
+      *) ho_config_usage; exit "$HO_EXIT_USAGE" ;;
+    esac
+    shift
+  done
+  data="$HO_ROOT/tools/openspec.json"
+  argv=$(jq -ce '.install_command | select(type == "array" and length > 0 and all(type == "string" and length > 0))' "$data" 2>/dev/null) \
+    || { echo "harness: the plugin data $data has no valid install_command" >&2; exit "$HO_EXIT_FLOW"; }
+  cmd=$(printf '%s' "$argv" | jq -r 'join(" ")')
+  # The project the guards keep out of PATH: the harness project, else the git checkout, else here.
+  proj=$(ho_project_root 2>/dev/null) || proj=$(git rev-parse --show-toplevel 2>/dev/null) || proj=$PWD
+  # shellcheck disable=SC2034
+  HO_PROJECT_DIR=$proj
+  if [ "$yes" = 1 ]; then
+    ho_install_attended_check "$unatt" "/harness:config"
+    ho_install_project_config_check "$proj"
+  fi
+  found=$(ho_config_openspec_path)
+  if [ -n "$found" ]; then printf 'openspec CLI present: %s\n' "$found"; return 0; fi
+  if [ "$yes" != 1 ]; then
+    printf 'openspec CLI missing. Install command (plugin data, pinned): %s\n' "$cmd"
+    printf 'After the person'"'"'s separate yes to that command: harness config openspec --yes\n'
+    exit "$HO_EXIT_UNAVAILABLE"
+  fi
+  irc=0
+  ho_install_run "tool:openspec" "plugin data $data" "$argv" || irc=$?
+  found=$(ho_config_openspec_path)
+  if [ -n "$found" ]; then printf 'openspec CLI present: %s\n' "$found"; return 0; fi
+  printf 'openspec CLI still missing. Install command (plugin data, pinned): %s\n' "$cmd"
+  exit "$HO_EXIT_UNAVAILABLE"
+}
+
+# ho_config_openspec_path: print the openspec command on the clean PATH, never one inside the
+# project (D61); print nothing when there is none.
+ho_config_openspec_path() {
+  local p
+  p=$(PATH=$(ho_session_clean_path) command -v openspec 2>/dev/null || true)
+  case $p in /*) ho_session_runtime_path_ok "$p" 2>/dev/null && printf '%s\n' "$p" ;; esac
+  return 0
 }

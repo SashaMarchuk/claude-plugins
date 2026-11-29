@@ -104,3 +104,12 @@ for form in "get" "get --int"; do
   assert_eq "Rebuild reuse config: 'config $form' with no key exits 64" "64" "$rc"
   assert_contains "Rebuild reuse config: 'config $form' with no key prints usage" "$err" "usage: harness config get"
 done
+
+# 3a.1 finding 2: /harness:config names the engine's user folder, never a fixed home path, and
+# the engine prints it: config path follows HO_USER_DIR (issue #129 user folder).
+ud="$PWD/my user dir"; mkdir -p "$ud"
+assert_eq "H-127: config path prints the user config in HO_USER_DIR" "$ud/config.json" "$(HO_USER_DIR="$ud/" "$h" config path)"
+assert_eq "H-127: config path without HO_USER_DIR uses the default under HOME" "$HOME/.claude/harness/config.json" "$(env -u HO_USER_DIR "$h" config path)"
+assert_exit "H-127: config path refuses a relative HO_USER_DIR (exit 65)" 65 env HO_USER_DIR=rel "$h" config path
+assert_eq "H-127: /harness:config names no fixed user config path" "" "$(grep -n '~/.claude/harness' "$HO_PLUGIN_ROOT/commands/config.md" || true)"
+assert_contains "H-127: /harness:config reads the user config the engine names" "$(cat "$HO_PLUGIN_ROOT/commands/config.md")" "config path"

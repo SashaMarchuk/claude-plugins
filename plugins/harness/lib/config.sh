@@ -189,6 +189,7 @@ usage: harness config get <jq-path> [default] | config get --int <jq-path> <defa
        harness config status                     the local selection, as JSON
        harness config gate [--unattended]        the start check: 0 may start, 73 stops and asks
        harness config language                   the agent language (English by default)
+       harness config path                       the user config file (HO_USER_DIR, else the default)
        harness config openspec [--yes]           the OpenSpec CLI: present, or the pinned install
                                                  command; --yes runs it after the person's yes (D49)
 USAGE
@@ -237,6 +238,13 @@ ho_config_main() {
     gate) shift; ho_sel_gate "$@" || exit $? ;;
     language) ho_sel_language || exit $? ;;
     openspec) shift; ho_config_openspec "$@" ;;
+    path)
+      # The user config this command runs with: $HO_USER_DIR/config.json, by default under HOME.
+      local ud
+      [ $# -eq 1 ] || { ho_config_usage; exit 64; }
+      ud=$(ho_user_dir) || exit $?
+      printf '%s/config.json\n' "$ud"
+      ;;
     *) ho_config_usage; exit 64 ;;
   esac
 }

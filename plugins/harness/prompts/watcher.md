@@ -14,5 +14,6 @@ Repeat until `harness state "$HO_RUN_DIR" stopped` and the run end say the run i
    hour (design D23). Never start an orchestrator another way.
 3. If `harness watch "$HO_RUN_DIR" pid-check` fails, the watch script is gone; the orchestrator's
    next tick starts it again. Record nothing for that.
-4. Run `harness run wait "$HO_RUN_DIR" 120`; it returns early on a stop or the run end. When it
-   prints `ended`, end your turn.
+4. Run `harness run wait "$HO_RUN_DIR" 90` in the foreground; it stays under the 2-minute mark at
+   which a shell command moves to the background, and it returns early on a stop or the run end.
+   When it prints `ended`, end your turn.

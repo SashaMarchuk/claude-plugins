@@ -1320,12 +1320,39 @@ ho_session_close() {
   fi
   local deadline
   deadline=$(( $(date +%s) + $(ho_cfg_int '.session.close_timeout_seconds' 90) ))
+  # The exit panel (field report): with background work running, the runtime may answer the exit
+  # command with a panel that asks whether to stop that work. While the process lives, the screen
+  # is read every second or two; when it shows that panel with its stop-and-exit choice
+  # (lib/screen.sh ho_screen_exit_panel), the key the runtime profile names (exit_panel.choose_key,
+  # one digit, typed without Enter) is typed once. The choice that moves the work to the
+  # background is never picked: it would leave a process behind. Any other screen gets nothing,
+  # and the deadline stays the same.
+  local pkey pat pcap
+  pkey=$(jq -r '.exit_panel.choose_key // "" | strings' "$profile" 2>/dev/null) || pkey=""
+  case $pkey in [1-9]) ;; *) pkey="" ;; esac
+  pat=$(( $(date +%s) + 1 ))
   while [ "$(ho_live_sid_state "$pid" "$sid")" != gone ]; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
       rm -f "$closing"
       ho_ledger_append session-close-timeout name "$name" session_id "$sid" pid "$pid"
       printf 'harness: session %s (pid %s) is still busy; left open, never forced. Close it again later.\n' "$name" "$pid" >&2
       return 1
+    fi
+    if [ -n "$pkey" ] && [ "$(date +%s)" -ge "$pat" ]; then
+      pat=$(( $(date +%s) + 1 ))
+      pcap="$HO_RUN_DIR/screen/$name.close.txt"
+      mkdir -p "$HO_RUN_DIR/screen" && chmod 700 "$HO_RUN_DIR/screen" 2>/dev/null || true
+      # A subshell: the capture resets the terminal backend this close still needs.
+      if (ho_session_capture "$name" "$pcap") 2>/dev/null && ho_screen_exit_panel "$pcap" "$profile"; then
+        rm -f "$pcap"
+        ho_ledger_append session-close-exit-panel name "$name" session_id "$sid" \
+          result "the exit panel for running background work showed; its choice that stops the work and exits was typed"
+        rc=0
+        ho_term_type "$handle" "$tag" "$sid" "$pkey" || rc=$?
+        [ "$rc" -eq 0 ] || ho_ledger_append session-close-failed name "$name" reason "the exit panel choice could not be typed"
+        pkey=""
+      fi
+      rm -f "$pcap"
     fi
     sleep 0.2
   done

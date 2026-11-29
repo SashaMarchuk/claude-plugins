@@ -162,6 +162,10 @@
   "permission_prompt": {
     "accept_once": "enter"
   },
+  "_comment_exit_panel": "Field report: with background work running (for example a shell the runtime moved to the background), the exit command may show an exit panel that asks whether to stop that work. A graceful close then types this key once, without Enter: the digit of the panel's choice that stops the work and exits. The choice that moves the work to the background is never picked. The panel's patterns (exit_panel.anchor and exit_panel.choice, the choice starting with this digit) belong in the screen pattern file. Assumed, not yet checked against a real panel: a digit picks its choice at once.",
+  "exit_panel": {
+    "choose_key": "1"
+  },
   "force_send": {
     "bytes": [
       24,

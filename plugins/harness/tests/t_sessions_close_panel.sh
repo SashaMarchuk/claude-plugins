@@ -23,17 +23,23 @@ typed_after_exit() { calls | grep -E "send-text $(rec "$1" .handle) " | grep -vF
 ledger_kind() { jq -c --arg n "$1" --arg k "$2" 'select(.kind == $k and .name == $n)' "$run/ledger.jsonl"; }
 
 # The panels (synthetic text): unboxed with a cursor mark, and drawn in a box.
+# The plain one has the real layout: a top rule, two-space indents, one line per running task,
+# the cursor mark on the first choice and a footer.
 cat > "$base/panel-plain.txt" <<'TXT'
 earlier work of the session
+────────────────────────────────────
+  zq work runs in the back zq
 
- zq work runs in the back zq
- zq these stop when you leave: shell zq
+  zq these stop when you leave:
+  shell · zq first task zq
+  shell · zq second task zq
+  shell · zq third task zq
 
- ❯ 1. zq stop it and leave zq
-   2. zq keep it and leave zq
-   3. zq stay zq
+  ❯ 1. zq stop it and leave zq
+    2. zq keep it and leave zq
+    3. zq stay zq
 
- zq enter picks zq
+  zq enter picks · esc leaves zq
 TXT
 cat > "$base/panel-box.txt" <<'TXT'
 ╭──────────────────────────────────╮
@@ -95,7 +101,7 @@ assert_eq "D37-RUNTIME-1: with no key in the profile nothing is pressed; the clo
 # key cannot pick another choice of the panel. The codex profile names no panel.
 key=$(jq -r '.exit_panel.choose_key // "" | strings' "$HO_PLUGIN_ROOT/runtimes/claude-code.json")
 assert_eq "D37-RUNTIME-1: the shipped claude-code profile names one digit as the exit panel key" yes \
-  "$(case $key in [1-9]) echo yes ;; *) echo no ;; esac)"
+  "$(printf '%s' "$key" | grep -qx '[1-9]' && echo yes || echo no)"
 assert_eq "D37-RUNTIME-1: the shipped screen data has the panel header and a stop choice for that key" yes \
   "$(jq -e --arg k "$key" '(.exit_panel.anchor | type == "string" and length > 0)
       and (.exit_panel.choice | type == "string" and startswith($k + "\\."))' \

@@ -302,6 +302,15 @@ Source: interview 2026-11-24 R24.2; S8-24; owner decision 2026-11-29
 - **THEN** the harness does not count the instruction as delivered
 - **AND** it types nothing unless the message failed with proof, and otherwise records one owner action (design.md D37-SESSIONS-6)
 
+#### Scenario: The Enter delay comes from the user config (design.md D37-SESSIONS-10)
+- **WHEN** the harness types a line into a session and then sends its Enter key
+- **THEN** it waits the Enter delay from the user config, or the default when the user config sets none, like the other delivery settings
+
+#### Scenario: A project config sets the Enter delay (design.md D37-SESSIONS-10)
+- **WHEN** the selected project config sets the Enter delay
+- **THEN** the harness ignores that value and writes one line that says so
+- **AND** it does not refuse the config, and the run continues with the user value or the default
+
 ### Requirement: H-102 Non-interactive mode only where the rule allows; the result and the log suffice
 The harness SHALL launch a session in non-interactive mode (`claude -p`) only where a documented rule allows it. The rule, including the check of whether MCP access works in that mode, is an agent decision; see design.md D30. For a session launched this way, the result and the log SHALL be enough; the owner does not need to watch it live.
 

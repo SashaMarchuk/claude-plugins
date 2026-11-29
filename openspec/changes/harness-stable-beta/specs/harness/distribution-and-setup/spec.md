@@ -56,6 +56,8 @@ Decided: design.md D33a
 ### Requirement: H-128 The harness configuration skill builds the config profile and offers existing configs
 The harness configuration skill SHALL cover the autonomy settings and every other setting the plugin can configure, and SHALL build a config profile from the answers. It SHALL stay relatively short. It SHALL read what it can from the person's memory and from what is installed. If configs already exist in the repository, it SHALL offer to use them. If none exist, it SHALL interview the person from scratch.
 
+Decided: design.md D37-DISTRIBUTION-2
+
 Source: interview 2026-11-24 R27.8
 
 #### Scenario: The repository already has configs
@@ -81,6 +83,13 @@ Source: interview 2026-11-24 R27.8
 - **WHEN** the skill reaches the limits settings
 - **THEN** it offers a threshold of 90% for every window
 - **AND** it switches thresholds on only after a yes (H-110)
+
+#### Scenario: A 0.6.0 config stops the skill (design.md D37-DISTRIBUTION-2)
+- **WHEN** a person runs the harness configuration skill and a config file is a 0.6.0 config, with `schemaVersion` 1
+- **THEN** the skill tells the person and offers to move the file aside to `<file>.0.6.0.json`
+- **AND** it moves the file only after the person's yes, and it never edits or deletes it
+- **AND** after the move it recommends the autonomy profile that the migrate command prints for the moved file
+- **AND** on a no it changes nothing and stops
 
 ### Requirement: H-129 The project setup skill applies AI-development practices
 The project setup skill SHALL apply AI-development best practices to the repository, so that AI development there is more reliable. The scenarios give examples; the list is open, not the full set. The skill MUST NOT set up a flow system such as GSD (design.md D37-DISTRIBUTION-1).
@@ -258,6 +267,12 @@ Decided: design.md D50
 #### Scenario: The approved state changes only after a yes
 - **WHEN** the start finds a change and nobody says yes to it
 - **THEN** the record of the approved state stays as it was
+
+#### Scenario: A 0.6.0 config is found (design.md D37-DISTRIBUTION-2)
+- **WHEN** the harness reads a config file with `schemaVersion` 1, from 0.6.0
+- **THEN** it refuses the file and never rewrites it
+- **AND** the message names the exact one-step fix: move the file aside to `<file>.0.6.0.json`, then run `/harness:config` again
+- **AND** it names the autonomy migrate command, which prints the autonomy profile that the old file maps to
 
 ### Requirement: H-152 The first setup is short: the harness studies the machine and recommends
 The first setup SHALL study the machine before it asks. It SHALL ask only what it cannot find out and what the person must choose, each with a recommended answer and its reason. It SHALL ask at most five questions; every prompt that waits for an answer counts, except prompts the person opens by asking to change a default. It SHALL write nothing before the last yes and never pick a flow for the person.

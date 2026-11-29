@@ -93,6 +93,48 @@ ho_model_chain() {
   printf '%s' "$out"
 }
 
+# Model roles (H-150, D48; task 20a.4). The shipped data file models.json maps each role to a
+# model for each runtime; the user config may override an entry (models.roles.<role>.<runtime>,
+# user config only). The engine names no role and no model: role names are the keys of the file.
+# ho_model_is_role <entry>: 0 when the entry names a role of the file or of the user override.
+ho_model_is_role() {
+  jq -e --arg r "$1" '.roles | type == "object" and has($r)' "$HO_ROOT/models.json" >/dev/null 2>&1 && return 0
+  [ "$(ho_cfg_user ".models.roles | if type == \"object\" then has(\"$1\") else false end" 2>/dev/null)" = true ]
+}
+
+# ho_model_role <role> <runtime>: the role's model on that runtime. A role with no model for the
+# runtime is a config error (78) that names both; the harness never picks a model itself.
+ho_model_role() {
+  local role=$1 rt=$2 m
+  m=$(ho_cfg_user '.models.roles' | jq -r --arg r "$role" --arg t "$rt" \
+    'if type == "object" then (.[$r][$t].model // empty) else empty end | strings' 2>/dev/null) || m=""
+  [ -n "$m" ] || m=$(jq -r --arg r "$role" --arg t "$rt" '.roles[$r][$t].model // empty | strings' "$HO_ROOT/models.json" 2>/dev/null) || m=""
+  [ -n "$m" ] || {
+    printf 'harness: role %s has no model for runtime %s; map it in models.roles.%s.%s of the user config %s\n' \
+      "$role" "$rt" "$role" "$rt" "$(ho_user_config)" >&2
+    return 78
+  }
+  ho_model_chain "$m" >/dev/null || return 78
+  printf '%s\n' "$m"
+}
+
+# ho_model_resolve <chain>: the chain with every role entry replaced by the role's model for the
+# main runtime; any other entry is a model name, as before. One model per line.
+ho_model_resolve() {
+  local models rt m out=""
+  models=$(ho_model_chain "$1") || return 65
+  rt=$(ho_cfg '.runtime.main' '') || return 78
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    if ho_model_is_role "$m"; then m=$(ho_model_role "$m" "$rt") || return 78; fi
+    out="$out$m
+"
+  done <<EOF_M
+$models
+EOF_M
+  printf '%s' "$out"
+}
+
 # ho_runtime_profile: print the runtime data file named by config runtime.main. No fallback.
 ho_runtime_profile() {
   local name f
@@ -821,7 +863,7 @@ ho_session_launch_one() {
   }
   [ -n "$chain" ] || chain=$(ho_cfg ".models[\"$role\"]" '')
   models=""
-  if [ -n "$chain" ]; then models=$(ho_model_chain "$chain") || return 65; fi
+  if [ -n "$chain" ]; then models=$(ho_model_resolve "$chain") || return 65; fi
   acct=$(ho_session_account "$role" "$account" "$profile") || return 65
   if [ -n "$acct" ]; then
     acct_name=${acct%%"$(printf '\t')"*}

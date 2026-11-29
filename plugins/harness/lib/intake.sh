@@ -148,17 +148,17 @@ ho_in_record() { # <errors>: write the poll record; its time is now
   jq -cn --argjson e "$1" '{errors: $e}' | ho_atomic_write "$(ho_in_state)"
 }
 
-# ho_in_judge_model: the model the readiness judge runs on, or nothing. The readiness check is a
-# check, so it names the cheap checker role of H-150, `checker` in design D48. Until the D48
-# mapping file exists (tasks.md 20a.4) the role's model comes from the existing chain setting,
-# models.checker (same "a|b" syntax as models.<role>; the judge takes the first entry). Not set:
-# no model flag, so the runtime's default model applies. A bad chain exits 78 (pre-release
-# finding 3a.2 item 6; agent decision under D37).
+# ho_in_judge_model: the model the readiness judge runs on. The readiness check is a check, so
+# it names the cheap checker role of H-150 (`checker` in models.json, design D48). models.checker
+# may hold its own chain (same "a|b" syntax as models.<role>; an entry may name a role); the
+# judge takes the first entry. Unset, the checker role's model for the main runtime applies. A
+# bad chain, or a role with no model for the runtime, exits 78 (pre-release finding 3a.2
+# item 6, task 20a.4).
 ho_in_judge_model() {
   local chain models
   chain=$(ho_cfg '.models["checker"]' '') || return 78
-  [ -n "$chain" ] || return 0
-  models=$(ho_model_chain "$chain") || return 78
+  [ -n "$chain" ] || chain=checker
+  models=$(ho_model_resolve "$chain") || return 78
   printf '%s\n' "$models" | head -n 1
 }
 

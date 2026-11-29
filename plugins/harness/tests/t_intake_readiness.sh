@@ -120,8 +120,18 @@ jq 'del(.sandbox["no-tools"])' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$u
 jq '.runtime.main = "claude-open"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 t12=$(ticket "Profile without isolation")
 label alice "$t12" ready
+# H-150 (task 20a.4): models.json gives the checker role no model for this user runtime, so the
+# tick stops as a config error that names the role and the runtime, and picks no model itself.
 : > "$HO_FAKE_CLAUDE_LOG"
+rc=0; tick >/dev/null 2>"$base/err12" || rc=$?
+assert_eq "H-150: a role with no model for the runtime stops the tick (exit 78)" 78 "$rc"
+assert_contains "H-150: the stop names the role" "$(cat "$base/err12")" "role checker"
+assert_contains "H-150: the stop names the runtime" "$(cat "$base/err12")" "runtime claude-open"
+assert_eq "H-150: no judge runs on a model the harness picked itself" "0" "$(judge_calls)"
+# H-150 D48: the user config maps the role for that runtime; the judge uses that model.
+jq '.models.roles.checker["claude-open"] = {"model": "open-small"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 out=$(tick 2>/dev/null)
+assert_contains "H-150 D48: a role mapped in the user config gives the judge that model" "$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)" "--model	open-small	"
 assert_contains "H-012 D65 with no no-tools mode the readiness verdict counts as usual (the ticket starts)" "$out" "start $t12"
 assert_eq "H-012 D65 with no no-tools mode the readiness check still runs once" "1" "$(judge_calls)"
 args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
@@ -151,7 +161,7 @@ assert_eq "H-018 only the one clean question is posted" "" "$(printf '%s\n' "$q"
 # names the cheap checker role. Its model comes from models.checker (the first entry of the
 # chain); unset, the judge gets no model flag and the runtime's default applies. A bad chain
 # stops the tick as a config error before any pickup.
-assert_eq "H-150 with models.checker unset the judge gets no model flag" "" "$(printf '%s' "$args" | grep -e '--model' || true)"
+assert_contains "H-150 D48 (20a.4) with models.checker unset the judge runs on the checker role of models.json" "$args" "--model	$(jq -r '.roles.checker["claude-code"].model' "$HO_PLUGIN_ROOT/models.json")	"
 jq '.models.checker = "small-model-a | small-model-b"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 t14=$(ticket "Judge on the checker model")
 label alice "$t14" ready
@@ -160,6 +170,12 @@ out=$(tick 2>/dev/null)
 args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
 assert_contains "H-150 D48 the judge runs on the first model of models.checker" "$args" "--model	small-model-a	"
 assert_eq "H-150 the judge gets one model flag only" "1" "$(printf '%s' "$args" | tr '\t' '\n' | grep -c -e '^--model$')"
+jq '.models.checker = "standard"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+t16=$(ticket "Judge on a named role")
+label alice "$t16" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+out=$(tick 2>/dev/null)
+assert_contains "H-150 D48: a models.checker entry that names a role uses that role's model" "$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)" "--model	$(jq -r '.roles.standard["claude-code"].model' "$HO_PLUGIN_ROOT/models.json")	"
 jq '.models.checker = "-x"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 t15=$(ticket "Bad checker chain")
 label alice "$t15" ready

@@ -193,6 +193,8 @@ ho_orch_start() {
   local pf
   pf=$(ho_orch_h flow preflight "$flow") || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
   ho_orch_gate_check || return $?
+  # H-150 (task 20a.4): a role with no model for the main runtime stops the run at start.
+  ho_in_judge_model >/dev/null || return 78
   local hints
   hints=$(ho_orch_h flow hints "$flow") || return $?
   run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?

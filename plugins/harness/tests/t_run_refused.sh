@@ -49,6 +49,17 @@ ho_test_cleanup() {
 trap ho_test_cleanup EXIT
 runs() { ls "$proj/.harness/runs" 2>/dev/null | wc -l | tr -d ' '; }
 
+# ---- H-150 (task 20a.4): a role with no model for the main runtime stops the run at start ----
+mkdir -p "$user/runtimes"
+cp "$HO_PLUGIN_ROOT/runtimes/claude-code.json" "$user/runtimes/rt-unmapped.json"
+cp "$user/config.json" "$base/user.keep"
+jq '.runtime.main = "rt-unmapped"' "$base/user.keep" > "$user/config.json"
+rc=0; "$h" run start >/dev/null 2>"$base/err0" || rc=$?
+assert_eq "H-150: a role with no model for the main runtime stops the start (exit 78)" 78 "$rc"
+assert_contains "H-150: the stop names the role and the runtime" "$(cat "$base/err0")" "role checker has no model for runtime rt-unmapped"
+assert_eq "H-150: the stopped start created no run" 0 "$(runs)"
+mv "$base/user.keep" "$user/config.json"
+
 # ---- 3a.2 item 4: a start refused at the orchestrator launch ends its run --------------------
 rc=0; "$h" run start >"$base/out1" 2>"$base/err1" || rc=$?
 assert_eq "3a.2-4: an untrusted project refuses the orchestrator launch (exit 77)" 77 "$rc"

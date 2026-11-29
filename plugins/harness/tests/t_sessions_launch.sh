@@ -234,6 +234,10 @@ assert_eq "H-105: a boot-failed launch stops its launcher from starting the sess
 assert_contains "Rebuild model chain: the launcher leaves a start-failed note that list shows" "$("$h" session "$run" list)" "start failed"
 assert_exit "Rebuild model chain: an empty chain is refused" 65 launch w7 --model ' | '
 assert_exit "Rebuild model chain: a model name with shell characters is refused" 65 launch w8 --model 'a;b'
+# H-150 D48 (task 20a.4): a chain entry that names a role takes the role's model for the
+# session's runtime from models.json; any other entry is a model name, as before.
+launch w12 --model 'strong' >/dev/null
+assert_contains "H-150 D48: a chain entry that names a role launches the role's model" "$(grep -F "$(rec w12 .session_id)" "$HO_FAKE_CLAUDE_LOG" | head -n 1)" "--model	$(jq -r '.roles.strong["claude-code"].model' "$HO_PLUGIN_ROOT/models.json")	"
 
 # ---- the session record keeps the ticket the session works on (H-086, D25a) ---------------
 # A soft:ticket stop decides from the record's ticket whether this session's work may go on.

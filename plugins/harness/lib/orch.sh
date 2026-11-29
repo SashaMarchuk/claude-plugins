@@ -594,10 +594,26 @@ ho_orch_merge_confirmed() {
 # The ticket's end when the profile stops before a remote merge (H-042): needs-review.
 ho_orch_end() {
   local t=$1
+  ho_orch_verify_comment "$t"
   ho_orch_h autonomy "$HO_RUN_DIR" end "$t" >/dev/null 2>&1 || true
   ho_orch_set "$t" '.phase = "done"'
   ho_ledger_append orch-ticket-end ticket "$t" state "$(ho_orch_ticket_state "$t")"
   echo "end $t $(ho_orch_ticket_state "$t")"
+}
+# D12 (safe: "The Verification block goes to the ticket as a comment"; 3a.2 finding V): a
+# ticket that ends with no PR gets the Verification block as a ticket comment, before its end,
+# once per ticket. A ticket whose PR was opened keeps the block in the PR body only (H-053).
+# Agent decision (D37): the test is "no PR recorded for the lane", not the profile name, so a
+# custom profile with pr none behaves as safe. A failed post is recorded, never silent.
+ho_orch_verify_comment() {
+  local t=$1 lane rc=0
+  lane=$(ho_orch_get "$t" lane)
+  [ -n "$lane" ] || return 0
+  [ -z "$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ] || return 0
+  ! ho_ledger_events | jq -e --arg t "$t" 'select(.kind == "verify-comment" and (.ticket | tostring) == $t)' >/dev/null 2>&1 || return 0
+  ho_orch_h verify "$HO_RUN_DIR" comment "$lane" >/dev/null 2>"$(ho_orch_dir)/$t/verify-comment.err" || rc=$?
+  [ "$rc" -eq 0 ] || ho_ledger_append verify-comment-failed lane "$lane" ticket "$t" rc "$rc" \
+    reason "$(tail -n 1 "$(ho_orch_dir)/$t/verify-comment.err" | cut -c1-160)"
 }
 ho_orch_ticket_state() {
   local s

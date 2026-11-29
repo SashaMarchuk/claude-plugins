@@ -211,6 +211,7 @@ assert_eq "H-045: the ticket is done" "$t" "$(cd "$proj" && "$h" tickets ids don
 assert_eq "H-045: the ledger has the git-confirmed merge and the ticket end" "1 1" "$(ledger_n ship-merge-confirmed) $(ledger_n ship-ticket-done)"
 out=$("$h" run status "$run" 2>&1)
 assert_contains "#110: run status lists the ticket as done" "$out" "$t done lane t$t"
+assert_eq "D12 H-053 (3a.2 V): a profile that opened a PR posts no Verification comment on the ticket" 0 "$(ledger_n verify-comment)"
 
 # ---- the second ticket: a question blocks it, an unblock lets it continue -----------------
 out=$(tick)

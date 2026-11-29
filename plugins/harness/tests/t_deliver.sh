@@ -936,7 +936,7 @@ for fx in busy-full busy-status wide-busy-full busy-cut-before-hint; do
   assert_contains "#104, D42g: the real busy screen ($fx) is reported as busy" "$out" "the session is busy; nothing was typed"
 done
 # A hold above the real box: the T14 fixtures spliced in by script.
-rhead() { LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$real/idle-full.txt" | awk '/^────/ { exit } { print }'; }
+rhead() { LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$real/idle-full.txt" | awk 'd { next } /^────/ { d = 1; next } { print }'; }
 rtail() { awk -v e="$(printf '\033')" 'index($0, e "[38;5;244m─") == 1 { t = 1 } t { print }' "$real/$1.txt"; }
 # rhold <fixture> <real screen> <lines to drop>: a T14 fixture between the real text and the box.
 rhold() { local n; n=$(awk 'END { print NR }' "$sf/$1.txt"); rhead; head -n "$((n - $3))" "$sf/$1.txt"; rtail "$2"; }

@@ -58,7 +58,7 @@ assert_eq "H-113: n-prose-no-reset-line.txt does not match without the reset lin
 real="$HO_PLUGIN_ROOT/tests/fixtures/screens-real"
 plain() { LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$1"; }
 # head_of / tail_of <real-fixture>: the lines above the box / the box and everything under it.
-head_of() { plain "$real/$1.txt" | awk '/^────/ { exit } { print }'; }
+head_of() { plain "$real/$1.txt" | awk 'd { next } /^────/ { d = 1; next } { print }'; }
 tail_of() { plain "$real/$1.txt" | awk '/^────/ { t = 1 } t { print }'; }
 # splice <fixture> <lines to drop from its end> <real tail>: print the spliced screen.
 splice() {

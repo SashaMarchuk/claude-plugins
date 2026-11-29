@@ -53,7 +53,9 @@ printf '## Outcome\nA greeting file.\n\n## Scope\ngreeting.txt\n\n## Acceptance 
 
 ledger_n() { jq -c "select(.kind == \"$1\")" "$run/ledger.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 # tick: one pass, run the way production runs it: from inside the orchestrator session.
-orch_name() { "$h" session "$run" list 2>/dev/null | awk '$2 == "orchestrator" && $3 != "closed" { print $1; exit }'; }
+# awk reads the whole list (no early exit): the lister writes one line per session, and a
+# reader that left after the first match gave it a broken pipe (exit 141) under pipefail.
+orch_name() { "$h" session "$run" list 2>/dev/null | awk '$2 == "orchestrator" && $3 != "closed" && !n { print $1; n = 1 }'; }
 # The poll interval is the orchestrator's "run wait"; here each tick finds the poll due.
 tick() {
   local o

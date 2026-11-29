@@ -54,8 +54,21 @@ printf '%s\n' '{"schemaVersion":1,"a":1}' > "$user/config.json"
 rc=0; err=$(get .a d 2>&1 >/dev/null) || rc=$?
 assert_eq "Rebuild reuse config: a schema 1 user config is refused even when the project file lacks the key" "78" "$rc"
 assert_contains "Rebuild reuse config: the user refusal names the file" "$err" "$user/config.json"
+# Item K (clean-install run, step 5a; the "Upgrading from 0.6.0" note): the refusal of a 0.6.0
+# config gives the exact one-step fix, with the file's own path, and how to read the autonomy
+# profile the old file maps to.
+assert_contains "K: the refusal says it is a 0.6.0 config" "$err" "0.6.0 config"
+assert_contains "K: the refusal gives the exact move-aside command for that file" "$err" "mv '$user/config.json' '$user/config.0.6.0.json'"
+assert_contains "K: the refusal says to run /harness:config again" "$err" "/harness:config"
+assert_contains "K: the refusal names autonomy migrate on the moved file" "$err" "harness autonomy migrate '$user/config.0.6.0.json'"
 rc=0; (cd "$proj" && "$h" config check) >/dev/null 2>&1 || rc=$?
 assert_eq "Rebuild reuse config: config check fails on a schema 1 user config" "78" "$rc"
+# K: /harness:config has a fixed step for a 0.6.0 config: it offers the one-step fix with a
+# question, moves the file only after a yes, and carries the autonomy profile over.
+cmd="$HO_PLUGIN_ROOT/commands/config.md"
+assert_contains "K: /harness:config handles a schemaVersion 1 config" "$(cat "$cmd")" "schemaVersion 1"
+assert_contains "K: /harness:config moves the old file only after a yes" "$(cat "$cmd")" "only after a yes"
+assert_contains "K: /harness:config reads the old autonomy profile" "$(cat "$cmd")" "autonomy migrate"
 printf '%s\n' '{"schemaVersion":2}' > "$user/config.json"
 assert_exit "Rebuild reuse config: config check passes when both files are schema 2" 0 env HO_PROJECT_DIR="$proj" "$h" config check
 

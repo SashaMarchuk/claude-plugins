@@ -39,6 +39,7 @@
   "_warning": "This file holds the text a session shows on its screen. Do not print it, grep it with matching lines, or paste it anywhere: a watch loop that reads session screens can match its own output. Read it with counts only.",
   "exit_panel": {
     "anchor": "background work is running",
-    "choice": "1\\. exit and stop tasks"
+    "choice": "1\\. exit and stop tasks",
+    "footer": "enter to confirm · esc to cancel"
   }
 }

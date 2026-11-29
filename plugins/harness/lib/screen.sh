@@ -521,6 +521,85 @@ ho_screen_classify() {
   echo none
 }
 
+# ho_screen_exit_panel <capture-file> <runtime-profile>: 0 when the capture shows the runtime's
+# exit panel (background work is running, and the exit command asks whether to stop it) with its
+# choice that stops the work and exits; 1 when it does not; 78 when the screen data names no exit
+# panel; 70 when the match could not run. Prints nothing: the capture and the patterns never
+# reach an output (field note I2). The patterns live in the screen data file under exit_panel:
+# anchor (the panel's header line), choice (its stop-and-exit choice line) and the optional
+# footer (the panel's last line), lower case, each matched against a whole line with frame
+# characters and indentation set aside, and for a choice one leading cursor mark. The panel must
+# be the active block at the bottom of the screen: scanning up from the last non-blank line (frame
+# lines count as blank), every line before the stop choice is another numbered choice or the
+# footer; anything else there means no match. The header must then come above the choice, both
+# among the last 25 non-blank lines, with one line per running task between them. A line that
+# reads as prose before its cursor mark is set aside (a quote, a list mark, a quotation mark)
+# never counts, so a Markdown-quoted copy of the panel in the transcript is not the panel. Only
+# the close of a session asks this, after it sent the exit command (lib/sessions.sh
+# ho_session_close).
+ho_screen_exit_panel() {
+  local file=${1-} profile=${2-} data rc=0
+  [ -n "$file" ] && [ -r "$file" ] || return 70
+  data=$(ho_screen_profile_data "$profile" 2>/dev/null) || return 78
+  printf '%s' "$data" | jq -e '(.exit_panel.anchor | type == "string" and length > 0)
+      and (.exit_panel.choice | type == "string" and length > 0)' >/dev/null 2>&1 || return 78
+  HO_SC_ANCHOR=$(printf '%s' "$data" | jq -r '.exit_panel.anchor') \
+  HO_SC_COMPANION=$(printf '%s' "$data" | jq -r '.exit_panel.choice') \
+  HO_SC_FOOTER=$(printf '%s' "$data" | jq -r '.exit_panel.footer // "" | strings') \
+  HO_SC_FRAME_START=$(printf '%s' "$data" | jq -r '.frame_start // "" | strings') \
+  HO_SC_FRAME_END=$(printf '%s' "$data" | jq -r '.frame_end // "" | strings') \
+  HO_SC_FRAME_ONLY=$(printf '%s' "$data" | jq -r '.frame_only // "" | strings') \
+  HO_SC_PROSE=$HO_SCREEN_PROSE \
+  LC_ALL=C awk '
+    BEGIN {
+      anchor = ENVIRON["HO_SC_ANCHOR"]; choice = ENVIRON["HO_SC_COMPANION"]; footer = ENVIRON["HO_SC_FOOTER"]
+      fs = ENVIRON["HO_SC_FRAME_START"]; fe = ENVIRON["HO_SC_FRAME_END"]; fo = ENVIRON["HO_SC_FRAME_ONLY"]
+      prose = ENVIRON["HO_SC_PROSE"]
+      esc = sprintf("%c", 27)
+    }
+    # plain: the line with colour codes, frame characters and indentation set aside.
+    function plain(s) {
+      gsub(esc "\\[[0-?]*[ -/]*[@-~]", "", s)
+      sub(/\r$/, "", s); sub(/[ \t]+$/, "", s)
+      if (fs != "" && s ~ fs) { sub(fs, "", s); if (fe != "") sub(fe, "", s); sub(/[ \t]+$/, "", s) }
+      sub(/^[ \t]+/, "", s)
+      return tolower(s)
+    }
+    # unmark: one cursor mark before a choice set aside (a run of marks that are not letters or
+    # digits, then a space).
+    function unmark(s) {
+      if (s ~ /^[^ \tA-Za-z0-9]+[ \t]+[^ \t]/) sub(/^[^ \tA-Za-z0-9]+[ \t]+/, "", s)
+      return s
+    }
+    # quoted_choice: a choice line that reads as prose before its cursor mark is set aside. An
+    # unmarked choice starts with its own number, which is set aside first.
+    function quoted_choice(p, c,  q) {
+      q = p
+      if (p == c) sub(/^[0-9]+[.)][ \t]+/, "", q)
+      return q ~ prose
+    }
+    { line[NR] = $0 }
+    END {
+      k = 0; seen_choice = 0
+      for (i = NR; i >= 1 && k < 25; i--) {
+        p = plain(line[i])
+        if (p == "" || (fo != "" && p ~ fo)) continue
+        k++
+        c = unmark(p)
+        if (!seen_choice) {
+          if (c ~ "^(" choice ")$" && !quoted_choice(p, c)) { seen_choice = 1; continue }
+          if (c ~ /^[0-9]+[.)][ \t]/ && !quoted_choice(p, c)) continue
+          if (footer != "" && p !~ prose && p ~ "^(" footer ")$") continue
+          exit 1
+        }
+        if (p !~ prose && p ~ "^(" anchor ")$") exit 0
+      }
+      exit 1
+    }' "$file" 2>/dev/null || rc=$?
+  case $rc in 0 | 1) return "$rc" ;; esac
+  return 70
+}
+
 # ho_screen_learn <session> [--yes --code <code>]: learn the session's own status line (#108).
 # Without --yes it prints what it learned and a code, and stores nothing. With --yes and the
 # code of that preview it reads the screen again and stores the shapes only when they are the

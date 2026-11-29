@@ -17,6 +17,11 @@
 # "queued_command" attachments when the bytes 0x18 0x13 arrive (the send-now chord) or when
 # <h>.busy is removed. HO_FAKE_CLAUDE_NOISE=1 adds unrelated "assistant" records all the time.
 # HO_FAKE_CLAUDE_DEAF=1 keeps the transcript but records nothing that is typed.
+# HO_FAKE_CLAUDE_BG_TASK=<file> (with HO_FAKE_CLAUDE_HOLD=exit): when the hold starts, run a
+# background task (a child sleep; its PID goes to <h>.bgpid). While it runs, the whole "/exit"
+# line does not end the session: the screen becomes the contents of <file> (an exit panel, its
+# text written by the test) and the session waits for a typed choice. "1" stops the task and
+# leaves; "2" leaves and keeps the task running (what the engine must never choose).
 # HO_FAKE_CLAUDE_IDLE=1 (with a hold): when the hold starts, show an idle screen (an empty input
 # box with the prompt in the idle colour, synthetic text). With HO_FAKE_CLAUDE_STOP_HOOK=1 as
 # well, and HO_HOOK_LOG set by the launcher, it runs the Stop hook commands of its --settings
@@ -155,6 +160,12 @@ case ${HO_FAKE_CLAUDE_HOLD:-} in
     end=$((SECONDS + ${HO_FAKE_CLAUDE_HOLD_MAX:-20}))
     seen="" cur="" busy_was="" busy_now=""
     first=1
+    bg_pid="" panel_at=""
+    if [ -n "${HO_FAKE_CLAUDE_BG_TASK:-}" ]; then
+      sleep 600 &
+      bg_pid=$!
+      printf '%s\n' "$bg_pid" > "${in%.in}.bgpid"
+    fi
     if [ "${HO_FAKE_CLAUDE_IDLE:-}" = 1 ]; then
       rule="────────────────────"
       printf '%s\n\033[39m> \n%s\n' "$rule" "$rule"
@@ -186,6 +197,17 @@ case ${HO_FAKE_CLAUDE_HOLD:-} in
           tr_step "$in"
         fi
         if [ "$HO_FAKE_CLAUDE_HOLD" = exit ] && [ -f "$in" ] && exit_line "$in"; then
+          if [ -n "$bg_pid" ] && kill -0 "$bg_pid" 2>/dev/null; then
+            if [ -z "$panel_at" ]; then
+              panel_at=$(wc -c < "$in" | tr -d ' ')
+              cat "$HO_FAKE_CLAUDE_BG_TASK" > "${in%.in}.out"
+            fi
+            case $(tail -c +"$((panel_at + 1))" "$in") in
+              *1*) kill "$bg_pid" 2>/dev/null || true ;;
+              *2*) ;;
+              *) sleep 0.1; continue ;;
+            esac
+          fi
           [ -z "${HO_FAKE_CLAUDE_ON_EXIT:-}" ] || sh -c "$HO_FAKE_CLAUDE_ON_EXIT"
           exit 0
         fi

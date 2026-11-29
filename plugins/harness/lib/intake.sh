@@ -21,7 +21,7 @@
 #      the ticket gets one note that this needs a fix, D65), from an empty folder, judges the fenced ticket text against the
 #      required content (tickets.required_content, default D6). Its verdict goes to the run ledger at every pickup. ready -> "start <id>" for
 #      the orchestrator; not ready -> numbered questions on the ticket and blocked (H-032);
-#      no readable verdict -> needs-review. The mode (H-016, D37-INTAKE-5) is
+#      no readable verdict -> one more run, then blocked with one comment and one owner action. The mode (H-016, D37-INTAKE-5) is
 #      tickets.readiness.on_not_ready, else assume under the full profile and ask otherwise:
 #      ask turns every gap into a question; assume fills what it can and lists each assumption
 #      in one comment before the work starts. A ticket that starts gets the working brief
@@ -487,6 +487,12 @@ EOF_REPOS
   HO_IN_STEP=readiness
   qf=$(mktemp "${TMPDIR:-/tmp}/ho-questions.XXXXXX") || return 2
   ho_in_judge "$id" "$qf"
+  # Item G (build lead decision under D37): a judge with no verdict (a timeout, an exit or
+  # unreadable output) gets one more run; its result counts as usual.
+  if [ "$HO_IN_VERDICT" = unknown ]; then
+    ho_ledger_append readiness-retry ticket "$id"
+    ho_in_judge "$id" "$qf"
+  fi
   ho_ledger_append readiness ticket "$id" verdict "$HO_IN_VERDICT" mode "$HO_IN_MODE" \
     questions "$(grep -c . "$qf" || true)" assumptions "$(grep -c . "$qf.assumptions" || true)"
   if [ "$HO_IN_NO_TOOL_LIMIT" = 1 ]; then
@@ -515,13 +521,20 @@ EOF_REPOS
       ho_in_rm_q "$qf"
       echo "blocked $id" ;;
     *)
+      # Still no verdict after the retry: blocked, not needs-review (D37-INTAKE-5 keeps that
+      # state for write access that is not confirmed), with one comment and one owner action.
+      # A writer's ready label unblocks it (H-031).
       ho_in_rm_q "$qf"
-      if ho_tk_gh || ho_tk_ad; then
-        ho_in_review "$id" in-progress "the readiness check gave no readable verdict" || return 2
-      else
-        ho_tk_locked ho_tk_l_set_state_locked "$id" needs-review || return 2
-      fi
-      echo "needs-review $id" ;;
+      HO_IN_STEP=readiness-unknown
+      ho_tk_set_state "$id" blocked || return 2
+      ho_tk_status_comment "$id" orchestrator in-progress blocked \
+        "the readiness check gave no answer twice" \
+        "the ticket waits for a person: check it, then a person with write access sets the ready label again" || return 2
+      ho_ledger_append owner-action title "ticket $id: the readiness check gave no answer twice" \
+        why "the readiness judge timed out, failed or gave no readable verdict on two runs" \
+        command "check the ticket and the runtime, then set the ready label again" \
+        verify "the next pickup records a readiness verdict"
+      echo "blocked $id" ;;
   esac
   return 1
 }

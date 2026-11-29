@@ -40,10 +40,41 @@ assert_eq "H-012 each pickup records its own verdict" '"not-ready" "ready" ' "$(
 # An unreadable or failed verdict is unknown, never ready: the ticket does not start.
 t3=$(ticket "Judge fails")
 label alice "$t3" ready
+n0=$(judge_calls)
 out=$(HO_FAKE_CLAUDE_STDOUT='I think it is fine' tick)
 assert_eq "H-012 an unparsable verdict does not start the ticket" "" "$(printf '%s' "$out" | grep "start $t3" || true)"
 assert_eq "H-012 the unparsable verdict is recorded as unknown" '"unknown" ' "$(verdicts "$t3")"
-assert_eq "H-012 the unknown ticket moves to needs-review" '["harness:needs-review"]' "$(labels "$t3")"
+# Item G (build lead decision under D37): an unknown verdict gets one retry of the judge; still
+# unknown, the ticket goes to blocked (not needs-review, which D37-INTAKE-5 keeps for write
+# access) with one comment and one owner-action line.
+assert_eq "G: an unknown verdict runs the judge once more (two runs)" "$((n0 + 2))" "$(judge_calls)"
+assert_eq "G: the retry is recorded in the ledger once" "1" "$(jq -c --arg t "$t3" 'select(.kind == "readiness-retry" and .ticket == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_contains "G: unknown twice prints blocked" "$out" "blocked $t3"
+assert_eq "G: unknown twice moves the ticket to blocked, not needs-review" '["harness:blocked"]' "$(labels "$t3")"
+assert_eq "G: one ticket comment says the check gave no answer twice" "1" \
+  "$(jq '[.comments[].body | select(test("gave no answer twice"))] | length' "$HO_FAKE_GH_DIR/issues/$t3.json")"
+assert_contains "G: the comment says the ticket waits for a person" "$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t3.json")" "waits for a person"
+assert_eq "G: one owner-action line names the ticket" "1" \
+  "$(jq -c --arg t "ticket $t3: the readiness check gave no answer twice" 'select(.kind == "owner-action" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+# G: a retry that gives a verdict counts as usual.
+mkdir -p "$base/flaky"
+real=$(command -v claude)
+cat > "$base/flaky/claude" <<SH
+#!/bin/bash
+for a in "\$@"; do
+  if [ "\$a" = -p ]; then
+    if [ ! -f "$base/flaky/once" ]; then : > "$base/flaky/once"; export HO_FAKE_CLAUDE_STDOUT='no verdict here'
+    else export HO_FAKE_CLAUDE_STDOUT='{"ready": true, "questions": []}'; fi
+  fi
+done
+exec "$real" "\$@"
+SH
+chmod +x "$base/flaky/claude"
+t3b=$(ticket "Judge answers on the retry" "" "Please make the report page export CSV. Done when the export test passes.")
+label alice "$t3b" ready
+out=$(PATH="$base/flaky:$PATH" tick)
+assert_contains "G: a retry that gives a ready verdict starts the ticket" "$out" "start $t3b"
+assert_eq "G: the final verdict is recorded once" '"ready" ' "$(verdicts "$t3b")"
 t4=$(ticket "Judge exits 1")
 label alice "$t4" ready
 out=$(HO_FAKE_CLAUDE_EXIT=1 tick)
@@ -81,7 +112,7 @@ label alice "$t9" ready
 start=$(date +%s)
 out=$(HO_FAKE_CLAUDE_HOLD=ignore HO_FAKE_CLAUDE_HOLD_MAX=120 tick 2>/dev/null)
 el=$(( $(date +%s) - start ))
-assert_eq "H-012 a judge past the time limit is stopped within the limit plus a margin" "yes" "$([ "$el" -le 25 ] && echo yes || echo "no (${el}s)")"
+assert_eq "H-012 G a judge past the time limit is stopped within the limit (twice, with the retry) plus a margin" "yes" "$([ "$el" -le 45 ] && echo yes || echo "no (${el}s)")"
 assert_eq "H-012 a timed-out judge gives the verdict unknown" '"unknown" ' "$(verdicts "$t9")"
 assert_eq "H-012 a timed-out judge does not start the ticket" "" "$(printf '%s' "$out" | grep "start $t9" || true)"
 jq '.tickets.readiness_timeout_seconds = 5' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"

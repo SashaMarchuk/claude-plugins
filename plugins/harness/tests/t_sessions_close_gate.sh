@@ -133,3 +133,11 @@ assert_exit "D42g: on an exact input line the close sends Enter and goes through
 ops=$(calls | awk -v h="$(rec e3 .handle)" '$3 == h && ($2 == "send-text" || $2 == "capture" || $2 == "key") { print $2 }' | sed -n '/send-text/,$p' | uniq | paste -sd ' ' -)
 assert_eq "D42g: the text and the Enter are separate calls, with a screen read between them" "send-text capture key" "$ops"
 assert_eq "D42g: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# Item I (build lead, from the real iTerm2 check): a screen re-read that passes writes one ledger
+# line with a fixed phrase and no screen text; a held close writes none.
+reread() { jq -c --arg n "$1" 'select(.kind == "session-close-reread" and .name == $n)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+assert_eq "I: the passed re-read before Enter writes one ledger line" 1 "$(reread e3)"
+assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "session-close-reread" and .name == "e3") | .result' "$run/ledger.jsonl")" "the input line held exactly the exit command"
+assert_eq "I: the line holds the session ID and no screen text" "yes" \
+  "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
+assert_eq "I: a held close writes no re-read line" "0 0" "$(reread e1) $(reread e2)"

@@ -1307,6 +1307,9 @@ ho_session_close() {
     printf 'harness: session %s was not closed: %s; no Enter was sent, and the typed exit command sits on the input line. Close it again later.\n' "$name" "$seen" >&2
     return 1
   fi
+  # Item I: the passed re-read gets one ledger line too, with a fixed phrase and no screen text.
+  ho_ledger_append session-close-reread name "$name" session_id "$sid" \
+    result "the input line held exactly the exit command and no hold or busy mark appeared; Enter goes"
   rc=0
   ho_term_key "$handle" "$tag" "$sid" enter || rc=$?
   if [ "$rc" -ne 0 ]; then

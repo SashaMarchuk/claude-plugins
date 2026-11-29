@@ -14,7 +14,8 @@
 #   <run>/slots/heavy-ops.extra          heavy types added for this run, one JSON line each
 #   <run>/slots/.lock                    the lock (a folder; mkdir is atomic)
 #
-# A holder is a session of this run. Its slot is freed by release, by session close, or when
+# A holder is a session of this run. Its slot is freed by release (a heavy or stage slot only from
+# inside the holder session; ho_life_self of lib/lifecycle.sh), by session close, or when
 # the session reads dead (every recorded process of it is gone) or closed (lib/liveness.sh), or
 # its record is gone. The age of a record or a slot never frees a slot. A session that
 # needs a stage slot and the heavy slot takes the stage slot first.
@@ -193,12 +194,14 @@ usage: harness slot <run-dir> <verb> [args]
                        75 when the run is stopped (before or during the wait), 65 or 66 when the session
                        is closed, ends or is gone during the wait (nothing is taken)
   release heavy|stage:<id> --holder NAME
-  release worker --holder NAME --force
-                       for the owner, at a terminal: free the worker slot of a session that
-                       cannot be judged (it reads unknown or dead); asks for the name, writes
-                       the close flag and a ledger line. Never for a working or starting one.
-                       If that session is in fact alive, the run then has one worker more than
-                       the cap.
+                       only from inside the holder session itself (its launcher's
+                       HO_SESSION_NAME and HO_SESSION_ID); any other caller is refused (65)
+  release worker|heavy|stage:<id> --holder NAME --force
+                       for the owner, at a terminal: free the slot of a session that cannot
+                       be judged (it reads unknown or dead); asks for the name and writes a
+                       ledger line (a worker slot also gets the close flag). Never for a
+                       working or starting one. If that session is in fact alive, the run then
+                       has one holder more than the limit.
   list                 kind, holder, operation and since, one line per held slot
   limits               the limits of this run (fixed at run start)
   heavy-ops            the heavy types of this run
@@ -229,11 +232,20 @@ ho_slot_cli_take_or_give() {
   ho_session_name_ok "$holder" || return 65
   if [ "$kind" = worker ]; then
     [ "$verb" = release ] && [ "$force" -eq 1 ] || { echo 'harness: worker slots are taken by "session launch" and given back by "session close" (the owner may use "release worker --holder NAME --force")' >&2; return 65; }
-    ho_slot_force_release "$holder"
+  fi
+  if [ "$force" -eq 1 ]; then
+    [ "$verb" = release ] || { echo "harness: --force is only for release" >&2; return 64; }
+    ho_slot_force_release "$kind" "$holder"
     return $?
   fi
-  [ "$force" -eq 0 ] || { echo "harness: --force is only for a worker slot" >&2; return 64; }
   if [ "$verb" = release ]; then
+    # Item F (owner interview answer): only the holder session gives back its heavy or stage
+    # slot; close and a dead holder free it as before. The owner's way out is --force.
+    if ! ho_life_self "$HO_RUN_DIR/sessions/$holder.json"; then
+      printf 'harness: only session %s itself gives back its %s slot; the owner may use "release %s --holder %s --force" at a terminal\n' \
+        "$holder" "$token" "$token" "$holder" >&2
+      return 65
+    fi
     ho_slot_give "$kind" "$holder"
     printf 'OK released %s %s\n' "$token" "$holder"
     return 0
@@ -261,7 +273,7 @@ ho_slot_cli_take_or_give() {
   return "$rc"
 }
 
-# ho_slot_force_release <holder>: the owner's way out for a worker slot whose holder cannot be
+# ho_slot_force_release <kind> <holder>: the owner's way out for a slot whose holder cannot be
 # judged (a record from older code, an unreadable record, a process view that cannot see the
 # session). It needs a terminal where the session name is typed. That stops an accident, not a
 # script: a program that opens a terminal passes it, so it is a speed bump, not a security
@@ -269,9 +281,11 @@ ho_slot_cli_take_or_give() {
 # and again after the answer. If the holder is in fact alive (a view that cannot see it), the run
 # then has one worker more than the cap, and the close flag left behind stops that session's
 # model fallback (a later "session close" still works).
+# A heavy or stage slot gets no close flag: it only frees the slot, the session's launch is left
+# alone (item F).
 ho_slot_force_release() {
-  local holder=$1 f="$HO_RUN_DIR/slots/worker/$1.json" rec="$HO_RUN_DIR/sessions/$1.json" v=unknown ans=""
-  [ -f "$f" ] || { printf 'OK %s holds no worker slot\n' "$holder"; return 0; }
+  local kind=$1 holder=$2 f="$HO_RUN_DIR/slots/$1/$2.json" rec="$HO_RUN_DIR/sessions/$2.json" v=unknown ans=""
+  [ -f "$f" ] || { printf 'OK %s holds no %s slot\n' "$holder" "$kind"; return 0; }
   [ ! -f "$rec" ] || v=$(ho_live_verdict "$rec")
   case $v in working | starting)
     printf 'harness: session %s reads %s; its slot is not released. Close it with "session close".\n' "$holder" "$v" >&2
@@ -281,7 +295,7 @@ ho_slot_force_release() {
     printf 'harness: a forced release needs the owner at a terminal; nothing was released\n' >&2
     return 65
   fi
-  printf 'Session %s reads %s. Releasing its worker slot lets another worker start; do it only when you know its process has ended.\nType the session name to release it: ' "$holder" "$v" >&3
+  printf 'Session %s reads %s. Releasing its %s slot lets another session take it; do it only when you know its process has ended.\nType the session name to release it: ' "$holder" "$v" "$kind" >&3
   IFS= read -r -t 120 ans <&3 || ans=""
   exec 3>&-
   [ "$ans" = "$holder" ] || { printf 'harness: the answer did not match %s; nothing was released\n' "$holder" >&2; return 65; }
@@ -292,10 +306,10 @@ ho_slot_force_release() {
     return 65 ;;
   esac
   # The flag first: a launcher that has not started yet then starts nothing (see ho_slot_free_dead).
-  : > "$HO_RUN_DIR/sessions/$holder.closing" 2>/dev/null || true
+  [ "$kind" != worker ] || : > "$HO_RUN_DIR/sessions/$holder.closing" 2>/dev/null || true
   rm -f "$f" || return 1
-  ho_ledger_append slot-force-released kind worker holder "$holder" verdict "$v" confirmed terminal
-  printf 'OK released the worker slot of %s\n' "$holder"
+  ho_ledger_append slot-force-released slot "$kind" holder "$holder" verdict "$v" confirmed terminal
+  printf 'OK released the %s slot of %s\n' "$kind" "$holder"
 }
 
 # heavy-add: the name is all the orchestrator gives. Limits are not read from this list, so no

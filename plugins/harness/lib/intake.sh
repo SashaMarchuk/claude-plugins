@@ -21,7 +21,7 @@
 #      the ticket gets one note that this needs a fix, D65), from an empty folder, judges the fenced ticket text against the
 #      required content (tickets.required_content, default D6). Its verdict goes to the run ledger at every pickup. ready -> "start <id>" for
 #      the orchestrator; not ready -> numbered questions on the ticket and blocked (H-032);
-#      no readable verdict -> needs-review. The mode (H-016, D37-INTAKE-5) is
+#      no readable verdict -> one more run, then blocked with one comment and one owner action. The mode (H-016, D37-INTAKE-5) is
 #      tickets.readiness.on_not_ready, else assume under the full profile and ask otherwise:
 #      ask turns every gap into a question; assume fills what it can and lists each assumption
 #      in one comment before the work starts. A ticket that starts gets the working brief
@@ -148,6 +148,20 @@ ho_in_record() { # <errors>: write the poll record; its time is now
   jq -cn --argjson e "$1" '{errors: $e}' | ho_atomic_write "$(ho_in_state)"
 }
 
+# ho_in_judge_model: the model the readiness judge runs on. The readiness check is a check, so
+# it names the cheap checker role of H-150 (`checker` in models.json, design D48). models.checker
+# may hold its own chain (same "a|b" syntax as models.<role>; an entry may name a role); the
+# judge takes the first entry. Unset, the checker role's model for the main runtime applies. A
+# bad chain, or a role with no model for the runtime, exits 78 (pre-release finding 3a.2
+# item 6, task 20a.4).
+ho_in_judge_model() {
+  local chain models
+  chain=$(ho_cfg '.models["checker"]' '') || return 78
+  [ -n "$chain" ] || chain=checker
+  models=$(ho_model_resolve "$chain") || return 78
+  printf '%s\n' "$models" | head -n 1
+}
+
 # ---- readiness judge -------------------------------------------------------------------------
 # ho_in_judge <id> <out-questions-file>: sets HO_IN_VERDICT to ready, not-ready or unknown.
 # The ticket text is untrusted, and the judge's questions are posted to the ticket. So the judge
@@ -165,7 +179,7 @@ HO_IN_MAX_BRIEF=6000
 # judge returns is replaced by a fixed mark before anything is posted; the text itself stays.
 HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]"); '
 ho_in_judge() {
-  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd
+  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model
   local -a argv
   HO_IN_VERDICT=unknown
   HO_IN_NO_TOOL_LIMIT=0
@@ -180,6 +194,7 @@ ho_in_judge() {
   local none=0
   jq -e '.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string")' "$prof" >/dev/null 2>&1 || none=1
   timeout=$(ho_in_seconds readiness_timeout_seconds 300 10 1800) || return 0
+  model=$(ho_in_judge_model) || return 0
   sid=$(ho_session_new_id)
   tmpl="$HO_ROOT/templates/readiness-prompt.md"
   ticket=$(ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
@@ -205,8 +220,9 @@ ho_in_judge() {
     done < "$tmpl"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$none" '
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$none" --arg m "$model" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
+    + (if $m == "" then [] else (.argv.model // [] | map(if . == "{model}" then $m else . end)) end)
     + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$prof")
   [ "${#argv[@]}" -gt 1 ] || { ho_in_err "runtime profile $prof gives no command line"; return 0; }
@@ -471,6 +487,12 @@ EOF_REPOS
   HO_IN_STEP=readiness
   qf=$(mktemp "${TMPDIR:-/tmp}/ho-questions.XXXXXX") || return 2
   ho_in_judge "$id" "$qf"
+  # Item G (build lead decision under D37): a judge with no verdict (a timeout, an exit or
+  # unreadable output) gets one more run; its result counts as usual.
+  if [ "$HO_IN_VERDICT" = unknown ]; then
+    ho_ledger_append readiness-retry ticket "$id"
+    ho_in_judge "$id" "$qf"
+  fi
   ho_ledger_append readiness ticket "$id" verdict "$HO_IN_VERDICT" mode "$HO_IN_MODE" \
     questions "$(grep -c . "$qf" || true)" assumptions "$(grep -c . "$qf.assumptions" || true)"
   if [ "$HO_IN_NO_TOOL_LIMIT" = 1 ]; then
@@ -499,13 +521,20 @@ EOF_REPOS
       ho_in_rm_q "$qf"
       echo "blocked $id" ;;
     *)
+      # Still no verdict after the retry: blocked, not needs-review (D37-INTAKE-5 keeps that
+      # state for write access that is not confirmed), with one comment and one owner action.
+      # A writer's ready label unblocks it (H-031).
       ho_in_rm_q "$qf"
-      if ho_tk_gh || ho_tk_ad; then
-        ho_in_review "$id" in-progress "the readiness check gave no readable verdict" || return 2
-      else
-        ho_tk_locked ho_tk_l_set_state_locked "$id" needs-review || return 2
-      fi
-      echo "needs-review $id" ;;
+      HO_IN_STEP=readiness-unknown
+      ho_tk_set_state "$id" blocked || return 2
+      ho_tk_status_comment "$id" orchestrator in-progress blocked \
+        "the readiness check gave no answer twice" \
+        "the ticket waits for a person: check it, then a person with write access sets the ready label again" || return 2
+      ho_ledger_append owner-action title "ticket $id: the readiness check gave no answer twice" \
+        why "the readiness judge timed out, failed or gave no readable verdict on two runs" \
+        command "check the ticket and the runtime, then set the ready label again" \
+        verify "the next pickup records a readiness verdict"
+      echo "blocked $id" ;;
   esac
   return 1
 }
@@ -926,6 +955,7 @@ ho_in_tick() {
   ho_in_required >/dev/null || return
   ho_in_targets >/dev/null || return
   ho_in_seconds readiness_timeout_seconds 300 10 1800 >/dev/null || return
+  ho_in_judge_model >/dev/null || return
   HO_IN_NORM=$(ho_in_normalize) || return
   HO_IN_MODE=$(ho_in_mode) || return
   HO_IN_CHANGES=$(ho_in_changes_mode) || return

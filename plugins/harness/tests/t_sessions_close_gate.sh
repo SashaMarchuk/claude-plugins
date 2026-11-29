@@ -5,6 +5,8 @@
 # session open and exits 1, as a busy close does. All screen text here is synthetic.
 export HO_FAKE_CLAUDE_IDLE=1
 . "$HO_TESTS_DIR/sessions-setup.sh"
+# The Enter delay is a user-config setting (build lead item E).
+set_delay() { jq --argjson d "$1" '.terminal.enter_delay_seconds = $d' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"; }
 fin() { printf '%s/%s.in' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
 fout() { printf '%s/%s.out' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
 # shown <name>: wait until the fake session has drawn its first screen.
@@ -110,7 +112,7 @@ assert_eq "D42g: the retry adds no second owner-action line" 1 "$(owner_actions 
 
 # A busy mark that appears during the Enter delay gets no Enter.
 cp "$proj/.harness/config.json" "$base/c133.bak"
-jq '.terminal.enter_delay_seconds = 2' "$base/c133.bak" > "$proj/.harness/config.json"
+set_delay 2
 launch e2 >/dev/null; shown e2
 p=$(rec e2 .pid)
 "$h" session "$run" close e2 > "$base/e2.out" 2>&1 &
@@ -118,7 +120,7 @@ cp2=$!
 i=0; while [ ! -s "$(fin e2)" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
 printf 'Thinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout e2)"
 rc=0; wait "$cp2" || rc=$?
-cp "$base/c133.bak" "$proj/.harness/config.json"
+cp "$base/c133.bak" "$proj/.harness/config.json"; set_delay 0
 assert_eq "D42g: a busy mark during the Enter delay gets no Enter (exit 1)" "1 " "$rc $(enter_to e2)"
 assert_eq "D42g: that session keeps running" yes "$(alive "$p" && echo yes || echo no)"
 assert_eq "D42g: one owner-action line for it" 1 "$(owner_actions e2)"
@@ -131,3 +133,11 @@ assert_exit "D42g: on an exact input line the close sends Enter and goes through
 ops=$(calls | awk -v h="$(rec e3 .handle)" '$3 == h && ($2 == "send-text" || $2 == "capture" || $2 == "key") { print $2 }' | sed -n '/send-text/,$p' | uniq | paste -sd ' ' -)
 assert_eq "D42g: the text and the Enter are separate calls, with a screen read between them" "send-text capture key" "$ops"
 assert_eq "D42g: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# Item I (build lead, from the real iTerm2 check): a screen re-read that passes writes one ledger
+# line with a fixed phrase and no screen text; a held close writes none.
+reread() { jq -c --arg n "$1" 'select(.kind == "session-close-reread" and .name == $n)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+assert_eq "I: the passed re-read before Enter writes one ledger line" 1 "$(reread e3)"
+assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "session-close-reread" and .name == "e3") | .result' "$run/ledger.jsonl")" "the input line held exactly the exit command"
+assert_eq "I: the line holds the session ID and no screen text" "yes" \
+  "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
+assert_eq "I: a held close writes no re-read line" "0 0" "$(reread e1) $(reread e2)"

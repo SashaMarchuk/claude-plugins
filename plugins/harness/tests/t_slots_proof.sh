@@ -4,6 +4,9 @@
 # under any age rule, and then counts live worker processes by their own PIDs.
 # shellcheck source=sessions-setup.sh
 . "$HO_TESTS_DIR/sessions-setup.sh"
+# as_self <run> <name> <cmd...>: run the command as that session (the launcher's variables); a
+# heavy or stage slot is given back only by its holder (item F).
+as_self() { local r=$1 n=$2; shift 2; HO_SESSION_NAME=$n HO_SESSION_ID=$(jq -r .session_id "$r/sessions/$n.json") "$@"; }
 cp "$user/config.json" "$base/user.orig.json"
 age() { touch -t "$(date -v-1H '+%Y%m%d%H%M' 2>/dev/null || date -d '-1 hour' '+%Y%m%d%H%M')" "$@"; }
 acct() {
@@ -235,7 +238,7 @@ assert_exit "test setup: q1 takes the heavy slot" 0 "$h" slot "$r" acquire heavy
 (c=0; PATH="$base/marks:$PATH" T_SLEEP_MARK="$base/wait-q2" "$h" slot "$r" acquire heavy --holder q2 --op app-build --wait 60 >/dev/null 2>&1 || c=$?; echo "$c" > "$base/rc-q2") &
 wait_mark "$base/wait-q2" 0.5 || bad "test setup: q2 does not wait for the heavy slot" ""
 assert_contains "test setup: q2 is closed while it waits" "$("$h" session "$r" close q2 2>&1)" "closed"
-"$h" slot "$r" release heavy --holder q1 >/dev/null
+as_self "$r" q1 "$h" slot "$r" release heavy --holder q1 >/dev/null
 wait_file "$base/rc-q2" 600 || bad "test setup: the q2 acquire did not return" ""
 assert_eq "H-107: a wait for a session closed meanwhile ends non-zero and records no slot for it" "nonzero none" \
   "$([ "$(cat "$base/rc-q2")" -ne 0 ] && echo nonzero || echo zero) $([ -f "$r/slots/heavy/q2.json" ] && echo held || echo none)"
@@ -291,8 +294,8 @@ wait_mark "$base/wait-sh" 0.5 || bad "test setup: the heavy acquire does not wai
 wait_mark "$base/wait-ss" 0.5 || bad "test setup: the stage acquire does not wait" ""
 i=0; until mkdir "$r/slots/.lock" 2>/dev/null; do sleep 0.05; i=$((i + 1)); [ $i -lt 200 ] || break; done
 "$h" state "$r" stop "test stop" >/dev/null
-"$h" slot "$r" release heavy --holder s1 >/dev/null
-"$h" slot "$r" release stage:browser --holder s1 >/dev/null
+as_self "$r" s1 "$h" slot "$r" release heavy --holder s1 >/dev/null
+as_self "$r" s1 "$h" slot "$r" release stage:browser --holder s1 >/dev/null
 rm -rf "$r/slots/.lock"
 wait_file "$base/rc-sh" 600 || bad "test setup: the heavy wait did not return" ""
 wait_file "$base/rc-ss" 600 || bad "test setup: the stage wait did not return" ""
@@ -301,8 +304,8 @@ assert_eq "D25a: a soft stop during a heavy wait of a running session gives it t
 assert_eq "D25a: a soft stop during a stage wait of a running session gives it the slot" "0 held" \
   "$(cat "$base/rc-ss") $([ -f "$r/slots/stage-browser/s2.json" ] && echo held || echo none)"
 assert_exit "H-105: a soft stop still launches no new worker (75)" 75 wl "$r" s3
-"$h" slot "$r" release heavy --holder s2 >/dev/null
-"$h" slot "$r" release stage:browser --holder s2 >/dev/null
+as_self "$r" s2 "$h" slot "$r" release heavy --holder s2 >/dev/null
+as_self "$r" s2 "$h" slot "$r" release stage:browser --holder s2 >/dev/null
 printf 'torn{\n' >> "$r/ledger.jsonl"
 assert_exit "H-107: a heavy acquire with an unknown stop state gives 75" 75 "$h" slot "$r" acquire heavy --holder s2 --op app-build
 assert_exit "H-107: a stage acquire with an unknown stop state gives 75" 75 "$h" slot "$r" acquire stage:lint --holder s2
@@ -326,3 +329,35 @@ rc=0; o=$("$h" session "$r" proof p1 ho-split0001 2>&1) || rc=$?
 assert_eq "H-090, H-101: delivery refuses a transcript folder inside the project that liveness reads (exit 1)" "1" "$rc"
 assert_contains "H-101: the refusal says no transcript was found for delivery" "$o" "no transcript of session p1"
 cp "$base/user.r3.json" "$user/config.json"
+
+# ---- Item F (owner interview answer, build lead): the heavy slot and a stage slot are given
+# back only by their own holder session; the owner keeps the terminal way out (--force).
+r=$("$h" run new --workers 3)
+wl "$r" k1 >/dev/null
+wl "$r" k2 >/dev/null
+assert_exit "test setup: k1 takes the heavy slot" 0 "$h" slot "$r" acquire heavy --holder k1 --op image-build
+assert_exit "test setup: k1 takes a stage slot" 0 "$h" slot "$r" acquire stage:browser --holder k1
+rc=0; "$h" slot "$r" release heavy --holder k1 >/dev/null 2>"$base/f1.err" || rc=$?
+assert_eq "F: a caller that is no session cannot give back a session's heavy slot (65, held)" "65 held" "$rc $([ -f "$r/slots/heavy/k1.json" ] && echo held || echo freed)"
+assert_contains "F: the refusal names the owner's way out" "$(cat "$base/f1.err")" "--force"
+rc=0; as_self "$r" k2 "$h" slot "$r" release heavy --holder k1 >/dev/null 2>&1 || rc=$?
+assert_eq "F: another session cannot give back the heavy slot (65, held)" "65 held" "$rc $([ -f "$r/slots/heavy/k1.json" ] && echo held || echo freed)"
+rc=0; as_self "$r" k2 "$h" slot "$r" release stage:browser --holder k1 >/dev/null 2>&1 || rc=$?
+assert_eq "F: another session cannot give back a stage slot (65, held)" "65 held" "$rc $([ -f "$r/slots/stage-browser/k1.json" ] && echo held || echo freed)"
+rc=0; as_self "$r" k1 "$h" slot "$r" release heavy --holder k1 >/dev/null 2>&1 || rc=$?
+assert_eq "F: the holder gives back its own heavy slot" "0 freed" "$rc $([ -f "$r/slots/heavy/k1.json" ] && echo held || echo freed)"
+rc=0; as_self "$r" k1 "$h" slot "$r" release stage:browser --holder k1 >/dev/null 2>&1 || rc=$?
+assert_eq "F: the holder gives back its own stage slot" "0 freed" "$rc $([ -f "$r/slots/stage-browser/k1.json" ] && echo held || echo freed)"
+# The owner's way out: a heavy slot whose holder reads unknown, at a terminal only.
+mkdir -p "$r/slots/heavy"
+jq -n --arg run "$(basename "$r")" '{schemaVersion: 2, run: $run, name: "u9", role: "worker", session_id: null, pid: null, status: "launching"}' > "$r/sessions/u9.json"
+jq -n --arg run "$(basename "$r")" '{run: $run, kind: "heavy", holder: "u9", op: "image-build", since: "x"}' > "$r/slots/heavy/u9.json"
+assert_exit "F: a forced heavy release with no terminal is refused" 65 notty "$h" slot "$r" release heavy --holder u9 --force
+rc=0; answer u9 "$h" slot "$r" release heavy --holder u9 --force || rc=$?
+assert_eq "F: the owner releases the heavy slot of a holder that reads unknown, with a ledger line" "0 freed 1" \
+  "$rc $([ -f "$r/slots/heavy/u9.json" ] && echo held || echo freed) $(jq -c 'select(.kind == "slot-force-released" and .slot == "heavy" and .holder == "u9")' "$r/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_eq "F: a forced heavy release leaves the session's launch alone (no close flag)" no "$([ -f "$r/sessions/u9.closing" ] && echo yes || echo no)"
+assert_exit "test setup: k2 takes the heavy slot" 0 "$h" slot "$r" acquire heavy --holder k2 --op image-build
+rc=0; answer k2 "$h" slot "$r" release heavy --holder k2 --force || rc=$?
+assert_eq "F: a working holder's heavy slot cannot be force-released" "65 held" "$rc $([ -f "$r/slots/heavy/k2.json" ] && echo held || echo freed)"
+as_self "$r" k2 "$h" slot "$r" release heavy --holder k2 >/dev/null

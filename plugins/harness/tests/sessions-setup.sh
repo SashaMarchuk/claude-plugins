@@ -10,12 +10,12 @@ user="$base/user"
 mkdir -p "$proj/.harness" "$proj/src" "$user"
 cat > "$proj/.harness/config.json" <<'JSON'
 {"schemaVersion": 2,
- "terminal": {"app": "tmux", "enter_delay_seconds": 0},
+ "terminal": {"app": "tmux"},
  "session": {"boot_timeout_seconds": 30, "close_timeout_seconds": 5, "boot_grace_seconds": 5, "fatal_hold_seconds": 0},
  "limits": {"workers": 50}}
 JSON
 cat > "$user/config.json" <<'JSON'
-{"schemaVersion": 2, "runtime": {"main": "claude-code"}}
+{"schemaVersion": 2, "runtime": {"main": "claude-code"}, "terminal": {"enter_delay_seconds": 0}}
 JSON
 export HO_PROJECT_DIR="$proj" HO_USER_DIR="$user"
 # A slow or briefly sleeping machine must not end a held fake session before its check:

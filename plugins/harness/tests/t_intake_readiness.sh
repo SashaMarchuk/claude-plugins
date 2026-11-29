@@ -40,10 +40,41 @@ assert_eq "H-012 each pickup records its own verdict" '"not-ready" "ready" ' "$(
 # An unreadable or failed verdict is unknown, never ready: the ticket does not start.
 t3=$(ticket "Judge fails")
 label alice "$t3" ready
+n0=$(judge_calls)
 out=$(HO_FAKE_CLAUDE_STDOUT='I think it is fine' tick)
 assert_eq "H-012 an unparsable verdict does not start the ticket" "" "$(printf '%s' "$out" | grep "start $t3" || true)"
 assert_eq "H-012 the unparsable verdict is recorded as unknown" '"unknown" ' "$(verdicts "$t3")"
-assert_eq "H-012 the unknown ticket moves to needs-review" '["harness:needs-review"]' "$(labels "$t3")"
+# Item G (build lead decision under D37): an unknown verdict gets one retry of the judge; still
+# unknown, the ticket goes to blocked (not needs-review, which D37-INTAKE-5 keeps for write
+# access) with one comment and one owner-action line.
+assert_eq "G: an unknown verdict runs the judge once more (two runs)" "$((n0 + 2))" "$(judge_calls)"
+assert_eq "G: the retry is recorded in the ledger once" "1" "$(jq -c --arg t "$t3" 'select(.kind == "readiness-retry" and .ticket == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_contains "G: unknown twice prints blocked" "$out" "blocked $t3"
+assert_eq "G: unknown twice moves the ticket to blocked, not needs-review" '["harness:blocked"]' "$(labels "$t3")"
+assert_eq "G: one ticket comment says the check gave no answer twice" "1" \
+  "$(jq '[.comments[].body | select(test("gave no answer twice"))] | length' "$HO_FAKE_GH_DIR/issues/$t3.json")"
+assert_contains "G: the comment says the ticket waits for a person" "$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t3.json")" "waits for a person"
+assert_eq "G: one owner-action line names the ticket" "1" \
+  "$(jq -c --arg t "ticket $t3: the readiness check gave no answer twice" 'select(.kind == "owner-action" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+# G: a retry that gives a verdict counts as usual.
+mkdir -p "$base/flaky"
+real=$(command -v claude)
+cat > "$base/flaky/claude" <<SH
+#!/bin/bash
+for a in "\$@"; do
+  if [ "\$a" = -p ]; then
+    if [ ! -f "$base/flaky/once" ]; then : > "$base/flaky/once"; export HO_FAKE_CLAUDE_STDOUT='no verdict here'
+    else export HO_FAKE_CLAUDE_STDOUT='{"ready": true, "questions": []}'; fi
+  fi
+done
+exec "$real" "\$@"
+SH
+chmod +x "$base/flaky/claude"
+t3b=$(ticket "Judge answers on the retry" "" "Please make the report page export CSV. Done when the export test passes.")
+label alice "$t3b" ready
+out=$(PATH="$base/flaky:$PATH" tick)
+assert_contains "G: a retry that gives a ready verdict starts the ticket" "$out" "start $t3b"
+assert_eq "G: the final verdict is recorded once" '"ready" ' "$(verdicts "$t3b")"
 t4=$(ticket "Judge exits 1")
 label alice "$t4" ready
 out=$(HO_FAKE_CLAUDE_EXIT=1 tick)
@@ -81,7 +112,7 @@ label alice "$t9" ready
 start=$(date +%s)
 out=$(HO_FAKE_CLAUDE_HOLD=ignore HO_FAKE_CLAUDE_HOLD_MAX=120 tick 2>/dev/null)
 el=$(( $(date +%s) - start ))
-assert_eq "H-012 a judge past the time limit is stopped within the limit plus a margin" "yes" "$([ "$el" -le 25 ] && echo yes || echo "no (${el}s)")"
+assert_eq "H-012 G a judge past the time limit is stopped within the limit (twice, with the retry) plus a margin" "yes" "$([ "$el" -le 45 ] && echo yes || echo "no (${el}s)")"
 assert_eq "H-012 a timed-out judge gives the verdict unknown" '"unknown" ' "$(verdicts "$t9")"
 assert_eq "H-012 a timed-out judge does not start the ticket" "" "$(printf '%s' "$out" | grep "start $t9" || true)"
 jq '.tickets.readiness_timeout_seconds = 5' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
@@ -120,8 +151,18 @@ jq 'del(.sandbox["no-tools"])' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$u
 jq '.runtime.main = "claude-open"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 t12=$(ticket "Profile without isolation")
 label alice "$t12" ready
+# H-150 (task 20a.4): models.json gives the checker role no model for this user runtime, so the
+# tick stops as a config error that names the role and the runtime, and picks no model itself.
 : > "$HO_FAKE_CLAUDE_LOG"
+rc=0; tick >/dev/null 2>"$base/err12" || rc=$?
+assert_eq "H-150: a role with no model for the runtime stops the tick (exit 78)" 78 "$rc"
+assert_contains "H-150: the stop names the role" "$(cat "$base/err12")" "role checker"
+assert_contains "H-150: the stop names the runtime" "$(cat "$base/err12")" "runtime claude-open"
+assert_eq "H-150: no judge runs on a model the harness picked itself" "0" "$(judge_calls)"
+# H-150 D48: the user config maps the role for that runtime; the judge uses that model.
+jq '.models.roles.checker["claude-open"] = {"model": "open-small"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 out=$(tick 2>/dev/null)
+assert_contains "H-150 D48: a role mapped in the user config gives the judge that model" "$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)" "--model	open-small	"
 assert_contains "H-012 D65 with no no-tools mode the readiness verdict counts as usual (the ticket starts)" "$out" "start $t12"
 assert_eq "H-012 D65 with no no-tools mode the readiness check still runs once" "1" "$(judge_calls)"
 args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
@@ -146,3 +187,30 @@ q=$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t13.json")
 assert_contains "H-018 a judge question without the home path is posted" "$q" "1. Which page should change?"
 assert_eq "H-018 a judge question that holds the home path is dropped" "" "$(printf '%s\n' "$q" | grep -F "$HOME" || true)"
 assert_eq "H-018 only the one clean question is posted" "" "$(printf '%s\n' "$q" | grep -E '^2\. ' || true)"
+
+# Pre-release finding 3a.2 item 6 (H-150, D48; agent decision under D37): the readiness check
+# names the cheap checker role. Its model comes from models.checker (the first entry of the
+# chain); unset, the judge gets no model flag and the runtime's default applies. A bad chain
+# stops the tick as a config error before any pickup.
+assert_contains "H-150 D48 (20a.4) with models.checker unset the judge runs on the checker role of models.json" "$args" "--model	$(jq -r '.roles.checker["claude-code"].model' "$HO_PLUGIN_ROOT/models.json")	"
+jq '.models.checker = "small-model-a | small-model-b"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+t14=$(ticket "Judge on the checker model")
+label alice "$t14" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+out=$(tick 2>/dev/null)
+args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
+assert_contains "H-150 D48 the judge runs on the first model of models.checker" "$args" "--model	small-model-a	"
+assert_eq "H-150 the judge gets one model flag only" "1" "$(printf '%s' "$args" | tr '\t' '\n' | grep -c -e '^--model$')"
+jq '.models.checker = "standard"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+t16=$(ticket "Judge on a named role")
+label alice "$t16" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+out=$(tick 2>/dev/null)
+assert_contains "H-150 D48: a models.checker entry that names a role uses that role's model" "$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)" "--model	$(jq -r '.roles.standard["claude-code"].model' "$HO_PLUGIN_ROOT/models.json")	"
+jq '.models.checker = "-x"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+t15=$(ticket "Bad checker chain")
+label alice "$t15" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+rc=0; tick >/dev/null 2>"$base/err15" || rc=$?
+assert_eq "H-150 a bad models.checker chain stops the tick as a config error (exit 78)" 78 "$rc"
+assert_eq "H-150 a bad chain runs no judge" "0" "$(judge_calls)"

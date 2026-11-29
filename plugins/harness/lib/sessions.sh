@@ -93,6 +93,48 @@ ho_model_chain() {
   printf '%s' "$out"
 }
 
+# Model roles (H-150, D48; task 20a.4). The shipped data file models.json maps each role to a
+# model for each runtime; the user config may override an entry (models.roles.<role>.<runtime>,
+# user config only). The engine names no role and no model: role names are the keys of the file.
+# ho_model_is_role <entry>: 0 when the entry names a role of the file or of the user override.
+ho_model_is_role() {
+  jq -e --arg r "$1" '.roles | type == "object" and has($r)' "$HO_ROOT/models.json" >/dev/null 2>&1 && return 0
+  [ "$(ho_cfg_user ".models.roles | if type == \"object\" then has(\"$1\") else false end" 2>/dev/null)" = true ]
+}
+
+# ho_model_role <role> <runtime>: the role's model on that runtime. A role with no model for the
+# runtime is a config error (78) that names both; the harness never picks a model itself.
+ho_model_role() {
+  local role=$1 rt=$2 m
+  m=$(ho_cfg_user '.models.roles' | jq -r --arg r "$role" --arg t "$rt" \
+    'if type == "object" then (.[$r][$t].model // empty) else empty end | strings' 2>/dev/null) || m=""
+  [ -n "$m" ] || m=$(jq -r --arg r "$role" --arg t "$rt" '.roles[$r][$t].model // empty | strings' "$HO_ROOT/models.json" 2>/dev/null) || m=""
+  [ -n "$m" ] || {
+    printf 'harness: role %s has no model for runtime %s; map it in models.roles.%s.%s of the user config %s\n' \
+      "$role" "$rt" "$role" "$rt" "$(ho_user_config)" >&2
+    return 78
+  }
+  ho_model_chain "$m" >/dev/null || return 78
+  printf '%s\n' "$m"
+}
+
+# ho_model_resolve <chain>: the chain with every role entry replaced by the role's model for the
+# main runtime; any other entry is a model name, as before. One model per line.
+ho_model_resolve() {
+  local models rt m out=""
+  models=$(ho_model_chain "$1") || return 65
+  rt=$(ho_cfg '.runtime.main' '') || return 78
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    if ho_model_is_role "$m"; then m=$(ho_model_role "$m" "$rt") || return 78; fi
+    out="$out$m
+"
+  done <<EOF_M
+$models
+EOF_M
+  printf '%s' "$out"
+}
+
 # ho_runtime_profile: print the runtime data file named by config runtime.main. No fallback.
 ho_runtime_profile() {
   local name f
@@ -821,7 +863,7 @@ ho_session_launch_one() {
   }
   [ -n "$chain" ] || chain=$(ho_cfg ".models[\"$role\"]" '')
   models=""
-  if [ -n "$chain" ]; then models=$(ho_model_chain "$chain") || return 65; fi
+  if [ -n "$chain" ]; then models=$(ho_model_resolve "$chain") || return 65; fi
   acct=$(ho_session_account "$role" "$account" "$profile") || return 65
   if [ -n "$acct" ]; then
     acct_name=${acct%%"$(printf '\t')"*}
@@ -954,6 +996,13 @@ ho_session_launch_one() {
     return 77
   fi
   [ "$trust_rc" -eq 0 ] || ho_ledger_append pretrust-skipped name "$name" cwd "$cwd" reason "$trust_why"
+  # Pre-release finding 3a.2 item 5 (agent decision under D37): once a launch passes the trust
+  # check, the trust owner action of an earlier refusal in this run no longer holds. One line
+  # records that, and "run status" stops listing it; the ledger keeps the owner action.
+  if [ "$trust_rc" -eq 0 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
+      and .title == "project not trusted in the runtime") | .kind' | tail -n 1)" = owner-action ]; then
+    ho_ledger_append owner-action-resolved title "project not trusted in the runtime" name "$name"
+  fi
   # D28: the status line of each session records its account's limits (lib/limits.sh). The
   # settings file comes from runtime data (status_line.settings); a runtime without it gets none.
   # H-142 (H-089): the same file carries the liveness hooks of the plugin hooks file named by
@@ -1258,6 +1307,9 @@ ho_session_close() {
     printf 'harness: session %s was not closed: %s; no Enter was sent, and the typed exit command sits on the input line. Close it again later.\n' "$name" "$seen" >&2
     return 1
   fi
+  # Item I: the passed re-read gets one ledger line too, with a fixed phrase and no screen text.
+  ho_ledger_append session-close-reread name "$name" session_id "$sid" \
+    result "the input line held exactly the exit command and no hold or busy mark appeared; Enter goes"
   rc=0
   ho_term_key "$handle" "$tag" "$sid" enter || rc=$?
   if [ "$rc" -ne 0 ]; then

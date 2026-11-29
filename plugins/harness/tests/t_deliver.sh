@@ -4,6 +4,8 @@
 # H-137 (a byte limit for typed text; longer text through a file). Design S8-24, D42f, D42g,
 # D37-LIFECYCLE-4 (the send-now chord is runtime data). The screens are fixture files.
 . "$HO_TESTS_DIR/sessions-setup.sh"
+# The Enter delay is a user-config setting (build lead item E).
+set_delay() { jq --argjson d "$1" '.terminal.enter_delay_seconds = $d' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"; }
 # This file launches many sessions in one run: a run of its own with a worker cap that fits.
 run=$("$h" run new --workers 300)
 
@@ -531,13 +533,13 @@ set_runtime claude-code
 start q1
 screen q1 idle-empty
 for bad in 11 '"abc"'; do
-  jq --argjson d "$bad" '.terminal.enter_delay_seconds = $d' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+  set_delay "$bad"
   rc=0; deliver q1 --text "run tests" >/dev/null 2>&1 || rc=$?
   # The delay runs only between typing and Enter, so no key at all proves it never ran.
   assert_eq "Codex P2: terminal.enter_delay_seconds=$bad is refused (78) before any typing: 0 bytes, no key" "78 0 " \
     "$rc $(inbytes q1) $(calls | grep -E "^tmux (send-text|key|byte) $(rec q1 .handle)( |$)" || true)"
 done
-jq '.terminal.enter_delay_seconds = 0' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+set_delay 0
 
 # ---- Codex P2 (line 116): delivery never runs the account command ---------------------------
 mkdir -p "$base/acct-cfg"
@@ -820,7 +822,7 @@ dcase8() { # <name> <label> <delay> <builder>
   local nm=$1 label=$2 delay=$3 b=$4 dp i=0
   start "$nm"
   screen "$nm" idle-empty
-  jq --argjson d "$delay" '.terminal.enter_delay_seconds = $d' "$base/proj8.bak" > "$proj/.harness/config.json"
+  set_delay "$delay"
   deliver "$nm" --text "run tests" > "$base/$nm.out" 2>&1 &
   dp=$!
   # The typed line arrives in one write, then the engine waits the Enter delay: the screen
@@ -828,7 +830,7 @@ dcase8() { # <name> <label> <delay> <builder>
   while [ "$(inbytes "$nm")" = 0 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
   "$b" > "$(fout "$nm")"
   rc=0; wait "$dp" || rc=$?
-  cp "$base/proj8.bak" "$proj/.harness/config.json"
+  cp "$base/proj8.bak" "$proj/.harness/config.json"; set_delay 0
   assert_eq "round 8: $label: no Enter is sent (exit 1)" "1 " "$rc $(calls | grep -F "key $(rec "$nm" .handle) Enter" || true)"
   assert_contains "round 8: $label: the owner is told the text sits typed on the input line" "$(ledger | jq -r 'select(.kind == "owner-action") | .title')" "typed text waits on the input line of session $nm"
 }
@@ -852,23 +854,23 @@ screen m8b idle-empty
 jq '.delivery.message_timeout_seconds = false' "$base/proj8.bak" > "$proj/.harness/config.json"
 rc=0; deliver m8b --text "run tests" >/dev/null 2>&1 || rc=$?
 assert_eq "minor: a user-only key set to false in the project config is refused (65), 0 bytes" "65 0" "$rc $(inbytes m8b)"
-jq '.terminal.enter_delay_seconds = "1"' "$base/proj8.bak" > "$proj/.harness/config.json"
+set_delay '"1"'
 rc=0; deliver m8b --text "run tests" >/dev/null 2>&1 || rc=$?
 assert_eq "minor: terminal.enter_delay_seconds given as a string is refused (78), 0 bytes" "78 0" "$rc $(inbytes m8b)"
-cp "$base/proj8.bak" "$proj/.harness/config.json"
+cp "$base/proj8.bak" "$proj/.harness/config.json"; set_delay 0
 
 # ==== Fix round 9 of PR #95 (validator B7; Codex P2 lines 191 and 454) =========================
 set_runtime claude-code
 # ---- B7: the owner-action line of the busy branch holds no screen text -----------------------
 start d9-busy
 screen d9-busy idle-empty
-jq '.terminal.enter_delay_seconds = 4' "$base/proj8.bak" > "$proj/.harness/config.json"
+set_delay 4
 HO_FAKE_TERM_ECHO_EXTRA=ZKEYZ deliver d9-busy --text "run tests PAYLOADZ" > "$base/d9.out" 2>&1 &
 d9=$!
 i=0; while [ "$(inbytes d9-busy)" = 0 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
 busy8 > "$(fout d9-busy)"
 rc=0; wait "$d9" || rc=$?
-cp "$base/proj8.bak" "$proj/.harness/config.json"
+cp "$base/proj8.bak" "$proj/.harness/config.json"; set_delay 0
 oa=$(ledger | jq -c 'select(.kind == "owner-action" and (.title | contains("d9-busy")))')
 assert_eq "B7: a busy mark before Enter gives no Enter and one owner-action line" "1 1" "$rc $(printf '%s\n' "$oa" | grep -c . || true)"
 assert_eq "B7: the whole owner-action line holds neither the instruction text nor a typed key" "" "$(printf '%s\n' "$oa" | grep -e PAYLOADZ -e ZKEYZ || true)"

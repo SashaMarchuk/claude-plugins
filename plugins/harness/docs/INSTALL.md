@@ -19,14 +19,14 @@ In Claude Code:
 /plugin install harness@sashamarchuk-plugins
 ```
 
-Restart Claude Code, then check the engine:
+Restart Claude Code, then check the engine at the Claude Code prompt:
 
 ```
-bin/harness version
-bin/harness selftest
+! harness version
+! harness selftest
 ```
 
-Run these from the plugin folder, or call `${CLAUDE_PLUGIN_ROOT}/bin/harness` from a command.
+Claude Code puts the plugin's `bin` folder on `PATH`, so `harness` works from any folder. The first line prints the version; the second prints `ISOLATION OK` when no 0.6.0 engine is in the way.
 
 ## 3. Configure a project
 

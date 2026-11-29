@@ -90,6 +90,13 @@ ho_config_file_check() {
     printf 'harness: config %s is unreadable (not a JSON object). Fix it or copy a template from templates/.\n' "$f" >&2
     exit "$HO_EXIT_CONFIG"
   fi
+  if [ "$v" = 1 ]; then
+    # Item K ("Upgrading from 0.6.0"): a 0.6.0 config gets the exact one-step fix for this file.
+    local old="${f%.json}.0.6.0.json"
+    printf "harness: config %s is a 0.6.0 config (schemaVersion 1); this engine needs schemaVersion 2 and does not read it. One-step fix: mv '%s' '%s' then run /harness:config again; it writes a new schemaVersion 2 config. \"harness autonomy migrate '%s'\" prints the autonomy profile the old file maps to.\n" \
+      "$f" "$f" "$old" "$old" >&2
+    exit "$HO_EXIT_CONFIG"
+  fi
   if [ "$v" != "$HO_CONFIG_SCHEMA" ]; then
     printf 'harness: config %s has schemaVersion %s; this engine needs schemaVersion 2. A 0.6.0 config is schemaVersion 1: start from templates/*-config.example.json and set schemaVersion 2.\n' "$f" "$v" >&2
     exit "$HO_EXIT_CONFIG"

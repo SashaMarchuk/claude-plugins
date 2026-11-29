@@ -417,7 +417,7 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42d
 ### Requirement: H-136 A session starts with a clean environment
 The harness SHALL start every session with an environment built from a short allow-list plus the variables the harness sets on purpose. Nothing else SHALL pass from the launching process. The same SHALL hold for a terminal app that the harness starts. The harness SHALL check this after launch and SHALL abort a launch that fails. See design.md D42e.
 
-Decided: design.md D37-SESSIONS-7, D61
+Decided: design.md D37-SESSIONS-7, D37-SESSIONS-9, D61
 
 Source: owner message 2026-11-25 (iTerm2 incident); D42e
 
@@ -432,6 +432,12 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42e
 #### Scenario: The person has not trusted the project folder (design.md D37-SESSIONS-7)
 - **WHEN** a session is launched and the project folder is not trusted in the runtime
 - **THEN** the harness writes no trust, stops the launch and records one owner action
+
+#### Scenario: The trust action is resolved (design.md D37-SESSIONS-9)
+- **WHEN** a launch stopped with the owner action "project not trusted in the runtime", and a later launch passes the trust check
+- **THEN** the engine writes one owner-action-resolved line to the run ledger
+- **AND** run status no longer lists that action
+- **AND** a later failure of the trust check lists the action again
 
 #### Scenario: The launcher runs inside another session
 - **WHEN** the launcher runs from a shell inside another Claude Code session

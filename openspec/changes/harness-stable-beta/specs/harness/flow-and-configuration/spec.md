@@ -386,7 +386,7 @@ Source: interview 2026-11-24 R24.5, R24.6; D31 (split from H-075)
 A flow step, a check or a helper call SHALL name a model role, not a model. The roles SHALL be at least: cheap checker, standard, strong and strongest. One data file SHALL map each role to a model for each runtime. The user MAY change the mapping.
 
 Source: owner decision 2026-11-26 (review page, item 3): RP3.9, RP3.18
-Decided: design.md D48
+Decided: design.md D48, D37-FLOW-9
 
 #### Scenario: A check asks for the cheap checker
 - **WHEN** the check of H-148 runs on Claude Code
@@ -400,3 +400,8 @@ Decided: design.md D48
 - **WHEN** a step names a role that the mapping does not give for the step's runtime
 - **THEN** the run stops at start and names the role and the runtime
 - **AND** it never picks a model by itself
+
+#### Scenario: The readiness judge runs on the checker role (design.md D37-FLOW-9)
+- **WHEN** the readiness check of H-012 runs
+- **THEN** its model is the first entry of `models.checker` in config
+- **AND** when that is not set, its model is the runtime's checker role from `models.json`

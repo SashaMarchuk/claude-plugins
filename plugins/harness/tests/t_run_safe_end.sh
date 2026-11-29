@@ -116,3 +116,9 @@ jq '.phase = "merge"' "$run/orch/$t.json" > "$base/o.t" && mv "$base/o.t" "$run/
 tick >/dev/null
 assert_eq "D12 (3a.2 V): a repeated ticket end posts no second Verification comment" 1 \
   "$(jq -c 'select(.kind == "verify-comment")' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+
+# ---- S: run status shows the ticket's own state ------------------------------------------
+st=$("$h" run status "$run" 2>&1 | sed -n '/^tickets:/,/^merges:/p')
+assert_contains "3a.2 S: run status shows the ticket as needs-review" "$st" "  $t needs-review lane t$t"
+assert_eq "3a.2 S: run status never calls the needs-review ticket done" 0 "$(printf '%s\n' "$st" | grep -c "^  $t done" || true)"
+assert_contains "3a.2 S: the lane's progress stays as a second field" "$st" "(lane phase: done)"

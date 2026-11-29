@@ -832,7 +832,7 @@ ho_orch_wait() {
 # ---- status ------------------------------------------------------------------------------
 
 ho_orch_status() {
-  local f t st
+  local f t st states="" s ids
   printf 'run %s (%s)\n' "$HO_RUN_ID" "$HO_RUN_DIR"
   if ho_run_ended; then echo "state: ended"; else
     st=$(ho_orch_h state "$HO_RUN_DIR" stop-state 2>/dev/null) || st=""
@@ -841,10 +841,19 @@ ho_orch_status() {
   echo "sessions:"
   ho_orch_h session "$HO_RUN_DIR" list 2>/dev/null | sed 's/^/  /'
   echo "tickets:"
+  # 3a.2 finding S: each ticket shows its own state from the tracker, read once per state, and
+  # the lane's phase as a second field; a lane at "done" may hold a needs-review ticket. A
+  # ticket the tracker does not list (or a failed read) shows "unknown", never the lane phase.
+  for s in done needs-review in-progress blocked ready; do
+    ids=$(ho_orch_h tickets ids "$s" 2>/dev/null) || continue
+    states="$states$(printf '%s\n' "$ids" | sed -n "s/^\([0-9][0-9]*\)\$/\1 $s/p")
+"
+  done
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)
-    jq -r '"  \(.ticket) \(.phase)\(if .phase == "step" then " " + .step else "" end) lane \(.lane)\(if .why then " (" + .why + ")" else "" end)"' "$f"
+    s=$(printf '%s' "$states" | awk -v t="$t" '$1 == t && !n { print $2; n = 1 }')
+    jq -r --arg s "${s:-unknown}" '"  \(.ticket) \($s) lane \(.lane) (lane phase: \(.phase)\(if .phase == "step" then " " + .step else "" end))\(if .why then " (" + .why + ")" else "" end)"' "$f"
   done
   echo "merges:"
   ho_orch_h loop "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'

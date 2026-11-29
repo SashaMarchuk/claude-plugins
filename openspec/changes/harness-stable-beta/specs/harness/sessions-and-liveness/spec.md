@@ -409,7 +409,15 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42c
 ### Requirement: H-135 The terminal app is never quit or restarted, and nothing is closed under a busy session
 The harness MUST NOT quit or restart the terminal app. It MUST NOT close a window or a tab when that would end a busy session. It SHALL read the status of every affected session first, refuse, and list the busy sessions. A hard stop (H-087) is the only exception, and it closes only the run's own sessions. See design.md D42d.
 
+Decided: design.md D37-SESSIONS-9 (held close resolved)
+
 Source: owner message 2026-11-25 (iTerm2 incident); D42d
+
+#### Scenario: A held close is resolved (design.md D37-SESSIONS-9)
+- **WHEN** a close was held because the session was busy, showed a dialog or held a draft, and the harness recorded the owner action "close session <name>"
+- **AND** that session later closes normally, or a close finds its process gone
+- **THEN** the engine writes one owner-action-resolved line to the run ledger, and run status no longer lists that action
+- **AND** a repeated close adds no second line, and a held close of another session stays listed
 
 #### Scenario: A close would end a busy session
 - **WHEN** a harness command would close a window or a tab, and a session that would end with it is busy, which means its turn is running or one of its tool calls is open

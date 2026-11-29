@@ -4,7 +4,7 @@
 Every pull request that the harness opens MUST contain a Verification block. The block SHALL show the verdict in its opening lines, so the result is visible at once. The ticket's report comments and the block SHALL agree.
 
 Source: interview 2026-11-24 R12.1; owner answer to interview question X9; owner answer to interview question X11
-Decided: design.md D37-VERIFICATION-4 (block layout)
+Decided: design.md D37-VERIFICATION-4 (block layout), D37-VERIFICATION-9 (ticket with no PR)
 
 #### Scenario: Pull request opened by the harness
 - **WHEN** the harness opens a pull request for a ticket
@@ -18,6 +18,15 @@ Decided: design.md D37-VERIFICATION-4 (block layout)
 #### Scenario: The ticket comment and the block agree
 - **WHEN** the harness reports a ticket's verification in a ticket comment and in the Verification block
 - **THEN** both show the same checks, results and verdict, because both come from the same recorded results
+
+#### Scenario: A ticket ends with no PR (design.md D37-VERIFICATION-9)
+- **WHEN** a ticket ends and no PR is recorded for it, under the safe profile or any profile with no PR
+- **THEN** the harness posts the Verification block as a ticket comment before autonomy end moves the ticket on
+- **AND** it posts it once per ticket; a repeated end posts no second comment
+
+#### Scenario: A ticket ends with a PR (design.md D37-VERIFICATION-9)
+- **WHEN** a ticket ends and a PR is recorded for it
+- **THEN** the Verification block stays in the PR body, and no extra ticket comment carries it
 
 ### Requirement: H-054 The block records the checks actually done, with or without a predefined list
 The Verification block SHALL keep a record of what happened and of the checks that were actually done, and it SHALL record those checks even when no predefined list of checks exists. What was checked SHALL be visible by name, with the result of each check. Unfinished checks and exceptions SHALL be stated explicitly.

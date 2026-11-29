@@ -12,7 +12,8 @@ jq '.screen_file = "synth.screen.json"' "$HO_PLUGIN_ROOT/runtimes/claude-code.js
 cat > "$user/runtimes/synth.screen.json" <<'JSON'
 {"frame_start": "^│", "frame_end": "│$", "frame_only": "^[╭╰─╮╯]+$", "input_box": "^> ",
  "shapes": [{"id": "permission", "anchor": "zq may the step zq run\\?", "last_nonblank": true}],
- "exit_panel": {"anchor": "zq work runs in the back zq", "choice": "1\\. zq stop it and leave zq"}}
+ "exit_panel": {"anchor": "zq work runs in the back zq", "choice": "1\\. zq stop it and leave zq",
+                "footer": "zq enter picks · esc leaves zq"}}
 JSON
 jq '.runtime.main = "synth"' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 fbase() { printf '%s/%s' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
@@ -88,6 +89,51 @@ assert_eq "D42g: that session and its work keep running, left open" "yes yes run
   "$(alive "$p" && echo yes || echo no) $(alive "$bg" && echo yes || echo no) $(rec x3 .status)"
 assert_eq "D42g: no panel answer is recorded" "" "$(ledger_kind x3 session-close-exit-panel)"
 
+# ---- a quoted copy of the panel, then another dialog: nothing is pressed ---------------------------
+# A Markdown-quoted copy of the header and the stop choice in the transcript is not the panel, and
+# the dialog at the bottom is another one: a "1" typed there would answer it.
+cat > "$base/panel-quoted.txt" <<'TXT'
+> zq work runs in the back zq
+>
+> 1. zq stop it and leave zq
+
+ zq may the step zq run?
+ ❯ 1. zq yes
+   2. zq no
+TXT
+HO_FAKE_CLAUDE_BG_TASK="$base/panel-quoted.txt" launch x5 >/dev/null; shown x5
+p=$(rec x5 .pid) bg=$(bgpid x5)
+rc=0; "$h" session "$run" close x5 >/dev/null 2>&1 || rc=$?
+assert_eq "H-099: a quoted copy of the panel above another dialog gets no key; the close times out" "1 " "$rc $(typed_after_exit x5)"
+assert_eq "H-099: no panel answer is recorded for the quoted copy" "" "$(ledger_kind x5 session-close-exit-panel)"
+
+# ---- the matcher itself (each rule on its own; nothing is launched) -----------------------------
+# panel_rc <capture>: the exit code of the panel match against the synthetic screen data.
+panel_rc() {
+  local rc=0
+  bash -c 'HO_ROOT=$1; for f in common config runtime screen; do . "$1/lib/$f.sh"; done
+    ho_screen_exit_panel "$2" "$3"' _ "$HO_PLUGIN_ROOT" "$1" "$user/runtimes/synth.json" 2>/dev/null || rc=$?
+  echo "$rc"
+}
+assert_eq "H-081: the real layout (synthetic text) matches" 0 "$(panel_rc "$base/panel-plain.txt")"
+assert_eq "H-081: the boxed panel matches" 0 "$(panel_rc "$base/panel-box.txt")"
+cat > "$base/panel-quoted-last.txt" <<'TXT'
+earlier work of the session
+> zq work runs in the back zq
+> 1. zq stop it and leave zq
+TXT
+assert_eq "H-099: a quoted header and stop choice at the bottom do not match" 1 "$(panel_rc "$base/panel-quoted-last.txt")"
+cat > "$base/panel-quoted-choice.txt" <<'TXT'
+  zq work runs in the back zq
+  > 1. zq stop it and leave zq
+    2. zq keep it and leave zq
+TXT
+assert_eq "H-099: a stop choice written as a quote does not match" 1 "$(panel_rc "$base/panel-quoted-choice.txt")"
+{ cat "$base/panel-plain.txt"; printf '  zq a line the panel does not have zq\n'; } > "$base/panel-extra.txt"
+assert_eq "H-099: a panel with an unknown line below its choices does not match" 1 "$(panel_rc "$base/panel-extra.txt")"
+{ sed '$d' "$base/panel-plain.txt"; printf '  > 3. zq stay zq\n'; } > "$base/panel-quoted-below.txt"
+assert_eq "H-099: a quoted numbered line below the stop choice does not match" 1 "$(panel_rc "$base/panel-quoted-below.txt")"
+
 # ---- a runtime profile that names no exit panel key: today's behaviour ---------------------------
 jq 'del(.exit_panel)' "$user/runtimes/synth.json" > "$base/s.json" && mv "$base/s.json" "$user/runtimes/synth.json"
 HO_FAKE_CLAUDE_BG_TASK="$base/panel-plain.txt" launch x4 >/dev/null; shown x4
@@ -108,3 +154,6 @@ assert_eq "D37-RUNTIME-1: the shipped screen data has the panel header and a sto
       "$HO_PLUGIN_ROOT/runtimes/claude-code.screen.json" >/dev/null 2>&1 && echo yes || echo no)"
 assert_eq "D37-RUNTIME-1: the codex profile names no exit panel" no \
   "$(jq -e '.exit_panel' "$HO_PLUGIN_ROOT/runtimes/codex.json" >/dev/null 2>&1 && echo yes || echo no)"
+assert_eq "H-099: the shipped screen data names the panel footer" yes \
+  "$(jq -e '.exit_panel.footer | type == "string" and length > 0' \
+      "$HO_PLUGIN_ROOT/runtimes/claude-code.screen.json" >/dev/null 2>&1 && echo yes || echo no)"

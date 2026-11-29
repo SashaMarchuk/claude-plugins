@@ -91,3 +91,11 @@ cmd="$HO_PLUGIN_ROOT/commands/config.md"
 assert_contains "D49: /harness:config routes the OpenSpec CLI install through the engine" "$(cat "$cmd")" "config openspec --yes"
 assert_contains "D49: /harness:config asks a separate yes naming the exact command" "$(cat "$cmd")" "separate"
 assert_contains "D49: /harness:config forbids choosing a package, version or install method" "$(cat "$cmd")" "never choose a package, a version or an install method"
+
+# The real /harness:config order: OpenSpec is set up before any harness config exists. The
+# guards work in a plain git checkout with no .harness folder.
+fresh="$base/fresh"; mkdir -p "$fresh"; git -C "$fresh" init -q
+rm -f "$base/rt/openspec"; : > "$log"
+rc=0; out=$(cd "$fresh" && "$h" config openspec --yes 2>&1) || rc=$?
+assert_eq "D49: with no harness config yet, the pinned install runs after the yes (exit 0)" "0" "$rc"
+assert_eq "D49: with no harness config yet, the installer got exactly the pinned arguments" "install -g @fission-ai/openspec@1.16.0" "$(tr '\n' ' ' < "$log" | sed 's/ $//')"

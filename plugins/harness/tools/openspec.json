@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "_comment": "The OpenSpec CLI install for /harness:config (H-076, H-073, design D49). Fixed plugin data: the engine runs this exact command only after the person's separate yes, only while the person is present (harness config openspec --yes). The version is the one the repository's own validation uses.",
+  "command": "openspec",
+  "version": "1.16.0",
+  "install": "npm install -g @fission-ai/openspec@1.16.0",
+  "install_command": ["npm", "install", "-g", "@fission-ai/openspec@1.16.0"]
+}

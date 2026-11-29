@@ -54,6 +54,25 @@ assert_contains "H-135: the refusal says the session is busy" "$out" "busy"
 printf '%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout b1)"
 assert_exit "H-135: the session closes once its screen proves it idle" 0 "$h" session "$run" close b1
 assert_eq "H-135: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# 3a.2 finding O (agent decision under D37, as for the trust owner action): the owner action
+# "close session b1" that the held close wrote no longer holds once b1 closes normally. One
+# owner-action-resolved line records that, and "run status" stops listing it; the ledger keeps
+# the owner action. Another session's held close stays listed.
+resolved() { jq -c --arg t "close session $1" 'select(.kind == "owner-action-resolved" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+oa_listed() { "$h" run status "$run" 2>/dev/null | sed -n '/^owner actions:/,$p' | grep -c "close session $1:" || true; }
+assert_eq "3a.2 O: the normal close resolves the held close's owner action; the ledger keeps both" "1 1" "$(owner_actions b1) $(resolved b1)"
+assert_eq "3a.2 O: run status no longer lists close session b1" 0 "$(oa_listed b1)"
+assert_eq "3a.2 O: the still-held close of another session stays listed" 1 "$(oa_listed d1)"
+assert_eq "3a.2 O: a held close writes no resolved line" "0 0" "$(resolved d1) $(resolved g1)"
+assert_exit "3a.2 O: closing the closed session again is a no-op" 0 "$h" session "$run" close b1
+assert_eq "3a.2 O: and adds no second resolved line" 1 "$(resolved b1)"
+# A held session whose process ended by itself (closed by hand) is marked closed on the next
+# close: its owner action no longer holds either.
+pg=$(rec g1 .pid)
+kill "$pg" 2>/dev/null || true
+assert_eq "3a.2 O: the dialog session's process is gone" yes "$(wait_gone "$pg" && echo yes || echo no)"
+assert_exit "3a.2 O: the close marks the gone session closed" 0 "$h" session "$run" close g1
+assert_eq "3a.2 O: a process-gone close resolves the owner action too" "1 1 0" "$(owner_actions g1) $(resolved g1) $(oa_listed g1)"
 
 # ---- iTerm2: no colour, so idle comes from the hook log -------------------------------------------
 jq '.terminal.app = "iterm2"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"

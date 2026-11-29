@@ -1202,6 +1202,7 @@ ho_session_close() {
   if [ "$sstate" = gone ]; then
     ho_session_set "$rec" '.status = "closed" | .closed = $ts | .closed_reason = "process-gone"' --arg ts "$(ho_now)" || return 1
     ho_ledger_append session-close name "$name" session_id "$sid" result process-gone
+    ho_session_close_resolved "$name"
     ho_slot_give_all "$name"
     printf 'session %s: process already gone; marked closed\n' "$name"
     return 0
@@ -1373,8 +1374,21 @@ ho_session_close() {
   fi
   ho_session_set "$rec" '.status = "closed" | .closed = $ts | .closed_reason = "exited"' --arg ts "$(ho_now)" || return 1
   ho_ledger_append session-close name "$name" session_id "$sid" result exited
+  ho_session_close_resolved "$name"
   ho_slot_give_all "$name"
   printf 'session %s closed\n' "$name"
+}
+
+# ho_session_close_resolved <name>: 3a.2 finding O (agent decision under D37, as for the trust
+# owner action): once a session closes, the owner action "close session <name>" of an earlier
+# held close no longer holds. One owner-action-resolved line with the same title records that,
+# and "run status" stops listing it; the ledger keeps the owner action. A process-gone close
+# counts too: the action's own check ("list shows <name> closed") then holds.
+ho_session_close_resolved() {
+  local t="close session $1"
+  [ "$(ho_ledger_events | jq -r --arg t "$t" 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
+      and .title == $t) | .kind' | tail -n 1)" = owner-action ] || return 0
+  ho_ledger_append owner-action-resolved title "$t" name "$1"
 }
 
 # ho_session_capture <name> <out-file>: write the tail of that session's screen to a file,

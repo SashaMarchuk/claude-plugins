@@ -168,7 +168,7 @@ sess "$r7" worker w1
 sess "$r7" validator v1
 po=$(pid "$r7" orch) pw=$(pid "$r7" watch) p1=$(pid "$r7" w1) pv=$(pid "$r7" v1)
 # The orchestrator may read only the first line; the sweep still closes every finished session.
-assert_eq "H-080: all tickets done with standby on enters standby" "standby" "$(check "$r7" | head -n 1)"
+assert_eq "H-080: all tickets done with standby on enters standby" "standby" "$(o=$(check "$r7"); printf '%s\n' "$o" | head -n 1)"
 assert_eq "H-080: the finished worker terminals close" "gone gone" "$(gone "$p1") $(gone "$pv")"
 assert_eq "H-080: the orchestrator and the watcher keep running" "alive alive" "$(up "$po") $(up "$pw")"
 assert_eq "H-080: standby does not end the run" "" "$(jq -r 'select(.kind == "run-end") | .kind' "$r7/ledger.jsonl")"

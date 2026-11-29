@@ -57,7 +57,9 @@ printf '## Outcome\nA greeting file.\n\n## Scope\ngreeting.txt\n\n## Acceptance 
 
 ledger_n() { jq -c "select(.kind == \"$1\")" "$run/ledger.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 # tick: one pass, run the way production runs it: from inside the orchestrator session.
-orch_name() { "$h" session "$run" list 2>/dev/null | awk '$2 == "orchestrator" && $3 != "closed" { print $1; exit }'; }
+# awk reads the whole list (no early exit): the lister writes one line per session, and a
+# reader that left after the first match gave it a broken pipe (exit 141) under pipefail.
+orch_name() { "$h" session "$run" list 2>/dev/null | awk '$2 == "orchestrator" && $3 != "closed" && !n { print $1; n = 1 }'; }
 # The poll interval is the orchestrator's "run wait"; here each tick finds the poll due.
 tick() {
   local o
@@ -211,6 +213,7 @@ assert_eq "H-045: the ticket is done" "$t" "$(cd "$proj" && "$h" tickets ids don
 assert_eq "H-045: the ledger has the git-confirmed merge and the ticket end" "1 1" "$(ledger_n ship-merge-confirmed) $(ledger_n ship-ticket-done)"
 out=$("$h" run status "$run" 2>&1)
 assert_contains "#110: run status lists the ticket as done" "$out" "$t done lane t$t"
+assert_eq "D12 H-053 (3a.2 V): a profile that opened a PR posts no Verification comment on the ticket" 0 "$(ledger_n verify-comment)"
 
 # ---- the second ticket: a question blocks it, an unblock lets it continue -----------------
 out=$(tick)

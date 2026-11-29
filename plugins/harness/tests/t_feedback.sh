@@ -29,7 +29,7 @@ tree_sum() {
   done) | cksum
 }
 # The text shown between the "Title:" block and the DRAFT line, exactly as printed.
-shown_body() { printf '%s\n' "$1" | awk -v m="$marker" '/^Title: /{t=1; getline; next} $0 == m {exit} t' | sed '$d'; }
+shown_body() { printf '%s\n' "$1" | awk -v m="$marker" 'd {next} /^Title: /{t=1; getline; next} $0 == m {d=1; next} t' | sed '$d'; }
 # Issue #124: the control lines come after the end marker only, and DRAFT carries an opaque id
 # of a draft in the private user-level draft folder. draft_of gives that draft's folder, id_of
 # the id.
@@ -147,7 +147,7 @@ assert_eq "H-140 private: the draft is sent after a yes" "0" "$rc"
 n=$(creates)
 body=$(jq -r .body "$HO_FAKE_GH_DIR/issues/$n.json")
 assert_eq "H-140 / D60: the description reaches the issue exactly as written" "$(cat "$base/d2.txt")" \
-  "$(printf '%s\n' "$body" | awk '/^---$/{exit} {print}' | sed '$d')"
+  "$(printf '%s\n' "$body" | awk 'd {next} /^---$/{d=1; next} {print}' | sed '$d')"
 assert_contains "H-140 / D60: the title is the first line of the description, as written" \
   "$(jq -r .title "$HO_FAKE_GH_DIR/issues/$n.json")" "Harness feedback: It hangs. My notes are in"
 # The title cut at 70 counts characters, so a multi-byte character is never split.

@@ -31,7 +31,7 @@ Source: interview 2026-11-24 R3.1, R3.3, R3.4
 
 ### Requirement: H-081 Worker sessions close when their task ends, and only what this run started is closed
 A worker session SHALL close automatically when its task ends; this is the default rule for all worker sessions, not a rule of standby only. The harness SHALL close only the sessions and processes that the current run started. It SHALL target each process by its exact process ID, as in H-103 (agent decision, design.md S8-27).
-Decided: design.md D37-LIFECYCLE-3 (orchestrator and context watcher)
+Decided: design.md D37-LIFECYCLE-3 (orchestrator and context watcher), D37-LIFECYCLE-8 (exit panel)
 Source: interview 2026-11-24 R3.6, R20.2, R27.5; S8-27; CTX-exact-pid
 
 #### Scenario: Worker finishes its task
@@ -45,6 +45,21 @@ Source: interview 2026-11-24 R3.6, R20.2, R27.5; S8-27; CTX-exact-pid
 #### Scenario: Worker finishes while the run goes on
 - **WHEN** a worker session closes because its task ended and the run is still active
 - **THEN** the orchestrator and the context watcher stay open
+
+#### Scenario: A closing session shows the exit panel (design.md D37-LIFECYCLE-8)
+- **WHEN** the harness closes a session with `/exit`, and the session shows the runtime's exit panel because background work is running
+- **AND** the panel is the active block at the bottom of the screen, and its lines are not a quoted copy
+- **THEN** the harness types the stop choice that the runtime profile names, once; for Claude Code that is "Exit and stop tasks"
+- **AND** it never picks the choice that moves the work to the background
+- **AND** it writes one ledger line and waits for the process to end, as for any close
+
+#### Scenario: Another screen after /exit (design.md D37-LIFECYCLE-8)
+- **WHEN** a closing session shows a quoted copy of the exit panel, another dialog, or a screen the harness cannot read
+- **THEN** the harness types nothing, and the close time-out applies
+
+#### Scenario: The context watcher waits between cycles (design.md D37-LIFECYCLE-8)
+- **WHEN** the context watcher waits between two cycles
+- **THEN** each wait is shorter than the time after which the runtime moves a command to the background
 
 ### Requirement: H-082 Workers stop and the orchestrator waits when only tickets on review remain
 When every remaining ticket waits on review, the harness SHALL stop the worker sessions; the orchestrator and the context watcher SHALL stay and wait for a ticket to change. When standby is off and only human-blocked tickets remain (unanswered by the owner), this SHALL be configurable through `on_only_human_blocked`, default `wait` (delegated agent decision, design.md S8-20a).

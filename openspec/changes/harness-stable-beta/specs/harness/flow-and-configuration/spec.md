@@ -268,6 +268,11 @@ Decided: design.md D37-RUNTIME-3, D49
 - **WHEN** the missing item's install step comes from the plugin's own data or the user config, and the start is attended
 - **THEN** the harness may offer to run it
 
+#### Scenario: The OpenSpec CLI install step (design.md D37-DISTRIBUTION-3)
+- **WHEN** the harness offers to install the OpenSpec CLI
+- **THEN** the install step comes only from the pinned entry in the plugin's own data, and neither the user config nor a project config changes it
+- **AND** the engine runs it, after a yes that quotes the exact command, only while the person is present
+
 #### Scenario: An install step from a repository file
 - **WHEN** the missing item's install step comes from a repository file, such as a project flow config
 - **THEN** the harness shows the step as "not checked" and never offers to run it
@@ -351,6 +356,20 @@ Decided: design.md D37-FLOW-7
 #### Scenario: Grilling ignores the requirements
 - **WHEN** the project uses OpenSpec and the user sets grilling not to take requirements into account
 - **THEN** the grilling step runs without reading the OpenSpec requirements
+
+#### Scenario: Setup installs the OpenSpec CLI (design.md D37-DISTRIBUTION-3)
+- **WHEN** a setup skill finds the OpenSpec CLI missing, and the person is present
+- **THEN** it runs `config openspec`, which prints the exact install command from the plugin's own data
+- **AND** it asks a separate yes that quotes that command, and runs `config openspec --yes` only after that yes
+- **AND** it never chooses another package, version or installer
+
+#### Scenario: The OpenSpec CLI install is declined (design.md D37-DISTRIBUTION-3)
+- **WHEN** the person says no to the install command
+- **THEN** nothing is installed, and the skill stops with the exact command printed for the person to run
+
+#### Scenario: The OpenSpec CLI install is unattended (design.md D37-DISTRIBUTION-3)
+- **WHEN** the install is asked for in an unattended run or from a run session
+- **THEN** the engine refuses it and installs nothing
 
 ### Requirement: H-077 Selectable agent language, English by default
 The user SHALL be able to select the language in which the agent communicates. The default language MUST be English.

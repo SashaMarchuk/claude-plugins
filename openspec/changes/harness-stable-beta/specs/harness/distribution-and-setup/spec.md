@@ -84,6 +84,10 @@ Source: interview 2026-11-24 R27.8
 - **THEN** it offers a threshold of 90% for every window
 - **AND** it switches thresholds on only after a yes (H-110)
 
+#### Scenario: The skill reads the user config the engine uses (design.md D37-DISTRIBUTION-3)
+- **WHEN** the harness configuration skill needs the user config
+- **THEN** it reads the file that `config path` prints, and never a fixed home path
+
 #### Scenario: A 0.6.0 config stops the skill (design.md D37-DISTRIBUTION-2)
 - **WHEN** a person runs the harness configuration skill and a config file is a 0.6.0 config, with `schemaVersion` 1
 - **THEN** the skill tells the person and offers to move the file aside to `<file>.0.6.0.json`

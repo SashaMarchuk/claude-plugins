@@ -26,7 +26,15 @@ for step in launch deliver alive close; do
   assert_contains "H-142: the terminal checks name the '$step' step" "$t" "**$step**"
 done
 assert_contains "H-142: a backend run only against fakes does not count" "$t" "fake"
-assert_contains "H-142: iTerm2 gets no typed delivery" "$(sed -n '/^### 2b\. iTerm2/,/^## 3\./p' "$list" 2>/dev/null || true)" "never typed"
+# H-101 D37-SESSIONS-6 (owner decision 2026-11-29; build lead item H): on iTerm2 the message
+# route goes first, then the typed fallback with the hook-log idle proof and the transcript proof.
+sec2b=$(sed -n '/^### 2b\. iTerm2/,/^## 3\./p' "$list" 2>/dev/null || true)
+assert_eq "H-101: section 2b no longer says iTerm2 is never typed into" "" "$(printf '%s\n' "$sec2b" | grep -i 'never typed' || true)"
+assert_contains "H-101: section 2b names the message route first" "$sec2b" "message route first"
+assert_contains "H-101: section 2b names the typed fallback" "$sec2b" "typed fallback"
+assert_contains "H-101: section 2b names the hook-log idle proof" "$sec2b" "hook log"
+assert_contains "H-101: section 2b names the transcript proof" "$sec2b" "transcript"
+assert_contains "H-101: section 2b says a draft gets nothing typed and one owner action" "$sec2b" "draft"
 f=$(sed -n '/^## 3\. Main success flow/,/^## 3a\./p' "$list" 2>/dev/null || true)
 assert_contains "H-143: the flow runs in a throwaway repository" "$f" "throwaway repository"
 assert_contains "H-143: git confirms the merge" "$f" "git merge-base --is-ancestor"

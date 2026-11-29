@@ -51,9 +51,11 @@ Set `"terminal": {"app": "tmux"}` in the user config (`~/.claude/harness/config.
 
 Set `"terminal": {"app": "iterm2"}` in the user config. Run the four steps in the real iTerm2 app.
 
-- **deliver** on iTerm2 uses the message route only. iTerm2 is never typed into: its screen capture keeps no colours, so an idle screen cannot be proven there.
-- The Claude Code runtime data has no message command (`message.argv` is null), so `session deliver` has no route on iTerm2 and reports not delivered. Deliver instead from a running orchestrator session with the runtime's own message tool, then check it with `session proof`. To get one, start the run with `/harness:run` in the throwaway repository and let the orchestrator send its first instruction to a worker; take the id from the run ledger.
-- A `deliver` that reports not delivered is not passed for this item, even when nothing else went wrong.
+- **deliver** on iTerm2 follows the same order as on tmux (H-101, D37-SESSIONS-6): the message route first, and the typed fallback only after a proven message failure. The Claude Code runtime data has no message command (`message.argv` is null), so delivery goes straight to the typed fallback: `bin/harness session <run> deliver rc-iterm2 --id rc-iterm2-1 --text "Reply with the word ready."`.
+- iTerm2's screen capture keeps no colours, so idle is proven in two parts before anything is typed: the screen text shows an empty input line with no busy mark, and the session's hook log (`<run>/hooks.jsonl`) shows `Stop` as its newest event with no tool call open. The hook log is read again before Enter.
+- The instruction counts as delivered only when the session's transcript records it with its id (`session proof` prints `delivered ...`). Typed text with no transcript entry is not delivered and is not typed again.
+- A draft on the input line (text a person typed), a hold, an unknown screen or a hook log that proves nothing gets nothing typed and one owner-action line. Check this once: type a few characters into the session's input line, run `deliver` again with a new id, and confirm nothing is typed, `deliver` reports not delivered, and the run ledger has one owner-action line. Then clear the line.
+- A `deliver` that reports not delivered on an idle, empty session is not passed for this item, even when nothing else went wrong.
 
 Record per backend: the app and its version (`tmux -V`, or iTerm2 > About), the runtime version (`claude --version`), the operating system version (`sw_vers -productVersion`), and pass or fail for each of the four steps.
 

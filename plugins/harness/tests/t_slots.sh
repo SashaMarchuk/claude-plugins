@@ -2,6 +2,9 @@
 # design D26, D26a).
 # shellcheck source=sessions-setup.sh
 . "$HO_TESTS_DIR/sessions-setup.sh"
+# as_self <run> <name> <cmd...>: run the command as that session (the launcher's variables); a
+# heavy or stage slot is given back only by its holder (item F).
+as_self() { local r=$1 n=$2; shift 2; HO_SESSION_NAME=$n HO_SESSION_ID=$(jq -r .session_id "$r/sessions/$n.json") "$@"; }
 cfg="$proj/.harness/config.json"
 cp "$cfg" "$base/config.orig.json"
 setcfg() { jq "$1" "$base/config.orig.json" > "$cfg"; }
@@ -97,7 +100,7 @@ assert_exit "H-107: a second heavy job does not start while the first runs" 73 "
 waiter=$!
 wait_mark "$base/wait-h2" 0.5 || bad "test setup: h2 does not wait for the heavy slot" ""
 assert_eq "H-107: the second heavy job waits" "" "$(cat "$base/rc-h2" 2>/dev/null || true)"
-"$h" slot "$r" release heavy --holder h1 >/dev/null
+as_self "$r" h1 "$h" slot "$r" release heavy --holder h1 >/dev/null
 wait "$waiter"
 assert_eq "H-107: the second heavy job starts when the first ends" 0 "$(cat "$base/rc-h2")"
 assert_exit "H-107: an operation that is not on the list is refused as heavy" 65 "$h" slot "$r" acquire heavy --holder h3 --op browser-e2e
@@ -131,8 +134,8 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   got="$(cat "$base/rx") $(cat "$base/ry")"
   n=$(ls "$r/slots/stage-e2e"/*.json 2>/dev/null | wc -l | tr -d ' ')
   if { [ "$got" = "0 73" ] || [ "$got" = "73 0" ]; } && [ "$n" = 1 ]; then :; else races_bad=1; bad "D26a: stage race round $i" "$got, $n holders"; fi
-  "$h" slot "$r" release stage:e2e --holder "x$i" >/dev/null
-  "$h" slot "$r" release stage:e2e --holder "y$i" >/dev/null
+  as_self "$r" "x$i" "$h" slot "$r" release stage:e2e --holder "x$i" >/dev/null
+  as_self "$r" "y$i" "$h" slot "$r" release stage:e2e --holder "y$i" >/dev/null
 done
 assert_eq "D26a: ten races for one slot each gave it to exactly one taker" 0 "$races_bad"
 

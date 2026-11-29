@@ -21,6 +21,6 @@ Rules for this command:
 
 5. **Hooks.** Where hooks fit the repository, offer them, for example a check that runs the project's own formatter or fast tests after an edit, or that blocks writing a secret. Each hook needs a time limit. Prefer the project's existing hook tool.
 
-6. **Requirements format (optional).** Ask whether the project wants OpenSpec as its requirements format. Set OpenSpec up only after a yes, and never adopt existing documents into it without asking. A project without OpenSpec is a normal case. Whether the harness uses the requirements is a harness setting: point the person to `/harness:config` (`requirements.format`).
+6. **Requirements format (optional).** Ask whether the project wants OpenSpec as its requirements format. Set OpenSpec up only after a yes. If the OpenSpec CLI is missing, install it only the way `/harness:config` does: run `config openspec`, show the exact command it prints, and run `config openspec --yes` only after a separate yes; never choose another package, version or installer. Never adopt existing documents into it without asking. A project without OpenSpec is a normal case. Whether the harness uses the requirements is a harness setting: point the person to `/harness:config` (`requirements.format`).
 
 7. **Report.** List what you changed, what you skipped and why, and what the person may still want to do.

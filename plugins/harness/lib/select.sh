@@ -245,7 +245,10 @@ ho_sel_select() {
   rec=$(ho_sel_record "$f") || { ho_sel_err "cannot read the recorded fields of $f"; return 78; }
   ho_sel_write "$proj" "$(jq -nc --arg n "$1" --argjson a "$rec" --arg ts "$(ho_now)" \
     '{schemaVersion: 2, config: $n, approved: $a, selected: $ts}')" || return
-  printf 'selected %s; approved profile: %s\n' "$1" "$(printf '%s' "$rec" | jq -r '.profile // "none (the user config or the safe default)"')"
+  printf 'selected %s; approved profile: %s; effective profile: %s\n' "$1" \
+    "$(printf '%s' "$rec" | jq -r '.profile // "none (the user config or the safe default)"')" \
+    "$(printf '%s' "$rec" | jq -r '.effective as $e | if $e.profile == null then "cannot be resolved (a run refuses it)"
+      else "\($e.profile) (push \($e.fields["autonomy.push"]), pr \($e.fields["autonomy.pr"]), merge \($e.fields["autonomy.merge"]), deploy_production \($e.fields["autonomy.deploy_production"]))" end')"
 }
 
 # ---- save-default [--flow F] [--format openspec|none]: the confirmation for other projects -------
@@ -327,7 +330,10 @@ ho_sel_gate() {
           ho_sel_stop "$unattended" "the effective autonomy profile with $name selected ($(printf '%s' "$new" | jq -r '.effective.profile'), from the committed config, the user config or the defaults) now gives more than was approved on this machine: $(printf '%s' "$raises" | paste -sd ',' - | sed 's/,/, /g'). Review the change and select $name again with /harness:config"; return
         fi
       fi
-      if [ "$(printf '%s' "$new" | jq -c '.digest')" != "$(printf '%s' "$rec" | jq -c '.digest')" ]; then
+      # An effective profile that cannot be resolved is refused by the run (78); no yes was given,
+      # so the record stays as approved.
+      if [ "$(printf '%s' "$new" | jq -c '.effective.profile')" != null ] \
+        && [ "$(printf '%s' "$new" | jq -c '.digest')" != "$(printf '%s' "$rec" | jq -c '.digest')" ]; then
         ho_sel_write "$proj" "$(printf '%s' "$s" | jq -c --argjson a "$new" '.approved = $a')" || return 1
         ho_sel_err "notice: the autonomy with $name selected was lowered; the record is updated"
       fi

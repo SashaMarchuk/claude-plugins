@@ -80,3 +80,37 @@ assert_eq "H-114: no owner action yet; nothing was sent" 0 "$(limit_owner p1)"
 limit_screen p1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: the next look tries again and the continue is delivered" "2 0" "$(conts p1) $(lastrc p1)"
+
+# ---- H-114: a stale notice with a redrawn status area is not a new limit hit -----------------
+# After a delivered continue the notice may stay on the screen while the runtime's status area
+# under the box redraws (external review of the limit wait). A new hit is told by the notice
+# itself, never by the status area: only a different notice opens a new wait.
+real="$HO_TESTS_DIR/fixtures/screens-real"
+plain() { LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$1"; }
+rtail() { plain "$real/idle-status.txt" | awk '/^────/ { t = 1 } t { print }'; }
+# status_screen <session> <digit map>: the same notice above the real box; the digits of the
+# status area under the box are mapped (tr 0-8 to 1-9 changes them, a same map keeps them).
+status_screen() {
+  { sed '$d' "$sf/limit-notice-plain.txt"; rtail | awk -v m="$2" 'NR <= 3 { print; next } { print | ("tr 0-8 " m) }'; } > "$(fout "$1")"
+}
+hits() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-hit" and .session == $s)] | length' "$ledger"; }
+waits() { jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | length' "$ledger"; }
+start s1
+hit_and_reset s1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup: the continue after the reset is delivered" "1 0" "$(conts s1) $(lastrc s1)"
+status_screen s1 0-8; cp "$(fout s1)" "$base/st-a"
+status_screen s1 1-9; cp "$(fout s1)" "$base/st-b"
+assert_eq "setup: the two screens differ only in the status area" "differ limit limit" \
+  "$(cmp -s "$base/st-a" "$base/st-b" && echo same || echo differ) $("$h" screen "$run" classify "$base/st-a" 2>/dev/null) $("$h" screen "$run" classify "$base/st-b" 2>/dev/null)"
+h0=$(hits s1); w0=$(waits)
+status_screen s1 0-8
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+status_screen s1 1-9
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "H-114: the stale notice under a redrawn status area is no new limit hit" "$h0 $w0" "$(hits s1) $(waits)"
+assert_eq "H-114: the stale notice opens no new wait" "clear" "$("$h" limits "$run" look s1 2>/dev/null)"
+# A different notice is a new hit and opens a new wait.
+{ sed '$d' "$sf/limit-notice-short.txt"; printf '%s\n%s> \n%s\n' "$R" "$IC" "$R"; } > "$(fout s1)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "H-114: a different notice is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits s1) $(waits)"

@@ -143,3 +143,41 @@ assert_eq "H-047: the protected change did not reach main" no \
   "$(git -C "$base/remote.git" cat-file -e main:protected/policy 2>/dev/null && echo yes || echo no)"
 assert_eq "H-045: no ticket is done" 0 "$(ledger_n ship-ticket-done)"
 assert_eq "H-047: gh was never asked to merge" 0 "$(grep -c '^pr	merge' "$HO_FAKE_GH_DIR/calls.log" || true)"
+
+# The changed paths are listed exactly as the files are named (release review findings): git's
+# default output quotes a name with non-ASCII characters, and its rename detection lists only the
+# new name of a moved file, so a protected file escaped the always-a-human list both ways. A side
+# clone of the same remote holds two candidate commits; the path lister and the merge conditions
+# are called on each directly.
+side="$base/side"
+git clone -q "$base/remote.git" "$side" 2>/dev/null
+mkdir -p "$side/protected" && printf 'rule\n' > "$side/protected/rule"
+git -C "$side" add protected/rule && git -C "$side" commit -qm "a reviewed rule" && git -C "$side" push -q origin HEAD:main
+git -C "$side" checkout -qb uni
+printf 'x\n' > "$side/protected/$(printf 'caf\303\251').txt"
+git -C "$side" add protected && git -C "$side" commit -qm "a non-ASCII name"
+sha_uni=$(git -C "$side" rev-parse HEAD)
+git -C "$side" checkout -q -b mv main
+git -C "$side" mv protected/rule rule && git -C "$side" commit -qm "move the rule out"
+sha_mv=$(git -C "$side" rev-parse HEAD)
+unit="$base/unit"
+mkdir -p "$unit/orch" "$unit/ship"
+jq -n --arg w "$side" '{worktree: $w}' > "$unit/orch/s.json"
+jq -n --arg r "$base/remote.git" '{remote: $r, base: "main"}' > "$unit/ship/ts.json"
+# merge_objections <sha>: the paths the lister gives for <sha>, then what the merge conditions say.
+merge_objections() (
+  [ "${2:-}" != git-fails ] || { set +o pipefail; git() { case " $* " in *" diff "*) return 1 ;; esac; command git "$@"; }; }
+  HO_ROOT=$HO_PLUGIN_ROOT HO_RUN_DIR=$unit
+  for l in common isolation tickets files config select run term sessions deliver liveness slots flow loop autonomy runtime screen permission intake ship verify stop lifecycle feedback limits recover resources watch orch; do
+    . "$HO_ROOT/lib/$l.sh"
+  done
+  p=$(ho_orch_pr_paths s ts "$1") || p=null
+  jq -n --argjson p "$p" '{validator: "passed", tests: {total: 1, failed: 0}, ci: "green", open_questions: 0, paths: $p}' > "$unit/facts.json"
+  ho_au_merge_conditions '{"allow_zero_tests": false}' "$unit/facts.json"
+)
+assert_contains "H-047: a protected file with a non-ASCII name waits for a person" \
+  "$(merge_objections "$sha_uni")" "protected/$(printf 'caf\303\251').txt"
+assert_contains "H-047: moving a protected file out of its directory waits for a person" \
+  "$(merge_objections "$sha_mv")" "protected/rule"
+assert_contains "H-047: a git failure leaves the paths unknown, even with no pipefail" \
+  "$(merge_objections "$sha_mv" git-fails)" "the changed paths are unknown"

@@ -740,7 +740,10 @@ ho_orch_ticket_state() {
 # from the integration branch, which can hold earlier tickets whose remote merge still waits on an
 # always-a-human path, and the PR carries their changes too (release review finding; H-047,
 # S8-08b). Fails (the paths are then unknown and the merge is refused) when the base cannot be
-# fetched or git cannot list the diff.
+# fetched or git cannot list the diff. The names come NUL-separated (-z), so git never quotes a
+# name with non-ASCII characters, and without rename detection, so a moved file lists its old
+# path as well as its new one (release review findings: either way a protected file escaped the
+# always-a-human list).
 ho_orch_pr_paths() {
   local wt remote base tip mb names
   wt=$(ho_orch_get "$1" worktree)
@@ -750,8 +753,10 @@ ho_orch_pr_paths() {
   git -C "$wt" fetch -q "$remote" "refs/heads/$base" 2>/dev/null || return 1
   tip=$(git -C "$wt" rev-parse -q --verify FETCH_HEAD) || return 1
   mb=$(git -C "$wt" merge-base "$tip" "$3" 2>/dev/null) || return 1
-  names=$(git -C "$wt" diff --name-only "$mb" "$3" 2>/dev/null) || return 1
-  printf '%s' "$names" | jq -Rsc 'split("\n") | map(select(length > 0))'
+  # Both sides of the pipe are checked: a git failure must not pass as an empty list.
+  names=$(git -C "$wt" diff --name-only -z --no-renames "$mb" "$3" 2>/dev/null \
+    | jq -Rsc 'split("\u0000") | map(select(length > 0))'; s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]) || return 1
+  printf '%s\n' "$names"
 }
 
 # The merge facts, from the engine's own records (agent decision; issue #110 "merge facts come

@@ -328,8 +328,27 @@ ho_orch_rearm() {
     [ "$when" = questions ] && [ "$q" != true ] && continue
     printf '%s\n' "$id"
   done)
-  # shellcheck disable=SC2086 # one step id per word
-  next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
+  local cs before="" st r
+  cs=$(ho_orch_get "$t" change_step)
+  if [ -n "$cs" ]; then
+    # D37-INTAKE-6: after a change-return the recorded results from the execution step on are
+    # stale: the steps before it resume as usual, and from it on a step counts as done only
+    # when it passed again since the return.
+    before=$(printf '%s\n' "$steps" | awk -v c="$cs" '$0 == c { exit } NF { print }')
+    next=""
+    # shellcheck disable=SC2086 # one step id per word
+    [ -z "$before" ] || r=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $before 2>/dev/null | head -n 1)
+    case ${r-} in "next "*) next=$r ;; esac
+    if [ -z "$next" ]; then
+      next=complete
+      for st in $(printf '%s\n' "$steps" | awk -v c="$cs" '$0 == c { f = 1 } f && NF { print }'); do
+        jq -e --arg s "$st" '(.redone // []) | index($s) != null' "$(ho_orch_rec "$t")" >/dev/null 2>&1 || { next="next $st"; break; }
+      done
+    fi
+  else
+    # shellcheck disable=SC2086 # one step id per word
+    next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
+  fi
   case $next in
     "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "${next#next }" ;;
     complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why)' ;;
@@ -390,7 +409,10 @@ ho_orch_change_return() {
   local t=$1 from=$2 x
   x=$(ho_orch_exec_step "$t")
   [ -n "$x" ] || return 0
-  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = ""' --arg s "$x"
+  # From here on, every result from the execution step on is stale until it passes again
+  # (.redone), and the commit judged so far (.stale_sha) may not be judged again (H-055).
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = ""
+    | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)' --arg s "$x"
   ho_ledger_append orch-change-return ticket "$t" from "$from" step "$x"
   echo "change-return $t $x"
 }
@@ -513,6 +535,7 @@ ho_orch_step_result() {
       # H-028, D2: the step's real result is the worktree's commit after the step.
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
       ho_orch_close "$base"
+      [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
       if [ -n "$next" ]; then
         ho_orch_set "$t" '.step = $s | .session = "" | .last_worker = $w' --arg s "$next" --arg w "$(ho_orch_session "$base")"
@@ -550,6 +573,9 @@ ho_orch_ready() {
     ho_orch_block "$t" blocked "the worker left uncommitted changes after the last step"; return 0
   fi
   subj=$(git -C "$wt" log -1 --format=%s 2>/dev/null)
+  # H-055 after a change-return: the commit judged before the change is never judged again; a
+  # run that left it as it was gets a new finalize commit, so a new verdict is needed.
+  if [ -n "$(ho_orch_get "$t" stale_sha)" ] && [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$(ho_orch_get "$t" stale_sha)" ]; then subj=""; fi
   case $subj in
     "finalize($lane):"*) ;;
     *) git -C "$wt" commit -q --allow-empty -m "finalize($lane): every step of flow $(ho_orch_get "$t" flow) passed" \
@@ -559,7 +585,7 @@ ho_orch_ready() {
   sid=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$w.json" 2>/dev/null)
   HO_SESSION_NAME=$w HO_SESSION_ID=$sid ho_orch_h loop "$HO_RUN_DIR" ready "$lane" --worktree "$wt" --ticket "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
+    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
     75) echo "wait $t stopped ready" ;;
     *) ho_orch_block "$t" blocked "loop ready refused the lane (exit $rc)" ;;
   esac

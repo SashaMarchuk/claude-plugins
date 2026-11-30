@@ -474,7 +474,7 @@ EOF
   rtargs=(--runtime "$rt")
   [ "$(printf '%s' "$plan" | jq -r '.mode + " " + .kind')" != "noninteractive review" ] || rtargs+=(--read-only)
   rc=0
-  ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
+  ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
     0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"
        # H-023: the proof that each accepted change reached a worker, once, naming the session.

@@ -219,6 +219,7 @@ ho_orch_start() {
   rc=0; ho_orch_orchestrator || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused "orchestrator launch" "$rc"; return "$rc"; }
   ho_orch_watch_start
+  ho_awake_controlling || true
   printf 'run %s\n' "$HO_RUN_DIR"
 }
 
@@ -1061,6 +1062,7 @@ ho_orch_resume() {
   [ -s "$HO_RUN_DIR/handoff.md" ] || ho_orch_prompt orchestrator "$HO_RUN_DIR/handoff.md" || return 1
   ho_orch_orchestrator || return $?
   ho_orch_watch_start
+  ho_awake_controlling || true
   printf 'run %s\n' "$HO_RUN_DIR"
 }
 

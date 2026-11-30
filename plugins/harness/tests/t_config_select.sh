@@ -216,6 +216,23 @@ hp config select alice >/dev/null 2>&1
 printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"gated"}}' > "$user/config.json"
 assert_eq "D37-FLOW-8: a lowered effective profile starts" 0 "$(rc_of hp config gate --unattended)"
 assert_eq "D37-FLOW-8: a lowering updates the effective record" gated "$(sel .approved.effective.profile)"
+# A profile that cannot be resolved changes no record; the run refuses it, and a loose one after it stops.
+jq -n --argjson c "$safe_custom" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}' > "$user/config.json"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+out=$(hp config select alice 2>&1)
+assert_contains "D37-FLOW-8: the yes names the effective profile and its merge value" "$out" "effective profile: custom"
+assert_contains "D37-FLOW-8: the yes shows the effective merge value" "$out" "merge never"
+cp "$proj/.harness/local.json" "$base/local.before"
+jq -n --argjson c "$safe_custom" '{schemaVersion: 2, autonomy: {custom: ($c + {typo: 1})}}' > "$proj/.harness/config.alice.json"
+rc_of hp config gate --unattended >/dev/null
+assert_eq "D37-FLOW-8: an unresolvable effective profile does not rewrite the record" same "$(cmp -s "$proj/.harness/local.json" "$base/local.before" && echo same || echo changed)"
+assert_eq "D37-FLOW-8: the run refuses the unresolvable profile" 78 "$(rc_of hp autonomy show)"
+jq -n --argjson c "$loose_custom" '{schemaVersion: 2, autonomy: {custom: $c}}' > "$proj/.harness/config.alice.json"
+assert_eq "D37-FLOW-8: a loose profile after an unresolvable one still stops" 73 "$(rc_of hp config gate --unattended)"
+hp config select alice >/dev/null 2>&1
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"gated"}}' > "$user/config.json"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1
 # A record from before the effective part (as after an upgrade) is a missing record.
 jq '.approved |= (del(.effective, .digest)) | .approved.digest = ""' "$proj/.harness/local.json" > "$base/l"
 d=$(printf '%s' "$(jq -cS '.approved | {profile, fields}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)

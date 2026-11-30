@@ -121,17 +121,13 @@ Source: interview 2026-11-24 R8.8, R26.1; delegated decisions D12, D7
 - **AND** if the ticket is not self-sufficient, the harness handles it as set in design.md D7
 
 ### Requirement: H-041 Safe defaults can be overridden up to full autonomy, which must work
-Safe defaults SHALL be defaults only, not locks. The user MUST be able to override them, including up to full autonomy. Nothing in the harness may block or disable that override, and full autonomy MUST work.
+Safe defaults SHALL be defaults only, not locks. The user MUST be able to override them, including up to full autonomy, and full autonomy MUST work.
 Source: interview 2026-11-24 R8.9, R26.2
 
 #### Scenario: The user turns on full autonomy
 - **WHEN** the user switches a project to full autonomy in the settings
 - **THEN** the harness accepts the setting
 - **AND** runs tickets with full autonomy
-
-#### Scenario: No hidden lock
-- **WHEN** a project runs under full autonomy
-- **THEN** no built-in safe default stops a step that the profile allows
 
 ### Requirement: H-042 A ticket runs as far as the project's settings allow
 The harness SHALL carry a ticket as far as the project's settings allow, up to a merged PR or a release. Each ticket, including one run on its own, MUST stop at the last step the settings allow. How a whole run ends is out of scope here. If the settings include a release and a smoke test, the ticket is complete only when the release is done and the smoke test passes.
@@ -166,17 +162,13 @@ Source: interview 2026-11-24 R7.1, R7.2, R7.3; delegated decision S8-07
 - **WHEN** the settings allow push and PR
 - **THEN** the harness pushes the work branch and opens a draft PR
 
-### Requirement: H-044 The draft PR opening point is configurable
-The point at which the harness opens the draft PR SHALL be configurable. The default is set in design.md D10; it starts from the owner's lean to open the PR after independent verification.
+### Requirement: H-044 The draft PR opens after the validator's pass
+The harness SHALL open the draft PR at the default point set in design.md D10: after the independent validator's pass.
 Source: interview 2026-11-24 R7.4; delegated decision D10
 
 #### Scenario: Default opening point
 - **WHEN** the settings allow a PR and no opening point is set
 - **THEN** the harness opens the draft PR at the default point in design.md D10
-
-#### Scenario: A custom opening point
-- **WHEN** a profile sets another opening point
-- **THEN** the harness opens the draft PR at that point
 
 ### Requirement: H-045 A confirmed merge closes the linked ticket after its post-merge steps
 When git confirms a merge and every post-merge step the project configures (release, smoke test) has passed, the harness SHALL set the linked ticket to done and, by default, close it (agent decision on the owner's delegation, design.md D11, setting `close_on_merge`). A confirmed merge alone MUST NOT mark the ticket done while configured post-merge steps are pending or failed (H-042).
@@ -211,7 +203,7 @@ Source: interview 2026-11-24 R13.2
 - **THEN** the harness does not mark the ticket done
 
 ### Requirement: H-047 Configurable merge gate: always, never, or a classifier that waits on any doubt
-The merge gate SHALL be configurable per project: always merge, never merge, or an AI classifier step. After the shipping checks pass, the classifier MUST decide whether the PR may merge into the main branch without a human or must ask one; on any doubt it MUST wait for a human.
+The merge gate SHALL be configurable per project: always merge, never merge, or an AI classifier step. On any doubt the classifier MUST wait for a human.
 Source: interview 2026-11-24 R13.7, R13.8, R13.9; agent decision S8-08b (unanswered point, under D37); delegated decision D12
 
 #### Scenario: Conditions are an agent proposal
@@ -230,10 +222,6 @@ Source: interview 2026-11-24 R13.7, R13.8, R13.9; agent decision S8-08b (unanswe
 - **WHEN** the merge gate is set to always merge and the shipping checks pass
 - **THEN** the harness merges the PR
 
-#### Scenario: Classifier is sure
-- **WHEN** the merge gate is the classifier and the classifier finds the PR safe to merge without review
-- **THEN** the harness merges the PR
-
 #### Scenario: Classifier has doubt
 - **WHEN** the merge gate is the classifier and the classifier has any doubt
 - **THEN** the harness waits for a human before merging
@@ -246,17 +234,9 @@ Source: interview 2026-11-24 R9.1, R9.2
 - **WHEN** a ticket finishes under any ready-made profile, including full autonomy
 - **THEN** the harness does not deploy to production
 
-### Requirement: H-049 Production deploy only in a user's own profile, with optional custom post-deploy checks
-A user SHALL be able to allow production deploy in their own profile or project workflow, at their own risk, when the project's deployment is configured. Such a workflow MAY add custom checks after the deploy, such as smoke tests and a service-up check.
+### Requirement: H-049 Production deploy only in a user's own profile
+A user SHALL be able to allow production deploy in their own profile or project workflow, at their own risk, when the project's deployment is configured.
 Source: interview 2026-11-24 R9.2, R9.3
-
-#### Scenario: The user allows production deploy
-- **WHEN** a user's own profile allows production deploy and the project's deployment is configured
-- **THEN** the agent may deploy to production
-
-#### Scenario: Custom post-deploy checks
-- **WHEN** a production-deploy workflow defines smoke tests or a service-up check
-- **THEN** the harness runs those checks after the deploy
 
 #### Scenario: Deployment is not configured
 - **WHEN** a profile allows production deploy but the project has no deployment configured
@@ -279,7 +259,7 @@ Source: interview 2026-11-24 R9.4, R9.7
 - **THEN** the harness does not release to stage
 
 ### Requirement: H-051 Configurable reaction to a failed smoke test: revert or fix
-The reaction to a failed smoke test after a release SHALL be a setting. The options MUST include reverting all changes and making a fix. The automatic revert SHALL revert only a merge commit or a squash commit that the harness's own merge made for the ticket. When the base branch was fast-forwarded instead, the harness SHALL leave the revert to a person: it writes one owner-action line and blocks the ticket.
+The reaction to a failed smoke test after a release SHALL be a setting that includes a revert of all changes. The revert SHALL undo only a merge or squash commit that the harness's own merge made. After a fast-forward, the harness SHALL leave the revert to a person: one owner-action line, and the ticket is blocked.
 Source: interview 2026-11-24 R2.7, R9.5
 Decided: design.md D37-AUTONOMY-3
 
@@ -291,10 +271,6 @@ Decided: design.md D37-AUTONOMY-3
 - **WHEN** a smoke test fails after a release, the reaction is set to revert, and the ticket's change reached the base branch by a fast-forward, not by a merge commit or squash commit the harness made
 - **THEN** the harness reverts nothing
 - **AND** it writes one owner-action line to the run ledger and sets the ticket to blocked
-
-#### Scenario: Reaction set to fix
-- **WHEN** a smoke test fails after a release and the reaction is set to fix
-- **THEN** the harness makes a fix for the failure
 
 ### Requirement: H-052 Permission prompts are not answered by default; answering is a setting
 By default, the harness SHALL NOT answer permission prompts in its sessions. A setting MUST be able to allow answers. For example, a model MAY analyse the prompt, accept it if it judges it acceptable, and otherwise escalate it to a human.

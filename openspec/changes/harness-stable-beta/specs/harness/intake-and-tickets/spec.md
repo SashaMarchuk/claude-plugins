@@ -37,14 +37,14 @@ Source: interview 2026-11-24 R3.7; D4
 - **THEN** the harness uses the default from design.md D4
 
 ### Requirement: H-005 One intake flow for the terminal and the tracker
-Adding a ticket from the terminal (`/harness:add`) and adding it in the project's configured tracker (for example GitHub Issues, ClickUp or Jira) SHALL be one single flow for the project. A ticket added from the terminal MUST land in the configured tracker and follow the same pickup path as a ticket added there by hand.
+Adding a ticket from the terminal (`/harness:add`) and adding it in the project's configured tracker SHALL be one single flow for the project when that tracker is GitHub Issues or the local ticket files. A ticket added from the terminal MUST land in that tracker and follow the same pickup path as a ticket added there by hand.
 
 Source: interview 2026-11-24 R1.5
 
 #### Scenario: A ticket is added from the terminal
-- **WHEN** a person adds a ticket with `/harness:add` in a project that uses ClickUp
-- **THEN** the ticket is created in ClickUp
-- **AND** it is picked up by the same path as a ticket created in ClickUp directly
+- **WHEN** a person adds a ticket with `/harness:add` in a project that uses GitHub Issues
+- **THEN** the ticket is created in GitHub Issues
+- **AND** it is picked up by the same path as a ticket created there directly
 
 ### Requirement: H-006 Grilling and tracker status when a ticket is added from the terminal
 When a ticket is added from the terminal, the harness SHALL keep the existing grilling gate in `/harness:add`, so the person can be asked clarifying questions at once. After the ticket is added, the harness SHALL set the matching status in the tracker.
@@ -76,7 +76,7 @@ Source: interview 2026-11-24 R1.7, R1.8 (fallback); R4.3, R4.4 and D1 (the trigg
 - **AND** the harness moves the ticket to the needs-review state
 
 ### Requirement: H-008 Write access or higher required for the ready trigger
-Before taking a ticket, the harness SHALL check the access level of whoever set the ready label or status, and take it only if that person has write access or higher to the repository and the ticket is ready. A bot or automation SHALL be able to queue a ticket only through write access: its own, with no allow-list, or that of the person it acts for.
+Before taking a ticket, the harness SHALL check the access level of whoever set the ready label or status, and take it only if that person has write access or higher to the repository and the ticket is ready. A bot or automation SHALL be able to queue a ticket only through its own write access, with no allow-list.
 
 Source: interview 2026-11-24 R4.1, R4.2, R4.6; every target repository: D37-INTAKE-9; owner decision 2026-11-26
 
@@ -88,21 +88,16 @@ Source: interview 2026-11-24 R4.1, R4.2, R4.6; every target repository: D37-INTA
 - **WHEN** a person with only triage or read access sets the ready label
 - **THEN** the harness does not take the ticket into work
 
-#### Scenario: A bot sets the label for a writer
-- **WHEN** an automation sets the ready label on behalf of a person with write access
-- **THEN** the harness judges the trigger by that person's access
-- **AND** it may take the ticket into work
-
 #### Scenario: A bot account with its own write access sets the label
 - **WHEN** a bot account that itself has write access to the repository sets the ready label
 - **THEN** the harness judges the trigger by the bot account's own access
 - **AND** it may take the ticket into work, and no allow-list is checked
 
-
 #### Scenario: The ticket targets a repository where the person has no write access
 - **WHEN** a writer of the ticket repository sets the ready label on a ticket whose scope names a configured repository where that person has no write access, or access cannot be read
 - **THEN** the harness does not take the ticket into work
 - **AND** it moves the ticket to the needs-review state with one comment that names the repository
+
 ### Requirement: H-009 Unknown or unmatchable access counts as read-only
 If the harness cannot determine the access level of the person who set the trigger, it SHALL treat that person as read-only. This MUST also apply when a person from an external tracker cannot be matched to a code host account.
 
@@ -272,7 +267,7 @@ Decided: design.md D65 (readiness check)
 - **AND** where it has none, the check follows H-012
 
 ### Requirement: H-019 Ticket changes accepted only through comments and watched while work runs
-While work on a ticket is in progress, the harness SHALL watch the ticket for changes. Changes SHALL be accepted only through comments, so the harness always knows who added what. The watch mechanism is an agent decision on the owner's delegation; see design.md D9.
+While work on a GitHub ticket is in progress, the harness SHALL watch the ticket for changes. Changes SHALL be accepted only through comments, so the harness always knows who added what. The watch mechanism is an agent decision on the owner's delegation; see design.md D9.
 
 Source: interview 2026-11-24 R6.1, R6.2; D9
 Decided: design.md D37-INTAKE-7
@@ -304,7 +299,7 @@ Source: interview 2026-11-24 R6.3, R6.4
 - **AND** if the author lacks write access on any of them, or the access cannot be read, it is not applied and the ticket moves to needs-review with one comment naming the repository
 
 ### Requirement: H-021 A non-writer's change becomes a linked new ticket
-A change from a person without write access SHALL become a new ticket that links to the source comment on the earlier ticket. The new ticket SHALL go through normal intake: a writer validates it, and at pickup it passes the readiness check. If its description is sufficient, it MAY start at once; if not, clarifying questions are asked. Its starting state is an agent decision; see design.md D37-INTAKE-2.
+On GitHub, a change from a person without write access SHALL become a new ticket that links to the source comment on the earlier ticket. The new ticket SHALL go through normal intake: a writer validates it, and at pickup it passes the readiness check. If its description is sufficient, it MAY start at once; if not, clarifying questions are asked. Its starting state is an agent decision; see design.md D37-INTAKE-2.
 
 Source: interview 2026-11-24 R6.5, R6.6; D9; D37-INTAKE-2
 

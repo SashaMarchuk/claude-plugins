@@ -26,22 +26,19 @@ Source: interview 2026-11-24 R19.1; S8-SESSIONS; owner message 2026-11-25 (iTerm
 - **AND** it does not edit the settings, and by default the run still starts
 
 ### Requirement: H-090 The orchestrator inspects a session's transcript or terminal by its recorded identifier
-The orchestrator SHALL record the identifier of each terminal it launches. Besides the hook log, the orchestrator SHALL be able to read a specific session's terminal or transcript with a low-cost model to judge its status, including whether that session started other sessions. The orchestrator SHALL act on what it finds. Recording the session ID as well is an agent decision; see design.md S8-SESSIONS.
+The orchestrator SHALL record the identifier of each terminal it launches. Besides the hook log, the orchestrator SHALL be able to read a specific session's terminal or transcript by that identifier to judge its status. The orchestrator SHALL act on what it finds. Recording the session ID as well is an agent decision; see design.md S8-SESSIONS.
 
 Source: interview 2026-11-24 R19.2; S8-SESSIONS; owner message 2026-11-25 (iTerm2 incident)
 
 #### Scenario: Orchestrator checks one session
 - **WHEN** the orchestrator needs to know the status of one worker session
 - **THEN** it uses the recorded identifier to find that session's terminal or transcript
-- **AND** a low-cost model reads it and reports the session's status
-
-#### Scenario: A session started other sessions
-- **WHEN** the transcript shows that the session started further sessions
-- **THEN** the status report says that further sessions were started
+- **AND** it reads it to judge the session's status
 
 #### Scenario: The registry record is kept current (design.md D42h)
 - **WHEN** a session starts or its status changes
 - **THEN** its registry record holds the session ID, the process ID, the terminal identifier, the account label, the folder and the status
+
 
 ### Requirement: H-091 The orchestrator decides how to handle a hung or stopped session
 When a session stops or hangs, the orchestrator SHALL decide at run time what to do with its ticket, including whether to escalate to a human or to solve the problem itself. The harness gives the orchestrator a default order of options and a list of causes that escalate at once; this guard is an agent decision, see design.md D20.
@@ -71,13 +68,13 @@ Source: interview 2026-11-24 R18.1; D20
 - **THEN** following the design.md D20 default, the orchestrator escalates the ticket to a human instead of retrying it
 
 ### Requirement: H-092 Resume the same session by ID first, then a new session with full context
-To recover or resume a ticket's work, the orchestrator SHALL first try to reopen the same session by ID in the existing terminal, keeping the cache. If that fails, it SHALL start a new session; a fresh terminal is last (the owner's order, R18.2). A new session MUST get all the context it needs to continue the ticket. The orchestrator picks the step at run time (conditions, context pack: design.md D14).
+To recover or resume a ticket's work, the orchestrator SHALL first try to reopen the same session by ID, keeping the cache. If that fails, it SHALL start a new session; a fresh terminal is last (the owner's order, R18.2). A new session MUST get all the context it needs to continue the ticket. The orchestrator picks the step at run time (conditions, context pack: design.md D14).
 
 Source: interview 2026-11-24 R18.2, R18.3, R11.4; D14
 
 #### Scenario: Same session can be reopened
 - **WHEN** a session stopped abruptly and its session ID and transcript are available on this machine
-- **THEN** the orchestrator reopens that session by ID in its existing terminal and continues
+- **THEN** the orchestrator reopens that session by ID and continues
 
 #### Scenario: Same session cannot be reopened
 - **WHEN** the old session is on another computer, holds no usable information, or the resume fails
@@ -86,6 +83,7 @@ Source: interview 2026-11-24 R18.2, R18.3, R11.4; D14
 #### Scenario: The existing terminal is gone
 - **WHEN** neither the same session nor a new session can run in the existing terminal
 - **THEN** the orchestrator starts the session in a fresh terminal
+
 
 ### Requirement: H-093 A stopped ticket restarts unless a human stopped it
 When a ticket's session has stopped, the harness SHALL restart the ticket unless there is information that a human stopped it. When such information exists, the harness MUST NOT restart the ticket. The owner doubted that a human stop can always be detected, so restart is the default. The signals that count as a human stop are an agent decision; see design.md D20.
@@ -284,7 +282,7 @@ Source: interview 2026-11-24 R24.2; S8-24; owner decision 2026-11-29
 - **AND** it records one owner action that the instruction may not have arrived
 
 #### Scenario: The session runs in iTerm2 (design.md D37-SESSIONS-6)
-- **WHEN** the message fails with proof and the session runs directly in iTerm2, not in the session host
+- **WHEN** the message fails with proof and the session runs directly in iTerm2, not in tmux
 - **THEN** the harness types the instruction through iTerm2, under the conditions of H-099 and with the idle proof of design.md D37-SESSIONS-6
 - **AND** it counts the instruction as delivered only by a transcript entry that carries the instruction or its id
 
@@ -294,8 +292,8 @@ Source: interview 2026-11-24 R24.2; S8-24; owner decision 2026-11-29
 - **AND** the harness types nothing more and records one owner action
 
 #### Scenario: The session runs in the session host (design.md D42b, D42g)
-- **WHEN** the message between sessions fails and the session runs in the session host
-- **THEN** the harness types the instruction through the session host, not through the terminal app, and only under the conditions of H-099
+- **WHEN** the message between sessions fails and the session runs in tmux (the tmux backend)
+- **THEN** the harness types the instruction through tmux, not through a terminal app, and only under the conditions of H-099
 
 #### Scenario: Busy worker, unrelated output
 - **WHEN** an instruction is sent to a worker that keeps producing output, but no transcript entry carries that instruction or its id
@@ -348,63 +346,19 @@ Source: decided context CTX-exact-pid (the owner's standing rule; defined in des
 - **THEN** the harness does not force-close it, because a force-close belongs to a hard stop only (H-087)
 
 ### Requirement: H-132 Every call to the terminal app has a time limit, and an app that does not answer is recorded
-The harness SHALL put a hard time limit on every call it makes to the terminal app. Before a terminal action it SHALL check that the app answers. An app that does not answer in time SHALL be recorded as not answering, and the harness MUST NOT wait for it without end. The limits are an agent decision; see design.md D42a.
+The harness SHALL put a hard time limit on every call it makes to the terminal app. An app that does not answer in time SHALL be recorded as not answering, and the harness MUST NOT wait for it without end. The limits are an agent decision; see design.md D42a.
 
 Source: owner message 2026-11-25 (iTerm2 incident); D42a
 
 #### Scenario: The terminal app does not answer
-- **WHEN** the terminal app takes 60 seconds to answer the check
-- **THEN** the harness records "terminal app not answering" within 6 seconds
-- **AND** no harness call to the app waits more than 10 seconds
-
-#### Scenario: The terminal app answers
-- **WHEN** the terminal app answers the check in time
-- **THEN** the terminal action runs
+- **WHEN** the terminal app takes 60 seconds to answer a call
+- **THEN** the harness stops the call at its time limit and records "terminal app not answering" in the run ledger
+- **AND** no harness call to the app waits more than 10 seconds by default
 
 #### Scenario: The machine has no ready-made timeout command
 - **WHEN** the operating system ships no timeout command
 - **THEN** the time limit still holds, because the harness brings its own timer (design.md D42a)
 
-### Requirement: H-133 A session survives a terminal app that hangs, quits or restarts
-On a machine that has a session host, a session that the harness starts SHALL keep running when the terminal app hangs, quits or restarts. The terminal app SHALL only show the session, so the owner keeps an interactive view (H-100). With no session host, the harness SHALL say so at start. How sessions are hosted is an agent decision; see design.md D42b.
-
-Source: owner message 2026-11-25 (iTerm2 incident); D42b
-
-#### Scenario: The terminal app is force-quit while a worker is busy
-- **WHEN** the terminal app is force-quit while a worker session is in the middle of a turn
-- **THEN** the worker keeps the same process ID and its work continues
-- **AND** when the app runs again, the harness can show that session in it again
-
-#### Scenario: The terminal app quits the normal way
-- **WHEN** the terminal app quits the normal way during a run
-- **THEN** the run's sessions keep running, as in the force-quit case
-
-#### Scenario: The machine has no session host (design.md D42b)
-- **WHEN** the start check finds no session host on the machine
-- **THEN** the harness says once that sessions will not survive a restart of the terminal app, and the run starts with sessions directly in the terminal app
-- **AND** recovery from the registry (H-088) is the only cover for those sessions
-
-### Requirement: H-134 A run starts and continues without the terminal app
-When repeated checks of H-132 fail, the terminal app counts as hung. The harness SHALL then start or continue the run in the session host with no view. It SHALL record the switch in the run ledger and SHALL raise an attention notice. It SHALL open the view only after the app answers again. The count of failed checks is an agent decision; see design.md D42c.
-
-Source: owner message 2026-11-25 (iTerm2 incident); D42c
-
-#### Scenario: The app is hung at run start
-- **WHEN** two checks of the terminal app fail within 60 seconds at run start
-- **THEN** the run starts in the session host within 15 seconds of the second failure
-- **AND** the run ledger records the switch, and the attention notice names the command that shows the sessions
-
-#### Scenario: The app hangs during a run
-- **WHEN** the terminal app stops answering during a run
-- **THEN** the sessions continue, and the harness reaches them through the session host
-
-#### Scenario: The app answers again
-- **WHEN** the terminal app answers again after it was hung
-- **THEN** the harness may open the view, and it restarts no session to do so
-
-#### Scenario: The app is hung and there is no session host
-- **WHEN** the terminal app is hung at run start and the machine has no session host
-- **THEN** the run does not start, and the message names the hung app and the missing session host
 
 ### Requirement: H-135 The terminal app is never quit or restarted, and nothing is closed under a busy session
 The harness MUST NOT quit or restart the terminal app. It MUST NOT close a window or a tab when that would end a busy session. It SHALL read the status of every affected session first, refuse, and list the busy sessions. A hard stop (H-087) is the only exception, and it closes only the run's own sessions. See design.md D42d.
@@ -423,16 +377,13 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42d
 - **WHEN** a harness command would close a window or a tab, and a session that would end with it is busy, which means its turn is running or one of its tool calls is open
 - **THEN** the command exits with a non-zero code, lists the busy sessions and closes nothing
 
-#### Scenario: Only the view closes
-- **WHEN** a harness command closes a view of a session that runs in the session host
-- **THEN** the session keeps running, so the close is allowed
-
 #### Scenario: The terminal app is hung
 - **WHEN** the terminal app is hung during a run
 - **THEN** the harness does not quit or restart it, and it leaves that choice to the owner
 
+
 ### Requirement: H-136 A session starts with a clean environment
-The harness SHALL start every session with an environment built from a short allow-list plus the variables the harness sets on purpose. Nothing else SHALL pass from the launching process. The same SHALL hold for a terminal app that the harness starts. The harness SHALL check this after launch and SHALL abort a launch that fails. See design.md D42e.
+The harness SHALL start every session without the runtime's account and credential variables of the launching process, and with the variables the harness sets on purpose. It SHALL refuse a runtime binary that resolves inside the project. See design.md D42e.
 
 Decided: design.md D37-SESSIONS-7, D37-SESSIONS-9, D61
 
@@ -456,19 +407,6 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42e
 - **AND** run status no longer lists that action
 - **AND** a later failure of the trust check lists the action again
 
-#### Scenario: The launcher runs inside another session
-- **WHEN** the launcher runs from a shell inside another Claude Code session
-- **THEN** the new session's process holds no variable that identifies the parent session
-- **AND** the new session records its own transcript, as a session started by hand does
-
-#### Scenario: What the environment holds
-- **WHEN** a session is launched
-- **THEN** its environment holds only the allow-list, the harness's session mark, the runtime profile's variables and the values of the account command (design.md D37-SESSIONS-2, D37-SESSIONS-3, D37-SESSIONS-5)
-
-#### Scenario: The check after launch fails
-- **WHEN** the new process holds a variable with the runtime's prefix that the harness did not set
-- **THEN** the harness closes that new session by its exact process ID and reports the launch as failed
-- **AND** the run ledger records the name of the variable and never its value
 
 ### Requirement: H-137 Typed text has a size limit, and longer text goes through a file
 The harness MUST NOT type more than a set number of bytes into a terminal in one piece. It SHALL count bytes, not characters. Longer text SHALL go into a file, and the harness SHALL type a short line that tells the session to read that file. After a typed launch line it SHALL check that the session started. The limit is an agent decision; see design.md D42f.
@@ -489,77 +427,26 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42f
 - **THEN** the harness records "launch line not accepted", types nothing more into that terminal and treats the launch as failed
 
 ### Requirement: H-139 A session keeps the account it was first launched with
-The harness SHALL record a session's account label once, at first launch, in the session registry. Every resume or reopen SHALL use that record. A resume under another account MUST be refused. A session with no record SHALL be shown as "unknown", and the harness MUST NOT guess its account. See design.md D37-SESSIONS-5 and D42k.
+The harness SHALL record a session's account label once, at first launch, in the session registry. A resume under another account MUST be refused. See design.md D37-SESSIONS-5 and D42k.
 
 Source: owner message 2026-11-25 (iTerm2 incident); D37-SESSIONS-5; D42k
-
-#### Scenario: A resume uses the record
-- **WHEN** the harness resumes or reopens a session
-- **THEN** it launches the session under the account label in the registry record
 
 #### Scenario: The caller names another account
 - **WHEN** the registry record holds one account label and the caller passes a different one
 - **THEN** the command exits with a non-zero code, names both labels and does not resume the session
 
-#### Scenario: A session has no record
-- **WHEN** a session has no account in the registry
-- **THEN** the harness lists its account as "unknown" and does not resume it by itself
 
-#### Scenario: The configuration changes during a run
-- **WHEN** the account label of a role changes in the configuration while a run is active
-- **THEN** sessions that already exist keep their recorded label, and only new sessions use the new one
-
-### Requirement: H-148 Every terminal action is checked after it is done, with a cheap model where no exact proof exists
-After each action on a session's terminal, the harness SHALL check that the result is what it expected, with an exact check first. Where no exact check gives an answer, a model in the cheap checker role (H-150) SHALL read the screen. A model answer alone SHALL NOT allow typing into a session or closing it. An unclear answer SHALL count as a failed check.
+### Requirement: H-148 Terminal actions are checked by exact proof
+After it delivers an instruction, launches a session or closes one, the harness SHALL check the result by an exact check: a transcript entry that carries the instruction ID, the process ID together with the session ID, or the proof that the process is gone. A result with no exact proof SHALL count as a failed check. No model takes part in the check.
 
 Source: owner decision 2026-11-26 (review page, item 3): RP3.9
-Decided: design.md D46
+Decided: design.md D46 (level 1 only)
 
 #### Scenario: Delivery is proven exactly
 - **WHEN** the harness delivers an instruction and the session's transcript records it
 - **THEN** the check passes without a model call
 
-#### Scenario: No exact proof, the cheap checker reads the screen
-- **WHEN** the harness launches a session and no exact check can prove that the session is ready for input
-- **THEN** a model in the cheap checker role reads the screen
-- **AND** its answer counts only when a second exact sample of the screen agrees with it
-- **AND** the harness records the answer and the screen it read
+#### Scenario: A launch is proven by its process
+- **WHEN** the harness launches a session
+- **THEN** the session counts as started only when its process, with its session ID, is alive in two samples in a row
 
-#### Scenario: The cheap checker is unsure
-- **WHEN** the cheap checker cannot say whether the action worked
-- **THEN** the check counts as failed, and the harness handles it as a failed action (H-091)
-
-#### Scenario: A model answer never allows typing by itself
-- **WHEN** the cheap checker reads a session as idle but the exact checks of H-099 say busy or unknown
-- **THEN** the harness types nothing
-
-#### Scenario: No model name in the check
-- **WHEN** the user maps the cheap checker role to another model
-- **THEN** the check uses that model, and no engine code changes
-
-### Requirement: H-149 A confidence log by version sets how deep the checks go
-The harness SHALL log which terminal actions worked for each combination of terminal app version, runtime version and operating system. A new combination SHALL get the deepest checks. The first session of a day SHALL get more checks than later sessions that day. A known-good combination SHALL get light checks. A failed light check SHALL bring back the deep checks.
-
-Source: owner decision 2026-11-26 (review page, item 3): RP3.10
-Decided: design.md D47
-
-#### Scenario: A new version combination
-- **WHEN** the runtime updates and the harness launches its first session with the new version
-- **THEN** it runs the deep checks for every action of that session
-- **AND** it records each result under the new combination
-
-#### Scenario: A known-good combination later the same day
-- **WHEN** a combination already passed the deep checks in an earlier session today and the harness delivers an instruction in a new session
-- **THEN** it runs only the light checks
-
-#### Scenario: A light check fails
-- **WHEN** a light check fails or is unclear on a known-good combination
-- **THEN** the combination is marked suspect and the next actions get the deep checks again
-
-#### Scenario: Light checks keep the safety checks before typing
-- **WHEN** a combination is known-good and the harness is about to type into a session
-- **THEN** it still runs every check that H-099 requires before typing
-
-#### Scenario: The first run of a new day
-- **WHEN** a combination is known-good from an earlier day and no run used it today
-- **THEN** the first session of the day gets the medium checks

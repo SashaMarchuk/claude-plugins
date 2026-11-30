@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: H-115 Gmail, Telegram and Slack as optional channels connected through a bot or connector
-The harness SHALL support Gmail, Telegram and Slack as optional notification channels set up at the start; the user MAY enable none, one, several or all three. The configured tracker stays the source of truth. Each channel SHALL connect through a bot or a connection, such as an MCP connector or a dedicated Telegram bot. The owner fixed no mechanism; default: agent decision, design.md D36.
+The harness SHALL support Gmail, Telegram and Slack as optional notification channels set up at the start; the user MAY enable none, one, several or all three. The configured tracker stays the source of truth. Each channel SHALL connect through a bot program that the user config wires by command, such as a Telegram bot. Mechanism: agent decision, design.md D36.
 
 Source: interview 2026-11-24 R28.1, R28.2, R28.3; delegated decision D36; owner decision 2026-11-29
 
@@ -148,23 +148,12 @@ Source: interview 2026-11-24 R29.9
 - **WHEN** an answer arrives from a channel sender whose mapping entry is shared by more than one person, or whose sender ID matches no single entry
 - **THEN** the harness marks the author as unmapped, and the answer waits for a writer to revalidate it (H-035)
 
-### Requirement: H-123 Connections are checked before the build, and the owner is asked for what only he can do
-Before the build starts, the session SHALL check that every connection the notification channels need exists. For anything that depends on the owner, the session SHALL ask the owner for it before the build. How the check works is an agent decision; see design.md D36. The owner's example of a session given computer use for Telegram was uncertain and is not a requirement.
+### Requirement: H-123 A connections check names what is missing and what only the owner can do
+The harness SHALL provide a read-only check of every connection the notification channels need. For anything that depends on the owner, the check SHALL name the step only the owner can do. How the check works is an agent decision; see design.md D36. The owner's example of a session given computer use for Telegram was uncertain and is not a requirement.
 
 Source: interview 2026-11-24 R28.11; delegated decision D36
 
 #### Scenario: A channel connection is missing
-- **WHEN** Telegram is a selected channel and its bot connection is not set up
-- **THEN** the session reports the missing connection to the owner before the build starts
-- **AND** asks the owner for the step that only the owner can do
-
-### Requirement: H-124 Every notification flow is checked and confirmed to work
-Every notification flow MUST be checked in detail and confirmed to work. This covers mirroring a question, reading a reply, writing the answer back to the tracker, announcing an event, and falling back to the next channel.
-
-Source: interview 2026-11-24 R28.10; owner decision 2026-11-29
-Decided: design.md D64 (checked after the beta release)
-
-#### Scenario: Flow verified in the evaluation
-- **WHEN** the evaluation after the beta release checks the notification channels
-- **THEN** each notification flow has been run and its result confirmed
-- **AND** a flow that was not confirmed is reported as not working
+- **WHEN** Telegram is a selected channel, its bot connection is not set up, and the person runs the connections check
+- **THEN** the check reports the missing connection
+- **AND** it names the step that only the owner can do

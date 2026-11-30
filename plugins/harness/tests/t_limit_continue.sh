@@ -10,7 +10,7 @@
 . "$HO_TESTS_DIR/sessions-setup.sh"
 
 pcfg="$proj/.harness/config.json"
-jq '.limits.wait_slice_seconds = 1 | .limits.resume_margin_seconds = 0 | .limits.unknown_wait_seconds = 900
+jq '.limits.wait_slice_seconds = 1 | .limits.resume_margin_seconds = 0 | .limits.unknown_wait_seconds = 5
     | .watch = {limit_look_seconds: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 jq '.delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$user/config.json" > "$base/c.json" && mv "$base/c.json" "$user/config.json"
 export HO_FAKE_CLAUDE_TRANSCRIPT=1 HO_FAKE_TOOLS_PATH="$PATH"
@@ -37,13 +37,16 @@ reading() {
     '{schemaVersion: 2, account: "default", ts: $ts, windows: {five_hour: {used: $u, resets_at: $r}}}' > "$run/limits/default.json"
 }
 # hit_and_reset <session...>: the sessions show the notice, the account waits, the reset passes.
+# The test waits for the until the wait recorded, not for the reading's reset time: a watch
+# cycle that records the hit after that reset time opens the wait for limits.unknown_wait_seconds
+# instead (PR-8; kept short in this file; t_limit_reset.sh proves the until is the reset time).
 hit_and_reset() {
-  local s r i=0
+  local s u i=0
   for s in "$@"; do limit_screen "$s"; done
-  r=$(( $(date +%s) + 3 ))
-  reading 100 "$r"
+  reading 100 "$(( $(date +%s) + 3 ))"
   "$h" watch "$run" cycle >/dev/null 2>&1 || true
-  while [ "$(date +%s)" -le "$r" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger")
+  while [ "$(date +%s)" -le "$u" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
 }
 
 # ---- S8-24: a continuation of another session in the same second never blocks this one ------

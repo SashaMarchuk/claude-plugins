@@ -1,0 +1,14 @@
+#!/bin/bash
+# Fake caffeinate (H-138, D42j): no test holds a real power assertion. Each call appends one line
+# "<own pid> <arguments>" to $HO_FAKE_CAFFEINATE_LOG (when set). With HO_FAKE_CAFFEINATE_HOLD=1
+# and "-w <pid>" it behaves like the real one: it lives until that process is gone (at most
+# 600 s); otherwise it exits at once, so a test whose ancestors hold a real session leaves
+# nothing behind.
+[ -z "${HO_FAKE_CAFFEINATE_LOG:-}" ] || printf '%s %s\n' "$$" "$*" >> "$HO_FAKE_CAFFEINATE_LOG"
+[ "${HO_FAKE_CAFFEINATE_HOLD:-}" = 1 ] || exit 0
+w=""
+while [ $# -gt 0 ]; do case $1 in -w) w=${2-}; shift 2 ;; *) shift ;; esac; done
+case $w in '' | *[!0-9]*) exit 0 ;; esac
+end=$((SECONDS + 600))
+while kill -0 "$w" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+exit 0

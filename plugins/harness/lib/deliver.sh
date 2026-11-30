@@ -45,7 +45,9 @@
 # each route waits for the proof), delivery.message_timeout_seconds (30, for the message
 # command itself), delivery.message_kill_grace_seconds (2, between SIGTERM and SIGKILL of a
 # stopped message command), terminal.enter_delay_seconds (2, 0 to 10, user config only; anything else exits 78).
-# Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger),
+# Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger;
+# its deliver-failed line carries "sent": "none" only when nothing reached the session, so the
+# instruction may be sent again; any other failure is uncertain and is not sent again),
 # 64 usage, 65 refused, 66 no such session of this run, 78 runtime data missing or a setting
 # out of range.
 #
@@ -370,6 +372,7 @@ ho_deliver_screen() {
   local class box
   box=$(ho_screen_box_name "$rec")
   class=$(ho_deliver_classify "$profile" "$plain" "$box")
+  [ "$class" != limit ] || ! ho_deliver_limit_stale "$rec" || class=none
   case $class in
     none) ;;
     limit | trust | password) echo "hold $class"; return 0 ;;
@@ -471,6 +474,7 @@ EOF_PFX2
   fi
   if [ "$above" -ge 1 ]; then
     class=$(ho_deliver_classify "$profile" "$(i=0; while [ "$i" -lt "$above" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done)" "$box")
+    [ "$class" != limit ] || ! ho_deliver_limit_stale "$rec" || class=none
     case $class in
       none) ;;
       limit | trust | password) echo "hold $class"; return 0 ;;
@@ -587,6 +591,15 @@ ho_deliver_gate() {
 ho_deliver_owner() {
   ho_ledger_append owner-action title "check instruction $1 of session $2" why "$3" \
     command "harness session $HO_RUN_DIR proof $2 $1" verify "proof prints delivered, or the owner sends the instruction again by hand"
+}
+
+# ho_deliver_limit_stale <record>: 0 when a limit notice on that session's screen is stale: the
+# engine's own continue instruction after the reset (HO_DELIVER_LIMIT_RESET=1, set only by
+# "limits look"), and the run ledger shows that session's hit followed by its account's reset
+# with no continue delivered yet (lib/limits.sh, H-114). Nothing else passes a limit notice.
+ho_deliver_limit_stale() {
+  [ "${HO_DELIVER_LIMIT_RESET-}" = 1 ] || return 1
+  ho_limits_pending "$(jq -r '.name // ""' "$1" 2>/dev/null)"
 }
 
 # ho_deliver_classify <profile> <plain-text> [<box-name>]: the engine's screen reader on that
@@ -844,6 +857,12 @@ ho_session_deliver() {
     printf 'harness: the service is down (an outage is open in the run ledger); nothing was sent to %s\n' "$name" >&2
     return "$HO_EXIT_OUTAGE"
   fi
+  # PR-5 (H-114, D28c): while the session's account waits for a limit reset nothing is sent to it.
+  local lwait
+  if [ -f "$HO_RUN_DIR/sessions/$name.json" ] && lwait=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
+    printf 'harness: the account of session %s waits for a limit reset (until %s); nothing was sent\n' "$name" "$lwait" >&2
+    return "$HO_EXIT_PAUSED"
+  fi
   [ "$(ho_deliver_bytes "$text")" -le "$HO_DELIVER_MAX_TEXT" ] || { printf 'harness: the instruction is longer than %s bytes\n' "$HO_DELIVER_MAX_TEXT" >&2; return 65; }
   if [ -n "$id" ]; then ho_deliver_id_ok "$id" || return 65; else id=$(ho_deliver_new_id); fi
   local delay
@@ -857,7 +876,7 @@ ho_session_deliver() {
   profile=$(ho_deliver_profile "$rec") || return $?
   [ "$(jq -r '.status // ""' "$rec")" = running ] || { printf 'harness: session %s is not running\n' "$name" >&2; return 65; }
   pid=$(ho_session_live_pid "$rec") || return 1
-  [ -n "$pid" ] || ho_deliver_not "$id" "$name" "the session's process is gone" "" || return 1
+  [ -n "$pid" ] || ho_deliver_not "$id" "$name" "the session's process is gone" "" sent none || return 1
   mkdir -p "$HO_RUN_DIR/messages" "$HO_RUN_DIR/logs"
   msg="$HO_RUN_DIR/messages/$id.txt"
   [ ! -e "$msg" ] || { printf 'harness: instruction id %s was used before in this run\n' "$id" >&2; return 65; }
@@ -865,7 +884,7 @@ ho_session_deliver() {
   tr=$(ho_deliver_transcript "$rec" "$profile") || tr=""
   off=""
   [ -z "$tr" ] || { head -c 1 "$tr" > /dev/null 2>&1 && off=$(ho_deliver_size "$tr"); }
-  case $off in '' | *[!0-9]*) ho_deliver_not "$id" "$name" "no readable transcript of the session to check delivery against; nothing was sent" "" || return 1 ;; esac
+  case $off in '' | *[!0-9]*) ho_deliver_not "$id" "$name" "no readable transcript of the session to check delivery against; nothing was sent" "" sent none || return 1 ;; esac
   # One id, one instruction. The file is written to a temp file in the same folder, mode 600,
   # then linked into place; the link fails if the id was used before (no clobber).
   tmp=$(umask 077 && mktemp "$HO_RUN_DIR/messages/.tmp.XXXXXX") || return 1
@@ -935,17 +954,17 @@ ho_session_deliver() {
   esac
   case $screen in
     empty) ;;
-    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft || return 1 ;;
-    hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" || return 1 ;;
-    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven || return 1 ;;
+    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft sent none || return 1 ;;
+    hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" sent none || return 1 ;;
+    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven sent none || return 1 ;;
     busy*)
       # A turn seen only in the hook log is never the forced-stop exception: that needs a busy
       # screen the chord gate can read.
-      { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy || return 1
+      { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy sent none || return 1
       ;;
-    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown || return 1 ;;
+    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown sent none || return 1 ;;
   esac
-  typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" || return 1
+  typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" sent none || return 1
   mode=${typed%%"$(printf '\t')"*}
   line=${typed#*"$(printf '\t')"}
   h=$(jq -r '.handle // ""' "$rec") tag=$(jq -r '.term_tag // ""' "$rec") sid=$(jq -r '.session_id' "$rec")

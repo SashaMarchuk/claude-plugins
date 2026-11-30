@@ -259,11 +259,31 @@ ho_watch_pid_check() {
   return 1
 }
 
+# ho_watch_limit_looks: every watch.limit_look_seconds (60), one "limits look" at each running
+# session of the run (H-114, H-113 in use; D28c): a limit notice opens the account's wait, and
+# after the reset the session gets one continue instruction (lib/limits.sh). It runs here, in
+# the process that runs no model session, because on one account the orchestrator stops at the
+# same limit.
+ho_watch_limit_looks() {
+  local s now every f
+  s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.limit_look_seconds' 60)
+  [ $((now - $(jq -r '.last_limit_look // 0' <<<"$s"))) -ge "$every" ] || return 0
+  ho_watch_save "$(jq -c --argjson now "$now" '.last_limit_look = $now' <<<"$s")"
+  ho_limits_end_due
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] || continue
+    [ "$(jq -r 'if type == "object" then (.status // "") else "" end' "$f" 2>/dev/null)" = running ] || continue
+    ho_watch_h limits "$HO_RUN_DIR" look "$(basename "$f" .json)" 2>/dev/null \
+      | sed -n -E "s/^(wait|continued|not-continued|stopped)/limits $(basename "$f" .json) &/p" || true
+  done
+}
+
 # watch <run> cycle: one pass: the outage check when due, the back steps, a dead orchestrator.
 ho_watch_cycle() {
   ho_watch_outage_check "${1-}" >/dev/null
   ho_watch_outage_open && return 0
   ho_watch_back_check
+  ho_watch_limit_looks
   local rec live
   rec=$(ho_watch_orch) || return 0
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
@@ -279,6 +299,56 @@ ho_watch_cycle() {
   fi
 }
 
+# ---- keep-awake (H-138, D42j) ------------------------------------------------------------------
+# One wake assertion for the whole run, bound to the watch process, and one for an attended
+# controlling session, bound to that session's exact process ID. Each is "caffeinate -i -w <pid>":
+# it prevents idle sleep only and ends by itself with the process it is bound to, so nothing is
+# left behind and no chain of short assertions is used. Settings keep_awake.run and
+# keep_awake.controlling_session (both on by default) switch each one off. Only on macOS, where
+# caffeinate exists; on other systems nothing is held.
+
+# ho_awake_hold <pid> <kind> <setting>: start the assertion bound to <pid>; one ledger line.
+# Prints the holder's PID.
+ho_awake_hold() {
+  local pid=$1 kind=$2 setting=$3 cmd holder
+  [ "$(ho_cfg ".keep_awake.$setting" true)" != false ] || return 0
+  [ "$(uname -s 2>/dev/null)" = Darwin ] || return 0
+  cmd=$(command -v caffeinate 2>/dev/null) || return 0
+  case $pid in '' | *[!0-9]*) return 0 ;; esac
+  "$cmd" -i -w "$pid" > /dev/null 2>&1 < /dev/null &
+  holder=$!
+  ho_ledger_append keep-awake kind "$kind" pid "$pid" holder "$holder"
+  printf '%s\n' "$holder"
+}
+
+# ho_awake_controlling: the attended controlling session's assertion (D42j). That session is the
+# process of the runtime's command (runtime.main's "command") nearest above this harness
+# command; a command run inside a harness session (HO_SESSION_NAME set) has none. One assertion
+# per process: a second command from the same session adds none while the first is held.
+ho_awake_controlling() {
+  local want p comm i=0 f holder hstart
+  [ -z "${HO_SESSION_NAME-}" ] || return 0
+  [ "$(ho_cfg '.keep_awake.controlling_session' true)" != false ] || return 0
+  want=$(jq -r '.command // ""' "$(ho_runtime_profile 2>/dev/null)" 2>/dev/null) || want=""
+  [ -n "$want" ] || return 0
+  p=$PPID
+  while :; do
+    case $p in '' | *[!0-9]* | 0 | 1) return 0 ;; esac
+    [ "$i" -lt 30 ] || return 0
+    comm=$(ps -o comm= -p "$p" 2>/dev/null | sed 's/^ *//; s/ *$//') || return 0
+    [ "${comm##*/}" != "$want" ] || break
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') || return 0
+    i=$((i + 1))
+  done
+  f="${HO_USER_DIR:-$HOME/.claude/harness}/awake/controlling-$p-$(ho_proc_start "$p" | cksum | cut -d' ' -f1)"
+  if read -r holder hstart < "$f" 2>/dev/null && [ -n "$holder" ] && [ "$(ho_proc_start "$holder")" = "$hstart" ]; then
+    return 0
+  fi
+  holder=$(ho_awake_hold "$p" controlling-session controlling_session) || return 0
+  [ -n "$holder" ] || return 0
+  mkdir -p "$(dirname "$f")" && printf '%s %s\n' "$holder" "$(ho_proc_start "$holder")" > "$f" 2>/dev/null || true
+}
+
 # watch <run> loop [--cycles N]: the watch script. Ends when the run ends.
 ho_watch_loop() {
   local cycles=0 n=0 every
@@ -288,6 +358,8 @@ ho_watch_loop() {
   printf '%s %s\n' "$$" "$(ho_proc_start "$$")" | ho_atomic_write "$(ho_watch_dir)/watch.pid"
   every=$(ho_cfg_int '.watch.cycle_seconds' 15)
   [ "$every" -ge 1 ] || every=1
+  # H-138, D42j: one wake assertion for the whole run, bound to this process.
+  ho_awake_hold "$$" run run > /dev/null || true
   while ! ho_run_ended; do
     ho_watch_cycle || true
     n=$((n + 1))

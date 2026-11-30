@@ -232,7 +232,8 @@ ho_screen_shape_match() {
   HO_SC_NOTIFICATION_LINE=$(printf '%s' "$frames" | jq -r '.notification_line // "" | strings')
   HO_SC_CONT=$(printf '[\200-\277]')
   HO_SC_PROSE=$HO_SCREEN_PROSE
-  export HO_SC_ANCHOR HO_SC_COMPANION HO_SC_BLOCK_ABOVE HO_SC_LAST_ONLY \
+  HO_SC_NOTICE_OUT=${HO_SCREEN_NOTICE_OUT:-}
+  export HO_SC_NOTICE_OUT HO_SC_ANCHOR HO_SC_COMPANION HO_SC_BLOCK_ABOVE HO_SC_LAST_ONLY \
     HO_SC_FRAME_START HO_SC_FRAME_END HO_SC_FRAME_ONLY HO_SC_INPUT_BOX HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_NOTIFICATION_LINE HO_SC_CONT HO_SC_PROSE
   LC_ALL=C awk '
     BEGIN {
@@ -349,12 +350,16 @@ ho_screen_shape_match() {
           break
         }
         if (!ok) continue
+        # The notice block itself, for the notice digest (ho_screen_watch): never the status
+        # area or any other screen text.
+        out = ENVIRON["HO_SC_NOTICE_OUT"]
+        if (out != "") { for (j = top; j <= bottom; j++) print trim(raw[j]) > out; close(out) }
         exit 0
       }
       exit 1
     }' "$file" 2>/dev/null || rc=$?
   unset HO_SC_ANCHOR HO_SC_COMPANION HO_SC_BLOCK_ABOVE HO_SC_LAST_ONLY \
-    HO_SC_FRAME_START HO_SC_FRAME_END HO_SC_FRAME_ONLY HO_SC_INPUT_BOX HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_NOTIFICATION_LINE HO_SC_CONT HO_SC_PROSE
+    HO_SC_FRAME_START HO_SC_FRAME_END HO_SC_FRAME_ONLY HO_SC_INPUT_BOX HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_NOTIFICATION_LINE HO_SC_CONT HO_SC_PROSE HO_SC_NOTICE_OUT
   case $rc in 0 | 1 | 3) return "$rc" ;; esac
   return 70
 }
@@ -937,15 +942,17 @@ ho_screen_owner_action() {
     verify "the session goes on by itself once you have answered it"
 }
 
-# ho_screen_watch <session-name> [--reset <epoch|unknown>]: read that session's screen
+# ho_screen_watch <session-name> [--reset <epoch|unknown>] [--no-wait]: read that session's screen
 # through the terminal adapter, recognise it, record it once and act. Prints the class word.
+# With --no-wait a limit notice is recorded and not waited for: the caller waits.
 # Types nothing and sends no key, whatever is on the screen.
 ho_screen_watch() {
-  local name=${1-} reset=unknown dir class digest rc=0 cwd
+  local name=${1-} reset=unknown dir class digest rc=0 cwd nowait=0
   [ -n "$name" ] || { echo "harness: screen watch <session> [--reset <epoch|unknown>]" >&2; return 64; }
   shift
   while [ $# -gt 0 ]; do
     case $1 in
+      --no-wait) nowait=1; shift ;;
       --reset)
         [ $# -ge 2 ] || { echo "harness: screen watch <session> [--reset <epoch|unknown>]" >&2; return 64; }
         reset=$2
@@ -959,7 +966,18 @@ ho_screen_watch() {
   mkdir -p "$dir"
   chmod 700 "$dir" 2>/dev/null || true
   ho_session_capture "$name" "$dir/$name.txt" || return $?
-  class=$(ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  # The matched block goes to a private file next to the capture, for the notice digest.
+  local nf
+  nf=$(umask 077 && mktemp "$dir/.notice.XXXXXX") || return 70
+  class=$(HO_SCREEN_NOTICE_OUT=$nf ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  # A limit notice is told by the notice itself (H-114): the status area under the box and
+  # the rest of the screen may redraw while the same notice stays. The look reads this digest.
+  rm -f "$dir/$name.notice"
+  if [ "$class" = limit ] && [ -s "$nf" ]; then
+    digest=$(ho_screen_digest "$nf")
+    printf '%s\n' "$digest" > "$dir/$name.notice"
+  fi
+  rm -f "$nf"
   case $class in
     none) printf 'none\n'; return 0 ;;
     unknown)
@@ -970,7 +988,7 @@ ho_screen_watch() {
       return "$rc"
       ;;
   esac
-  digest=$(ho_screen_digest "$dir/$name.txt")
+  [ "$class" = limit ] && [ -n "$digest" ] || digest=$(ho_screen_digest "$dir/$name.txt")
   case $class in
     limit)
       printf 'limit\n'
@@ -984,6 +1002,8 @@ ho_screen_watch() {
       fi
       ho_screen_logged limit "$name" "$digest" \
         || ho_ledger_append screen session "$name" shape limit action wait digest "$digest" reset "$reset"
+      # --no-wait: the caller runs the wait (the watch script's look, lib/limits.sh).
+      [ "$nowait" -eq 0 ] || return 0
       ho_screen_wait "$reset" "$name" "$digest"
       return $?
       ;;
@@ -999,6 +1019,9 @@ ho_screen_watch() {
       return 0
       ;;
     permission)
+      # --no-wait is the watch script's look, which runs no model session and sends no key
+      # (H-096): a permission prompt is left to delivery and the session's own path.
+      [ "$nowait" -eq 0 ] || { printf 'permission\n'; return 0; }
       # H-052, D37-AUTONOMY-1: lib/permission.sh answers only under the analyse setting.
       ho_perm_handle "$name" "$dir/$name.txt" >/dev/null || return $?
       printf 'permission\n'
@@ -1025,7 +1048,7 @@ usage: harness screen <run-dir> <verb> [args]
 
 verbs:
   classify <capture-file>              print limit | trust | password | none | unknown
-  watch <session> [--reset <epoch|unknown>]
+  watch <session> [--reset <epoch|unknown>] [--no-wait]
                                        read that session's screen, record it once and act
   permission <session>                 a permission prompt on that screen: owner action, or one
                                        accept under session.permission_prompts analyse

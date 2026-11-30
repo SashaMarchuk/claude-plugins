@@ -109,7 +109,13 @@ assert_contains "H-073: the stopped start shows the missing item" "$(cat "$base/
 assert_contains "D49: the stopped start shows the attended install offer" "$(cat "$base/err")" "harness flow install mini --yes"
 assert_eq "H-073: the start stopped by the start check created no run" 0 "$(ls "$proj/.harness/runs" 2>/dev/null | wc -l | tr -d ' ')"
 mv "$base/user-config.keep" "$user/config.json"
-out=$("$h" run start 2>"$base/err") || true
+# H-138, D42j: the start runs from an attended controlling session. Bash, run through a link named
+# the runtime's command stands in for that session's process; the harness command runs under it.
+mkdir -p "$base/cc"
+ln -s "$(command -v bash)" "$base/cc/claude"
+export HO_FAKE_CAFFEINATE_LOG="$base/caff.log"
+: > "$HO_FAKE_CAFFEINATE_LOG"
+out=$("$base/cc/claude" -c 'echo "$$" > "$1"; "$2" run start' _ "$base/cc.pid" "$h" 2>"$base/err") || true
 run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
 assert_eq "#129: the orchestrator gets the run's user config folder" "export HO_USER_DIR=$user" \
   "$(grep '^export HO_USER_DIR=' "$(jq -r .launcher "$run/sessions/orchestrator.json")" | tr -d "'")"
@@ -123,6 +129,13 @@ assert_eq "#110: the orchestrator session is launched with the handoff prompt" o
 assert_eq "#110: the run has its integration branch" yes "$([ -f "$run/integration.json" ] && echo yes || echo no)"
 i=0; while ! "$h" watch "$run" pid-check >/dev/null 2>&1 && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 assert_exit "D32: the watch script runs for the run" 0 "$h" watch "$run" pid-check
+if [ "$(uname -s)" = Darwin ]; then
+  assert_eq "H-138, D42j: the attended controlling session gets one wake assertion bound to its exact process" 1 \
+    "$(grep -c -- " -i -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" || true)"
+  i=0; while ! grep -q -- " -i -w $(cut -d' ' -f1 "$run/watch/watch.pid" 2>/dev/null)\$" "$HO_FAKE_CAFFEINATE_LOG" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  assert_eq "H-138: the run's own wake assertion is bound to the watch process" 1 \
+    "$(grep -c -- " -i -w $(cut -d' ' -f1 "$run/watch/watch.pid" 2>/dev/null)\$" "$HO_FAKE_CAFFEINATE_LOG" || true)"
+fi
 rc=0; "$h" run start >"$base/out2" 2>&1 || rc=$?
 assert_contains "D32: a second start resumes the unfinished run instead of a new one" "$(cat "$base/out2")" "resume $run"
 assert_eq "D32: still one run" 1 "$(ls "$proj/.harness/runs" | wc -l | tr -d ' ')"
@@ -155,7 +168,13 @@ rc=0; "$h" run start >"$base/out3" 2>&1 || rc=$?
 assert_eq "D32: run start does not lift a stop and starts no new run beside it (exit 75)" "75 1" \
   "$rc $(ls "$proj/.harness/runs" | wc -l | tr -d ' ')"
 resumes=$(ledger_n resume)
-out=$("$h" run resume 2>&1) || true
+# H-138: keep_awake.controlling_session false: a resume from a controlling session holds none.
+jq '.keep_awake.controlling_session = false' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+: > "$HO_FAKE_CAFFEINATE_LOG"
+out=$("$base/cc/claude" -c 'echo "$$" > "$1"; "$2" run resume' _ "$base/cc.pid" "$h" 2>&1) || true
+assert_eq "H-138: keep_awake.controlling_session false holds no assertion for the controlling session" 0 \
+  "$(grep -c -- " -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" || true)"
+jq 'del(.keep_awake)' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 assert_contains "H-088: run resume opens the stopped run again" "$out" "run $run"
 assert_eq "H-088: the resume is recorded" "$((resumes + 1))" "$(ledger_n resume)"
 assert_eq "D23: the orchestrator runs again after the resume" yes \

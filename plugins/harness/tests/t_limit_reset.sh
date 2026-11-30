@@ -42,7 +42,9 @@ reading() {
 
 start w1
 limit_screen w1
-reset_at=$(( $(date +%s) + 4 ))
+# The PR-5 checks below need the wait still open: two watch cycles, a delivery and a launch take
+# about 3 s at idle, so the reset leaves room for them, and a check says when it did not.
+reset_at=$(( $(date +%s) + 10 ))
 reading 100 "$reset_at"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 
@@ -63,6 +65,7 @@ rc=0; "$h" session "$run" deliver w1 --text "do the next step" >/dev/null 2>&1 |
 assert_eq "PR-5: no prompt goes to a session of that account before the reset (exit 74)" 74 "$rc"
 rc=0; launch w2 >/dev/null 2>&1 || rc=$?
 assert_eq "PR-5: no session of that account starts before the reset (exit 74)" 74 "$rc"
+assert_eq "setup: the PR-5 checks ran before the reset time" yes "$([ "$(date +%s)" -lt "$reset_at" ] && echo yes || echo no)"
 assert_eq "PR-8: no continue before the reset time" 0 "$(n limit-continue)"
 
 # ---- D28c: at the reset the session continues with no owner action --------------------------
@@ -107,13 +110,17 @@ i=0; while [ -z "$(trof lead "$r2")" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i
 { sed '$d' "$sf/limit-notice-plain.txt"; printf '%s\n%s> \n%s\n' "$R" "$IC" "$R"; } \
   > "$HO_FAKE_TERM_DIR/$(printf '%s' "$(rec lead .handle "$r2")" | tr -c 'A-Za-z0-9-' '_').out"
 mkdir -p "$r2/limits"
-reset2=$(( $(date +%s) + 3 ))
-jq -cn --argjson r "$reset2" --argjson ts "$(date +%s)" \
+# The test waits for the until the wait recorded, not for the reading's reset time: a watch
+# cycle that records the hit after that reset time opens the wait for limits.unknown_wait_seconds
+# instead (PR-8). The PR-8 check above is done, so that wait is short from here on.
+jq '.limits.unknown_wait_seconds = 5' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+jq -cn --argjson r "$(( $(date +%s) + 3 ))" --argjson ts "$(date +%s)" \
   '{schemaVersion: 2, account: "default", ts: $ts, windows: {five_hour: {used: 100, resets_at: $r}}}' > "$r2/limits/default.json"
 "$h" watch "$r2" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: a limit-stopped orchestrator opens the account's wait" 2 \
   "$(jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | length' "$r2/ledger.jsonl")"
-i=0; while [ "$(date +%s)" -le "$reset2" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+until2=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | last | .until // 0 | tostring' "$r2/ledger.jsonl")
+i=0; while [ "$(date +%s)" -le "$until2" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
 "$h" watch "$r2" cycle >/dev/null 2>&1 || true
 assert_eq "H-114, D28c: after the reset the orchestrator gets its continue instruction (rc 0)" "1 0" \
   "$(jq -s -r '[.[] | select(.kind == "limit-continue" and .session == "lead")] | "\(length) \(last.rc // "")"' "$r2/ledger.jsonl")"

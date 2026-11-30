@@ -22,7 +22,7 @@ Planned for the release after `harness-stable-beta`. Each item cites its require
 ## 4. Routing
 
 - [ ] 4.1 Missing skill on one runtime: offer setup or move the steps (H-159, H-078)
-- [ ] 4.2 Preferred split, fixed steps and the setup-time permission; ledger line and notice for each change (H-160; D56)
+- [ ] 4.2 Preferred split, fixed steps and the setup-time move permission with its bounds (steps, runtimes); a move within the bounds gets a ledger line and a notice; without the permission or outside the bounds, ask and wait (H-160; D56, D61)
 - [ ] 4.3 Model list check against the public list and the runtimes' own lists, at most once a day, proposed diff, change after a yes (H-161; D57)
 - [ ] 4.4 Subscription routing only across providers; API billing opt-in with its hint; billing path in the session record (H-162; D59)
 - [ ] 4.5 Non-default models inside a runtime as role and routing targets; provider and model in the session record (H-163; D58)
@@ -35,5 +35,5 @@ Planned for the release after `harness-stable-beta`. Each item cites its require
 
 ## 6. Release checks
 
-- [ ] 6.1 Codex success path on tmux and iTerm2, as orchestrator and as worker; "tested with" list updated (H-157)
+- [ ] 6.1 Codex main path in full on tmux and iTerm2 (launch, prompt delivery, screen read, close), as orchestrator and as worker, plus one comparison run with Claude Code; error, limit and recovery cases with Claude Code as orchestrator only; "tested with" list updated (H-157; D61)
 - [ ] 6.2 Archive with openspec archive harness-codex-parity --yes after `harness-stable-beta` is archived and the release PR merges

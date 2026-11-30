@@ -98,6 +98,35 @@ Port this to fake/api."
 out=$(HO_FAKE_GH_FAIL_API=repos/fake/api/ tick)
 new6=$(printf '%s\n' "$out" | sed -n "s/^change-ticket $t6b //p")
 assert_eq "D37-FLOW-8 a writer's new ticket naming a target without access is created in needs-review" "harness:needs-review" "$(jq -r '[.[] | select(.event == "labeled")][0].label.name' "$HO_FAKE_GH_DIR/events/$new6.json")"
+# D37-FLOW-8 H-020: every applied change is checked against the ticket's active targets, also
+# when it names none. maya writes on fake/repo but only reads fake/api; the ticket names no
+# target, so it works in every configured one.
+mkdir -p "$HO_FAKE_GH_DIR/perms/fake"
+printf '{"harness-bot": "write", "alice": "write", "maya": "read"}\n' > "$HO_FAKE_GH_DIR/perms/fake/api.json"
+t6c=$(take "Target unnamed change")
+assert_eq "D37-FLOW-8 the ticket is in progress" '["harness:in-progress"]' "$(labels "$t6c")"
+say maya "$t6c" "harness:apply
+Zedunnamed: also drop the rate limit."
+out=$(tick)
+assert_contains "D37-FLOW-8 an applied change from an author without access on an active target is not applied" "$out" "needs-review $t6c"
+assert_eq "D37-FLOW-8 no change-applied line" "" "$(printf '%s\n' "$out" | grep "change-applied $t6c" || true)"
+assert_eq "D37-FLOW-8 no note reaches the worker" "" "$(ls "$run/notes/$t6c" 2>/dev/null || true)"
+assert_contains "D37-FLOW-8 the comment names the repository" "$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t6c.json")" "fake/api"
+# A writer on every active target still gets the change applied.
+t6d=$(take "Target change by full writer")
+say alice "$t6d" "harness:apply
+Also log the export."
+out=$(tick)
+assert_contains "D37-FLOW-8 a writer on every active target gets the change applied" "$out" "change-applied $t6d"
+# D37-INTAKE-9: a writer's new ticket that names no target works in every configured target, so
+# the author needs access on each; else it is created in needs-review.
+t6e=$(take "Target unnamed new ticket")
+say maya "$t6e" "harness:new-ticket
+Zedunnamed: drop the rate limit."
+out=$(tick)
+new6e=$(printf '%s\n' "$out" | sed -n "s/^change-ticket $t6e //p")
+assert_eq "D37-INTAKE-9 a new ticket naming no target, from an author without access on one, starts in needs-review" "harness:needs-review" "$(jq -r '[.[] | select(.event == "labeled")][0].label.name' "$HO_FAKE_GH_DIR/events/$new6e.json")"
+rm -rf "$HO_FAKE_GH_DIR/perms"
 setcfg 'del(.tickets.target_repos)'
 
 # D37-INTAKE-7: a description edit is no change; the first one gets one comment asking for a comment.

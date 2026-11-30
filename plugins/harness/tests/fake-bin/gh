@@ -15,6 +15,7 @@
 # $HO_FAKE_GH_DIR/events/<n>.json as a "labeled" or "unlabeled" event whose actor is the
 # signed-in account, in the shape the real events endpoint returns (oldest first).
 # Permissions: $HO_FAKE_GH_DIR/perms.json maps a login to admin|maintain|write|triage|read;
+# $HO_FAKE_GH_DIR/perms/<owner>/<name>.json, when it exists, is the map for that repository instead;
 # the endpoint answers {permission, role_name} as GitHub does (maintain reads "write",
 # triage reads "read"). A login not in the map gets HTTP 404 and exit 1.
 # HO_FAKE_GH_FAIL_API=<text> makes every api call whose path holds <text> fail with exit 1.
@@ -120,7 +121,9 @@ if [ "${1:-}" = api ]; then
     user) jq -n --arg u "$user" '{login: $u}' ;;
     repos/*/*/collaborators/*/permission)
       who=${path#repos/*/*/collaborators/}; who=${who%/permission}
-      perm=$(jq -r --arg w "$who" '.[$w] // empty' "$dir/perms.json" 2>/dev/null || true)
+      pf="$dir/perms.json" r=${path#repos/}; r=${r%%/collaborators/*}
+      [ ! -f "$dir/perms/$r.json" ] || pf="$dir/perms/$r.json"
+      perm=$(jq -r --arg w "$who" '.[$w] // empty' "$pf" 2>/dev/null || true)
       [ -n "$perm" ] || { printf 'gh: Not Found (HTTP 404)\n' >&2; exit 1; }
       case $perm in maintain) p=write ;; triage) p=read ;; *) p=$perm ;; esac
       jq -n --arg p "$p" --arg r "$perm" --arg w "$who" '{permission: $p, role_name: $r, user: {login: $w}}' ;;

@@ -40,6 +40,7 @@
 #
 #   <run>/intake/poll.json   {"errors": n}; its modification time is the time of the last poll
 #   <run>/intake/watch/<id>.title, .body   the revision bound at pickup (GitHub)
+#   <run>/intake/watch/<id>.targets        the ticket's active target repositories, one per line
 #
 # Settings: tickets.poll_seconds, tickets.required_content, tickets.target_repos,
 # tickets.readiness_timeout_seconds, tickets.readiness.on_not_ready, tickets.normalize, tickets.changes.mode, tickets.urgent.pause. No command is read from any config: the judge's command
@@ -491,6 +492,9 @@ ho_in_pickup_steps() {
       [ -n "$repo" ] && printf '%s\n' "$body" | LC_ALL=C grep -Fqi -- "$repo" && printf '%s\n' "$repo"
     done || true)
     [ -n "$named" ] || named=$targets
+    # The ticket's active target set, for every change applied while it runs (D37-FLOW-8).
+    printf '%s' "${named:+$named
+}" | ho_atomic_write "$HO_RUN_DIR/intake/watch/$id.targets" || return 2
     while IFS= read -r repo; do
       [ -n "$repo" ] || continue
       if [ "$(ho_tk_access "$login" "$repo")" != writer ]; then
@@ -712,8 +716,30 @@ ho_in_change_ticket() {
     ho_tk_post "$id" orchestrator change "change became #$new" - || return 1
   HO_IN_NEW=$new
 }
+# ho_in_named_targets <text>: the configured targets (other than the ticket repository) the text
+# names, or every one of them when it names none (D37-INTAKE-9).
+ho_in_named_targets() {
+  local all repo named
+  all=$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+  named=$(printf '%s\n' "$all" | while IFS= read -r repo; do
+    [ -n "$repo" ] && printf '%s\n' "$1" | LC_ALL=C grep -Fqi -- "$repo" && printf '%s\n' "$repo"
+  done || true)
+  printf '%s\n' "${named:-$all}"
+}
+# ho_in_active_targets <id> <change-text>: the ticket's target repositories once the change is
+# applied, one per line: the set saved at pickup (every configured target when none was saved)
+# and every configured target the text names.
+ho_in_active_targets() {
+  local all repo tf="$HO_RUN_DIR/intake/watch/$1.targets"
+  all=$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+  { if [ -f "$tf" ] && [ ! -L "$tf" ]; then cat "$tf"; else printf '%s\n' "$all"; fi
+    printf '%s\n' "$all" | while IFS= read -r repo; do
+      [ -n "$repo" ] && printf '%s\n' "$2" | LC_ALL=C grep -Fqi -- "$repo" && printf '%s\n' "$repo"
+    done || true
+  } | awk 'NF && !seen[tolower($0)]++'
+}
 ho_in_watch() {
-  local id=$1 wf json own seen total k login body first who mode tf note repo named st extra=0
+  local id=$1 wf json own seen total k login body first who mode tf note repo named st act extra=0
   wf=$(ho_in_watch_file "$id")
   [ -f "$wf" ] || { ho_in_watch_init "$id"; return 0; }
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
@@ -755,15 +781,15 @@ ho_in_watch() {
       case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=$HO_IN_CHANGES ;; esac
       [ "$mode" = apply ] && ho_in_merged "$id" && mode=new-ticket
       # A writer's new ticket starts ready, labelled by the harness account, so the author's own
-      # access on every target the comment names is checked here (D37-FLOW-8 c); a gap makes it
+      # access is checked here as a pickup would (D37-FLOW-8 c, D37-INTAKE-9): on every target
+      # the comment names, or on every configured target when it names none; a gap makes it
       # start in needs-review instead.
       if [ "$mode" = new-ticket ]; then
         while IFS= read -r repo; do
           [ -n "$repo" ] || continue
-          printf '%s\n' "$body" | LC_ALL=C grep -Fqi -- "$repo" || continue
           [ "$(ho_tk_access "$login" "$repo")" = writer ] || { st=needs-review; break; }
         done <<EOF_NT
-$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+$(ho_in_named_targets "$body")
 EOF_NT
       fi
     fi
@@ -777,18 +803,20 @@ EOF_NT
         ho_ledger_append change ticket "$id" comment "$k" by "$login" result "new-ticket" new "$HO_IN_NEW"
         echo "change-ticket $id $HO_IN_NEW" ;;
       apply)
-        named=""
+        # D37-FLOW-8, H-020: the author needs write access on every target the ticket works in
+        # after the change: its active set from pickup (every configured target when unknown)
+        # and each target the comment names, whether or not the comment names one.
+        named="" act=$(ho_in_active_targets "$id" "$body")
         while IFS= read -r repo; do
           [ -n "$repo" ] || continue
-          printf '%s\n' "$body" | LC_ALL=C grep -Fqi -- "$repo" || continue
           if [ "$(ho_tk_access "$login" "$repo")" != writer ]; then named=$repo; break; fi
         done <<EOF_REPOS
-$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+$act
 EOF_REPOS
         if [ -n "$named" ]; then
           ho_tk_gh_set_state "$id" needs-review || { rm -f "$tf"; return 1; }
           ho_tk_status_comment "$id" orchestrator in-progress needs-review \
-            "the change in comment $k names $named, where its author has no confirmed write access; it is not applied" \
+            "the change in comment $k is for $named, a target repository of this ticket, where its author has no confirmed write access; it is not applied" \
             "A person with write access to $named checks the change and sets the ready label again." || { rm -f "$tf"; return 1; }
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result needs-review repo "$named"
           echo "needs-review $id"
@@ -798,6 +826,8 @@ EOF_REPOS
           note="$HO_RUN_DIR/notes/$id/$k.md"
           { printf 'A change from %s (comment %s) arrived while you worked. Take it into the work from the execution step on.\n\n' "$login" "$k"
             ho_tk_fence "$id" < "$tf"; } | ho_atomic_write "$note" || { rm -f "$tf"; return 1; }
+          printf '%s' "${act:+$act
+}" | ho_atomic_write "$HO_RUN_DIR/intake/watch/$id.targets" || { rm -f "$tf"; return 1; }
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result applied note "$note"
           echo "change-applied $id"
         fi ;;
@@ -831,7 +861,7 @@ ho_in_watch_all() {
 #     applied; a blocked ticket moves to needs-review with one status comment ("needs-review
 #     <id>"), and a writer's later reply revalidates and resumes it (D37-COMMENTS-3).
 ho_in_answers() {
-  local id=$1 state=$2 af json own q seen total k login who
+  local id=$1 state=$2 af json own q seen total k login who trepo abody repo
   af="$HO_RUN_DIR/intake/answers/$id.json"
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
   own=$(ho_tk_own_login)
@@ -861,7 +891,19 @@ ho_in_answers() {
     [ "$who" = -skip ] && continue
     login=$who
     [ "$login" = -unmapped ] || ho_tk_login_ok "$login" || login=-unmapped
+    # A writer's answer resumes the work, so its author needs write access on every target the
+    # ticket works in after it too (H-020, D37-FLOW-8): a gap is no applied answer.
+    trepo=""
     if [ "$login" != -unmapped ] && [ "$(ho_tk_access "$login")" = writer ]; then
+      abody=$(printf '%s' "$json" | jq -r --argjson k "$((k - 1))" '.comments[$k].body // ""')
+      while IFS= read -r repo; do
+        [ -n "$repo" ] || continue
+        [ "$(ho_tk_access "$login" "$repo")" = writer ] || { trepo=$repo; break; }
+      done <<EOF_AT
+$(ho_in_active_targets "$id" "$abody")
+EOF_AT
+    fi
+    if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
       ho_tk_set_state "$id" in-progress || return 1
       ho_tk_status_comment "$id" orchestrator "$state" in-progress "a person with write access ($login) answered the questions" \
         "The work resumes from the first step whose result does not exist yet." || return 1
@@ -874,11 +916,17 @@ ho_in_answers() {
       echo "resume $id"
       return 0
     fi
-    ho_ledger_append answer ticket "$id" comment "$k" by "${login#-}" verdict not-applied
+    if [ -n "$trepo" ]; then
+      ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict not-applied repo "$trepo"
+    else
+      ho_ledger_append answer ticket "$id" comment "$k" by "${login#-}" verdict not-applied
+    fi
     if [ "$state" = blocked ]; then
       ho_tk_set_state "$id" needs-review || return 1
+      local why="the answer in comment $k comes from a person without confirmed write access (or who cannot be matched to an account), so it is not applied"
+      [ -z "$trepo" ] || why="the answer in comment $k comes from a person without confirmed write access to $trepo, a target repository of this ticket, so it is not applied"
       printf 'Reason: %s\nNext: %s\n' \
-        "the answer in comment $k comes from a person without confirmed write access (or who cannot be matched to an account), so it is not applied" \
+        "$why" \
         "A person with write access revalidates it with their own reply on this ticket; that reply resumes the work." |
         ho_tk_post "$id" orchestrator status "blocked -> needs-review" - from blocked to needs-review cause answer-refused || return 1
       state=needs-review total=$((total + 1))
@@ -1163,8 +1211,10 @@ ho_intake_main() {
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
       local drop
-      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.kind == "change" and .ticket == $t and .result != "applied"))
-        | map({key: (.comment | tostring), value: (if .result == "new-ticket" then "it became ticket #\(.new)"
+      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied")
+          or (.kind == "answer" and .verdict == "not-applied" and .repo != null))))
+        | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
+            elif .result == "new-ticket" then "it became ticket #\(.new)"
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""

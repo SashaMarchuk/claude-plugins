@@ -40,6 +40,24 @@ out=$(tick)
 assert_contains "D37-COMMENTS-3 a writer's reply revalidates and resumes the ticket" "$out" "resume $t2"
 assert_eq "D37-COMMENTS-3 the revalidated ticket is in progress" '["harness:in-progress"]' "$(labels "$t2")"
 
+# H-020 D37-FLOW-8: an answer resumes the work, so its author needs write access on the ticket's
+# active targets too. maya writes on fake/repo but only reads fake/api.
+jq '.tickets.target_repos = ["fake/repo", "fake/api"]' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+mkdir -p "$HO_FAKE_GH_DIR/perms/fake"
+printf '{"harness-bot": "write", "alice": "write", "maya": "read"}\n' > "$HO_FAKE_GH_DIR/perms/fake/api.json"
+t2b=$(asked "Answer without target access")
+say maya "$t2b" "Zedanswer: drop the rate limit."
+out=$(tick)
+assert_contains "D37-FLOW-8 an answer from an author without access on an active target: needs-review" "$out" "needs-review $t2b"
+assert_eq "D37-FLOW-8 no resume" "" "$(printf '%s\n' "$out" | grep -x "resume $t2b" || true)"
+assert_contains "D37-FLOW-8 the comment names the repository" "$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t2b.json")" "fake/api"
+say alice "$t2b" "Confirmed: keep the rate limit."
+out=$(tick)
+assert_contains "D37-FLOW-8 a writer on every target resumes the ticket" "$out" "resume $t2b"
+assert_eq "D37-FLOW-8 the refused answer stays out of the session text" "" "$("$h" intake "$run" text "$t2b" | grep -F Zedanswer || true)"
+rm -rf "$HO_FAKE_GH_DIR/perms"
+jq 'del(.tickets.target_repos)' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+
 # H-035 D37-COMMENTS-1: an answer recorded for an author who cannot be mapped waits for a writer.
 t3=$(asked "Unmapped answer")
 printf 'Use the report page.\n' > "$base/a.md"

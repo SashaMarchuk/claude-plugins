@@ -224,3 +224,18 @@ i=0; while alive "$lp" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 assert_eq "A/B 4: the retry closes the watcher once its screen is idle" closed "$(rec watcher .status "$r")"
 assert_eq "A/B 4: its process has ended" yes "$(wait_gone "$wp" && echo yes || echo no)"
 assert_eq "A/B 4: the watch script ends after the retries" no "$(alive "$lp" && echo yes || echo no)"
+
+# ---- A/B finding 5, the loop's own check: a hard stop recorded while the loop runs (its process
+# not ended by the stop verb) ends the loop at the next cycle; a loop does not start while a hard
+# stop is in force (exit 75); after a resume it starts again.
+r=$("$h" run new)
+"$h" watch "$r" loop > /dev/null 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ ! -s "$r/watch/watch.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+jq -cn --arg run "$(basename "$r")" '{ts: (now | todate), run: $run, kind: "stop", source: "verb", type: "hard:now", tickets: "all", stop_id: "stop-0000aaaa", reason: "t"}' >> "$r/ledger.jsonl"
+i=0; while alive "$lp" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "A/B 5: a hard stop in force ends the running loop by itself" no "$(alive "$lp" && echo yes || echo no)"
+assert_exit "A/B 5, D32: a loop does not start while a hard stop is in force (75)" 75 "$h" watch "$r" loop --cycles 1
+"$h" state "$r" resume > /dev/null
+assert_exit "A/B 5, D32: after a resume the loop starts again" 0 "$h" watch "$r" loop --cycles 1

@@ -410,9 +410,12 @@ ho_orch_change_return() {
   x=$(ho_orch_exec_step "$t")
   [ -n "$x" ] || return 0
   # From here on, every result from the execution step on is stale until it passes again
-  # (.redone), and the commit judged so far (.stale_sha) may not be judged again (H-055).
+  # (.redone), and the commit judged so far (.stale_sha) may not be judged again (H-055). The
+  # next commit gets its own validator retry budget (.validator_base): validators that judged
+  # an earlier commit do not count; .validator_runs keeps counting for session names.
   ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = ""
-    | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)' --arg s "$x"
+    | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
+    | .validator_base = (.validator_runs // 0)' --arg s "$x"
   ho_ledger_append orch-change-return ticket "$t" from "$from" step "$x"
   echo "change-return $t $x"
 }
@@ -619,7 +622,9 @@ ho_orch_validate() {
       dead | closed)
         # Recovery covers workers only; a validator that stopped with no verdict is replaced by a
         # fresh one, at most twice (D37-VERIFICATION-6: a fresh validator judges).
-        if [ "$(ho_orch_get "$t" validator_runs)" -ge 3 ] 2>/dev/null; then
+        local vr vb
+        vr=$(ho_orch_get "$t" validator_runs); vb=$(ho_orch_get "$t" validator_base)
+        if [ $(( ${vr:-0} - ${vb:-0} )) -ge 3 ] 2>/dev/null; then
           ho_orch_block "$t" blocked "three validator sessions ended with no verdict"
         else
           ho_orch_set "$t" '.validator = ""'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"

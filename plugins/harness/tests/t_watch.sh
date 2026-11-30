@@ -130,3 +130,39 @@ assert_exit "D32: a second watch script for the run is refused" 65 "$h" watch "$
 wait "$lp" 2>/dev/null || true
 assert_exit "D32: after the watch script ends, pid-check exits 1" 1 "$h" watch "$r" pid-check
 assert_eq "D32: the plugin installs nothing into the operating system" "" "$(grep -lE 'launchctl|LaunchAgents' "$HO_PLUGIN_ROOT/lib/watch.sh" || true)"
+
+# ---- H-138 / D42j: one wake assertion for the whole run, bound to the watch process ---------
+# The fake caffeinate (tests/fake-bin) logs "<own pid> <arguments>"; with the hold it lives
+# until the process it is bound to is gone, like the real one.
+export HO_FAKE_CAFFEINATE_LOG="$base/caff.log" HO_FAKE_CAFFEINATE_HOLD=1
+: > "$HO_FAKE_CAFFEINATE_LOG"
+r=$("$h" run new)
+"$h" watch "$r" loop --cycles 3 > /dev/null 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ ! -s "$r/watch/watch.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+wpid=$(cut -d' ' -f1 "$r/watch/watch.pid" 2>/dev/null || true)
+i=0; while [ ! -s "$HO_FAKE_CAFFEINATE_LOG" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+if [ "$(uname -s)" = Darwin ]; then
+  assert_eq "H-138: the run holds exactly one wake assertion" 1 "$(wc -l < "$HO_FAKE_CAFFEINATE_LOG" | tr -d ' ')"
+  assert_eq "H-138, D42j: it prevents idle sleep only and is bound to the watch process" "-i -w $wpid" \
+    "$(cut -d' ' -f2- "$HO_FAKE_CAFFEINATE_LOG" | head -n 1)"
+  cpid=$(cut -d' ' -f1 "$HO_FAKE_CAFFEINATE_LOG" | head -n 1)
+  echo "$cpid" >> "$base/extra.pids"
+  assert_eq "H-138: the assertion is held while the run's watch process lives" yes "$(alive "$cpid" && echo yes || echo no)"
+  assert_eq "H-138: the run ledger records the assertion once" 1 "$(events "$r" keep-awake)"
+  wait "$lp" 2>/dev/null || true
+  assert_eq "H-138 (the run ends): the assertion ends with the watch process; nothing is left" yes \
+    "$(wait_gone "$cpid" && echo yes || echo no)"
+else
+  wait "$lp" 2>/dev/null || true
+  assert_eq "H-138: no wake assertion on a system without caffeinate" 0 "$(wc -l < "$HO_FAKE_CAFFEINATE_LOG" | tr -d ' ')"
+fi
+# A setting switches it off (keep_awake.run, on by default).
+jq '.keep_awake.run = false' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+: > "$HO_FAKE_CAFFEINATE_LOG"
+r=$("$h" run new)
+"$h" watch "$r" loop --cycles 1 > /dev/null 2>&1 || true
+assert_eq "H-138: keep_awake.run false holds no wake assertion" 0 "$(wc -l < "$HO_FAKE_CAFFEINATE_LOG" | tr -d ' ')"
+jq 'del(.keep_awake)' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+unset HO_FAKE_CAFFEINATE_HOLD

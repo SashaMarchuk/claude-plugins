@@ -160,3 +160,15 @@ assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "
 assert_eq "I: the line holds the session ID and no screen text" "yes" \
   "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
 assert_eq "I: a held close writes no re-read line" "0 0" "$(reread e1) $(reread e2)"
+
+# ---- A/B finding 4: dim suggested text on the idle input line (tmux) ---------------------------
+# Delivery reads dim suggested text in the runtime's suggestion style as an empty input line
+# (H-099); the close gate reads the screen the same way, so a suggestion never holds a close.
+screens="$HO_TESTS_DIR/fixtures/screens"
+launch s1 >/dev/null; shown s1
+p=$(rec s1 .pid)
+cat "$screens/suggestion.txt" > "$(fout s1)"
+rc=0; out=$("$h" session "$run" close s1 2>&1) || rc=$?
+assert_eq "D42g, H-099: dim suggested text on tmux is no draft; the close goes through (exit 0)" 0 "$rc"
+assert_eq "D42g, H-099: no owner-action line for the suggestion" 0 "$(owner_actions s1)"
+assert_eq "D42g, H-099: the process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"

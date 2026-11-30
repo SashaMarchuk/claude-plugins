@@ -349,24 +349,75 @@ ho_awake_controlling() {
   mkdir -p "$(dirname "$f")" && printf '%s %s\n' "$holder" "$(ho_proc_start "$holder")" > "$f" 2>/dev/null || true
 }
 
-# watch <run> loop [--cycles N]: the watch script. Ends when the run ends.
+# ho_watch_hard_stopped: 0 when the stop in force is a hard stop (A/B finding 5). A hard stop
+# with a ticket in progress writes no run-end line, so the watch script ends on the stop itself.
+ho_watch_hard_stopped() {
+  ho_stop_read
+  [ "$HO_STOP_STATE" = stop ] || return 1
+  case " $HO_STOP_HARD_TYPES " in *" $HO_STOP_TYPE "*) return 0 ;; esac
+  return 1
+}
+
+# ho_watch_end <reason>: end this run's watch script and its wake assertion by the exact process
+# IDs recorded at start (H-138 "the run ends or is stopped", H-087; A/B finding 5). Each PID is
+# ended only while its start time still matches the record; one ledger line each.
+ho_watch_end() {
+  local what f pid start
+  for what in watch awake; do
+    f="$(ho_watch_dir)/$what.pid"
+    read -r pid start < "$f" 2>/dev/null || continue
+    case $pid in '' | *[!0-9]*) rm -f "$f"; continue ;; esac
+    if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      ho_ledger_append watch-ended part "$what" pid "$pid" reason "$1"
+    fi
+    rm -f "$f"
+  done
+}
+
+# ho_watch_end_sweep: at the run end, a held close of the orchestrator or the context watcher is
+# tried again here, in the process that runs no session and outlives them (A/B finding 4;
+# D37-LIFECYCLE-3). "lifecycle check" on an ended run closes what is still open; it runs again,
+# watch.cycle_seconds apart and at most 8 times, while a close is held (exit 1). It runs with no
+# session identity, so no session counts as the caller.
+ho_watch_end_sweep() {
+  local n=0 every out
+  every=$(ho_cfg_int '.watch.cycle_seconds' 15)
+  [ "$every" -ge 1 ] || every=1
+  while :; do
+    out=$(HO_PROJECT_DIR=$HO_PROJECT_DIR env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE \
+      "$HO_ROOT/bin/harness" lifecycle "$HO_RUN_DIR" check 2>/dev/null) || true
+    printf '%s\n' "$out" | grep -Eq '^left-open [^ ]+ exit 1$' || return 0
+    n=$((n + 1))
+    [ "$n" -lt 8 ] || return 0
+    sleep "$every"
+  done
+}
+
+# watch <run> loop [--cycles N]: the watch script. Ends when the run ends or a hard stop is in
+# force; at the run end it first retries a held close of the orchestrator or the context watcher.
 ho_watch_loop() {
-  local cycles=0 n=0 every
+  local cycles=0 n=0 every holder
   [ "${1-}" = --cycles ] && { cycles=${2-0}; case $cycles in '' | *[!0-9]*) ho_watch_usage; return 64 ;; esac; }
   ho_watch_pid_check >/dev/null 2>&1 && { echo "harness: the watch script already runs for this run" >&2; return 65; }
+  ho_watch_hard_stopped && { echo "harness: a hard stop is in force; the watch script does not start (a resume starts it again)" >&2; return 75; }
   mkdir -p "$(ho_watch_dir)"
   printf '%s %s\n' "$$" "$(ho_proc_start "$$")" | ho_atomic_write "$(ho_watch_dir)/watch.pid"
   every=$(ho_cfg_int '.watch.cycle_seconds' 15)
   [ "$every" -ge 1 ] || every=1
-  # H-138, D42j: one wake assertion for the whole run, bound to this process.
-  ho_awake_hold "$$" run run > /dev/null || true
-  while ! ho_run_ended; do
+  # H-138, D42j: one wake assertion for the whole run, bound to this process. Its PID and start
+  # time are recorded, so a stop can end it by its exact PID.
+  holder=$(ho_awake_hold "$$" run run) || holder=""
+  [ -z "$holder" ] || printf '%s %s\n' "$holder" "$(ho_proc_start "$holder")" | ho_atomic_write "$(ho_watch_dir)/awake.pid"
+  while ! ho_run_ended && ! ho_watch_hard_stopped; do
     ho_watch_cycle || true
     n=$((n + 1))
     [ "$cycles" -eq 0 ] || [ "$n" -lt "$cycles" ] || break
     sleep "$every"
   done
+  ! ho_run_ended || ho_watch_end_sweep
   rm -f "$(ho_watch_dir)/watch.pid"
+  ho_watch_end "the watch script ended"
 }
 
 ho_watch_usage() {

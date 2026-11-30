@@ -166,3 +166,61 @@ r=$("$h" run new)
 assert_eq "H-138: keep_awake.run false holds no wake assertion" 0 "$(wc -l < "$HO_FAKE_CAFFEINATE_LOG" | tr -d ' ')"
 jq 'del(.keep_awake)' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 unset HO_FAKE_CAFFEINATE_HOLD
+
+# ---- A/B finding 5 (H-138 "the run ends or is stopped", H-087, D32): a hard stop ends the watch
+# script and its wake assertion. A hard stop with a ticket in progress writes no run-end line, so
+# the loop must end on the stop itself. The stop ends the loop and the assertion by the exact
+# process IDs recorded at start (start time checked); a loop started after the hard stop exits at
+# once and holds nothing. A soft stop keeps the loop until the run end it leads to (D32: the
+# watch script still restarts a dead orchestrator while the stopped work finishes).
+export HO_FAKE_CAFFEINATE_HOLD=1
+: > "$HO_FAKE_CAFFEINATE_LOG"
+jq '.watch.cycle_seconds = 30' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+r=$("$h" run new)
+"$h" watch "$r" loop > /dev/null 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ ! -s "$r/watch/watch.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+wpid=$(cut -d' ' -f1 "$r/watch/watch.pid" 2>/dev/null || true)
+i=0; while [ ! -s "$HO_FAKE_CAFFEINATE_LOG" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+cpid=$(cut -d' ' -f1 "$HO_FAKE_CAFFEINATE_LOG" | head -n 1)
+[ -z "$cpid" ] || echo "$cpid" >> "$base/extra.pids"
+"$h" state "$r" stop --type soft:step "soft first" > /dev/null 2>&1 || true
+sleep 1
+assert_eq "A/B 5, D32: a soft stop with no run end leaves the watch script running" yes "$(alive "$wpid" && echo yes || echo no)"
+"$h" state "$r" stop --type hard:now "hard stop with work in progress" > /dev/null 2>&1 || true
+assert_eq "A/B 5: no run-end line was written (the case of the finding)" 0 "$(events "$r" run-end)"
+assert_eq "A/B 5, H-087: the hard stop ends the watch script by its exact PID" yes "$(wait_gone "$wpid" && echo yes || echo no)"
+if [ "$(uname -s)" = Darwin ]; then
+  assert_eq "A/B 5, H-138: the hard stop releases the run's wake assertion" yes "$(wait_gone "$cpid" && echo yes || echo no)"
+fi
+assert_exit "A/B 5: after the hard stop, pid-check exits 1" 1 "$h" watch "$r" pid-check
+: > "$HO_FAKE_CAFFEINATE_LOG"
+"$h" watch "$r" loop --cycles 2 > /dev/null 2>&1 || true
+assert_eq "A/B 5, D32: a loop started after a hard stop holds no wake assertion" 0 "$(wc -l < "$HO_FAKE_CAFFEINATE_LOG" | tr -d ' ')"
+unset HO_FAKE_CAFFEINATE_HOLD
+
+# ---- A/B finding 4 (D37-LIFECYCLE-3, D42g): at the run end the watch script retries a held close
+# of the orchestrator or the context watcher itself, a bounded number of times, because the
+# orchestrator that runs the lifecycle checks may already be closed. A held close (exit 1) is
+# retried; once the screen proves the session idle, the close goes through.
+jq '.watch.cycle_seconds = 1' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+r=$("$h" run new)
+run=$r
+"$h" session "$r" launch --role watcher --name watcher --cwd "$proj/src" --prompt "$base/prompt.md" > /dev/null
+fo="$HO_FAKE_TERM_DIR/$(printf '%s' "$(rec watcher .handle "$r")" | tr -c 'A-Za-z0-9-' '_').out"
+i=0; while [ ! -s "$fo" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+wp=$(rec watcher .pid "$r")
+rule="────────────────────"
+printf 'Thinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$fo"
+jq -cn --arg run "$(basename "$r")" '{ts: (now | todate), run: $run, kind: "run-end", reason: "all-done"}' >> "$r/ledger.jsonl"
+"$h" watch "$r" loop > "$base/endloop.out" 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ "$(jq -c 'select(.kind == "session-close-held" and .name == "watcher")' "$r/ledger.jsonl" | wc -l | tr -d ' ')" -lt 1 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "A/B 4: the busy watcher's close at the run end is held first" yes "$([ "$i" -lt 100 ] && echo yes || echo no)"
+printf '%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$fo"
+i=0; while alive "$lp" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "A/B 4: the retry closes the watcher once its screen is idle" closed "$(rec watcher .status "$r")"
+assert_eq "A/B 4: its process has ended" yes "$(wait_gone "$wp" && echo yes || echo no)"
+assert_eq "A/B 4: the watch script ends after the retries" no "$(alive "$lp" && echo yes || echo no)"

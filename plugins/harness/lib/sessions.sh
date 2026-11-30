@@ -927,6 +927,12 @@ ho_session_launch_one() {
     acct_name=${acct%%"$(printf '\t')"*}
     acct_cmd=${acct#*"$(printf '\t')"}
   fi
+  # PR-5 (H-114, D28c): no session of an account that waits for a limit reset starts (74).
+  local lwait
+  if lwait=$(ho_limits_open_until "${acct_name:-default}"); then
+    printf 'harness: account %s waits for a limit reset (until %s); the session was not launched\n' "${acct_name:-default}" "$lwait" >&2
+    return "$HO_EXIT_PAUSED"
+  fi
   local aenv
   aenv=$(ho_session_account_env "$profile") || return 65
   case ${HOME-} in *$'\n'* | *$'\t'*) echo "harness: HOME has a line break or a tab; the session was not launched" >&2; return 65 ;; esac

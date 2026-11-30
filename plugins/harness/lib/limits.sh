@@ -328,6 +328,130 @@ ho_limits_wait() {
   done
 }
 
+# ---- the wait at a hit limit, in the run (H-114, H-113 in use; D28c, PR-5, PR-8) -----------------
+# The watch script (lib/watch.sh), which runs no model session, calls "limits <run> look <session>"
+# for each running session of the run. One look never sleeps; the wait lives in the run ledger:
+#   1. The session's screen is read through "screen watch --no-wait" (it types nothing). A limit
+#      notice not recorded before for this session (keyed by the screen's digest) is one
+#      limit-hit line, and opens the account's wait unless one is open: one wait-begin line,
+#      until the reset time the limits reader gives (ho_limits_until), never the screen's.
+#   2. While the account's wait is open, nothing is sent to a session of that account and no
+#      session of it starts (session deliver and session launch exit 74, PR-5). A STOP ends the
+#      wait (wait-end result stopped); at the reset time plus limits.resume_margin_seconds it
+#      ends with result reset.
+#   3. After the reset, each session whose hit came before it gets one continue instruction
+#      through "session deliver" (D37-LIFECYCLE-1: a live session continues through the wait;
+#      a dead one is resumed by recovery). The notice stays on the screen, because nothing was
+#      typed; delivery lets this one instruction pass that stale notice (lib/deliver.sh). At most
+#      3 tries per hit; each is one limit-continue line.
+# Agent decision (D37): the wait is driven by the watch script and not by "run tick", because on
+# one account the orchestrator stops at the same limit and would not call the tick.
+
+HO_LIMITS_CONTINUE_TEXT="The subscription limit has reset. Continue your task from where you stopped."
+
+# ho_limits_open_until <account>: the until of the account's open limit wait; exit 1 when none.
+ho_limits_open_until() {
+  local u
+  u=$(ho_ledger_events | jq -sr --arg a "$1" '[.[] | select((.kind == "wait-begin" or .kind == "wait-end") and .reason == "limit" and .account == $a)] | last // {} | if .kind == "wait-begin" then (.until | tostring) else "" end' 2>/dev/null) || u=""
+  [ -n "$u" ] || return 1
+  printf '%s\n' "$u"
+}
+
+# ho_limits_until <account>: the reset time to wait for: the latest reset of the account's windows
+# at 100% (else of all its windows), else limits.unknown_wait_seconds (900) from now. A reset
+# time that has already passed says nothing (D28b) and never means "continue now" (PR-8).
+ho_limits_until() {
+  local reading until now
+  now=$(date +%s)
+  reading=$(ho_limits_reading "$1")
+  until=$(printf '%s' "$reading" | jq -r 'if . == null then "" else
+      ([.windows[] | select((.used | type) == "number" and .used >= 100) | .resets_at | numbers] | max)
+      // ([.windows[] | .resets_at | numbers] | max) // "" end' 2>/dev/null) || until=""
+  case $until in '' | *[!0-9]*) until="" ;; esac
+  if [ -z "$until" ] || [ "$until" -le "$now" ]; then until=$(( now + $(ho_cfg_int '.limits.unknown_wait_seconds' 900) )); fi
+  printf '%s\n' "$until"
+}
+
+# ho_limits_session_account <session>: the account of a session of this run ("default" for none).
+ho_limits_session_account() {
+  local a
+  a=$(jq -r 'if type == "object" then (.account // "") else "" end' "$HO_RUN_DIR/sessions/$1.json" 2>/dev/null) || a=""
+  ho_limits_account_ok "$a" || a=default
+  printf '%s\n' "$a"
+}
+
+# ho_limits_pending <session>: 0 when that session's newest limit hit was followed by its
+# account's reset and the session has not yet got its continue instruction (at most 3 tries).
+ho_limits_pending() {
+  local a
+  a=$(ho_limits_session_account "$1")
+  ho_ledger_events | jq -se --arg n "$1" --arg a "$a" '
+    [.[] | select(((.kind == "limit-hit" or .kind == "limit-continue") and .session == $n)
+      or (.kind == "wait-end" and .reason == "limit" and .account == $a))] as $e
+    | ([$e | to_entries[] | select(.value.kind == "limit-hit") | .key] | last) as $h
+    | if $h == null then false else
+        ($e[$h + 1:]) as $after
+        | ($after | map(select(.kind == "wait-end")) | last) as $end
+        | ($after | map(select(.kind == "limit-continue"))) as $c
+        | $end != null and $end.result == "reset"
+          and ($c | length) < 3 and (all($c[]; (.rc | tostring) != "0"))
+      end' >/dev/null 2>&1
+}
+
+# ho_limits_stop_ended <session>: 0 when the wait after that session's newest hit was ended by a
+# STOP (not by the reset).
+ho_limits_stop_ended() {
+  local a
+  a=$(ho_limits_session_account "$1")
+  ho_ledger_events | jq -se --arg n "$1" --arg a "$a" '
+    [.[] | select((.kind == "limit-hit" and .session == $n) or (.kind == "wait-end" and .reason == "limit" and .account == $a))] as $e
+    | ([$e | to_entries[] | select(.value.kind == "limit-hit") | .key] | last) as $h
+    | $h != null and (($e[$h + 1:] | map(select(.kind == "wait-end")) | last | .result) // "") == "stopped"' >/dev/null 2>&1
+}
+
+# limits <run> look <session>: one look (see above). Prints wait <account> <until>, continued,
+# not-continued <rc> or clear.
+ho_limits_look() {
+  local name=${1-} a class digest until st rc margin now
+  ho_session_name_ok "$name" 2>/dev/null && [ -f "$HO_RUN_DIR/sessions/$name.json" ] \
+    || { echo "harness: limits look needs a session of this run" >&2; return 64; }
+  a=$(ho_limits_session_account "$name")
+  if ! ho_limits_pending "$name"; then
+    class=$(ho_screen_watch "$name" --no-wait 2>/dev/null) || true
+    if [ "$class" = limit ]; then
+      digest=$(ho_screen_digest "$HO_RUN_DIR/screen/$name.txt" 2>/dev/null || echo none)
+      if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$digest" 'select(.kind == "limit-hit" and .session == $n and .digest == $d)' >/dev/null 2>&1; then
+        ho_ledger_append limit-hit session "$name" account "$a" digest "$digest"
+        ho_limits_open_until "$a" >/dev/null || ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
+      elif ! ho_limits_open_until "$a" >/dev/null && ho_limits_stop_ended "$name" && ! ho_stopped 2>/dev/null; then
+        # A STOP ended the wait of this hit and the run was resumed: the session still waits.
+        ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
+      fi
+    fi
+  fi
+  if until=$(ho_limits_open_until "$a"); then
+    st=0; ho_stopped 2>/dev/null || st=$?
+    if [ "$st" -eq 0 ]; then
+      ho_ledger_append wait-end reason limit account "$a" result stopped
+      echo "stopped"
+      return 0
+    fi
+    margin=$(ho_cfg_int '.limits.resume_margin_seconds' 60) || return 78
+    now=$(date +%s)
+    if [ "$now" -lt $(( until + margin )) ]; then echo "wait $a $until"; return 0; fi
+    ho_ledger_append wait-end reason limit account "$a" result reset
+  fi
+  if ho_limits_pending "$name"; then
+    rc=0
+    HO_DELIVER_LIMIT_RESET=1 HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" deliver "$name" \
+      --text "$HO_LIMITS_CONTINUE_TEXT" --id "ho-limit-$(date +%s)" >/dev/null 2>&1 || rc=$?
+    ho_ledger_append limit-continue session "$name" account "$a" rc "$rc"
+    if [ "$rc" -eq 0 ]; then echo continued; else echo "not-continued $rc"; fi
+    return 0
+  fi
+  echo clear
+}
+
 ho_limits_usage() {
   cat >&2 <<'USAGE'
 usage: harness limits record                 status line command: read the runtime's status line
@@ -339,6 +463,9 @@ usage: harness limits record                 status line command: read the runti
        harness limits <run-dir> wait <account> [--until EPOCH]
                                              wait for a hit limit to reset; 0 continue, 75 a
                                              stop ended the wait
+       harness limits <run-dir> look <session>   one look of the watch script at a session: a
+                                             limit notice opens the account's wait; after the
+                                             reset the session gets one continue instruction
 USAGE
 }
 
@@ -359,6 +486,7 @@ ho_limits_main() {
       ;;
     gate) ho_limits_gate "${3:-worker}" || rc=$?; exit "$rc" ;;
     wait) shift 2; ho_limits_wait "$@" || rc=$?; exit "$rc" ;;
+    look) ho_session_bind_project || exit $?; ho_limits_look "${3-}" || rc=$?; exit "$rc" ;;
     *) ho_limits_usage; exit 64 ;;
   esac
 }

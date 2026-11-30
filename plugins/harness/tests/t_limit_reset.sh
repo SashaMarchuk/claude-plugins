@@ -12,7 +12,9 @@
 
 pcfg="$proj/.harness/config.json"
 jq '.limits.wait_slice_seconds = 1 | .limits.resume_margin_seconds = 0 | .limits.unknown_wait_seconds = 900
-    | .watch = {limit_look_seconds: 0} | .delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+    | .watch = {limit_look_seconds: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+# The delivery settings are read from the user config only.
+jq '.delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$user/config.json" > "$base/c.json" && mv "$base/c.json" "$user/config.json"
 export HO_FAKE_CLAUDE_TRANSCRIPT=1 HO_FAKE_TOOLS_PATH="$PATH"
 ledger="$run/ledger.jsonl"
 n() { jq -s --arg k "$1" --arg r "${2-}" '[.[] | select(.kind == $k and ($r == "" or .reason == $r))] | length' "$ledger"; }

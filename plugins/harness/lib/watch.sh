@@ -259,11 +259,30 @@ ho_watch_pid_check() {
   return 1
 }
 
+# ho_watch_limit_looks: every watch.limit_look_seconds (60), one "limits look" at each running
+# session of the run (H-114, H-113 in use; D28c): a limit notice opens the account's wait, and
+# after the reset the session gets one continue instruction (lib/limits.sh). It runs here, in
+# the process that runs no model session, because on one account the orchestrator stops at the
+# same limit.
+ho_watch_limit_looks() {
+  local s now every f
+  s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.limit_look_seconds' 60)
+  [ $((now - $(jq -r '.last_limit_look // 0' <<<"$s"))) -ge "$every" ] || return 0
+  ho_watch_save "$(jq -c --argjson now "$now" '.last_limit_look = $now' <<<"$s")"
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] || continue
+    [ "$(jq -r 'if type == "object" then (.status // "") else "" end' "$f" 2>/dev/null)" = running ] || continue
+    ho_watch_h limits "$HO_RUN_DIR" look "$(basename "$f" .json)" 2>/dev/null \
+      | sed -n -E "s/^(wait|continued|not-continued|stopped)/limits $(basename "$f" .json) &/p" || true
+  done
+}
+
 # watch <run> cycle: one pass: the outage check when due, the back steps, a dead orchestrator.
 ho_watch_cycle() {
   ho_watch_outage_check "${1-}" >/dev/null
   ho_watch_outage_open && return 0
   ho_watch_back_check
+  ho_watch_limit_looks
   local rec live
   rec=$(ho_watch_orch) || return 0
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown

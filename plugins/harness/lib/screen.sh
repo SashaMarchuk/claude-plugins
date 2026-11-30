@@ -937,15 +937,17 @@ ho_screen_owner_action() {
     verify "the session goes on by itself once you have answered it"
 }
 
-# ho_screen_watch <session-name> [--reset <epoch|unknown>]: read that session's screen
+# ho_screen_watch <session-name> [--reset <epoch|unknown>] [--no-wait]: read that session's screen
 # through the terminal adapter, recognise it, record it once and act. Prints the class word.
+# With --no-wait a limit notice is recorded and not waited for: the caller waits.
 # Types nothing and sends no key, whatever is on the screen.
 ho_screen_watch() {
-  local name=${1-} reset=unknown dir class digest rc=0 cwd
+  local name=${1-} reset=unknown dir class digest rc=0 cwd nowait=0
   [ -n "$name" ] || { echo "harness: screen watch <session> [--reset <epoch|unknown>]" >&2; return 64; }
   shift
   while [ $# -gt 0 ]; do
     case $1 in
+      --no-wait) nowait=1; shift ;;
       --reset)
         [ $# -ge 2 ] || { echo "harness: screen watch <session> [--reset <epoch|unknown>]" >&2; return 64; }
         reset=$2
@@ -984,6 +986,8 @@ ho_screen_watch() {
       fi
       ho_screen_logged limit "$name" "$digest" \
         || ho_ledger_append screen session "$name" shape limit action wait digest "$digest" reset "$reset"
+      # --no-wait: the caller runs the wait (the watch script's look, lib/limits.sh).
+      [ "$nowait" -eq 0 ] || return 0
       ho_screen_wait "$reset" "$name" "$digest"
       return $?
       ;;
@@ -1025,7 +1029,7 @@ usage: harness screen <run-dir> <verb> [args]
 
 verbs:
   classify <capture-file>              print limit | trust | password | none | unknown
-  watch <session> [--reset <epoch|unknown>]
+  watch <session> [--reset <epoch|unknown>] [--no-wait]
                                        read that session's screen, record it once and act
   permission <session>                 a permission prompt on that screen: owner action, or one
                                        accept under session.permission_prompts analyse

@@ -370,6 +370,7 @@ ho_deliver_screen() {
   local class box
   box=$(ho_screen_box_name "$rec")
   class=$(ho_deliver_classify "$profile" "$plain" "$box")
+  [ "$class" != limit ] || ! ho_deliver_limit_stale "$rec" || class=none
   case $class in
     none) ;;
     limit | trust | password) echo "hold $class"; return 0 ;;
@@ -471,6 +472,7 @@ EOF_PFX2
   fi
   if [ "$above" -ge 1 ]; then
     class=$(ho_deliver_classify "$profile" "$(i=0; while [ "$i" -lt "$above" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done)" "$box")
+    [ "$class" != limit ] || ! ho_deliver_limit_stale "$rec" || class=none
     case $class in
       none) ;;
       limit | trust | password) echo "hold $class"; return 0 ;;
@@ -587,6 +589,15 @@ ho_deliver_gate() {
 ho_deliver_owner() {
   ho_ledger_append owner-action title "check instruction $1 of session $2" why "$3" \
     command "harness session $HO_RUN_DIR proof $2 $1" verify "proof prints delivered, or the owner sends the instruction again by hand"
+}
+
+# ho_deliver_limit_stale <record>: 0 when a limit notice on that session's screen is stale: the
+# engine's own continue instruction after the reset (HO_DELIVER_LIMIT_RESET=1, set only by
+# "limits look"), and the run ledger shows that session's hit followed by its account's reset
+# with no continue delivered yet (lib/limits.sh, H-114). Nothing else passes a limit notice.
+ho_deliver_limit_stale() {
+  [ "${HO_DELIVER_LIMIT_RESET-}" = 1 ] || return 1
+  ho_limits_pending "$(jq -r '.name // ""' "$1" 2>/dev/null)"
 }
 
 # ho_deliver_classify <profile> <plain-text> [<box-name>]: the engine's screen reader on that
@@ -843,6 +854,12 @@ ho_session_deliver() {
   if ho_watch_outage_open; then
     printf 'harness: the service is down (an outage is open in the run ledger); nothing was sent to %s\n' "$name" >&2
     return "$HO_EXIT_OUTAGE"
+  fi
+  # PR-5 (H-114, D28c): while the session's account waits for a limit reset nothing is sent to it.
+  local lwait
+  if [ -f "$HO_RUN_DIR/sessions/$name.json" ] && lwait=$(ho_limits_open_until "$(ho_limits_session_account "$name")"); then
+    printf 'harness: the account of session %s waits for a limit reset (until %s); nothing was sent\n' "$name" "$lwait" >&2
+    return "$HO_EXIT_PAUSED"
   fi
   [ "$(ho_deliver_bytes "$text")" -le "$HO_DELIVER_MAX_TEXT" ] || { printf 'harness: the instruction is longer than %s bytes\n' "$HO_DELIVER_MAX_TEXT" >&2; return 65; }
   if [ -n "$id" ]; then ho_deliver_id_ok "$id" || return 65; else id=$(ho_deliver_new_id); fi

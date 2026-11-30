@@ -10,7 +10,10 @@
 #   1. The trigger author is the actor of the newest "labeled" event for the ready label.
 #      Write, maintain or admin access passes; anything else, an unknown person, a login of an
 #      unexpected shape or a failed query is read-only (H-009), and the ticket moves to
-#      needs-review with one status comment (H-011, H-026, D5). A configured target repository
+#      needs-review with one status comment (H-011, H-026, D5). On GitHub the label approves the
+#      title and description as they are then: an edit after it by anyone without confirmed write
+#      access moves the ticket to needs-review with one comment and one owner action, and the text
+#      read at this pickup is the bound revision every later read uses. A configured target repository
 #      that the ticket text (title or body) names needs the same access (D37-INTAKE-9); a ticket
 #      that names none needs it on every configured target; a text that cannot be read means no
 #      claim. A bot is judged by its
@@ -36,6 +39,8 @@
 # the ledger from inside the session, and the tick closes the session gracefully from outside.
 #
 #   <run>/intake/poll.json   {"errors": n}; its modification time is the time of the last poll
+#   <run>/intake/watch/<id>.title, .body   the revision bound at pickup (GitHub)
+#   <run>/intake/watch/<id>.targets        the ticket's active target repositories, one per line
 #
 # Settings: tickets.poll_seconds, tickets.required_content, tickets.target_repos,
 # tickets.readiness_timeout_seconds, tickets.readiness.on_not_ready, tickets.normalize, tickets.changes.mode, tickets.urgent.pause. No command is read from any config: the judge's command
@@ -197,7 +202,13 @@ ho_in_judge() {
   model=$(ho_in_judge_model) || return 0
   sid=$(ho_session_new_id)
   tmpl="$HO_ROOT/templates/readiness-prompt.md"
-  ticket=$(ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
+  # On GitHub the judge reads the revision bound at pickup, never the live text.
+  local bt="$HO_RUN_DIR/intake/watch/$id"
+  if ho_tk_gh && [ -f "$bt.body" ] && [ -f "$bt.title" ]; then
+    ticket=$(HO_TK_SHOW_BODY_FILE=$bt.body HO_TK_SHOW_TITLE_FILE=$bt.title ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
+  else
+    ticket=$(ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
+  fi
   prompt=$(
     while IFS= read -r line || [ -n "$line" ]; do
       case $line in
@@ -281,6 +292,52 @@ HO_IN_NEXT_STEP="A person with write access should check the ticket and set the 
 ho_in_review() {
   ho_tk_set_state "$1" needs-review || return 1
   ho_tk_status_comment "$1" orchestrator "$2" needs-review "$3" "$HO_IN_NEXT_STEP" || return 1
+}
+
+# ho_in_event_time <events-json> <rank>: created_at of the event at that rank of the order
+# ho_tk_last_labeled uses, or nothing.
+ho_in_event_time() {
+  [ "$2" -ge 0 ] 2>/dev/null || return 0
+  printf '%s' "$1" | jq -r --argjson i "$2" '[to_entries | sort_by([(.value.id // 0), .key])[] | .value][$i].created_at // ""' 2>/dev/null || true
+}
+# ho_in_bind <id> <label-time>: bind the revision the writer's ready label approved (H-011,
+# H-018, D37-INTAKE-7). The title and description are read first, then their edit history: the
+# description's content edits and the title's "renamed" events. An edit at or after the label by
+# anyone without confirmed write access (or by no readable person, or at an unreadable time),
+# or a history longer than one page, means no writer approved the text: returns 3, HO_IN_EDITOR names
+# the editor. Approved: the text read goes to <run>/intake/watch/<id>.title and .body, which every
+# later read uses, and HO_IN_TEXT holds "<title>\n<body>"; returns 0. A failed read returns 2.
+HO_IN_EDITS_Q='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { userContentEdits(last: 100) { totalCount nodes { editedAt editor { login } } } } } }'
+ho_in_bind() {
+  local id=$1 since=$2 raw edits ev who w d
+  HO_IN_EDITOR="" HO_IN_TEXT=""
+  raw=$(gh issue view "$id" --repo "$HO_TK_REPO" --json title,body 2>/dev/null) &&
+    printf '%s' "$raw" | jq -e 'type == "object"' >/dev/null 2>&1 || { ho_in_err "cannot read the text of #$id"; return 2; }
+  edits=$(gh api graphql -f query="$HO_IN_EDITS_Q" -f owner="${HO_TK_REPO%%/*}" -f name="${HO_TK_REPO#*/}" -F number="$id" 2>/dev/null |
+    jq -ce '.data.repository.issue.userContentEdits | select(type == "object")' 2>/dev/null) || { ho_in_err "cannot read the edit history of #$id"; return 2; }
+  ev=$(ho_tk_gh_events "$id") || { ho_in_err "cannot read the events of #$id"; return 2; }
+  who=$(jq -rn --argjson e "$edits" --argjson ev "$ev" --arg s "$since" '
+    def t: if type == "string" then ((sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)? // null) else null end;
+    ($s | t) as $since
+    | def after: . == null or $since == null or . >= $since;
+    ([($e.nodes // [])[] | select(.editedAt | t | after) | .editor.login // ""]
+     + [$ev[] | select(.event == "renamed") | select(.created_at | t | after) | .actor.login // ""]
+     + (if ($e.totalCount // 0) > (($e.nodes // []) | length) then [""] else [] end))
+    | unique | .[] | if . == "" then "-" else . end') || { ho_in_err "cannot read the edit history of #$id"; return 2; }
+  while IFS= read -r w; do
+    [ -n "$w" ] || continue
+    if [ "$w" = - ] || ! ho_tk_login_ok "$w" || [ "$(ho_tk_access "$w")" != writer ]; then
+      ho_tk_login_ok "$w" && HO_IN_EDITOR=$w || HO_IN_EDITOR=unknown
+      return 3
+    fi
+  done <<EOF_WHO
+$who
+EOF_WHO
+  d="$HO_RUN_DIR/intake/watch"
+  mkdir -p "$d" || return 2
+  printf '%s' "$raw" | jq -j '.title // ""' | ho_atomic_write "$d/$id.title" || return 2
+  printf '%s' "$raw" | jq -j '.body // ""' | ho_atomic_write "$d/$id.body" || return 2
+  HO_IN_TEXT=$(printf '%s' "$raw" | jq -r '"\(.title // "")\n\(.body // "")"') || return 2
 }
 
 # ho_in_pickup <id>: print one result line. Returns 0 only when the ticket starts. A tracker
@@ -409,20 +466,35 @@ ho_in_pickup_steps() {
       echo "needs-review $id"
       return 1
     fi
-    # The ticket text (title and body) is read only when another target repository is configured.
-    # A failed read fails closed: no claim, the ticket stays ready for the next poll.
+    # Bind the approved revision: the title and description a writer's ready label approved. A
+    # failed read fails closed: no claim, the ticket stays ready for the next poll.
+    HO_IN_STEP=bind
+    local brc=0
+    ho_in_bind "$id" "$(ho_in_event_time "$events" "$ridx")" || brc=$?
+    case $brc in
+      0) ;;
+      3)
+        ho_in_review "$id" ready "the title or description changed after the ready label, by a person without confirmed write access, so no writer approved the current text" || return 2
+        ho_ledger_append intake ticket "$id" verdict needs-review by "$login" reason text-edited editor "$HO_IN_EDITOR"
+        ho_ledger_append owner-action title "ticket $id: text changed after the ready label" \
+          why "a person without confirmed write access edited the title or description after a writer set the ready label" \
+          command "a person with write access checks the current title and description, then sets the ready label again" \
+          verify "the next poll picks the ticket up"
+        echo "needs-review $id"
+        return 1 ;;
+      *) return 2 ;;
+    esac
+    body=$HO_IN_TEXT HO_IN_STEP=target-repos
     targets=$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
-    if [ -n "$targets" ]; then
-      HO_IN_STEP=target-repos
-      raw=$(gh issue view "$id" --repo "$HO_TK_REPO" --json title,body 2>/dev/null) || { ho_in_err "cannot read the text of #$id to check its target repositories"; return 2; }
-      body=$(printf '%s' "$raw" | jq -er '"\(.title // "")\n\(.body // "")"' 2>/dev/null) || { ho_in_err "cannot read the text of #$id to check its target repositories"; return 2; }
-    fi
     # The targets the ticket names; a ticket that names none may work in any of them, so the
     # trigger author needs write access on every configured target (D37-INTAKE-9).
     named=$(printf '%s\n' "$targets" | while IFS= read -r repo; do
       [ -n "$repo" ] && printf '%s\n' "$body" | LC_ALL=C grep -Fqi -- "$repo" && printf '%s\n' "$repo"
     done || true)
     [ -n "$named" ] || named=$targets
+    # The ticket's active target set, for every change applied while it runs (D37-FLOW-8).
+    printf '%s' "${named:+$named
+}" | ho_atomic_write "$HO_RUN_DIR/intake/watch/$id.targets" || return 2
     while IFS= read -r repo; do
       [ -n "$repo" ] || continue
       if [ "$(ho_tk_access "$login" "$repo")" != writer ]; then
@@ -553,7 +625,10 @@ ho_in_brief() {
     return 0
   fi
   case $HO_IN_NORM in
-    body) ho_tk_set_body "$id" "$bf" || return 1 ;;
+    body)
+      ho_tk_set_body "$id" "$bf" || return 1
+      # The brief is the new approved description: the bound revision follows it.
+      if ho_tk_gh; then ho_atomic_write "$HO_RUN_DIR/intake/watch/$id.body" < "$bf" || return 1; fi ;;
     *) ho_tk_post "$id" orchestrator working-brief "Working brief" "$bf" || return 1 ;;
   esac
   ho_ledger_append working-brief ticket "$id" where "$HO_IN_NORM"
@@ -589,15 +664,22 @@ ho_in_changes_mode() {
 }
 ho_in_watch_file() { printf '%s/intake/watch/%s.json\n' "$HO_RUN_DIR" "$1"; }
 ho_in_digest() { cksum | awk '{ print $1 "-" $2 }'; }
-# ho_in_watch_init <id>: every comment so far counts as read; the description as picked up.
+# ho_in_body_digest: the digest of a description on stdin; carriage returns and trailing white
+# space do not count, so the bound copy and the tracker's copy of one text match.
+ho_in_body_digest() { jq -Rrs 'gsub("\r"; "") | sub("\\s+$"; "")' | ho_in_digest; }
+# ho_in_watch_init <id>: every comment so far counts as read; the description as picked up (the
+# revision bound at pickup, else the one read now).
 ho_in_watch_init() {
-  local id=$1 json
+  local id=$1 json bf
   ho_tk_gh || return 0
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
   mkdir -p "$HO_RUN_DIR/intake/watch" || return 1
-  printf '%s' "$json" | jq -j '.body // ""' | ho_atomic_write "$HO_RUN_DIR/intake/watch/$id.body" || return 1
+  bf="$HO_RUN_DIR/intake/watch/$id.body"
+  if [ ! -f "$bf" ] || [ -L "$bf" ]; then
+    printf '%s' "$json" | jq -j '.body // ""' | ho_atomic_write "$bf" || return 1
+  fi
   jq -cn --argjson n "$(printf '%s' "$json" | jq '.comments | length')" \
-    --arg b "$(printf '%s' "$json" | jq -r '.body // ""' | ho_in_digest)" \
+    --arg b "$(ho_in_body_digest < "$bf")" \
     '{seen: $n, body: $b, edit_noted: false}' | ho_atomic_write "$(ho_in_watch_file "$id")"
 }
 # ho_in_watch_skip <id>: every comment so far counts as read; the saved description and digest
@@ -634,8 +716,30 @@ ho_in_change_ticket() {
     ho_tk_post "$id" orchestrator change "change became #$new" - || return 1
   HO_IN_NEW=$new
 }
+# ho_in_named_targets <text>: the configured targets (other than the ticket repository) the text
+# names, or every one of them when it names none (D37-INTAKE-9).
+ho_in_named_targets() {
+  local all repo named
+  all=$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+  named=$(printf '%s\n' "$all" | while IFS= read -r repo; do
+    [ -n "$repo" ] && printf '%s\n' "$1" | LC_ALL=C grep -Fqi -- "$repo" && printf '%s\n' "$repo"
+  done || true)
+  printf '%s\n' "${named:-$all}"
+}
+# ho_in_active_targets <id> <change-text>: the ticket's target repositories once the change is
+# applied, one per line: the set saved at pickup (every configured target when none was saved)
+# and every configured target the text names.
+ho_in_active_targets() {
+  local all repo tf="$HO_RUN_DIR/intake/watch/$1.targets"
+  all=$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+  { if [ -f "$tf" ] && [ ! -L "$tf" ]; then cat "$tf"; else printf '%s\n' "$all"; fi
+    printf '%s\n' "$all" | while IFS= read -r repo; do
+      [ -n "$repo" ] && printf '%s\n' "$2" | LC_ALL=C grep -Fqi -- "$repo" && printf '%s\n' "$repo"
+    done || true
+  } | awk 'NF && !seen[tolower($0)]++'
+}
 ho_in_watch() {
-  local id=$1 wf json own seen total k login body first who mode tf note repo named st extra=0
+  local id=$1 wf json own seen total k login body first who mode tf note repo named st act extra=0
   wf=$(ho_in_watch_file "$id")
   [ -f "$wf" ] || { ho_in_watch_init "$id"; return 0; }
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
@@ -646,7 +750,7 @@ ho_in_watch() {
   # Without the harness's own account no report can be told apart from a person's: wait.
   [ -n "$own" ] || return 0
   # D37-INTAKE-7: description edits.
-  if [ "$(printf '%s' "$json" | jq -r '.body // ""' | ho_in_digest)" != "$(jq -r '.body // ""' "$wf")" ] &&
+  if [ "$(printf '%s' "$json" | jq -j '.body // ""' | ho_in_body_digest)" != "$(jq -r '.body // ""' "$wf")" ] &&
     [ "$(jq -r '.edit_noted' "$wf")" != true ]; then
     printf 'The harness works from the description as it was picked up, so an edit to it is not taken into the work.\nPlease add the change as a comment on this ticket; a comment from a person with write access reaches the work at its next step.\n' |
       ho_tk_post "$id" orchestrator edit-noted "description edit not taken" - || return 1
@@ -677,15 +781,15 @@ ho_in_watch() {
       case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=$HO_IN_CHANGES ;; esac
       [ "$mode" = apply ] && ho_in_merged "$id" && mode=new-ticket
       # A writer's new ticket starts ready, labelled by the harness account, so the author's own
-      # access on every target the comment names is checked here (D37-FLOW-8 c); a gap makes it
+      # access is checked here as a pickup would (D37-FLOW-8 c, D37-INTAKE-9): on every target
+      # the comment names, or on every configured target when it names none; a gap makes it
       # start in needs-review instead.
       if [ "$mode" = new-ticket ]; then
         while IFS= read -r repo; do
           [ -n "$repo" ] || continue
-          printf '%s\n' "$body" | LC_ALL=C grep -Fqi -- "$repo" || continue
           [ "$(ho_tk_access "$login" "$repo")" = writer ] || { st=needs-review; break; }
         done <<EOF_NT
-$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+$(ho_in_named_targets "$body")
 EOF_NT
       fi
     fi
@@ -699,18 +803,20 @@ EOF_NT
         ho_ledger_append change ticket "$id" comment "$k" by "$login" result "new-ticket" new "$HO_IN_NEW"
         echo "change-ticket $id $HO_IN_NEW" ;;
       apply)
-        named=""
+        # D37-FLOW-8, H-020: the author needs write access on every target the ticket works in
+        # after the change: its active set from pickup (every configured target when unknown)
+        # and each target the comment names, whether or not the comment names one.
+        named="" act=$(ho_in_active_targets "$id" "$body")
         while IFS= read -r repo; do
           [ -n "$repo" ] || continue
-          printf '%s\n' "$body" | LC_ALL=C grep -Fqi -- "$repo" || continue
           if [ "$(ho_tk_access "$login" "$repo")" != writer ]; then named=$repo; break; fi
         done <<EOF_REPOS
-$(ho_in_targets | grep -vxF -- "$HO_TK_REPO" || true)
+$act
 EOF_REPOS
         if [ -n "$named" ]; then
           ho_tk_gh_set_state "$id" needs-review || { rm -f "$tf"; return 1; }
           ho_tk_status_comment "$id" orchestrator in-progress needs-review \
-            "the change in comment $k names $named, where its author has no confirmed write access; it is not applied" \
+            "the change in comment $k is for $named, a target repository of this ticket, where its author has no confirmed write access; it is not applied" \
             "A person with write access to $named checks the change and sets the ready label again." || { rm -f "$tf"; return 1; }
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result needs-review repo "$named"
           echo "needs-review $id"
@@ -720,6 +826,8 @@ EOF_REPOS
           note="$HO_RUN_DIR/notes/$id/$k.md"
           { printf 'A change from %s (comment %s) arrived while you worked. Take it into the work from the execution step on.\n\n' "$login" "$k"
             ho_tk_fence "$id" < "$tf"; } | ho_atomic_write "$note" || { rm -f "$tf"; return 1; }
+          printf '%s' "${act:+$act
+}" | ho_atomic_write "$HO_RUN_DIR/intake/watch/$id.targets" || { rm -f "$tf"; return 1; }
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result applied note "$note"
           echo "change-applied $id"
         fi ;;
@@ -753,7 +861,7 @@ ho_in_watch_all() {
 #     applied; a blocked ticket moves to needs-review with one status comment ("needs-review
 #     <id>"), and a writer's later reply revalidates and resumes it (D37-COMMENTS-3).
 ho_in_answers() {
-  local id=$1 state=$2 af json own q seen total k login who
+  local id=$1 state=$2 af json own q seen total k login who trepo abody repo
   af="$HO_RUN_DIR/intake/answers/$id.json"
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
   own=$(ho_tk_own_login)
@@ -783,7 +891,19 @@ ho_in_answers() {
     [ "$who" = -skip ] && continue
     login=$who
     [ "$login" = -unmapped ] || ho_tk_login_ok "$login" || login=-unmapped
+    # A writer's answer resumes the work, so its author needs write access on every target the
+    # ticket works in after it too (H-020, D37-FLOW-8): a gap is no applied answer.
+    trepo=""
     if [ "$login" != -unmapped ] && [ "$(ho_tk_access "$login")" = writer ]; then
+      abody=$(printf '%s' "$json" | jq -r --argjson k "$((k - 1))" '.comments[$k].body // ""')
+      while IFS= read -r repo; do
+        [ -n "$repo" ] || continue
+        [ "$(ho_tk_access "$login" "$repo")" = writer ] || { trepo=$repo; break; }
+      done <<EOF_AT
+$(ho_in_active_targets "$id" "$abody")
+EOF_AT
+    fi
+    if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
       ho_tk_set_state "$id" in-progress || return 1
       ho_tk_status_comment "$id" orchestrator "$state" in-progress "a person with write access ($login) answered the questions" \
         "The work resumes from the first step whose result does not exist yet." || return 1
@@ -796,11 +916,17 @@ ho_in_answers() {
       echo "resume $id"
       return 0
     fi
-    ho_ledger_append answer ticket "$id" comment "$k" by "${login#-}" verdict not-applied
+    if [ -n "$trepo" ]; then
+      ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict not-applied repo "$trepo"
+    else
+      ho_ledger_append answer ticket "$id" comment "$k" by "${login#-}" verdict not-applied
+    fi
     if [ "$state" = blocked ]; then
       ho_tk_set_state "$id" needs-review || return 1
+      local why="the answer in comment $k comes from a person without confirmed write access (or who cannot be matched to an account), so it is not applied"
+      [ -z "$trepo" ] || why="the answer in comment $k comes from a person without confirmed write access to $trepo, a target repository of this ticket, so it is not applied"
       printf 'Reason: %s\nNext: %s\n' \
-        "the answer in comment $k comes from a person without confirmed write access (or who cannot be matched to an account), so it is not applied" \
+        "$why" \
         "A person with write access revalidates it with their own reply on this ticket; that reply resumes the work." |
         ho_tk_post "$id" orchestrator status "blocked -> needs-review" - from blocked to needs-review cause answer-refused || return 1
       state=needs-review total=$((total + 1))
@@ -1085,10 +1211,14 @@ ho_intake_main() {
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
       local drop
-      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.kind == "change" and .ticket == $t and .result != "applied"))
-        | map({key: (.comment | tostring), value: (if .result == "new-ticket" then "it became ticket #\(.new)"
+      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied")
+          or (.kind == "answer" and .verdict == "not-applied" and .repo != null))))
+        | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
+            elif .result == "new-ticket" then "it became ticket #\(.new)"
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf ho_tickets show "$tid" || rc=$?
+      local tf="$HO_RUN_DIR/intake/watch/$tid.title"
+      [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
       else HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

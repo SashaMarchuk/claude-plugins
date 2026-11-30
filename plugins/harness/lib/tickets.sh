@@ -255,6 +255,10 @@ ho_tk_gh_show() {
   if [ -n "${HO_TK_SHOW_BODY_FILE:-}" ]; then
     json=$(printf '%s' "$json" | jq -c --rawfile b "$HO_TK_SHOW_BODY_FILE" '.body = $b') || return 1
   fi
+  # HO_TK_SHOW_TITLE_FILE replaces the live title (the revision bound at pickup).
+  if [ -n "${HO_TK_SHOW_TITLE_FILE:-}" ]; then
+    json=$(printf '%s' "$json" | jq -c --rawfile t "$HO_TK_SHOW_TITLE_FILE" '.title = $t') || return 1
+  fi
   whos=$(printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
     [.comments[] | who($own; $re)[]] | unique | .[]') || return 1
   while IFS= read -r who; do

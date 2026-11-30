@@ -5,11 +5,17 @@
 # The signed-in account is $HO_FAKE_GH_USER (default harness-bot).
 # Supported: label create; issue create|view|list (at most --limit, default 30, as gh does)|
 # edit (labels, assignees, --body-file)|comment|close; api user, api repos/<r>/issues (open issues, per_page, --paginate),
-# api repos/<r>/collaborators/<login>/permission, api repos/<r>/issues/<n>/events.
+# api repos/<r>/collaborators/<login>/permission, api repos/<r>/issues/<n>/events,
+# api graphql (the issue's userContentEdits: -f query=... -f owner= -f name= -F number=).
+# Clock: every recorded event and edit gets the next second of a counter in $HO_FAKE_GH_DIR/clock,
+# so their times grow with each call, as on GitHub.
+# Edits: issue edit --body-file records {editedAt, editor: {login}} in $HO_FAKE_GH_DIR/edits/<n>.json
+# (served by api graphql as userContentEdits); issue edit --title records a "renamed" event.
 # Label events: every label that issue create or issue edit adds or removes is recorded in
 # $HO_FAKE_GH_DIR/events/<n>.json as a "labeled" or "unlabeled" event whose actor is the
 # signed-in account, in the shape the real events endpoint returns (oldest first).
 # Permissions: $HO_FAKE_GH_DIR/perms.json maps a login to admin|maintain|write|triage|read;
+# $HO_FAKE_GH_DIR/perms/<owner>/<name>.json, when it exists, is the map for that repository instead;
 # the endpoint answers {permission, role_name} as GitHub does (maintain reads "write",
 # triage reads "read"). A login not in the map gets HTTP 404 and exit 1.
 # HO_FAKE_GH_FAIL_API=<text> makes every api call whose path holds <text> fail with exit 1.
@@ -46,14 +52,32 @@ issue_file() {
   [ -f "$dir/issues/$1.json" ] || { printf 'GraphQL: Could not resolve to an issue or pull request with the number of %s. (repository.issue)\n' "$1" >&2; exit 1; }
   printf '%s\n' "$dir/issues/$1.json"
 }
-label_event() { # label_event <issue number> <labeled|unlabeled> <label>
-  local ef="$dir/events/$1.json" tmp
+now() { # the next second of the fake clock, as GitHub prints a time
+  local c=0
+  [ -f "$dir/clock" ] && c=$(cat "$dir/clock")
+  c=$((c + 1))
+  echo "$c" > "$dir/clock"
+  jq -rn --argjson c "$c" '1767225600 + $c | todate'
+}
+label_event() { # label_event <issue number> <labeled|unlabeled|renamed> <label or new title> [old title]
+  local ef="$dir/events/$1.json" tmp t
   mkdir -p "$dir/events"
   [ -f "$ef" ] || echo '[]' > "$ef"
+  t=$(now)
   tmp=$(mktemp "$dir/.tmp.XXXXXX")
-  jq --arg e "$2" --arg l "$3" --arg u "$user" \
+  jq --arg e "$2" --arg l "$3" --arg o "${4:-}" --arg u "$user" --arg t "$t" \
     '. + [{id: (1000 + length), event: $e, actor: {login: $u, type: (if ($u | endswith("[bot]")) then "Bot" else "User" end)},
-           label: {name: $l}, created_at: "2026-01-01T00:00:00Z", performed_via_github_app: null}]' "$ef" > "$tmp"
+           created_at: $t, performed_via_github_app: null}
+          + (if $e == "renamed" then {rename: {from: $o, to: $l}} else {label: {name: $l}} end)]' "$ef" > "$tmp"
+  mv "$tmp" "$ef"
+}
+body_edit() { # body_edit <issue number>: the signed-in account edited the description now
+  local ef="$dir/edits/$1.json" tmp t
+  mkdir -p "$dir/edits"
+  [ -f "$ef" ] || echo '[]' > "$ef"
+  t=$(now)
+  tmp=$(mktemp "$dir/.tmp.XXXXXX")
+  jq --arg u "$user" --arg t "$t" '. + [{editedAt: $t, editor: {login: $u}}]' "$ef" > "$tmp"
   mv "$tmp" "$ef"
 }
 save() { # save <file> <jq filter> [jq args...]; edits the issue JSON in place
@@ -74,10 +98,14 @@ pick() { # pick <comma-separated fields>
 
 if [ "${1:-}" = api ]; then
   shift
-  path="" paginate=0
+  path="" paginate=0 gnum=""
   while [ $# -gt 0 ]; do
     case $1 in
       --paginate) paginate=1; shift ;;
+      -f | -F)
+        [ $# -ge 2 ] || fail "api: $1 needs key=value"
+        case $2 in number=*) gnum=${2#number=} ;; esac
+        shift 2 ;;
       -*) fail "api: unsupported flag $1" ;;
       *) [ -z "$path" ] || fail "api: one path only"; path=$1; shift ;;
     esac
@@ -93,7 +121,9 @@ if [ "${1:-}" = api ]; then
     user) jq -n --arg u "$user" '{login: $u}' ;;
     repos/*/*/collaborators/*/permission)
       who=${path#repos/*/*/collaborators/}; who=${who%/permission}
-      perm=$(jq -r --arg w "$who" '.[$w] // empty' "$dir/perms.json" 2>/dev/null || true)
+      pf="$dir/perms.json" r=${path#repos/}; r=${r%%/collaborators/*}
+      [ ! -f "$dir/perms/$r.json" ] || pf="$dir/perms/$r.json"
+      perm=$(jq -r --arg w "$who" '.[$w] // empty' "$pf" 2>/dev/null || true)
       [ -n "$perm" ] || { printf 'gh: Not Found (HTTP 404)\n' >&2; exit 1; }
       case $perm in maintain) p=write ;; triage) p=read ;; *) p=$perm ;; esac
       jq -n --arg p "$p" --arg r "$perm" --arg w "$who" '{permission: $p, role_name: $r, user: {login: $w}}' ;;
@@ -112,6 +142,11 @@ if [ "${1:-}" = api ]; then
         [.[] | select((.state | ascii_downcase) == "open")] | sort_by(.number)
         | map({number, title, state: (.state | ascii_downcase), labels: [.labels[] | {name: .}]})
         | [range(0; ([length, 1] | max); $per) as $i | .[$i:($i + $per)]] | if $all == 1 then .[] else .[0] end' ;;
+    graphql)
+      issue_file "$gnum" >/dev/null
+      ef="$dir/edits/$gnum.json"
+      [ -f "$ef" ] || ef=/dev/null
+      jq -s -c '(.[0] // []) as $e | {data: {repository: {issue: {userContentEdits: {totalCount: ($e | length), nodes: $e[-100:]}}}}}' "$ef" ;;
     *) fail "unsupported api path: $path" ;;
   esac
   exit 0
@@ -191,7 +226,10 @@ case "$group $cmd" in
             ! jq -e --arg l "$one" '.labels | index($l)' "$f" >/dev/null || label_event "$n" unlabeled "$one"
           done
           save "$f" '.labels = (.labels - ($l | split(",")))' --arg l "$2"; shift 2 ;;
-        --body-file) save "$f" '.body = $b' --rawfile b "$2"; shift 2 ;;
+        --body-file) save "$f" '.body = $b' --rawfile b "$2"; body_edit "$(jq -r .number "$f")"; shift 2 ;;
+        --title)
+          label_event "$(jq -r .number "$f")" renamed "$2" "$(jq -r .title "$f")"
+          save "$f" '.title = $t' --arg t "$2"; shift 2 ;;
         --add-assignee) save "$f" '.assignees = (.assignees + [$u] | unique)' --arg u "${2/#@me/$user}"; shift 2 ;;
         --remove-assignee) save "$f" '.assignees = (.assignees - [$u])' --arg u "${2/#@me/$user}"; shift 2 ;;
         *) fail "issue edit: unsupported flag $1" ;;

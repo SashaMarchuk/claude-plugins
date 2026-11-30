@@ -81,3 +81,27 @@ assert_eq "H-055: ready only on a new commit" yes "$([ "$(rec "$t" .sha)" != "$o
 out=$(tick)
 assert_contains "H-055: a new validator judges the new commit; the old verdict does not count" "$out" "launched $t validator"
 assert_eq "H-046: still nothing merged" 0 "$(ledger_n merge-confirmed)"
+
+# Each judged revision has its own retry budget for a validator that ends with no verdict
+# (D37-VERIFICATION-6, H-055): validators that judged an earlier commit do not count, so the new
+# commit's validator is replaced twice before the ticket blocks.
+vdie() { # <name>: that validator session ends with no verdict
+  local p; p=$(jq -r '.pid // empty' "$run/sessions/$1.json")
+  [ -z "$p" ] || kill "$p" 2>/dev/null || true
+  "$h" lifecycle "$run" done "$1" >/dev/null 2>&1 || true
+}
+vn=$(printf '%s\n' "$out" | sed -n "s/^launched $t validator //p")
+vdie "$vn"
+out=$(tick)
+assert_contains "D37-VERIFICATION-6: the new commit's first validator with no verdict is replaced" "$out" "validator replaced"
+out=$(tick)
+vn=$(printf '%s\n' "$out" | sed -n "s/^launched $t validator //p")
+assert_eq "setup: a fresh validator judges the new commit" yes "$([ -n "$vn" ] && echo yes || echo no)"
+vdie "$vn"
+out=$(tick)
+assert_contains "D37-VERIFICATION-6: validators of the old commit do not use up the new commit's retries" "$out" "validator replaced"
+out=$(tick)
+vn=$(printf '%s\n' "$out" | sed -n "s/^launched $t validator //p")
+vdie "$vn"
+out=$(tick)
+assert_contains "D37-VERIFICATION-6: the third validator of the new commit with no verdict blocks" "$out" "three validator sessions ended with no verdict"

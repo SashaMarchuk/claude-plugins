@@ -232,7 +232,8 @@ ho_screen_shape_match() {
   HO_SC_NOTIFICATION_LINE=$(printf '%s' "$frames" | jq -r '.notification_line // "" | strings')
   HO_SC_CONT=$(printf '[\200-\277]')
   HO_SC_PROSE=$HO_SCREEN_PROSE
-  export HO_SC_ANCHOR HO_SC_COMPANION HO_SC_BLOCK_ABOVE HO_SC_LAST_ONLY \
+  HO_SC_NOTICE_OUT=${HO_SCREEN_NOTICE_OUT:-}
+  export HO_SC_NOTICE_OUT HO_SC_ANCHOR HO_SC_COMPANION HO_SC_BLOCK_ABOVE HO_SC_LAST_ONLY \
     HO_SC_FRAME_START HO_SC_FRAME_END HO_SC_FRAME_ONLY HO_SC_INPUT_BOX HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_NOTIFICATION_LINE HO_SC_CONT HO_SC_PROSE
   LC_ALL=C awk '
     BEGIN {
@@ -349,12 +350,16 @@ ho_screen_shape_match() {
           break
         }
         if (!ok) continue
+        # The notice block itself, for the notice digest (ho_screen_watch): never the status
+        # area or any other screen text.
+        out = ENVIRON["HO_SC_NOTICE_OUT"]
+        if (out != "") { for (j = top; j <= bottom; j++) print trim(raw[j]) > out; close(out) }
         exit 0
       }
       exit 1
     }' "$file" 2>/dev/null || rc=$?
   unset HO_SC_ANCHOR HO_SC_COMPANION HO_SC_BLOCK_ABOVE HO_SC_LAST_ONLY \
-    HO_SC_FRAME_START HO_SC_FRAME_END HO_SC_FRAME_ONLY HO_SC_INPUT_BOX HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_NOTIFICATION_LINE HO_SC_CONT HO_SC_PROSE
+    HO_SC_FRAME_START HO_SC_FRAME_END HO_SC_FRAME_ONLY HO_SC_INPUT_BOX HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_NOTIFICATION_LINE HO_SC_CONT HO_SC_PROSE HO_SC_NOTICE_OUT
   case $rc in 0 | 1 | 3) return "$rc" ;; esac
   return 70
 }
@@ -961,7 +966,18 @@ ho_screen_watch() {
   mkdir -p "$dir"
   chmod 700 "$dir" 2>/dev/null || true
   ho_session_capture "$name" "$dir/$name.txt" || return $?
-  class=$(ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  # The matched block goes to a private file next to the capture, for the notice digest.
+  local nf
+  nf=$(umask 077 && mktemp "$dir/.notice.XXXXXX") || return 70
+  class=$(HO_SCREEN_NOTICE_OUT=$nf ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  # A limit notice is told by the notice itself (H-114): the status area under the box and
+  # the rest of the screen may redraw while the same notice stays. The look reads this digest.
+  rm -f "$dir/$name.notice"
+  if [ "$class" = limit ] && [ -s "$nf" ]; then
+    digest=$(ho_screen_digest "$nf")
+    printf '%s\n' "$digest" > "$dir/$name.notice"
+  fi
+  rm -f "$nf"
   case $class in
     none) printf 'none\n'; return 0 ;;
     unknown)
@@ -972,7 +988,7 @@ ho_screen_watch() {
       return "$rc"
       ;;
   esac
-  digest=$(ho_screen_digest "$dir/$name.txt")
+  [ "$class" = limit ] && [ -n "$digest" ] || digest=$(ho_screen_digest "$dir/$name.txt")
   case $class in
     limit)
       printf 'limit\n'

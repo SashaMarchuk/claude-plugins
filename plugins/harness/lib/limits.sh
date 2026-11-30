@@ -470,7 +470,10 @@ ho_limits_look() {
   if ! ho_limits_pending "$name"; then
     class=$(ho_screen_watch "$name" --no-wait 2>/dev/null) || true
     if [ "$class" = limit ]; then
-      digest=$(ho_screen_digest "$HO_RUN_DIR/screen/$name.txt" 2>/dev/null || echo none)
+      # The notice digest of this look (ho_screen_watch): a status-area redraw under a stale
+      # notice is not a new hit; only a different notice is.
+      digest=$(cat "$HO_RUN_DIR/screen/$name.notice" 2>/dev/null) || digest=""
+      [ -n "$digest" ] || digest=$(ho_screen_digest "$HO_RUN_DIR/screen/$name.txt" 2>/dev/null || echo none)
       if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$digest" 'select(.kind == "limit-hit" and .session == $n and .digest == $d)' >/dev/null 2>&1; then
         ho_ledger_append limit-hit session "$name" account "$a" digest "$digest"
         ho_limits_wait_active "$a" >/dev/null || ho_limits_end_due

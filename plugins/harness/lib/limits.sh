@@ -409,6 +409,8 @@ ho_limits_session_account() {
 
 # ho_limits_pending <session>: 0 when that session's newest limit hit was followed by its
 # account's reset and the session has not yet got its continue instruction (at most 3 tries).
+# Only a try that delivery proved not sent counts as failed; a delivered or uncertain try ends
+# the tries (S8-24: an instruction whose outcome is unknown is never sent again).
 ho_limits_pending() {
   local a
   a=$(ho_limits_session_account "$1")
@@ -421,7 +423,7 @@ ho_limits_pending() {
         | ($after | map(select(.kind == "wait-end")) | last) as $end
         | ($after | map(select(.kind == "limit-continue"))) as $c
         | $end != null and $end.result == "reset"
-          and ($c | length) < 3 and (all($c[]; (.rc | tostring) != "0"))
+          and ($c | length) < 3 and (all($c[]; (.rc | tostring) != "0" and (.outcome // "not-sent") == "not-sent"))
       end' >/dev/null 2>&1
 }
 
@@ -434,6 +436,28 @@ ho_limits_stop_ended() {
     [.[] | select((.kind == "limit-hit" and .session == $n) or (.kind == "wait-end" and .reason == "limit" and .account == $a))] as $e
     | ([$e | to_entries[] | select(.value.kind == "limit-hit") | .key] | last) as $h
     | $h != null and (($e[$h + 1:] | map(select(.kind == "wait-end")) | last | .result) // "") == "stopped"' >/dev/null 2>&1
+}
+
+# ho_limits_continue_id <session>: the id of the next continue instruction to that session,
+# unique in the run (messages/<id>.txt is run-wide): a checksum of the session name, the number
+# of this try among the session's continues, and the second. It fits the 40-character id limit
+# for any session name.
+ho_limits_continue_id() {
+  local seq
+  seq=$(ho_ledger_events | jq -s --arg n "$1" '[.[] | select(.kind == "limit-continue" and .session == $n)] | length + 1' 2>/dev/null) || seq=""
+  case $seq in '' | *[!0-9]*) seq=0 ;; esac
+  printf 'ho-limit-%s-%s-%s\n' "$(printf '%s' "$1" | cksum | awk '{ print $1 }')" "$seq" "$(date +%s)"
+}
+
+# ho_limits_continue_outcome <id> <rc>: delivered, not-sent (delivery proved nothing reached the
+# session: it never got as far as a deliver-request, or its deliver-failed line says sent none),
+# or uncertain (anything else: queued, typed with no proof, a message with an unknown outcome).
+ho_limits_continue_outcome() {
+  [ "$2" != 0 ] || { echo delivered; return 0; }
+  ho_ledger_events | jq -rs --arg id "$1" '
+    if any(.[]; .kind == "deliver-request" and .id == $id) | not then "not-sent"
+    elif any(.[]; .kind == "deliver-failed" and .id == $id and .sent == "none") then "not-sent"
+    else "uncertain" end' 2>/dev/null || echo uncertain
 }
 
 # limits <run> look <session>: one look (see above). Prints wait <account> <until>, continued,
@@ -470,15 +494,25 @@ ho_limits_look() {
     ho_ledger_append wait-end reason limit account "$a" result reset
   fi
   if ho_limits_pending "$name"; then
+    local id outcome
+    id=$(ho_limits_continue_id "$name")
     rc=0
     HO_DELIVER_LIMIT_RESET=1 HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" deliver "$name" \
-      --text "$HO_LIMITS_CONTINUE_TEXT" --id "ho-limit-$(date +%s)" >/dev/null 2>&1 || rc=$?
-    ho_ledger_append limit-continue session "$name" account "$a" rc "$rc"
+      --text "$HO_LIMITS_CONTINUE_TEXT" --id "$id" >/dev/null 2>&1 || rc=$?
+    outcome=$(ho_limits_continue_outcome "$id" "$rc")
+    ho_ledger_append limit-continue session "$name" account "$a" rc "$rc" id "$id" outcome "$outcome"
     if [ "$rc" -eq 0 ]; then echo continued; else
-      # The third failed try: one owner action, and no more tries for this hit.
-      ho_limits_pending "$name" || ho_ledger_append owner-action title "session $name did not continue after a limit reset" \
-        why "the continue instruction was not delivered after 3 tries (last exit $rc)" \
-        command "harness session $HO_RUN_DIR status $name" verify "the session works again, or it is closed and recovery takes over"
+      if [ "$outcome" = uncertain ]; then
+        # Something may have reached the session: no new continue, one owner action (S8-24).
+        ho_ledger_append owner-action title "session $name did not continue after a limit reset" \
+          why "the outcome of continue instruction $id is unknown (exit $rc); it is not sent again" \
+          command "harness session $HO_RUN_DIR proof $name $id" verify "proof prints delivered and the session works, or the owner sends the instruction by hand"
+      else
+        # The third try that sent nothing: one owner action, and no more tries for this hit.
+        ho_limits_pending "$name" || ho_ledger_append owner-action title "session $name did not continue after a limit reset" \
+          why "the continue instruction was not delivered after 3 tries (last exit $rc)" \
+          command "harness session $HO_RUN_DIR status $name" verify "the session works again, or it is closed and recovery takes over"
+      fi
       echo "not-continued $rc"
     fi
     return 0

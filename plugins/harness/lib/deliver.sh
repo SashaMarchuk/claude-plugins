@@ -45,7 +45,9 @@
 # each route waits for the proof), delivery.message_timeout_seconds (30, for the message
 # command itself), delivery.message_kill_grace_seconds (2, between SIGTERM and SIGKILL of a
 # stopped message command), terminal.enter_delay_seconds (2, 0 to 10, user config only; anything else exits 78).
-# Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger),
+# Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger;
+# its deliver-failed line carries "sent": "none" only when nothing reached the session, so the
+# instruction may be sent again; any other failure is uncertain and is not sent again),
 # 64 usage, 65 refused, 66 no such session of this run, 78 runtime data missing or a setting
 # out of range.
 #
@@ -874,7 +876,7 @@ ho_session_deliver() {
   profile=$(ho_deliver_profile "$rec") || return $?
   [ "$(jq -r '.status // ""' "$rec")" = running ] || { printf 'harness: session %s is not running\n' "$name" >&2; return 65; }
   pid=$(ho_session_live_pid "$rec") || return 1
-  [ -n "$pid" ] || ho_deliver_not "$id" "$name" "the session's process is gone" "" || return 1
+  [ -n "$pid" ] || ho_deliver_not "$id" "$name" "the session's process is gone" "" sent none || return 1
   mkdir -p "$HO_RUN_DIR/messages" "$HO_RUN_DIR/logs"
   msg="$HO_RUN_DIR/messages/$id.txt"
   [ ! -e "$msg" ] || { printf 'harness: instruction id %s was used before in this run\n' "$id" >&2; return 65; }
@@ -882,7 +884,7 @@ ho_session_deliver() {
   tr=$(ho_deliver_transcript "$rec" "$profile") || tr=""
   off=""
   [ -z "$tr" ] || { head -c 1 "$tr" > /dev/null 2>&1 && off=$(ho_deliver_size "$tr"); }
-  case $off in '' | *[!0-9]*) ho_deliver_not "$id" "$name" "no readable transcript of the session to check delivery against; nothing was sent" "" || return 1 ;; esac
+  case $off in '' | *[!0-9]*) ho_deliver_not "$id" "$name" "no readable transcript of the session to check delivery against; nothing was sent" "" sent none || return 1 ;; esac
   # One id, one instruction. The file is written to a temp file in the same folder, mode 600,
   # then linked into place; the link fails if the id was used before (no clobber).
   tmp=$(umask 077 && mktemp "$HO_RUN_DIR/messages/.tmp.XXXXXX") || return 1
@@ -952,17 +954,17 @@ ho_session_deliver() {
   esac
   case $screen in
     empty) ;;
-    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft || return 1 ;;
-    hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" || return 1 ;;
-    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven || return 1 ;;
+    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft sent none || return 1 ;;
+    hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" sent none || return 1 ;;
+    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven sent none || return 1 ;;
     busy*)
       # A turn seen only in the hook log is never the forced-stop exception: that needs a busy
       # screen the chord gate can read.
-      { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy || return 1
+      { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy sent none || return 1
       ;;
-    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown || return 1 ;;
+    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown sent none || return 1 ;;
   esac
-  typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" || return 1
+  typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" sent none || return 1
   mode=${typed%%"$(printf '\t')"*}
   line=${typed#*"$(printf '\t')"}
   h=$(jq -r '.handle // ""' "$rec") tag=$(jq -r '.term_tag // ""' "$rec") sid=$(jq -r '.session_id' "$rec")

@@ -1,0 +1,82 @@
+# shellcheck shell=bash
+# The continue instruction after a limit reset (H-114, D28c, S8-24; external review of the
+# limit wait): its id is unique per session and attempt, so a continuation of another session
+# in the same second never blocks it; it is sent again only when delivery proves nothing was
+# sent; an uncertain outcome (typed or queued with no proof) gets no new continue and one owner
+# action.
+#
+# The screen is built from a saved fixture, as t_limit_reset.sh does; no test prints a fixture,
+# a capture or a ledger value.
+. "$HO_TESTS_DIR/sessions-setup.sh"
+
+pcfg="$proj/.harness/config.json"
+jq '.limits.wait_slice_seconds = 1 | .limits.resume_margin_seconds = 0 | .limits.unknown_wait_seconds = 900
+    | .watch = {limit_look_seconds: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+jq '.delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$user/config.json" > "$base/c.json" && mv "$base/c.json" "$user/config.json"
+export HO_FAKE_CLAUDE_TRANSCRIPT=1 HO_FAKE_TOOLS_PATH="$PATH"
+ledger="$run/ledger.jsonl"
+conts() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-continue" and .session == $s)] | length' "$ledger"; }
+lastrc() { jq -s -r --arg s "$1" '[.[] | select(.kind == "limit-continue" and .session == $s)] | last | .rc // "" | tostring' "$ledger"; }
+limit_owner() { jq -s --arg s "$1" '[.[] | select(.kind == "owner-action" and (.title | tostring | contains("session " + $s + " did not continue")))] | length' "$ledger"; }
+fout() { printf '%s/%s.out' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+trof() { ls "$HOME"/.claude/projects/*/"$(rec "$1" .session_id).jsonl" 2>/dev/null | head -n 1; }
+start() {
+  local i=0
+  launch "$1" >/dev/null
+  while [ -z "$(trof "$1")" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -n "$(trof "$1")" ] || bad "test setup: session $1 opened no transcript" ""
+}
+R='────────────────────────────────────────'
+IC=$(printf '\033[39m')
+sf="$HO_TESTS_DIR/fixtures/screen"
+# limit_screen <session> [input text]: a limit notice right above the input box.
+limit_screen() { { sed '$d' "$sf/limit-notice-plain.txt"; printf '%s\n%s> %s\n%s\n' "$R" "$IC" "${2-}" "$R"; } > "$(fout "$1")"; }
+reading() {
+  mkdir -p "$run/limits"
+  jq -cn --argjson u "$1" --argjson r "$2" --argjson ts "$(date +%s)" \
+    '{schemaVersion: 2, account: "default", ts: $ts, windows: {five_hour: {used: $u, resets_at: $r}}}' > "$run/limits/default.json"
+}
+# hit_and_reset <session...>: the sessions show the notice, the account waits, the reset passes.
+hit_and_reset() {
+  local s r i=0
+  for s in "$@"; do limit_screen "$s"; done
+  r=$(( $(date +%s) + 3 ))
+  reading 100 "$r"
+  "$h" watch "$run" cycle >/dev/null 2>&1 || true
+  while [ "$(date +%s)" -le "$r" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+}
+
+# ---- S8-24: a continuation of another session in the same second never blocks this one ------
+# Another session's continuation took the plain per-second ids of the next half minute.
+start c1
+mkdir -p "$run/messages"
+now=$(date +%s); k=0
+while [ "$k" -lt 40 ]; do : > "$run/messages/ho-limit-$((now + k)).txt"; k=$((k + 1)); done
+hit_and_reset c1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "S8-24, H-114: the continue id is unique per session, so it is delivered (rc 0)" "1 0" "$(conts c1) $(lastrc c1)"
+assert_eq "S8-24: two continues of one session never share an id" 1 \
+  "$(jq -s '[.[] | select(.kind == "deliver-request" and (.id | startswith("ho-limit-")))] | group_by(.id) | map(length) | max // 1' "$ledger")"
+
+# ---- H-114: an uncertain outcome is never sent again; one owner action instead --------------
+# The session records nothing that is typed: the instruction was typed, with no proof either way.
+HO_FAKE_CLAUDE_DEAF=1 start d1
+hit_and_reset d1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "H-114: the first continue had no proof (rc 1)" "1 1" "$(conts d1) $(lastrc d1)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "S8-24, H-114: a continue whose outcome is uncertain is not sent again" 1 "$(conts d1)"
+assert_eq "H-114: the uncertain continue gets one owner action" 1 "$(limit_owner d1)"
+
+# ---- H-114: a delivery that proves nothing was sent is tried again --------------------------
+# The input line holds a person's text at the reset: nothing is typed, so a later look tries again.
+start p1
+hit_and_reset p1
+limit_screen p1 "half a line"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "H-114: nothing was sent the first time (rc 1)" "1 1" "$(conts p1) $(lastrc p1)"
+assert_eq "H-114: no owner action yet; nothing was sent" 0 "$(limit_owner p1)"
+limit_screen p1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "H-114: the next look tries again and the continue is delivered" "2 0" "$(conts p1) $(lastrc p1)"

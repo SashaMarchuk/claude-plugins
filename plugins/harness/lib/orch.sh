@@ -357,6 +357,44 @@ ho_orch_close() { # <base>: the task of that session ended (H-081)
   ho_orch_h lifecycle "$HO_RUN_DIR" done "$s" >/dev/null 2>&1 || true
 }
 
+# ho_orch_notes_pending <ticket>: 0 when an accepted change (intake, H-023) has not reached a
+# worker yet: a note the step gate has not handed over, or one it handed over that no worker
+# launch has taken.
+ho_orch_notes_pending() {
+  local nd="$HO_RUN_DIR/notes/$1" f
+  [ -s "$(ho_orch_dir)/$1/notes.pending" ] && return 0
+  [ -d "$nd" ] || return 1
+  for f in "$nd"/*.md; do
+    [ -f "$f" ] || continue
+    ho_ledger_events | jq -e --arg n "$f" 'select(.kind == "change-delivered" and .note == $n)' >/dev/null 2>&1 || return 0
+  done
+  return 1
+}
+
+# ho_orch_exec_step <ticket>: the execution step a change returns the ticket to
+# (D37-INTAKE-6). Agent decision (D37): the step "execute" when the flow has it on, else the
+# flow's first step; the flow schema gets no new key.
+ho_orch_exec_step() {
+  ho_orch_steps "$1" | awk -F '\t' '$1 == "" { next } !f { f = $1 } $1 == "execute" { x = 1 } END { print (x ? "execute" : f) }'
+}
+
+# ho_orch_step_pos <ticket> <step>: the step's place in the flow (1 is first), 0 when not found.
+ho_orch_step_pos() {
+  ho_orch_steps "$1" | awk -F '\t' -v s="$2" '$1 == s && !p { p = NR } END { print p + 0 }'
+}
+
+# ho_orch_change_return <ticket> <from>: before the merge, an accepted change returns the
+# ticket to its execution step at the step boundary (D9, D37-INTAKE-3, D37-INTAKE-6); that
+# step's worker gets the change as a note (H-023).
+ho_orch_change_return() {
+  local t=$1 from=$2 x
+  x=$(ho_orch_exec_step "$t")
+  [ -n "$x" ] || return 0
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = ""' --arg s "$x"
+  ho_ledger_append orch-change-return ticket "$t" from "$from" step "$x"
+  echo "change-return $t $x"
+}
+
 ho_orch_launch_step() {
   local t=$1 s=$2 d rc name prompt notes res wt
   d="$(ho_orch_dir)/$t"
@@ -382,9 +420,10 @@ ho_orch_launch_step() {
   [ "$rc" -eq 0 ] || { echo "wait $t stopped $s"; return 0; }
   res="$d/$s.result"
   rm -f "$res"
-  # Notes handed over by the step gate are kept for this step, so a launch that must wait does
-  # not lose them (the gate hands each note over once).
-  printf '%s\n' "$notes" | sed -n 's/^change //p' >> "$d/$s.notes"
+  # Notes handed over by the step gate are kept for the ticket until a worker has them, so a
+  # launch that must wait, or a return to execution, does not lose them (the gate hands each
+  # note over once).
+  printf '%s\n' "$notes" | sed -n 's/^change //p' >> "$d/notes.pending"
   wt=$(ho_orch_get "$t" worktree)
   prompt="$d/$s.prompt.md"
   rc=0
@@ -401,12 +440,20 @@ ho_orch_launch_step() {
       [ -f "$nf" ] && { printf '\n## A change to the ticket, accepted since pickup\n\n'; cat "$nf"; } >> "$prompt" ;;
     esac
   done <<EOF
-$(sed 's/^/change /' "$d/$s.notes" 2>/dev/null)
+$(sed 's/^/change /' "$d/notes.pending" 2>/dev/null)
 EOF
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"; echo "launched $t $s $name" ;;
+    0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"
+       # H-023: the proof that each accepted change reached a worker, once, naming the session.
+       if [ -f "$d/notes.pending" ]; then
+         while IFS= read -r line; do
+           [ -z "$line" ] || ho_ledger_append change-to-worker ticket "$t" note "$line" session "$name" step "$s"
+         done < "$d/notes.pending"
+         rm -f "$d/notes.pending"
+       fi
+       echo "launched $t $s $name" ;;
     73) echo "wait $t worker-slot" ;;
     74 | 75 | 76) echo "wait $t launch-refused $rc" ;;
     *) echo "error $t launch $s rc $rc" ;;
@@ -742,6 +789,28 @@ ho_orch_wait_merge() {
 ho_orch_advance() {
   local t=$1 phase s
   phase=$(ho_orch_get "$t" phase)
+  # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
+  # to execution at the next boundary: a step about to start after the execution step, the
+  # ready phase, a validation that has its verdict (or no validator), or the merge itself.
+  if ho_orch_notes_pending "$t"; then
+    local cs
+    case $phase in
+      step)
+        cs=$(ho_orch_get "$t" step)
+        if [ -z "$(ho_orch_get "$t" session)" ] \
+          && { [ -z "$cs" ] || [ "$(ho_orch_step_pos "$t" "$cs")" -gt "$(ho_orch_step_pos "$t" "$(ho_orch_exec_step "$t")")" ]; }; then
+          ho_orch_change_return "$t" "step ${cs:-none}"
+        fi ;;
+      ready | merge) ho_orch_change_return "$t" "$phase" ;;
+      validate)
+        cs=$(ho_orch_get "$t" validator)
+        if [ -z "$cs" ] || [ -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ]; then
+          [ -z "$cs" ] || ho_orch_close "$cs"
+          ho_orch_change_return "$t" validate
+        fi ;;
+    esac
+    phase=$(ho_orch_get "$t" phase)
+  fi
   case $phase in
     step)
       s=$(ho_orch_get "$t" step)

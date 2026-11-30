@@ -328,8 +328,27 @@ ho_orch_rearm() {
     [ "$when" = questions ] && [ "$q" != true ] && continue
     printf '%s\n' "$id"
   done)
-  # shellcheck disable=SC2086 # one step id per word
-  next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
+  local cs before="" st r
+  cs=$(ho_orch_get "$t" change_step)
+  if [ -n "$cs" ]; then
+    # D37-INTAKE-6: after a change-return the recorded results from the execution step on are
+    # stale: the steps before it resume as usual, and from it on a step counts as done only
+    # when it passed again since the return.
+    before=$(printf '%s\n' "$steps" | awk -v c="$cs" '$0 == c { exit } NF { print }')
+    next=""
+    # shellcheck disable=SC2086 # one step id per word
+    [ -z "$before" ] || r=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $before 2>/dev/null | head -n 1)
+    case ${r-} in "next "*) next=$r ;; esac
+    if [ -z "$next" ]; then
+      next=complete
+      for st in $(printf '%s\n' "$steps" | awk -v c="$cs" '$0 == c { f = 1 } f && NF { print }'); do
+        jq -e --arg s "$st" '(.redone // []) | index($s) != null' "$(ho_orch_rec "$t")" >/dev/null 2>&1 || { next="next $st"; break; }
+      done
+    fi
+  else
+    # shellcheck disable=SC2086 # one step id per word
+    next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
+  fi
   case $next in
     "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "${next#next }" ;;
     complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why)' ;;
@@ -357,6 +376,50 @@ ho_orch_close() { # <base>: the task of that session ended (H-081)
   ho_orch_h lifecycle "$HO_RUN_DIR" done "$s" >/dev/null 2>&1 || true
 }
 
+# ho_orch_notes_pending <ticket>: 0 when an accepted change (intake, H-023) has not reached a
+# worker yet: a note the step gate has not handed over, or one it handed over that no worker
+# launch has taken.
+ho_orch_notes_pending() {
+  local nd="$HO_RUN_DIR/notes/$1" f
+  [ -s "$(ho_orch_dir)/$1/notes.pending" ] && return 0
+  [ -d "$nd" ] || return 1
+  for f in "$nd"/*.md; do
+    [ -f "$f" ] || continue
+    ho_ledger_events | jq -e --arg n "$f" 'select(.kind == "change-delivered" and .note == $n)' >/dev/null 2>&1 || return 0
+  done
+  return 1
+}
+
+# ho_orch_exec_step <ticket>: the execution step a change returns the ticket to
+# (D37-INTAKE-6). Agent decision (D37): the step "execute" when the flow has it on, else the
+# flow's first step; the flow schema gets no new key.
+ho_orch_exec_step() {
+  ho_orch_steps "$1" | awk -F '\t' '$1 == "" { next } !f { f = $1 } $1 == "execute" { x = 1 } END { print (x ? "execute" : f) }'
+}
+
+# ho_orch_step_pos <ticket> <step>: the step's place in the flow (1 is first), 0 when not found.
+ho_orch_step_pos() {
+  ho_orch_steps "$1" | awk -F '\t' -v s="$2" '$1 == s && !p { p = NR } END { print p + 0 }'
+}
+
+# ho_orch_change_return <ticket> <from>: before the merge, an accepted change returns the
+# ticket to its execution step at the step boundary (D9, D37-INTAKE-3, D37-INTAKE-6); that
+# step's worker gets the change as a note (H-023).
+ho_orch_change_return() {
+  local t=$1 from=$2 x
+  x=$(ho_orch_exec_step "$t")
+  [ -n "$x" ] || return 0
+  # From here on, every result from the execution step on is stale until it passes again
+  # (.redone), and the commit judged so far (.stale_sha) may not be judged again (H-055). The
+  # next commit gets its own validator retry budget (.validator_base): validators that judged
+  # an earlier commit do not count; .validator_runs keeps counting for session names.
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = ""
+    | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
+    | .validator_base = (.validator_runs // 0)' --arg s "$x"
+  ho_ledger_append orch-change-return ticket "$t" from "$from" step "$x"
+  echo "change-return $t $x"
+}
+
 ho_orch_launch_step() {
   local t=$1 s=$2 d rc name prompt notes res wt
   d="$(ho_orch_dir)/$t"
@@ -382,9 +445,10 @@ ho_orch_launch_step() {
   [ "$rc" -eq 0 ] || { echo "wait $t stopped $s"; return 0; }
   res="$d/$s.result"
   rm -f "$res"
-  # Notes handed over by the step gate are kept for this step, so a launch that must wait does
-  # not lose them (the gate hands each note over once).
-  printf '%s\n' "$notes" | sed -n 's/^change //p' >> "$d/$s.notes"
+  # Notes handed over by the step gate are kept for the ticket until a worker has them, so a
+  # launch that must wait, or a return to execution, does not lose them (the gate hands each
+  # note over once).
+  printf '%s\n' "$notes" | sed -n 's/^change //p' >> "$d/notes.pending"
   wt=$(ho_orch_get "$t" worktree)
   prompt="$d/$s.prompt.md"
   rc=0
@@ -401,12 +465,29 @@ ho_orch_launch_step() {
       [ -f "$nf" ] && { printf '\n## A change to the ticket, accepted since pickup\n\n'; cat "$nf"; } >> "$prompt" ;;
     esac
   done <<EOF
-$(sed 's/^/change /' "$d/$s.notes" 2>/dev/null)
+$(sed 's/^/change /' "$d/notes.pending" 2>/dev/null)
 EOF
+  # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
+  # step on a runtime with no terminal session runs read-only.
+  local plan rt=""
+  local -a rtargs=()
+  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$s" 'select(.id == $s)') || rc=$?
+  [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
+  rt=$(printf '%s' "$plan" | jq -r '.runtime')
+  rtargs=(--runtime "$rt")
+  [ "$(printf '%s' "$plan" | jq -r '.mode + " " + .kind')" != "noninteractive review" ] || rtargs+=(--read-only)
   rc=0
-  ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
+  ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"; echo "launched $t $s $name" ;;
+    0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"
+       # H-023: the proof that each accepted change reached a worker, once, naming the session.
+       if [ -f "$d/notes.pending" ]; then
+         while IFS= read -r line; do
+           [ -z "$line" ] || ho_ledger_append change-to-worker ticket "$t" note "$line" session "$name" step "$s"
+         done < "$d/notes.pending"
+         rm -f "$d/notes.pending"
+       fi
+       echo "launched $t $s $name" ;;
     73) echo "wait $t worker-slot" ;;
     74 | 75 | 76) echo "wait $t launch-refused $rc" ;;
     *) echo "error $t launch $s rc $rc" ;;
@@ -418,6 +499,29 @@ ho_orch_step_result() {
   local t=$1 s=$2 res first next base
   res="$(ho_orch_dir)/$t/$s.result"
   base=$(ho_orch_get "$t" session)
+  # D37-RUNTIME-2: a step on a runtime with no terminal session ends with its process. Its result
+  # is read only after the exit: the result file it wrote, or else the first line of its output
+  # when that is a result line and the exit was 0 (a read-only review cannot write the file). Any
+  # other end fails closed.
+  local srec sx
+  srec="$HO_RUN_DIR/sessions/$(ho_orch_session "$base").json"
+  if [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then
+    # Only the last attempt's exit counts: the launcher is done (ended, or every model failed).
+    sx=""
+    if [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; then
+      sx=$(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') || sx=""
+    fi
+    if [ -z "$sx" ]; then
+      [ -f "$res" ] && [ ! -L "$res" ] && { echo "working $t $s"; return 0; }
+    elif [ ! -f "$res" ] || [ -L "$res" ]; then
+      rm -f "$res"
+      first=$(awk 'NF { print; exit }' "${srec%.json}.out" 2>/dev/null | tr -d '\r')
+      case $sx:$first in
+        0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
+        *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" > "$res" ;;
+      esac
+    fi
+  fi
   if [ ! -f "$res" ] || [ -L "$res" ]; then
     local live
     live=$(ho_orch_h session "$HO_RUN_DIR" status "$(ho_orch_session "$base")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
@@ -434,6 +538,7 @@ ho_orch_step_result() {
       # H-028, D2: the step's real result is the worktree's commit after the step.
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
       ho_orch_close "$base"
+      [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
       if [ -n "$next" ]; then
         ho_orch_set "$t" '.step = $s | .session = "" | .last_worker = $w' --arg s "$next" --arg w "$(ho_orch_session "$base")"
@@ -471,6 +576,9 @@ ho_orch_ready() {
     ho_orch_block "$t" blocked "the worker left uncommitted changes after the last step"; return 0
   fi
   subj=$(git -C "$wt" log -1 --format=%s 2>/dev/null)
+  # H-055 after a change-return: the commit judged before the change is never judged again; a
+  # run that left it as it was gets a new finalize commit, so a new verdict is needed.
+  if [ -n "$(ho_orch_get "$t" stale_sha)" ] && [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$(ho_orch_get "$t" stale_sha)" ]; then subj=""; fi
   case $subj in
     "finalize($lane):"*) ;;
     *) git -C "$wt" commit -q --allow-empty -m "finalize($lane): every step of flow $(ho_orch_get "$t" flow) passed" \
@@ -480,7 +588,7 @@ ho_orch_ready() {
   sid=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$w.json" 2>/dev/null)
   HO_SESSION_NAME=$w HO_SESSION_ID=$sid ho_orch_h loop "$HO_RUN_DIR" ready "$lane" --worktree "$wt" --ticket "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
+    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
     75) echo "wait $t stopped ready" ;;
     *) ho_orch_block "$t" blocked "loop ready refused the lane (exit $rc)" ;;
   esac
@@ -514,7 +622,9 @@ ho_orch_validate() {
       dead | closed)
         # Recovery covers workers only; a validator that stopped with no verdict is replaced by a
         # fresh one, at most twice (D37-VERIFICATION-6: a fresh validator judges).
-        if [ "$(ho_orch_get "$t" validator_runs)" -ge 3 ] 2>/dev/null; then
+        local vr vb
+        vr=$(ho_orch_get "$t" validator_runs); vb=$(ho_orch_get "$t" validator_base)
+        if [ $(( ${vr:-0} - ${vb:-0} )) -ge 3 ] 2>/dev/null; then
           ho_orch_block "$t" blocked "three validator sessions ended with no verdict"
         else
           ho_orch_set "$t" '.validator = ""'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"
@@ -742,6 +852,28 @@ ho_orch_wait_merge() {
 ho_orch_advance() {
   local t=$1 phase s
   phase=$(ho_orch_get "$t" phase)
+  # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
+  # to execution at the next boundary: a step about to start after the execution step, the
+  # ready phase, a validation that has its verdict (or no validator), or the merge itself.
+  if ho_orch_notes_pending "$t"; then
+    local cs
+    case $phase in
+      step)
+        cs=$(ho_orch_get "$t" step)
+        if [ -z "$(ho_orch_get "$t" session)" ] \
+          && { [ -z "$cs" ] || [ "$(ho_orch_step_pos "$t" "$cs")" -gt "$(ho_orch_step_pos "$t" "$(ho_orch_exec_step "$t")")" ]; }; then
+          ho_orch_change_return "$t" "step ${cs:-none}"
+        fi ;;
+      ready | merge) ho_orch_change_return "$t" "$phase" ;;
+      validate)
+        cs=$(ho_orch_get "$t" validator)
+        if [ -z "$cs" ] || [ -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ]; then
+          [ -z "$cs" ] || ho_orch_close "$cs"
+          ho_orch_change_return "$t" validate
+        fi ;;
+    esac
+    phase=$(ho_orch_get "$t" phase)
+  fi
   case $phase in
     step)
       s=$(ho_orch_get "$t" step)

@@ -60,7 +60,8 @@ ho_flow_usage() {
 usage: harness flow list
        harness flow check <flow>
        harness flow steps <flow>      one line per step: <n> TAB <id> TAB <when> TAB <title>
-       harness flow plan <flow>       steps plus TAB <runtime> TAB <mode> TAB <owner> TAB <note> TAB <launch>
+       harness flow plan <flow> [--json]  steps plus TAB <runtime> TAB <mode> TAB <owner> TAB <note> TAB <launch>
+                                      (--json: one JSON object per step, with its kind)
        harness flow preflight <flow>  start check: runtimes logged in, skills installed; installs nothing
        harness flow install <flow> --yes [--unattended]
                                       after a person's yes, while present: run the trusted install commands, then check again
@@ -492,7 +493,7 @@ ho_flow_main() {
       printf 'flow %s OK\n' "$1"
       ;;
     steps) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_steps "$1" ;;
-    plan) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_plan "$1" ;;
+    plan) [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --json ]; } || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_plan "$@" ;;
     preflight) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_preflight "$1" ;;
     install) ho_flow_install "$@" ;;
     hints) [ $# -eq 1 ] || { ho_flow_usage; exit "$HO_EXIT_USAGE"; }; ho_flow_hints "$1" ;;

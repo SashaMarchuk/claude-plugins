@@ -263,11 +263,18 @@ ho_tk_gh_show() {
   done <<EOF_WHO
 $whos
 EOF_WHO
+  # HO_TK_SHOW_DROP: {"<comment number>": "<why>"} for the changes the run did not accept
+  # (H-022: ignored, or a new linked ticket); their text stays out of the work, and one line
+  # shows that the comment was read (H-144).
+  local drop=${HO_TK_SHOW_DROP:-'{}'}
+  printf '%s' "$drop" | jq -e 'type == "object"' >/dev/null 2>&1 || drop='{}'
   printf '### Ticket %s (state: %s)\n' "$id" "${state:-none}"
-  printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
+  printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
     "Title: \(.title)", "", (.body // ""),
     (.comments | to_entries[] | (.value | who($own; $re)) as $w
-      | if all($w[]; $ok[.] == true) then
+      | if $drop[(.key + 1 | tostring)] != null then
+          "", "--- comment \(.key + 1) by \(.value.author.login): a change not taken into this work (\($drop[(.key + 1 | tostring)] | tostring)) ---"
+        elif all($w[]; $ok[.] == true) then
           "", "--- comment \(.key + 1) by \(.value.author.login) ---", .value.body
         else
           "", "--- comment \(.key + 1) by \($w | map(select(. != "")) | join(", ")): left out (no confirmed write access) ---"

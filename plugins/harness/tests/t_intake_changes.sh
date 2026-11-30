@@ -54,6 +54,8 @@ new3=$(printf '%s\n' "$out" | sed -n "s/^change-ticket $t3 //p")
 assert_eq "H-022 harness:new-ticket gives a new linked ticket" "yes" "$([ -n "$new3" ] && echo yes || echo no)"
 assert_contains "H-022 the writer's new ticket goes through normal intake (taken in the same tick)" "$out" "start $new3"
 assert_eq "H-022 the running work gets no note" "" "$(begin "$t3" execute | grep '^change ' || true)"
+assert_eq "H-022 H-144: the change that became a new ticket stays out of the session text" "" "$("$h" intake "$run" text "$t3" | grep -F 'Add a PDF export later.' || true)"
+assert_contains "H-144: the session text still shows that the comment was read" "$("$h" intake "$run" text "$t3")" "not taken into this work"
 
 # H-022 D37-INTAKE-6: the launch setting ignore; a per-comment harness:apply overrides it.
 setcfg '.tickets.changes.mode = "ignore"'
@@ -61,10 +63,12 @@ t4=$(take "Ignored change")
 say alice "$t4" "Rename the file."
 out=$(tick)
 assert_contains "H-022 mode ignore: the change is ignored" "$out" "change-ignored $t4"
+assert_eq "H-022: an ignored change never reaches the session text" "" "$("$h" intake "$run" text "$t4" | grep -F 'Rename the file.' || true)"
 say alice "$t4" "harness:apply
 Rename the file after all."
 out=$(tick)
 assert_contains "H-022 a first line harness:apply overrides the launch mode" "$out" "change-applied $t4"
+assert_contains "H-020: an accepted change stays in the session text" "$("$h" intake "$run" text "$t4")" "Rename the file after all."
 setcfg '.tickets.changes.mode = "sometimes"'
 assert_exit "H-022 an unknown change mode is refused (exit 78)" 78 tick
 setcfg 'del(.tickets.changes)'

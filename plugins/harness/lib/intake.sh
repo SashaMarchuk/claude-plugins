@@ -1082,8 +1082,14 @@ ho_intake_main() {
       local tid bf
       tid=$(ho_stop_ticket_arg "${1-}") || exit 64
       bf="$HO_RUN_DIR/intake/watch/$tid.body"
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_BODY_FILE=$bf ho_tickets show "$tid" || rc=$?
-      else ho_tickets show "$tid" || rc=$?; fi ;;
+      # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
+      # never reaches the work; its comment is shown as read only (H-144).
+      local drop
+      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.kind == "change" and .ticket == $t and .result != "applied"))
+        | map({key: (.comment | tostring), value: (if .result == "new-ticket" then "it became ticket #\(.new)"
+            elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;
   esac

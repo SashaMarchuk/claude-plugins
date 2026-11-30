@@ -121,7 +121,7 @@ ho_rec_resumable() {
   [ -n "$cwd" ] && [ -d "$cwd" ] || return 1
   tr=$(ho_live_transcript "$rec" 2>/dev/null) || tr=""
   [ -n "$tr" ] && [ -r "$tr" ] || return 1
-  profile=$(ho_runtime_profile 2>/dev/null) || return 1
+  profile=$(ho_runtime_profile "$(jq -r '.runtime // "" | strings' "$rec")" 2>/dev/null) || return 1
   jq -e '(.argv.resume | type) == "array" and (.argv.resume | length) > 0' "$profile" >/dev/null 2>&1
 }
 
@@ -146,7 +146,8 @@ ho_rec_pack() {
     printf '\n'
     printf '## Step reports\n\n%s\n\n' "${reports:-none}"
     printf '## Ticket text and thread\n\n'
-    ho_rec_h tickets show "$t" 2>/dev/null || printf '(the ticket could not be read)\n'
+    # The text a session gets (H-022, H-144): a change the run did not accept stays out.
+    ho_rec_h intake "$HO_RUN_DIR" text "$t" 2>/dev/null || printf '(the ticket could not be read)\n'
   } > "$out"
 }
 
@@ -158,17 +159,23 @@ ho_rec_launch() {
   local t=$1 rec=$2 how=$3 n=$4 name new cwd pack rc=0
   name=$(jq -r .name "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
   new="$(ho_rec_base "$name")-r$n"
+  # H-075: a new attempt runs on the runtime of the session it replaces, read-only if that was.
+  local -a rtargs=()
+  local rrt
+  rrt=$(jq -r '.runtime // "" | strings' "$rec" 2>/dev/null) || rrt=""
+  [ -z "$rrt" ] || rtargs=(--runtime "$rrt")
+  [ "$(jq -r '.read_only // false' "$rec" 2>/dev/null)" != true ] || rtargs+=(--read-only)
   if [ "$how" = resume ]; then
     # The old record is closed the normal way first (a gone process is only marked closed); a
     # resume never runs beside an open record of the same session ID.
     ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
     ho_rec_h session "$HO_RUN_DIR" launch --role worker --name "$new" --cwd "$cwd" --ticket "$t" \
-      --resume "$(jq -r .session_id "$rec")" >/dev/null 2>&1 || rc=$?
+      --resume "$(jq -r .session_id "$rec")" ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
   else
     pack="$(ho_rec_dir)/$t.pack.md"
     ho_rec_pack "$t" "$rec" "$pack"
     ho_rec_h session "$HO_RUN_DIR" launch --role worker --name "$new" --cwd "$cwd" --ticket "$t" \
-      --prompt "$pack" >/dev/null 2>&1 || rc=$?
+      --prompt "$pack" ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
   fi
   ho_ledger_append recover-attempt ticket "$t" name "$new" how "$how" attempt "$n" from "$name" rc "$rc"
   return "$rc"

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "_comment": "Model roles (H-150, design D48): each role maps to a model selector and a reasoning effort for each runtime. A flow step, a check or a model chain names a role; a model name appears only here. The user config may override any entry with models.roles.<role>.<runtime> = {\"model\": ..., \"effort\": ...}. On Claude Code the selector is the runtime's own alias, so the newest version is used. On Codex it is a model family name, passed as it is. Values checked on 2026-11-27 against the installed runtimes and public price lists.",
+  "roles": {
+    "checker": {
+      "claude-code": {"model": "haiku", "effort": "low"},
+      "codex": {"model": "luna", "effort": "low"}
+    },
+    "standard": {
+      "claude-code": {"model": "sonnet", "effort": "medium"},
+      "codex": {"model": "sol", "effort": "medium"}
+    },
+    "strong": {
+      "claude-code": {"model": "opus", "effort": "high"},
+      "codex": {"model": "sol", "effort": "high"}
+    },
+    "strongest": {
+      "claude-code": {"model": "fable", "effort": "high"},
+      "codex": {"model": "astra", "effort": "high"}
+    }
+  }
+}

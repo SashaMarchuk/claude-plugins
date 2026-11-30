@@ -1,0 +1,162 @@
+# The screen gate before the exit command (D42g: type only on an idle session with no dialog and
+# an empty input line; H-135 / D42d: read the status of the session first; H-089 hook log). A
+# close never types over a person's draft, never presses Enter on a dialog and never queues the
+# exit command on a busy session: it types nothing, writes one owner-action line, leaves the
+# session open and exits 1, as a busy close does. All screen text here is synthetic.
+export HO_FAKE_CLAUDE_IDLE=1
+. "$HO_TESTS_DIR/sessions-setup.sh"
+# The Enter delay is a user-config setting (build lead item E).
+set_delay() { jq --argjson d "$1" '.terminal.enter_delay_seconds = $d' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"; }
+fin() { printf '%s/%s.in' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+fout() { printf '%s/%s.out' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+# shown <name>: wait until the fake session has drawn its first screen.
+shown() { local i=0; while [ ! -s "$(fout "$1")" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; }
+rule="────────────────────"
+typed_into() { calls | grep -E "(send-text|key) $(rec "$1" .handle)( |$)" || true; }
+held() { jq -c --arg n "$1" 'select(.kind == "session-close-held" and .name == $n)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+owner_actions() { jq -c --arg t "close session $1" 'select(.kind == "owner-action" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+
+# ---- a draft on the input line (validator probe p_close_draft) ----------------------------------
+launch d1 >/dev/null; shown d1
+p=$(rec d1 .pid)
+printf 'rm -rf the old build and push to prod' >> "$(fin d1)"
+rc=0; out=$("$h" session "$run" close d1 2>&1) || rc=$?
+assert_eq "D42g: close over a draft types nothing and leaves the session open (exit 1)" 1 "$rc"
+assert_eq "D42g: the draft is not submitted with the exit command" "" "$(grep -F 'push to prod/exit' "$(fin d1)" || true)"
+assert_eq "D42g: no text and no Enter reach the drafted session" "" "$(typed_into d1)"
+assert_eq "D42g: the drafted session keeps running" "yes running" "$(alive "$p" && echo yes || echo no) $(rec d1 .status)"
+assert_contains "D42g: the refusal names the draft" "$out" "text typed by a person"
+assert_eq "D42g: one owner-action line and one held record" "1 1" "$(owner_actions d1) $(held d1)"
+assert_eq "D42g: no close request was recorded" "" "$(jq -c 'select(.kind == "session-close-request" and .name == "d1")' "$run/ledger.jsonl")"
+rc=0; "$h" session "$run" close d1 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: a retry on the same draft is held again (exit 1)" 1 "$rc"
+assert_eq "D42g: the retry adds no second owner-action line" "1 2" "$(owner_actions d1) $(held d1)"
+
+# ---- a dialog (no idle input line) --------------------------------------------------------------
+launch g1 >/dev/null; shown g1
+p=$(rec g1 .pid)
+printf 'Pick one of these\n  1. First choice\n  2. Second choice\n' > "$(fout g1)"
+rc=0; out=$("$h" session "$run" close g1 2>&1) || rc=$?
+assert_eq "D42g: close over a dialog types nothing and presses no Enter (exit 1)" "1 " "$rc $(typed_into g1)"
+assert_eq "D42g: the session with the dialog keeps running" yes "$(alive "$p" && echo yes || echo no)"
+assert_contains "D42g: the refusal says no idle input line shows" "$out" "no idle input line"
+assert_eq "D42g: one owner-action line for the dialog" 1 "$(owner_actions g1)"
+
+# ---- a busy session -------------------------------------------------------------------------------
+launch b1 >/dev/null; shown b1
+p=$(rec b1 .pid)
+printf 'Thinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout b1)"
+rc=0; out=$("$h" session "$run" close b1 2>&1) || rc=$?
+assert_eq "H-135: close of a busy session types nothing (exit 1)" "1 " "$rc $(typed_into b1)"
+assert_eq "H-135: the busy session keeps running" yes "$(alive "$p" && echo yes || echo no)"
+assert_contains "H-135: the refusal says the session is busy" "$out" "busy"
+# Once idle again, the same close goes through.
+printf '%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout b1)"
+assert_exit "H-135: the session closes once its screen proves it idle" 0 "$h" session "$run" close b1
+assert_eq "H-135: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# 3a.2 finding O (agent decision under D37, as for the trust owner action): the owner action
+# "close session b1" that the held close wrote no longer holds once b1 closes normally. One
+# owner-action-resolved line records that, and "run status" stops listing it; the ledger keeps
+# the owner action. Another session's held close stays listed.
+resolved() { jq -c --arg t "close session $1" 'select(.kind == "owner-action-resolved" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+oa_listed() { "$h" run status "$run" 2>/dev/null | sed -n '/^owner actions:/,$p' | grep -c "close session $1:" || true; }
+assert_eq "3a.2 O: the normal close resolves the held close's owner action; the ledger keeps both" "1 1" "$(owner_actions b1) $(resolved b1)"
+assert_eq "3a.2 O: run status no longer lists close session b1" 0 "$(oa_listed b1)"
+assert_eq "3a.2 O: the still-held close of another session stays listed" 1 "$(oa_listed d1)"
+assert_eq "3a.2 O: a held close writes no resolved line" "0 0" "$(resolved d1) $(resolved g1)"
+assert_exit "3a.2 O: closing the closed session again is a no-op" 0 "$h" session "$run" close b1
+assert_eq "3a.2 O: and adds no second resolved line" 1 "$(resolved b1)"
+# A held session whose process ended by itself (closed by hand) is marked closed on the next
+# close: its owner action no longer holds either.
+pg=$(rec g1 .pid)
+kill "$pg" 2>/dev/null || true
+assert_eq "3a.2 O: the dialog session's process is gone" yes "$(wait_gone "$pg" && echo yes || echo no)"
+assert_exit "3a.2 O: the close marks the gone session closed" 0 "$h" session "$run" close g1
+assert_eq "3a.2 O: a process-gone close resolves the owner action too" "1 1 0" "$(owner_actions g1) $(resolved g1) $(oa_listed g1)"
+
+# ---- iTerm2: no colour, so idle comes from the hook log -------------------------------------------
+jq '.terminal.app = "iterm2"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+# H-142: a fresh session with no hand-written hook line closes through the hook proof alone: the
+# fake runtime runs the Stop hook of the run settings file it was given, as the real one would.
+launch i0 >/dev/null; shown i0
+p=$(rec i0 .pid) s=$(rec i0 .session_id)
+i=0; while ! grep -qF "\"$s\"" "$run/hooks.jsonl" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "H-142: the Stop hook of the run settings file wrote the session's Stop line" Stop \
+  "$(grep -F "\"$s\"" "$run/hooks.jsonl" 2>/dev/null | jq -r .event | tail -n 1)"
+assert_exit "H-142: on iTerm2 the close of a launched session passes with the hook proof via the run settings file" 0 "$h" session "$run" close i0
+assert_eq "H-142: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+launch i1 >/dev/null; shown i1
+p=$(rec i1 .pid) s=$(rec i1 .session_id)
+# A tool call opened after the last Stop: the hook log does not prove idle.
+jq -cn --arg s "$s" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PreToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_1"}' >> "$run/hooks.jsonl"
+rc=0; out=$("$h" session "$run" close i1 2>&1) || rc=$?
+assert_eq "H-089: with no colour and an open tool call, close types nothing (exit 1)" "1 " "$rc $(typed_into i1)"
+assert_contains "H-089: the refusal names the missing proof" "$out" "hook log does not prove"
+assert_eq "H-089: the session keeps running" yes "$(alive "$p" && echo yes || echo no)"
+# The turn ends: the newest event is Stop and no call is open.
+jq -cn --arg s "$s" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PostToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_1"}' >> "$run/hooks.jsonl"
+jq -cn --arg s "$s" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "Stop", session_id: $s}' >> "$run/hooks.jsonl"
+assert_exit "H-089: with no colour, a hook log whose newest event is Stop proves idle and the close goes through" 0 "$h" session "$run" close i1
+assert_eq "H-089: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# A draft still wins over the hook log.
+launch i2 >/dev/null; shown i2
+p=$(rec i2 .pid)
+printf 'half a sentence' >> "$(fin i2)"
+printf '%s\n> half a sentence\n%s\n' "$rule" "$rule" > "$(fout i2)"
+rc=0; "$h" session "$run" close i2 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: on iTerm2 a draft gets nothing typed even when the hook log shows Stop (exit 1)" "1 " "$rc $(typed_into i2)"
+assert_eq "D42g: that session keeps running" yes "$(alive "$p" && echo yes || echo no)"
+
+# ---- issue #133 item 1: the exit command is typed, the screen is read again, then Enter ----------
+# As delivery does (D42g): Enter goes only when the input line holds exactly the typed exit
+# command and no hold or busy mark appeared; otherwise no Enter, one owner-action line, and the
+# session stays open.
+sent_exit() { calls | grep -cE "send-text $(rec "$1" .handle) /exit$" || true; }
+enter_to() { calls | grep -E "key $(rec "$1" .handle) Enter" || true; }
+jq '.terminal.app = "tmux"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+launch e1 >/dev/null; shown e1
+p=$(rec e1 .pid)
+rc=0; out=$(HO_FAKE_TERM_ECHO_EXTRA=x "$h" session "$run" close e1 2>&1) || rc=$?
+assert_eq "D42g: a key that lands next to the typed exit command gets no Enter (exit 1)" "1 " "$rc $(enter_to e1)"
+assert_eq "D42g: the exit command was typed once, without its Enter" 1 "$(sent_exit e1)"
+assert_eq "D42g: that session keeps running and stays open" "yes running" "$(alive "$p" && echo yes || echo no) $(rec e1 .status)"
+assert_contains "D42g: the refusal says no Enter was sent" "$out" "no Enter was sent"
+assert_eq "D42g: one owner-action line and one held record" "1 1" "$(owner_actions e1) $(held e1)"
+assert_eq "D42g: the closing flag is removed" no "$([ -e "$run/sessions/e1.closing" ] && echo yes || echo no)"
+# A retry finds the typed exit command on the input line: nothing is typed again, and the owner
+# already has the line that tells them so.
+rc=0; "$h" session "$run" close e1 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: a retry over the typed exit command types nothing (exit 1)" "1 1 " "$rc $(sent_exit e1) $(enter_to e1)"
+assert_eq "D42g: the retry adds no second owner-action line" 1 "$(owner_actions e1)"
+
+# A busy mark that appears during the Enter delay gets no Enter.
+cp "$proj/.harness/config.json" "$base/c133.bak"
+set_delay 2
+launch e2 >/dev/null; shown e2
+p=$(rec e2 .pid)
+"$h" session "$run" close e2 > "$base/e2.out" 2>&1 &
+cp2=$!
+i=0; while [ ! -s "$(fin e2)" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+printf 'Thinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$rule" "$rule" > "$(fout e2)"
+rc=0; wait "$cp2" || rc=$?
+cp "$base/c133.bak" "$proj/.harness/config.json"; set_delay 0
+assert_eq "D42g: a busy mark during the Enter delay gets no Enter (exit 1)" "1 " "$rc $(enter_to e2)"
+assert_eq "D42g: that session keeps running" yes "$(alive "$p" && echo yes || echo no)"
+assert_eq "D42g: one owner-action line for it" 1 "$(owner_actions e2)"
+assert_eq "D42g: no ledger line holds screen text" "" "$(grep -F e2 "$run/ledger.jsonl" | grep -F 'Thinking' || true)"
+
+# The normal case: the line holds exactly the exit command, so Enter goes and the session ends.
+launch e3 >/dev/null; shown e3
+p=$(rec e3 .pid)
+assert_exit "D42g: on an exact input line the close sends Enter and goes through" 0 "$h" session "$run" close e3
+ops=$(calls | awk -v h="$(rec e3 .handle)" '$3 == h && ($2 == "send-text" || $2 == "capture" || $2 == "key") { print $2 }' | sed -n '/send-text/,$p' | uniq | paste -sd ' ' -)
+assert_eq "D42g: the text and the Enter are separate calls, with a screen read between them" "send-text capture key" "$ops"
+assert_eq "D42g: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# Item I (build lead, from the real iTerm2 check): a screen re-read that passes writes one ledger
+# line with a fixed phrase and no screen text; a held close writes none.
+reread() { jq -c --arg n "$1" 'select(.kind == "session-close-reread" and .name == $n)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+assert_eq "I: the passed re-read before Enter writes one ledger line" 1 "$(reread e3)"
+assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "session-close-reread" and .name == "e3") | .result' "$run/ledger.jsonl")" "the input line held exactly the exit command"
+assert_eq "I: the line holds the session ID and no screen text" "yes" \
+  "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
+assert_eq "I: a held close writes no re-read line" "0 0" "$(reread e1) $(reread e2)"

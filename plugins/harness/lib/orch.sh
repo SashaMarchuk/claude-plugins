@@ -481,7 +481,11 @@ ho_orch_step_result() {
   local srec sx
   srec="$HO_RUN_DIR/sessions/$(ho_orch_session "$base").json"
   if [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then
-    sx=$(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') || sx=""
+    # Only the last attempt's exit counts: the launcher is done (ended, or every model failed).
+    sx=""
+    if [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; then
+      sx=$(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') || sx=""
+    fi
     if [ -z "$sx" ]; then
       [ -f "$res" ] && [ ! -L "$res" ] && { echo "working $t $s"; return 0; }
     elif [ ! -f "$res" ] || [ -L "$res" ]; then

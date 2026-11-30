@@ -146,7 +146,8 @@ ho_rec_pack() {
     printf '\n'
     printf '## Step reports\n\n%s\n\n' "${reports:-none}"
     printf '## Ticket text and thread\n\n'
-    ho_rec_h tickets show "$t" 2>/dev/null || printf '(the ticket could not be read)\n'
+    # The text a session gets (H-022, H-144): a change the run did not accept stays out.
+    ho_rec_h intake "$HO_RUN_DIR" text "$t" 2>/dev/null || printf '(the ticket could not be read)\n'
   } > "$out"
 }
 

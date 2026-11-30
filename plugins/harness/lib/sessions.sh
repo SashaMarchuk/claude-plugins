@@ -710,7 +710,7 @@ ho_session_launcher_text() {
     # wrapper, whose own command line carries the session ID (the runtime's has none); it waits
     # for the runtime, keeps its standard output as the step's output and its exit code as the
     # proof (<name>.out, <name>.exit). A trailing command keeps the shell from replacing itself.
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; "$@" < /dev/null > "$o"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x"; "$@" < /dev/null > "$o"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
     printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; shift 4; exec "$@"'"'"' ho-session %s %s %s %s "$@"\n' \
@@ -1142,6 +1142,13 @@ ho_session_launch_one() {
   deadline=$(( $(date +%s) + $(ho_cfg_int '.session.boot_timeout_seconds' 120) ))
   while [ "$(date +%s)" -le "$deadline" ]; do
     pid=$(ho_session_pidfile_pid "$pidfile" "$sid")
+    # D37-RUNTIME-2: a run with no terminal session may end before it is seen twice. Its exit
+    # code, written by this launch once the launcher is done (ended, or every model failed),
+    # proves that it ran; the orchestrator reads the result from it.
+    if [ "$mode" = noninteractive ] && [ -s "${pidfile%.pid}.exit" ] \
+      && { [ -e "${pidfile%.pid}.ended" ] || [ -e "${pidfile%.pid}.failed" ]; }; then
+      stable=2; break
+    fi
     if [ -n "$pid" ] && ho_session_identity "$pid" "$sid"; then
       if [ "$pid" = "$last" ]; then stable=$((stable + 1)); else stable=0; last=$pid; fi
       [ "$stable" -ge 2 ] && break
@@ -1172,7 +1179,7 @@ ho_session_launch_one() {
     troot="" treal=""
   fi
   if [ -n "$treal" ] && ! ho_live_transcript_root_ok "$treal"; then treal=""; fi
-  ho_session_set "$rec" '.pid = ($p | tonumber) | .status = "running" | .started = $ts
+  ho_session_set "$rec" '.pid = (if $p == "" then null else ($p | tonumber) end) | .status = "running" | .started = $ts
       | (if $t != "" then .transcript_root = $t else . end)
       | (if $t != "" and $r != "" then .transcript_prefix_real = $r else . end)' --arg p "$pid" --arg ts "$(ho_now)" --arg t "$troot" --arg r "$treal" || {
     printf 'harness: session %s runs as pid %s but its record could not be written\n' "$name" "$pid" >&2

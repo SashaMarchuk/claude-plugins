@@ -58,3 +58,26 @@ assert_contains "D37-INTAKE-6: the ticket returns to execution from validation" 
 assert_contains "H-023: that worker gets the new change" "$(cat "$run/orch/$t/execute.prompt.md")" "Add a full stop."
 assert_eq "H-023: the earlier change is not given again" "" "$(grep -F 'Say hello in capitals.' "$run/orch/$t/execute.prompt.md" || true)"
 assert_eq "H-046: nothing was merged with a change pending" 0 "$(ledger_n merge-confirmed)"
+
+# After a change-return, every result after the execution step is stale (D37-INTAKE-6, H-055):
+# a question during the re-run of execute (no new commit), then an unblock, re-runs execute,
+# re-runs the later steps, and reaches ready only on a new commit with a new verdict.
+oldsha=$(rec "$t" .sha)
+printf 'blocked: which full stop?\n' > "$run/orch/$t/execute.result"
+out=$(tick)
+assert_contains "setup: the re-run of execute asks a question" "$out" "blocked $t step execute"
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
+out=$(tick)
+assert_contains "setup: after the unblock the ticket is taken again" "$out" "start $t"
+assert_contains "D37-INTAKE-6: after the unblock the ticket re-runs execute" "$out" "launched $t execute"
+assert_eq "D37-INTAKE-6: it does not go to ready on the old commit" 0 "$(printf '%s\n' "$out" | grep -c "ready $t" || true)"
+pass execute; tick >/dev/null
+out=$(tick)
+assert_contains "D37-INTAKE-6: the steps after execute run again, though they have older results" "$out" "launched $t code-review"
+pass code-review; tick >/dev/null
+out=$(tick)
+assert_contains "setup: the lane is ready again" "$out" "ready $t t$t"
+assert_eq "H-055: ready only on a new commit" yes "$([ "$(rec "$t" .sha)" != "$oldsha" ] && echo yes || echo no)"
+out=$(tick)
+assert_contains "H-055: a new validator judges the new commit; the old verdict does not count" "$out" "launched $t validator"
+assert_eq "H-046: still nothing merged" 0 "$(ledger_n merge-confirmed)"

@@ -32,7 +32,7 @@ line=$(grep "^exec" "$HO_FAKE_CODEX_LOG" 2>/dev/null | head -n 1 || true)
 assert_contains "H-075: the second runtime's launcher runs its non-interactive command" "$line" "exec"
 assert_contains "D37-RUNTIME-2: a review step on it runs read-only" "$line" "--sandbox	read-only"
 assert_contains "H-150: it gets the role's model for that runtime" "$line" "-m	sol"
-assert_contains "H-075: it gets the step's prompt" "$line" "Code review"
+assert_contains "H-075: it gets the step's prompt" "$line" "step code-review"
 assert_eq "H-075: the main runtime gets no launch for that step" "$nclaude" "$(wc -l < "$base/claude.log" | tr -d ' ')"
 i=0; out=""
 while [ "$i" -lt 20 ]; do out=$(tick); case $out in *"step-done $t code-review"*) break ;; esac; sleep 0.5; i=$((i + 1)); done

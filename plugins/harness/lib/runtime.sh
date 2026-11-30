@@ -136,6 +136,8 @@ ho_flow_plan() {
   ho_flow_load "$1"
   HO_FLOW_NAME=$1
   rows=$(ho_flow_plan_rows "$1") || exit $?
+  # --json: the rows as the engine uses them (the orchestrator launches each step from them).
+  [ "${2-}" != --json ] || { printf '%s\n' "$rows"; return 0; }
   printf '%s\n' "$rows" | jq -r '"\(.n)\t\(.id)\t\(.when)\t\(.title)\t\(.runtime)\t\(.mode)\t\(.owner)\t\(.note)\t\(.launch)"'
 }
 

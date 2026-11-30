@@ -442,8 +442,17 @@ ho_orch_launch_step() {
   done <<EOF
 $(sed 's/^/change /' "$d/notes.pending" 2>/dev/null)
 EOF
+  # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
+  # step on a runtime with no terminal session runs read-only.
+  local plan rt=""
+  local -a rtargs=()
+  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$s" 'select(.id == $s)') || rc=$?
+  [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
+  rt=$(printf '%s' "$plan" | jq -r '.runtime')
+  rtargs=(--runtime "$rt")
+  [ "$(printf '%s' "$plan" | jq -r '.mode + " " + .kind')" != "noninteractive review" ] || rtargs+=(--read-only)
   rc=0
-  ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
+  ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
     0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"
        # H-023: the proof that each accepted change reached a worker, once, naming the session.
@@ -465,6 +474,25 @@ ho_orch_step_result() {
   local t=$1 s=$2 res first next base
   res="$(ho_orch_dir)/$t/$s.result"
   base=$(ho_orch_get "$t" session)
+  # D37-RUNTIME-2: a step on a runtime with no terminal session ends with its process. Its result
+  # is read only after the exit: the result file it wrote, or else the first line of its output
+  # when that is a result line and the exit was 0 (a read-only review cannot write the file). Any
+  # other end fails closed.
+  local srec sx
+  srec="$HO_RUN_DIR/sessions/$(ho_orch_session "$base").json"
+  if [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then
+    sx=$(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') || sx=""
+    if [ -z "$sx" ]; then
+      [ -f "$res" ] && [ ! -L "$res" ] && { echo "working $t $s"; return 0; }
+    elif [ ! -f "$res" ] || [ -L "$res" ]; then
+      rm -f "$res"
+      first=$(awk 'NF { print; exit }' "${srec%.json}.out" 2>/dev/null | tr -d '\r')
+      case $sx:$first in
+        0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
+        *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" > "$res" ;;
+      esac
+    fi
+  fi
   if [ ! -f "$res" ] || [ -L "$res" ]; then
     local live
     live=$(ho_orch_h session "$HO_RUN_DIR" status "$(ho_orch_session "$base")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown

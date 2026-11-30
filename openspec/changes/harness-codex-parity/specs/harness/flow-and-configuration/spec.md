@@ -23,6 +23,14 @@ Decided: design.md D37-RUNTIME-1, D53
 - **WHEN** the flow configuration sets the execution step to run on Codex, and the Codex success path or the comparison run of H-157 has not passed for this release
 - **THEN** the start output marks the step as experimental
 
+#### Scenario: Execution on Codex needs careful checking
+- **WHEN** the user wants the execution step to run on Codex
+- **THEN** it runs there only when the flow config names Codex for that step, and the harness marks it experimental until both release checks of H-157 pass (design.md D37-RUNTIME-2, D53)
+
+#### Scenario: Execution on Codex is experimental
+- **WHEN** the user looks at running the execution step on Codex in a release where the checks of H-157 have not both passed
+- **THEN** the harness offers it as experimental (design.md D30, D53)
+
 ### Requirement: H-078 The same workflow runs on Codex and Claude Code where local setup allows
 The same workflow, for example GSD, SHOULD run on both Codex and Claude Code. If that needs harness changes, the harness SHALL include them. A workflow set up for one runtime only SHALL be offered for setup on the other one, or its steps SHALL go to the runtime that has it (H-159).
 

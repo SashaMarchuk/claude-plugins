@@ -929,7 +929,7 @@ ho_session_launch_one() {
   fi
   # PR-5 (H-114, D28c): no session of an account that waits for a limit reset starts (74).
   local lwait
-  if lwait=$(ho_limits_open_until "${acct_name:-default}"); then
+  if lwait=$(ho_limits_wait_active "${acct_name:-default}"); then
     printf 'harness: account %s waits for a limit reset (until %s); the session was not launched\n' "${acct_name:-default}" "$lwait" >&2
     return "$HO_EXIT_PAUSED"
   fi

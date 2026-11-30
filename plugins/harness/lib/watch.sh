@@ -269,6 +269,7 @@ ho_watch_limit_looks() {
   s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.limit_look_seconds' 60)
   [ $((now - $(jq -r '.last_limit_look // 0' <<<"$s"))) -ge "$every" ] || return 0
   ho_watch_save "$(jq -c --argjson now "$now" '.last_limit_look = $now' <<<"$s")"
+  ho_limits_end_due
   for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
     [ "$(jq -r 'if type == "object" then (.status // "") else "" end' "$f" 2>/dev/null)" = running ] || continue

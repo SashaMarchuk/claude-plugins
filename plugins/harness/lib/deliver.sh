@@ -857,7 +857,7 @@ ho_session_deliver() {
   fi
   # PR-5 (H-114, D28c): while the session's account waits for a limit reset nothing is sent to it.
   local lwait
-  if [ -f "$HO_RUN_DIR/sessions/$name.json" ] && lwait=$(ho_limits_open_until "$(ho_limits_session_account "$name")"); then
+  if [ -f "$HO_RUN_DIR/sessions/$name.json" ] && lwait=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
     printf 'harness: the account of session %s waits for a limit reset (until %s); nothing was sent\n' "$name" "$lwait" >&2
     return "$HO_EXIT_PAUSED"
   fi

@@ -1003,6 +1003,9 @@ ho_screen_watch() {
       return 0
       ;;
     permission)
+      # --no-wait is the watch script's look, which runs no model session and sends no key
+      # (H-096): a permission prompt is left to delivery and the session's own path.
+      [ "$nowait" -eq 0 ] || { printf 'permission\n'; return 0; }
       # H-052, D37-AUTONOMY-1: lib/permission.sh answers only under the analyse setting.
       ho_perm_handle "$name" "$dir/$name.txt" >/dev/null || return $?
       printf 'permission\n'

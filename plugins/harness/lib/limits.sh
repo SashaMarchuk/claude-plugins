@@ -347,7 +347,7 @@ ho_limits_wait() {
 # Agent decision (D37): the wait is driven by the watch script and not by "run tick", because on
 # one account the orchestrator stops at the same limit and would not call the tick.
 
-HO_LIMITS_CONTINUE_TEXT="The subscription limit has reset. Continue your task from where you stopped."
+HO_LIMITS_CONTINUE_TEXT="The wait is over. Continue your task from where you stopped."
 
 # ho_limits_open_until <account>: the until of the account's open limit wait; exit 1 when none.
 ho_limits_open_until() {
@@ -355,6 +355,33 @@ ho_limits_open_until() {
   u=$(ho_ledger_events | jq -sr --arg a "$1" '[.[] | select((.kind == "wait-begin" or .kind == "wait-end") and .reason == "limit" and .account == $a)] | last // {} | if .kind == "wait-begin" then (.until | tostring) else "" end' 2>/dev/null) || u=""
   [ -n "$u" ] || return 1
   printf '%s\n' "$u"
+}
+
+# ho_limits_wait_active <account>: the until of the account's open limit wait while it still
+# holds (before until + limits.resume_margin_seconds); exit 1 when none holds. A wait whose time
+# has passed holds nothing back, also when no look has ended it yet (no running session, or a
+# reboot): the gates of session deliver and session launch use this.
+ho_limits_wait_active() {
+  local u m
+  u=$(ho_limits_open_until "$1") || return 1
+  m=$(ho_cfg_int '.limits.resume_margin_seconds' 60 2>/dev/null) || m=60
+  case $u in '' | *[!0-9]*) return 1 ;; esac
+  [ "$(date +%s)" -lt $(( u + m )) ] || return 1
+  printf '%s\n' "$u"
+}
+
+# ho_limits_end_due: end every open limit wait whose time has passed (result reset), or every
+# open one while a STOP is in force (result stopped). The watch script calls it each look round,
+# so a wait ends per account even when no session of that account runs.
+ho_limits_end_due() {
+  local a st=1
+  ho_stopped 2>/dev/null && st=0
+  for a in $(ho_ledger_events | jq -sr '[.[] | select((.kind == "wait-begin" or .kind == "wait-end") and .reason == "limit") | .account] | unique | .[] | strings' 2>/dev/null); do
+    ho_limits_account_ok "$a" || continue
+    ho_limits_open_until "$a" >/dev/null || continue
+    if [ "$st" -eq 0 ]; then ho_ledger_append wait-end reason limit account "$a" result stopped
+    elif ! ho_limits_wait_active "$a" >/dev/null; then ho_ledger_append wait-end reason limit account "$a" result reset; fi
+  done
 }
 
 # ho_limits_until <account>: the reset time to wait for: the latest reset of the account's windows
@@ -422,6 +449,7 @@ ho_limits_look() {
       digest=$(ho_screen_digest "$HO_RUN_DIR/screen/$name.txt" 2>/dev/null || echo none)
       if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$digest" 'select(.kind == "limit-hit" and .session == $n and .digest == $d)' >/dev/null 2>&1; then
         ho_ledger_append limit-hit session "$name" account "$a" digest "$digest"
+        ho_limits_wait_active "$a" >/dev/null || ho_limits_end_due
         ho_limits_open_until "$a" >/dev/null || ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
       elif ! ho_limits_open_until "$a" >/dev/null && ho_limits_stop_ended "$name" && ! ho_stopped 2>/dev/null; then
         # A STOP ended the wait of this hit and the run was resumed: the session still waits.
@@ -446,7 +474,13 @@ ho_limits_look() {
     HO_DELIVER_LIMIT_RESET=1 HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" deliver "$name" \
       --text "$HO_LIMITS_CONTINUE_TEXT" --id "ho-limit-$(date +%s)" >/dev/null 2>&1 || rc=$?
     ho_ledger_append limit-continue session "$name" account "$a" rc "$rc"
-    if [ "$rc" -eq 0 ]; then echo continued; else echo "not-continued $rc"; fi
+    if [ "$rc" -eq 0 ]; then echo continued; else
+      # The third failed try: one owner action, and no more tries for this hit.
+      ho_limits_pending "$name" || ho_ledger_append owner-action title "session $name did not continue after a limit reset" \
+        why "the continue instruction was not delivered after 3 tries (last exit $rc)" \
+        command "harness session $HO_RUN_DIR status $name" verify "the session works again, or it is closed and recovery takes over"
+      echo "not-continued $rc"
+    fi
     return 0
   fi
   echo clear

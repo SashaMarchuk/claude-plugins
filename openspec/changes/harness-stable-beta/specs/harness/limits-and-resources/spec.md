@@ -68,6 +68,7 @@ Source: interview 2026-11-24 R21.3
 
 ### Requirement: H-107 Per-stage and heavy-operation limits
 The harness SHALL support limits per stage, such as a browser or UI check, next to the overall worker cap, and one shared limit for heavy operations. The owner left the choice of heavy operations to the orchestrator or a recommended list; as an agent decision, a default list is fixed and stage and heavy limits default to 1 (design.md D26). The orchestrator MAY extend the list but MUST NOT raise a limit.
+Decided: design.md D37-LIMITS-7
 Source: interview 2026-11-24 R21.4, R21.5; D26
 
 #### Scenario: A running session needs a heavy or stage slot under a soft stop (design.md D37-LIFECYCLE-7)
@@ -93,6 +94,19 @@ Source: interview 2026-11-24 R21.4, R21.5; D26
 #### Scenario: The orchestrator extends the heavy list
 - **WHEN** the orchestrator finds an operation that is not on the default list and judges it heavy
 - **THEN** that operation counts as heavy, and no limit is raised
+
+#### Scenario: The holder releases its heavy or stage slot (design.md D37-LIMITS-7)
+- **WHEN** a session releases a heavy or stage slot, and its session name and session ID match the slot record
+- **THEN** the harness frees the slot
+
+#### Scenario: Another caller tries to release a heavy or stage slot (design.md D37-LIMITS-7)
+- **WHEN** any caller other than the holder session releases a heavy or stage slot
+- **THEN** the harness refuses, the slot stays held, and the message names the owner's way out
+
+#### Scenario: The owner forces a heavy or stage slot free (design.md D37-LIMITS-7)
+- **WHEN** the owner forces the release of a heavy or stage slot
+- **THEN** the harness frees it only from a terminal, after the owner types the session name, and only when the holder is not working or starting
+- **AND** it writes one line to the run ledger, the same as for a worker slot
 
 ### Requirement: H-108 Resource usage is logged as history to recommend concurrency
 The harness SHALL log CPU, memory and process usage during runs, and keep these records as history. From that history the harness MAY recommend values during configuration: the total number of parallel tickets and the number per stage. How a recommendation is shown is an agent decision (design.md D26b).

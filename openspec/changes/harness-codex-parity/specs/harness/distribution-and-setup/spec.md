@@ -1,23 +1,30 @@
 ## ADDED Requirements
 
 ### Requirement: H-157 Test depth for each runtime and role
-Before a release, Claude Code as the orchestrator SHALL be tested fully on the real terminals (H-142). Codex SHALL be tested on its main success path for terminal control, as orchestrator and as worker. A comparison run SHALL show that both runtimes give the same result. A Codex orchestrator launching Claude Code SHALL NOT be required in the tests.
+Before a release, Claude Code as the orchestrator SHALL be tested fully on the real terminals (H-142). Codex SHALL be tested on its main path in full, in both roles, plus one comparison run with Claude Code. A Codex orchestrator launching Claude Code SHALL NOT be tested. Error, limit and recovery cases SHALL be tested only with a Claude Code orchestrator.
 
-Source: owner decision 2026-11-26 (review page, item 3): RP3.7, RP3.11, RP3.22
-Decided: design.md D53
+Source: owner decision 2026-11-26 (review page, item 3): RP3.7, RP3.11, RP3.22; owner decision 2026-11-29
+Decided: design.md D53, D61
 
 #### Scenario: The release checks for Codex
 - **WHEN** the release checklist runs
-- **THEN** it runs the Codex success path on tmux and on iTerm2, with Codex as orchestrator and as worker, and records the result
+- **THEN** it runs the Codex main path on tmux and on iTerm2: launch, prompt delivery, screen read and close
+- **AND** it runs that path with Codex as orchestrator and as worker, and records the result
 
 #### Scenario: The comparison run
 - **WHEN** the release checklist runs
 - **THEN** one ticket flow runs once with Codex and once with Claude Code in the same roles, and the release records whether both give the same result
+- **AND** this is the only comparison run
 - **AND** if they differ, Codex execution stays experimental in that release
 
 #### Scenario: Codex launching Claude Code
 - **WHEN** the release checklist runs
-- **THEN** a Codex orchestrator launching Claude Code sessions is not required in it, and the "tested with" list says whether it was tested
+- **THEN** it does not test a Codex orchestrator launching Claude Code sessions, and the "tested with" list says so
+
+#### Scenario: Error, limit and recovery cases
+- **WHEN** the release checklist runs
+- **THEN** it tests error, limit and recovery cases with Claude Code as the orchestrator only
+- **AND** the "tested with" list says that these cases are not tested with Codex as the orchestrator
 
 ### Requirement: H-164 The plugin and the marketplace also install in Codex
 The harness plugin SHALL install and work in Codex too, and every plugin in the marketplace SHOULD. The marketplace layout MAY change for this. A current Claude Code user SHALL keep getting updates without a reinstall. A test SHALL prove that a skill of the plugin runs in both tools.

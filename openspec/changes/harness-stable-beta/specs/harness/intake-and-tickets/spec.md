@@ -213,7 +213,7 @@ Source: interview 2026-11-24 R5.6
 If a ticket is marked ready but is not ready, the harness SHALL NOT start work on it, and SHALL change its status so that it no longer counts as ready. The reaction SHALL be configurable and SHALL depend on the autonomy level. The handling MUST stay simple. The default reaction and how it varies are an agent decision on the owner's delegation (design.md D7).
 
 Source: interview 2026-11-24 R5.7; D7
-Decided: design.md D37-INTAKE-5
+Decided: design.md D37-INTAKE-5, D37-INTAKE-10
 
 #### Scenario: A ready ticket fails the readiness check
 - **WHEN** a ticket with the ready label fails the readiness check and the reaction in force is `ask`
@@ -233,6 +233,13 @@ Decided: design.md D37-INTAKE-5
 #### Scenario: The reaction is not set under another profile
 - **WHEN** the reaction is not set in config and the autonomy profile is not `full`
 - **THEN** the harness uses `ask`: the ticket goes to `blocked` with numbered questions and the next ticket is taken
+
+#### Scenario: The readiness check gives no verdict (design.md D37-INTAKE-10)
+- **WHEN** the readiness judge gives no answer within its time limit, or gives output that cannot be read
+- **THEN** the harness runs the judge once more
+- **AND** if the verdict is still unknown, the ticket goes to `blocked`, not to `needs-review`, and work does not start
+- **AND** the harness posts one ticket comment that the readiness check gave no answer twice and the ticket waits for a person
+- **AND** it writes one owner-action line, and run status lists the ticket
 
 ### Requirement: H-017 Unique local ticket numbers under concurrent adds
 The local ticket backend SHALL give every new ticket a number that no other ticket has. This MUST hold when two or more tickets are added at the same time. The fix that already exists as a hand patch SHALL move into the plugin code.

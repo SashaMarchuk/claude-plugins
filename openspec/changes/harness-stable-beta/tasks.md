@@ -147,7 +147,7 @@ Before the beta release, only 21.1, 21.2 and one typical scenario of 21.3 are re
 
 - [ ] 21.1 Isolation self-test of the eval lane; verify the installed 0.6.0 and its data are unchanged (R27.14, R27.15)
 - [ ] 21.2 Clean install by the guide in a separate config folder
-- [ ] 21.3 One typical scenario end to end before the release; about 10 scenarios across flows, trackers and profiles after it, with an observer terminal on every step's logs (R27.10, R27.12, R27.16; D64)
+- [ ] 21.3 One typical scenario end to end before the release; it passes when the ticket reaches the final state of the configured profile with no hand fix: done under a merge profile, needs-review on its local branch under safe (D37-DISTRIBUTION-4); about 10 scenarios across flows, trackers and profiles after it, with an observer terminal on every step's logs (R27.10, R27.12, R27.16; D64)
 - [ ] 21.4 Flow matrix: GSD under several profiles, superpowers variants, one third-party skill collection the owner named, `custom-eval` (R16.4)
 - [ ] 21.5 Grilling cases: OpenSpec on and off, each with GSD grilling and the grilling skill of that third-party collection, plus a present `openspec/` with the setting off (R30.4, D41)
 - [ ] 21.6 Every notification flow, end to end (R28.10)

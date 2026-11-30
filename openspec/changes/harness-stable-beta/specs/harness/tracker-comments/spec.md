@@ -70,6 +70,15 @@ Source: interview 2026-11-24 R1.9, R20.12; D2
 - **WHEN** the records name a step as done but its result does not exist
 - **THEN** the harness repeats that step, as set in design.md D2
 
+#### Scenario: Run status shows the ticket's own state (design.md D37-COMMENTS-5)
+- **WHEN** a person reads run status
+- **THEN** each ticket shows its state from the tracker, and the lane's phase as a second field
+- **AND** a ticket in needs-review never shows done, even when its lane has finished
+
+#### Scenario: The tracker does not give a ticket's state (design.md D37-COMMENTS-5)
+- **WHEN** the tracker does not list a ticket, or the read fails
+- **THEN** run status shows the ticket's state as unknown, never the lane phase
+
 ### Requirement: H-029 Statuses, comments and descriptions are standardised across flows
 The harness SHALL use one standard set of ticket statuses and one standard form for the comments and descriptions it writes, whichever flow a project uses. Each flow SHALL describe what it writes to the ticket, within that standard.
 

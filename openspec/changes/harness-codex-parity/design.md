@@ -36,7 +36,7 @@ See proposal.md, Why. The source is the owner's review-page answers of 2026-11-2
 - RP4.4 — «А після перевірка чи ці налаштування можливі. Наприклад якщо обрали GSD та Codex + Claude Code то чи встановлений GSD для двох систем та він синхронізований для співзаміни команд тощо. Тут мало детермінізму буде, тому скоріш за все це буде окремий скіл для цього в плагіні.»
 - RP4.5 — «Також у мене є розуміння, що цей плагін маркетплейс тільки для клод кода. Треба буде зробити так, щоб для кодекса цей плагін також працював. Може через NPM якось тощо. Проресьорчи бест практіси для цього. Може для цього треба буде змінити мій маркетплейс. І це окей зробити так, щоб усі скіли інші також працювали в codex чи в іншій системі»
 
-This change builds on `harness-stable-beta`: its runtime profiles (D31, D37-RUNTIME-1, D37-RUNTIME-2), the names rule (D37-FLOW-1), the trust boundary (D37-FLOW-8), the model roles (H-150, D48), the check after each action (H-148, D46), the confidence log (H-149, D47) and the readiness check (H-154, D52).
+This change builds on `harness-stable-beta`: its runtime profiles (D31, D37-RUNTIME-1, D37-RUNTIME-2), the names rule (D37-FLOW-1), the trust boundary (D37-FLOW-8), the model roles (H-150, D48), the check after each action (H-148; narrowed to exact checks in `harness-1-0-x`, D71) and the readiness check (H-154; `harness doctor` in `harness-1-0-x`, D68). The confidence log (H-149, D47) was dropped there.
 
 ## Goals / Non-Goals
 

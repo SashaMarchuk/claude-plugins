@@ -25,7 +25,7 @@ Source: interview 2026-11-24 R10.5; D13
 - **AND** it does not update a pinned or summary comment to match
 
 #### Scenario: Harness tells its own comments from human replies
-- **WHEN** the harness reads a ticket's comments after a restart
+- **WHEN** the harness reads a GitHub ticket's comments after a restart
 - **THEN** it tells which comments it wrote and which a human wrote, from the comment's account and the documented machine line, as set in design.md D13
 - **AND** a comment with a machine line from any other account counts as a human comment
 
@@ -44,13 +44,13 @@ Source: interview 2026-11-24 R4.7, R4.8; D5
 - **THEN** the harness MAY skip the status-change comment, as set in design.md D5
 
 ### Requirement: H-027 The configured tracker is the source of truth; nothing is duplicated into another tracker
-The configured tracker SHALL record all statuses and history and SHALL be the source of truth. The tracker MUST be configurable; GitHub is the default. With another tracker, the harness MUST NOT duplicate tickets, statuses or comments into GitHub. Notification channels are optional additions that mirror tracker questions and events; for answers they carry back, the tracker stays the source of truth.
+The configured tracker SHALL record all statuses and history and SHALL be the source of truth. The tracker MUST be configurable. With another tracker, the harness MUST NOT duplicate tickets, statuses or comments into GitHub. Notification channels are optional additions that mirror tracker questions and events; for answers they carry back, the tracker stays the source of truth.
 
 Source: interview 2026-11-24 R10.6, R28.2, R29.2, R29.3, R29.4
 
 #### Scenario: Another tracker is configured
-- **WHEN** a project uses ClickUp as its tracker
-- **THEN** the harness writes statuses, questions and reports to ClickUp only
+- **WHEN** a project uses the local ticket files as its tracker
+- **THEN** the harness writes statuses, questions and reports to those files only
 - **AND** nothing about the ticket appears in GitHub issues
 
 #### Scenario: A channel and the tracker disagree
@@ -58,7 +58,7 @@ Source: interview 2026-11-24 R10.6, R28.2, R29.2, R29.3, R29.4
 - **THEN** the harness acts on what the tracker shows
 
 ### Requirement: H-028 Ticket states and step records let a run resume from real progress
-Each ticket's state and its record of finished steps SHALL be kept in the tracker, so the harness can resume after a failure. On return, it SHALL read each ticket's state, see which steps are done, and move the ticket to the next step or status. The owner delegated the state set, step record and step-result check to best-practice research for software factories; the default is in design.md D2.
+On GitHub and on the local ticket files, each ticket's state and its record of finished steps SHALL be kept in the tracker, so the harness can resume after a failure. On return, it SHALL read each ticket's state, see which steps are done, and move the ticket to the next step or status. The owner delegated the state set, step record and step-result check to best-practice research for software factories; the default is in design.md D2.
 
 Source: interview 2026-11-24 R1.9, R20.12; D2
 
@@ -80,7 +80,7 @@ Source: interview 2026-11-24 R1.9, R20.12; D2
 - **THEN** run status shows the ticket's state as unknown, never the lane phase
 
 ### Requirement: H-029 Statuses, comments and descriptions are standardised across flows
-The harness SHALL use one standard set of ticket statuses and one standard form for the comments and descriptions it writes, whichever flow a project uses. Each flow SHALL describe what it writes to the ticket, within that standard.
+The harness SHALL use one standard set of ticket statuses and one standard form for the comments and descriptions it writes, whichever flow a project uses.
 
 Source: interview 2026-11-24 R16.3 (including the confirmed restatement of item 16); D2 (step names)
 
@@ -108,9 +108,9 @@ Source: interview 2026-11-24 R10.2; D1, D2
 - **AND** the ticket carries only the needs-review state label
 
 ### Requirement: H-031 Unblock command, usable only by people with write access
-The harness SHALL provide a command that returns a blocked ticket to ready, removing the blocked state as it does. Only a person with write access to the repository, or higher, MAY unblock a ticket; a request from anyone else, or with unconfirmed access, MUST NOT unblock it. Unblock and label-cleanup tests: build-time rule R10.3, design.md Build-time rules, tasks.md 13.2.
+On GitHub and on local tickets, the harness SHALL provide a command that returns a blocked ticket to ready and removes the blocked state. Only a person with write access to the repository, or higher, MAY unblock a ticket; a request from anyone else, or with unconfirmed access, MUST NOT unblock it.
 
-Decided: design.md D37-COMMENTS-4 (the unblock command and its two forms)
+Decided: design.md D37-COMMENTS-4 (the unblock command and its two forms); tests: build-time rule R10.3, tasks.md 13.2
 Source: interview 2026-11-24 R10.2, R10.4, R4.3
 
 #### Scenario: A writer unblocks a ticket
@@ -142,22 +142,16 @@ Source: interview 2026-11-24 R10.2, R10.4, R4.3
 - **THEN** the harness refuses it, and the ticket stays blocked, because only a person may unblock a ticket
 
 ### Requirement: H-032 Questions to a human go to the ticket as numbered items, and the session closes
-When a worker needs a human, or a ticket lacks detail, the harness SHALL ask in the configured tracker's comments (GitHub by default): numbered questions in one new comment, with the ticket marked as waiting for an answer. The worker's session SHALL then close while other tickets continue. Human-need pre-check: agent decision, design.md S8-11. The orchestrator decides how work resumes (R11.4, H-092).
+When a ticket lacks detail at pickup, the harness SHALL ask numbered questions in one new tracker comment and mark the ticket as waiting for an answer. When a worker needs a human, the harness SHALL post its question in one new comment and mark the ticket the same way. The worker's session SHALL then close while other tickets continue. The orchestrator decides how work resumes (R11.4, H-092).
 
-Source: interview 2026-11-24 R11.1, R11.6, R29.1; S8-11
-
-#### Scenario: Worker needs two answers
-- **WHEN** a worker needs two answers from a human
-- **THEN** the ticket gets one new comment with questions 1 and 2
-- **AND** the ticket is marked as waiting for an answer
-- **AND** the worker's session closes
+Source: interview 2026-11-24 R11.1, R11.6, R29.1; S8-11 (the human-need pre-check)
 
 #### Scenario: Other tickets continue
 - **WHEN** one ticket is waiting for an answer and other tickets are ready
 - **THEN** the harness keeps working on the other tickets
 
 ### Requirement: H-033 Only a confirmed writer's reply resumes the ticket; other replies move it to needs-review
-Only a reply from a person with confirmed write access, or higher, SHALL return a waiting ticket to work. A reply from a person without write access, or whose access cannot be confirmed, SHALL change the ticket's status to needs-review and MUST NOT resume the ticket.
+On GitHub, only a reply from a person with confirmed write access, or higher, SHALL return a waiting ticket to work. A reply from a person without write access, or whose access cannot be confirmed, SHALL change the ticket's status to needs-review and MUST NOT resume the ticket.
 
 Source: interview 2026-11-24 R11.2, R11.3
 Decided: design.md D37-COMMENTS-2 (identity data)
@@ -177,7 +171,7 @@ The harness SHALL identify who wrote each answer and SHALL record that author in
 Source: interview 2026-11-24 R29.6; D13
 
 #### Scenario: Answer arrives through a channel
-- **WHEN** a person answers in a notification channel and the harness writes the answer into the tracker
+- **WHEN** a person answers in a notification channel and the harness writes the answer into GitHub or the local ticket files
 - **THEN** the recorded comment names that person as the author, not the harness account
 
 #### Scenario: Author field in a harness comment and platform author differ
@@ -189,7 +183,7 @@ Source: interview 2026-11-24 R29.6; D13
 - **THEN** the harness ignores the field and treats the platform author as the author, as set in design.md D13
 
 ### Requirement: H-035 Answers from unmapped authors need revalidation by a writer
-An answer whose author maps to a tracker account with write access or higher SHALL be trusted. An answer whose author cannot be mapped, or has no write access, MUST NOT be applied until a person with write access revalidates it. Until then, the ticket SHALL move to needs-review, as in H-033 (agent decision under D37, design.md D37-COMMENTS-1).
+On GitHub, an answer whose author maps to a tracker account with write access or higher SHALL be trusted. An answer whose author cannot be mapped, or has no write access, MUST NOT be applied until a person with write access revalidates it. Until then, the ticket SHALL move to needs-review, as in H-033 (agent decision under D37, design.md D37-COMMENTS-1).
 
 Source: interview 2026-11-24 R29.7; agent decision D37-COMMENTS-1 (from R11.2, R11.3)
 Decided: design.md D37-COMMENTS-2, D37-COMMENTS-3
@@ -212,20 +206,16 @@ Decided: design.md D37-COMMENTS-2, D37-COMMENTS-3
 - **THEN** the harness records the answer with its author but does not apply it
 - **AND** the ticket moves to needs-review until a person with write access revalidates the answer
 
-### Requirement: H-144 Every session reads the ticket's current comments and labels before it starts work
-Before a session starts work on a ticket, it SHALL read the ticket's current comments and labels from the tracker, so it works from the current state and not from an older copy. Reading SHALL NOT change who may change a ticket: what a comment may change stays as H-019 to H-023 and H-033 set it, and comment text reaches the session only as untrusted data (H-018).
+### Requirement: H-144 Every session reads the ticket's current comments before it starts work
+Before a session starts work on a ticket, it SHALL read the ticket's current comments from the tracker, so it works from the current state and not from an older copy. Reading SHALL NOT change who may change a ticket: what a comment may change stays as H-019 to H-023 and H-033 set it, and comment text reaches the session only as untrusted data (H-018).
 
 Source: owner answer to interview question X4
 Decided: design.md D9a
 
 #### Scenario: A session starts work on a ticket
 - **WHEN** a session is about to start work on a ticket
-- **THEN** it first reads the ticket's current comments and labels from the tracker
+- **THEN** it first reads the ticket's current comments from the tracker
 
 #### Scenario: A comment arrived before the session started
 - **WHEN** a writer adds a comment to a ticket after pickup and before a session starts work on it
 - **THEN** that session has read the comment before it starts work
-
-#### Scenario: A comment from a person without write access
-- **WHEN** the current comments include one from a person without write access
-- **THEN** the session reads it as untrusted data and applies no change from it (H-021)

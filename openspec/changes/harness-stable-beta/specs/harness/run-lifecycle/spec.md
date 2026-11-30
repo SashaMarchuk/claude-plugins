@@ -74,28 +74,22 @@ Source: interview 2026-11-24 R20.3; S8-20a
 - **THEN** the orchestrator starts work on that ticket again
 
 ### Requirement: H-083 One ticket can start out of turn at top priority
-The harness SHALL let the owner start development of one specific ticket. While other work is active, the owner SHALL be able to launch a ticket out of turn, and the harness SHALL carry it to the end at the highest priority. How a ticket is marked as urgent: see design.md D3.
+While other work is active, the owner SHALL be able to launch a ticket out of turn, and the harness SHALL carry it to the end at the highest priority. How a ticket is marked as urgent: see design.md D3.
 Source: interview 2026-11-24 R2.1, R2.2; D3
-
-#### Scenario: Single ticket, no run active
-- **WHEN** no run is active and the owner starts development of one ticket
-- **THEN** the harness runs that one ticket
 
 #### Scenario: Urgent ticket during an active run with a free slot
 - **WHEN** a run is active, the owner marks a ticket as urgent, and a worker slot is free
 - **THEN** the urgent ticket starts before any other queued ticket and runs to the end
 
-### Requirement: H-084 Other tickets pause when no slot is free, soft or hard by urgency
-When an urgent ticket arrives and the concurrency limit leaves no free slot, the harness SHALL pause other tickets to make room, soft or hard by the incoming ticket's urgency. A soft pause SHALL finish only the current step or the whole ticket; a hard pause SHALL stop execution at once. Which ticket pauses, the default type and how it continues: design.md D3.
+
+### Requirement: H-084 Other tickets pause when no slot is free
+When an urgent ticket arrives and the concurrency limit leaves no free slot, the harness SHALL pause other tickets to make room. A soft pause SHALL finish the current step. Which ticket pauses, the default type and how it continues: design.md D3.
 Source: interview 2026-11-24 R2.3, R2.4; D3
 
 #### Scenario: No free slot, soft pause
 - **WHEN** an urgent ticket arrives, no slot is free, and a soft pause applies
-- **THEN** a running ticket finishes its current step (or the whole ticket, by the chosen variant) and pauses, and the urgent ticket takes its slot
+- **THEN** a running ticket finishes its current step and pauses, and the urgent ticket takes its slot
 
-#### Scenario: No free slot, hard pause
-- **WHEN** an urgent ticket arrives, no slot is free, and a hard pause applies
-- **THEN** a running ticket stops at once and the urgent ticket takes its slot
 
 ### Requirement: H-085 Soft, hard and custom stop categories reused across the harness
 The harness SHALL define two general stop categories, soft and hard, which may have sub-variants, plus a custom stop that passes the owner's own message (from his agreement to a restatement). Every part of the harness that stops or pauses work SHALL reuse these categories. The owner's variants are recommendations; final set: design.md D25.
@@ -159,13 +153,10 @@ Source: interview 2026-11-24 R20.7, R20.8; D25; S8-20b; S8-27; CTX-exact-pid
 - **WHEN** a session has not parked within the configured wait (default 120 seconds) after a hard stop by message was issued
 - **THEN** the engine writes one record for that session and force-closes it by its exact process ID, and sessions that parked are closed the normal way (design.md D37-LIFECYCLE-6)
 
-#### Scenario: Hard stop by message while the service is down
-- **WHEN** the owner chooses a hard stop by message and the harness knows that the service is down
-- **THEN** the harness sends no message and closes the run's sessions as in the immediate hard stop (design.md D37-LIFECYCLE-6)
 
 ### Requirement: H-088 Automatic recovery after sleep, failure or reboot; asking first is a setting
 After the laptop sleeps, a failure occurs, or the machine reboots, the harness SHALL resume the last run's sessions and continue where it stopped. By default it SHALL do this without asking. A setting SHALL let the owner require permission first. After a reboot, recovery begins at the next harness start (agent decision, design.md D32).
-Decided: design.md D37-LIFECYCLE-1, D37-LIFECYCLE-2, D42h, D42i
+Decided: design.md D37-LIFECYCLE-1, D37-LIFECYCLE-2, D42h
 Source: interview 2026-11-24 R20.10 (confirmed restatement), R20.11; D32
 
 #### Scenario: Wake after sleep, default setting
@@ -186,30 +177,8 @@ Source: interview 2026-11-24 R20.10 (confirmed restatement), R20.11; D32
 
 #### Scenario: The terminal app was quit or restarted during a run (design.md D42h)
 - **WHEN** the terminal app was quit or restarted during a run and some of the run's sessions are no longer alive
-- **THEN** the harness reads the session registry, leaves every session whose process is alive, and resumes each other session by its recorded ID under its recorded account label (H-139)
-- **AND** each resumed session has a live process within 60 seconds
+- **THEN** the harness reads the session registry, leaves every session whose process is alive, and resumes each other session by its recorded ID
 
-#### Scenario: The orchestrator stopped on an error after sleep (design.md D42i)
-- **WHEN** the machine wakes, the orchestrator is alive, and its last turn ended with an API error
-- **THEN** the watch script sends the orchestrator a continue instruction with an id, at most 3 times, 2 minutes apart
-- **AND** with the service reachable and the machine awake, the first goes out within 3 minutes of the wake
-- **AND** if the orchestrator still does not run again, it is restarted as H-098 states
-
-#### Scenario: A worker stopped on an error after sleep (design.md D42i)
-- **WHEN** the orchestrator runs after a wake, a worker is alive, and the worker's last turn ended with an API error
-- **THEN** the orchestrator sends that worker a continue instruction with an id, at most 3 times, 2 minutes apart
-- **AND** if the worker still does not run, it is handled as a hung session (H-091)
-- **AND** before a resume by ID, a worker process that is still alive is closed the normal way, never by force
-
-#### Scenario: The orchestrator and a worker both stopped after sleep (design.md D42i)
-- **WHEN** the machine wakes, and the orchestrator and a worker both ended their last turn with an API error
-- **THEN** the watch script continues the orchestrator first, and the worker gets nothing until the orchestrator runs again
-- **AND** the orchestrator then checks the worker and sends it the continue instruction
-
-#### Scenario: The service is down or the machine sleeps again (design.md D42i)
-- **WHEN** a continue instruction is due and the service is down
-- **THEN** nothing is sent (H-095), and the count does not advance until the service is back
-- **AND** when the machine sleeps again before the instruction is sent, the count does not advance, and the instruction is due again after the next wake
 
 ### Requirement: H-138 The machine stays awake during a run and while an attended controlling session lives
 While a run is active, the harness SHALL hold one wake assertion for the whole run, not a chain of short ones. It SHALL also hold one for an attended session that controls the harness, for as long as that session lives. Each assertion SHALL end with its process. A setting SHALL switch each one off. See design.md D42j.

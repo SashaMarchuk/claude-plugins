@@ -354,7 +354,7 @@ The owner should look at these first, because they change the shape of the sessi
 
 ### Owner review-page answers (owner decision 2026-11-26, review page)
 
-"Owner decision 2026-11-26 (review page, item N)" marks the owner's answers to the "For the owner" items of PR #100, given on the review page on 2026-11-26. Each requirement cites the passages of his words by RP ID; the passages are in the table below. The values below are agent decisions on those answers, from research done on 2026-11-27. The owner can overturn any of them in one line. Requirements H-145 to H-154 are in this change. The Codex parity and routing answers are in the change `harness-codex-parity` (H-155 to H-164), planned for the release after this beta.
+"Owner decision 2026-11-26 (review page, item N)" marks the owner's answers to the "For the owner" items of PR #100, given on the review page on 2026-11-26. Each requirement cites the passages of his words by RP ID; the passages are in the table below. The values below are agent decisions on those answers, from research done on 2026-11-27. The owner can overturn any of them in one line. Requirements H-145 to H-154 were written in this change; H-150 shipped, and the rest moved to `harness-1-0-x` (see "Moved to harness-1-0-x"). The Codex parity and routing answers are in the change `harness-codex-parity` (H-155 to H-164), planned for the release after this beta.
 
 
 #### Owner's words (review page, 2026-11-26)
@@ -458,6 +458,71 @@ The owner should look at these first, because they change the shape of the sessi
   - Layer 2, the skill: the exact call form of each step on each runtime; version sync between runtimes; prompt text written for the other runtime; an optional deep probe that makes one small call per runtime. The probe uses quota, so it is off unless the person says yes.
   - Unconfirmed items read "unknown", never "ready".
   - Codex skill folders come from the runtime profile and include both `~/.codex/skills` and `~/.agents/skills`, because the installed Codex uses both.
+
+## Moved to harness-1-0-x (decision of 2026-11-30)
+
+`1.0.0-beta.1` was released on 2026-11-30 without the items below. The owner decided to release, re-validate what was not built, and finish it after the release (2026-11-30). Each item below moved to the change `harness-1-0-x`. Where a requirement was partly built, this change keeps only the built part. Group 1 = re-validated (open to the owner's veto); group 2 = owner decision of 2026-11-29; group 3 = carried unchanged.
+
+- H-145 (detect the repository's automatic reviewer): removed → group 1, narrowed to one configured reviewer that the setup suggests.
+- H-146 (wait for the reviewer, round limit): removed → group 1, kept as written.
+- H-147 (short wait with no reviewer): removed → group 1, kept with default 0.
+- H-061 (review comments handled by default): the engine check and its trust rule stay; running it in a run → group 1, built as written.
+- H-062 (unconfigured comments shown to a human): same split as H-061 → group 1.
+- H-148 (check after each terminal action): the exact level-1 checks stay; the second sample and three more hook events → group 1; the model level is dropped.
+- H-149 (confidence log by version): dropped; returns if the owner keeps the model level of H-148.
+- H-133 (sessions survive the terminal app): removed → group 1, kept as written.
+- H-134 (run starts without the terminal app): removed → group 1, narrowed: no 5-minute re-check, no automatic re-open.
+- H-151 (start check against this machine): the H-072 gates, the start check stop and the 0.6.0 refusal stay; the rest → group 1, as "every start runs `harness doctor`".
+- H-152 (short first setup): the configuration skill, the committed config first, thresholds after a yes and never picking a flow stay; scan-first, five questions and one final save → group 1, kept.
+- H-153 (setup evaluation): removed → group 2.
+- H-154 (readiness check): removed → group 1, narrowed to the engine command `harness doctor`.
+- H-110 (threshold actions): the refusal of `hard_stop` stays; the hard stop at a threshold → group 2.
+- H-108 (usage history): the terminal app load scenario (D42m) and task 16.3 are dropped; they return if the session host of H-133 is not built.
+- H-005 (one intake flow): adding a ticket from the terminal on a tracker without labels → group 3.
+- H-008 (write access for the ready trigger): a bot's trigger judged by the access of the person it acts for → group 3.
+- H-019 (changes watched during work): the watch outside GitHub → group 3.
+- H-021 (a non-writer's change becomes a new ticket): the same path outside GitHub → group 3.
+- H-025 (one comment format): telling the harness's own comments by account on a tracker without labels → group 3.
+- H-027 (the tracker is the source of truth): GitHub as the default, set by config; a full tracker without labels → group 3.
+- H-028 (step records for resume): step records on a tracker without labels → group 3.
+- H-029 (one standard across flows): each flow says what it writes to the ticket → group 3.
+- H-031 (unblock command): unblock on a tracker without labels → group 3.
+- H-032 (numbered questions): a worker's several questions as separate numbered items → group 3.
+- H-033 (only a writer's reply resumes): reading replies outside GitHub → group 3.
+- H-034 (answer author recorded): writing a channel answer into a tracker without labels → group 3.
+- H-035 (unmapped answers need revalidation): the same rules outside GitHub → group 3.
+- H-144 (a session reads the ticket first): reading labels, and a non-writer's comment passed as untrusted data → group 3.
+- H-041 (full autonomy must work): no hidden lock (a remarks verdict and a repository with no CI still stop it) → group 3.
+- H-044 (configurable PR opening point): an opening point before the validator → group 3.
+- H-047 (merge gate): the classifier that merges when it is sure → group 3.
+- H-049 (production deploy in an own profile): the deploy step and its post-deploy checks → group 3.
+- H-051 (failed smoke test reaction): the reaction "fix" → group 3.
+- H-054 (the block records the checks done): the flow's checks and the listed checks not done → group 3.
+- H-058 (remarks follow the autonomy level): the fix round → group 3.
+- H-059 (browser check): the block's note on a switched-off check → group 3.
+- H-060 (verify-and-prove skill): the setup offer → group 3.
+- H-001 (default workflow, confirmed once): the confirmation at the first `run start` with no `.harness` folder, and the unattended attention notice → group 3.
+- H-072 (a missing confirmation stops and asks once): the same two parts → group 3.
+- H-077 (agent language): the language for the orchestrator, the context watcher and the readiness judge → group 3.
+- H-150 (model roles): a flow step that names a role, and the start check for every role → group 3; its scenario for the model check of H-148 is dropped with that level.
+- H-115 (notification channels): channels wired through a connector → group 3.
+- H-123 (connections checked before the build): the run start runs the check → group 3.
+- H-124 (every notification flow checked): removed, already deferred by D64 → group 3.
+- H-083 (one ticket out of turn): one ticket when no run is active → group 3.
+- H-084 (pause other tickets): the hard pause that stops a busy ticket, and the soft pause of the whole ticket → group 3.
+- H-087 (hard stop variants): a hard stop by message that reads a known outage by itself → group 3.
+- H-088 (automatic recovery): the continue after sleep (D42i), and the recorded account and the 60-second bound at reopen → group 3.
+- H-090 (inspect a session): a low-cost model reader and the report of sub-sessions → group 3.
+- H-092 (resume by ID first): reopen in the session's existing terminal → group 3.
+- H-132 (a time limit on terminal app calls): a check before each action, and "not answering" within 6 seconds by default → group 3.
+- H-135 (never close under a busy session): "only the view closes", which needs the session host → group 3.
+- H-136 (clean launch environment): an allow-list environment, parent-session variables removed, a check after launch → group 3.
+- H-139 (a session keeps its first account): a resume reads the record; "unknown" with no record → group 3.
+- H-106 (out-of-memory lowers the cap): a stopped container reported in a run → group 3.
+- H-107 (stage and heavy-work limits): flow steps that take the slots → group 3.
+- H-142 (real terminals before a release): the iTerm2 check by the message route → group 3.
+- Decisions affected: D42b and D42c (session host, run without the app), D42m (dropped), D44 and D45 (reviewer detection and wait), D46 level 3 and D47 (dropped), D50 and D52 (narrowed), D51 (the first setup is not built; its evaluation is group 2), D42i (the continue after sleep), D37-FLOW-4 (the attention notice), and in D37-VERIFICATION-5 and D37-FLOW-8 the reviewer wait and the `auto` reviewer value. Each stays here as the record of what was decided; harness-1-0-x design.md D67 to D79 says what applies now.
+- Tasks: see tasks.md; each moved task says so in one line.
 
 ## Build-time rules
 

@@ -196,7 +196,7 @@ Decided: design.md D37-FLOW-5 (where the local file lives, that it is not commit
 - **AND** the repository's shared ignore file is unchanged
 
 ### Requirement: H-072 A missing confirmation stops the harness and asks once
-With no confirmed config for the project on this machine, the harness SHALL stop development and ask once. A committed config SHALL need the person's yes on this machine. With no config anywhere, the harness SHALL offer the default of H-001. A saved user default SHALL count only when the repo holds no config. An unattended run SHALL stop and raise an attention notice, and MUST NOT pick silently.
+With no confirmed config for the project on this machine, the harness SHALL stop development and ask once. A committed config SHALL need the person's yes on this machine. With no config anywhere, the harness SHALL offer the default of H-001. A saved user default SHALL count only when the repo holds no config. An unattended run SHALL stop, and MUST NOT pick silently.
 
 Source: interview 2026-11-24 R17.9; owner decision 2026-11-26
 Decided: design.md D37-FLOW-4
@@ -212,13 +212,13 @@ Decided: design.md D37-FLOW-4
 - **THEN** the harness guides the person through creating a new workflow
 
 #### Scenario: Nothing is configured anywhere
-- **WHEN** the harness starts with no local selection, the repo holds no config, and the user settings hold no confirmed default
+- **WHEN** the harness starts in a project that has a `.harness` folder, with no local selection, the repo holds no config, and the user settings hold no confirmed default
 - **THEN** the harness stops, offers the default (the GSD flow with OpenSpec) and names the configuration skill, which recommends a flow the person already uses (H-069)
 - **AND** on yes, it writes the local file that records the confirmation, and asks whether to save the confirmation in the user settings
 - **AND** the person may pick another flow or requirements format through the configuration skill instead
 
 #### Scenario: A confirmed default is saved in the user settings
-- **WHEN** the harness starts with no local selection, the repo holds no config, and the user settings hold a confirmed default
+- **WHEN** the harness starts in a project that has a `.harness` folder, with no local selection, the repo holds no config, and the user settings hold a confirmed default
 - **THEN** the run starts without a question
 - **AND** the local file records that the confirmation came from the user settings
 
@@ -234,7 +234,7 @@ Decided: design.md D37-FLOW-4
 
 #### Scenario: An unattended start with no confirmation
 - **WHEN** an automatic restart, a resume or another unattended start finds no confirmation at the project level or the user level
-- **THEN** it stops and raises an attention notice
+- **THEN** it stops with a message
 - **AND** it picks no flow, no requirements format and no config
 
 #### Scenario: A developer without the harness is not blocked
@@ -372,7 +372,7 @@ Decided: design.md D37-FLOW-7
 - **THEN** the engine refuses it and installs nothing
 
 ### Requirement: H-077 Selectable agent language, English by default
-The user SHALL be able to select the language in which the agent communicates. The default language MUST be English.
+The user SHALL be able to select the language in which the worker and validator sessions communicate. The default language MUST be English.
 
 Source: interview 2026-11-24 R28.9
 
@@ -382,7 +382,7 @@ Source: interview 2026-11-24 R28.9
 
 #### Scenario: Another language is selected
 - **WHEN** the user selects another language
-- **THEN** the agent communicates in that language
+- **THEN** the worker and validator sessions communicate in that language
 
 ### Requirement: H-078 The same workflow runs on Codex and Claude Code where local setup allows
 The same workflow, for example GSD, SHOULD run on both Codex and Claude Code (the owner called this the ideal). If that needs harness changes, the harness SHALL include them. The agent's current assessment: installing a workflow for Codex is local setup (design.md D31).
@@ -401,22 +401,18 @@ Source: interview 2026-11-24 R24.5, R24.6; D31 (split from H-075)
 - **WHEN** running the same workflow on both runtimes needs a change in the harness
 - **THEN** that change is made in the harness
 
-### Requirement: H-150 Steps and checks name a model role, not a model
-A flow step, a check or a helper call SHALL name a model role, not a model. The roles SHALL be at least: cheap checker, standard, strong and strongest. One data file SHALL map each role to a model for each runtime. The user MAY change the mapping.
+### Requirement: H-150 Checks and model chains name a model role, not a model
+A check, a helper call or an entry of a model chain SHALL name a model role, not a model. The roles SHALL be at least: cheap checker, standard, strong and strongest. One data file SHALL map each role to a model for each runtime. The user MAY change the mapping.
 
 Source: owner decision 2026-11-26 (review page, item 3): RP3.9, RP3.18
 Decided: design.md D48, D37-FLOW-9
 
-#### Scenario: A check asks for the cheap checker
-- **WHEN** the check of H-148 runs on Claude Code
-- **THEN** the harness takes the model for the cheap checker role on Claude Code from the mapping file
-
 #### Scenario: The user changes a role
-- **WHEN** the user maps the strong role on Codex to another model in the user config
-- **THEN** every step that names the strong role and runs on Codex uses that model
+- **WHEN** the user maps the checker role on the main runtime to another model in the user config
+- **THEN** the readiness judge uses that model when the config sets no `models.checker`
 
 #### Scenario: A role has no model for a runtime
-- **WHEN** a step names a role that the mapping does not give for the step's runtime
+- **WHEN** the checker role has no model for the main runtime
 - **THEN** the run stops at start and names the role and the runtime
 - **AND** it never picks a model by itself
 

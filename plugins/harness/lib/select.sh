@@ -117,22 +117,42 @@ ho_sel_digest() {
   else sha256sum | cut -d' ' -f1; fi
 }
 
-# ho_sel_record <config-file>: the record of the approved profile, {profile, fields, digest}.
+# ho_sel_effective <config-file>: the autonomy profile the engine would run by with this
+# committed config selected, from every layer (the committed file, the user config, the
+# defaults): {profile, fields}, fields keyed like the ranking. It uses the engine's own lookup
+# (ho_au_resolve) with the project config pinned to the file, so the record and the run cannot
+# differ. A profile that cannot be resolved is recorded as null; the run refuses it anyway.
+ho_sel_effective() {
+  local prof
+  prof=$(
+    HO_SEL_PIN=$1
+    ho_sel_project_config() { printf '%s\n' "$HO_SEL_PIN"; }
+    ho_au_resolve 2>/dev/null
+  ) || prof=""
+  if [ -z "$prof" ]; then printf '%s' '{"profile":null,"fields":null}'; return 0; fi
+  printf '%s' "$prof" | jq -c '{profile: .name, fields: (del(.name, .source) | with_entries(.key |= "autonomy." + .))}'
+}
+
+# ho_sel_record <config-file>: the record of the approved profile, {profile, fields, effective,
+# digest}. profile and fields are the values the committed file gives; effective is the
+# profile the run would use (H-036: a committed config never raises it without a yes here).
 ho_sel_record() {
-  local f=$1 prof pj body
+  local f=$1 prof pj body eff
   prof=$(jq -r '.autonomy.profile // (.guardrails.never_push | if . == true then "safe" elif . == false then "draft-pr" else empty end) // empty' "$f" 2>/dev/null) || return 78
   pj=null
   case " $HO_AU_READY " in
     *" $prof "*) [ -n "$prof" ] && pj=$(jq -c . "$(ho_au_dir)/$prof.json" 2>/dev/null) || pj=null ;;
   esac
   [ "$prof" != custom ] || pj=$(jq -c '.autonomy.custom // null' "$f")
-  body=$(jq -cS --slurpfile r "$(ho_sel_ranking)" --argjson p "$pj" --arg name "$prof" '
+  eff=$(ho_sel_effective "$f") || return 78
+  body=$(jq -cS --slurpfile r "$(ho_sel_ranking)" --argjson p "$pj" --arg name "$prof" --argjson e "$eff" '
     . as $c
     | {profile: (if $name == "" then null else $name end),
        fields: (reduce ($r[0].fields | keys[]) as $k ({};
          . + {($k): (if ($k | startswith("autonomy.")) and $k != "autonomy.always_human_paths"
                      then (($p // {})[$k | ltrimstr("autonomy.")])
-                     else ($c | try getpath($k | split(".")) catch null) end)}))}' "$f" 2>/dev/null) || return 78
+                     else ($c | try getpath($k | split(".")) catch null) end)})),
+       effective: $e}' "$f" 2>/dev/null) || return 78
   printf '%s' "$body" | jq -c --arg d "$(printf '%s' "$body" | ho_sel_digest)" '. + {digest: $d}'
 }
 
@@ -225,7 +245,10 @@ ho_sel_select() {
   rec=$(ho_sel_record "$f") || { ho_sel_err "cannot read the recorded fields of $f"; return 78; }
   ho_sel_write "$proj" "$(jq -nc --arg n "$1" --argjson a "$rec" --arg ts "$(ho_now)" \
     '{schemaVersion: 2, config: $n, approved: $a, selected: $ts}')" || return
-  printf 'selected %s; approved profile: %s\n' "$1" "$(printf '%s' "$rec" | jq -r '.profile // "none (the user config or the safe default)"')"
+  printf 'selected %s; approved profile: %s; effective profile: %s\n' "$1" \
+    "$(printf '%s' "$rec" | jq -r '.profile // "none (the user config or the safe default)"')" \
+    "$(printf '%s' "$rec" | jq -r '.effective as $e | if $e.profile == null then "cannot be resolved (a run refuses it)"
+      else "\($e.profile) (push \($e.fields["autonomy.push"]), pr \($e.fields["autonomy.pr"]), merge \($e.fields["autonomy.merge"]), deploy_production \($e.fields["autonomy.deploy_production"]))" end')"
 }
 
 # ---- save-default [--flow F] [--format openspec|none]: the confirmation for other projects -------
@@ -288,7 +311,10 @@ ho_sel_gate() {
       if [ -z "$rec" ]; then
         ho_sel_stop "$unattended" "the selection of $name holds no record of the approved profile (as after an upgrade). Select it again with /harness:config"; return
       fi
-      body=$(printf '%s' "$rec" | jq -cS '{profile, fields}' 2>/dev/null) || body=""
+      if ! printf '%s' "$rec" | jq -e 'has("effective")' >/dev/null 2>&1; then
+        ho_sel_stop "$unattended" "the selection of $name holds no record of the effective autonomy (as after an upgrade). Select it again with /harness:config"; return
+      fi
+      body=$(printf '%s' "$rec" | jq -cS '{profile, fields, effective}' 2>/dev/null) || body=""
       if [ -z "$body" ] || [ "$(printf '%s' "$body" | ho_sel_digest)" != "$(printf '%s' "$rec" | jq -r '.digest // ""')" ]; then
         ho_sel_stop "$unattended" "the record of the approved profile does not match its digest. Select $name again with /harness:config"; return
       fi
@@ -297,9 +323,19 @@ ho_sel_gate() {
       if [ -n "$raises" ]; then
         ho_sel_stop "$unattended" "the committed config $name now gives more autonomy than was approved on this machine: $(printf '%s' "$raises" | paste -sd ',' - | sed 's/,/, /g'). Review the change and select it again with /harness:config"; return
       fi
-      if [ "$(printf '%s' "$new" | jq -c '.digest')" != "$(printf '%s' "$rec" | jq -c '.digest')" ]; then
+      # The effective profile, from every layer: a raise stops too, wherever it comes from.
+      if [ "$(printf '%s' "$new" | jq -c '.effective.profile')" != null ]; then
+        raises=$(ho_sel_raises "$(printf '%s' "$rec" | jq -c '.effective')" "$(printf '%s' "$new" | jq -c '.effective')") || raises="the record cannot be compared"
+        if [ -n "$raises" ]; then
+          ho_sel_stop "$unattended" "the effective autonomy profile with $name selected ($(printf '%s' "$new" | jq -r '.effective.profile'), from the committed config, the user config or the defaults) now gives more than was approved on this machine: $(printf '%s' "$raises" | paste -sd ',' - | sed 's/,/, /g'). Review the change and select $name again with /harness:config"; return
+        fi
+      fi
+      # An effective profile that cannot be resolved is refused by the run (78); no yes was given,
+      # so the record stays as approved.
+      if [ "$(printf '%s' "$new" | jq -c '.effective.profile')" != null ] \
+        && [ "$(printf '%s' "$new" | jq -c '.digest')" != "$(printf '%s' "$rec" | jq -c '.digest')" ]; then
         ho_sel_write "$proj" "$(printf '%s' "$s" | jq -c --argjson a "$new" '.approved = $a')" || return 1
-        ho_sel_err "notice: the committed config $name lowered a recorded setting; the record is updated"
+        ho_sel_err "notice: the autonomy with $name selected was lowered; the record is updated"
       fi
       return 0
     fi

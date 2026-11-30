@@ -1,0 +1,60 @@
+# An accepted ticket change reaches the worker at the next step boundary, and before the merge
+# it returns the ticket to the execution step from any later point (H-020, H-022, H-023;
+# D9, D37-INTAKE-3, D37-INTAKE-6). The note file stands for a change the intake accepted
+# (t_intake_changes.sh covers the acceptance). Agent decision (D37): the execution step is the
+# flow step "execute"; a flow without one goes back to its first step.
+RUN_STEPS='["plan","execute","code-review"]'
+. "$HO_TESTS_DIR/run-setup.sh"
+note() { # <n> <text>: a change the intake accepted for the ticket
+  mkdir -p "$run/notes/$t"; printf 'A change from alice (comment %s).\n\n%s\n' "$1" "$2" > "$run/notes/$t/$1.md"
+}
+assert_contains "setup: the first step runs" "$out" "launched $t plan"
+
+pass plan; tick >/dev/null
+out=$(tick)
+assert_contains "setup: the execution step runs" "$out" "launched $t execute w$t-execute"
+printf 'hello\n' > "$wt/greeting.txt"; git -C "$wt" add greeting.txt && git -C "$wt" commit -qm "add greeting"
+pass execute; tick >/dev/null
+out=$(tick)
+assert_contains "setup: code review runs" "$out" "launched $t code-review"
+
+# A change accepted while the last step runs waits for the step boundary (D37-INTAKE-3).
+note 3 "Say hello in capitals."
+out=$(tick)
+assert_contains "D37-INTAKE-3: a running step is not interrupted by the change" "$out" "working $t code-review"
+assert_eq "D37-INTAKE-3: nothing is handed over before the boundary" 0 "$(ledger_n change-delivered)"
+pass code-review
+out=$(tick)
+assert_contains "setup: the last step is done" "$out" "step-done $t code-review"
+out=$(tick)
+assert_eq "D37-INTAKE-6 H-022: the change returns the ticket to execution, not to ready" "0 1" \
+  "$(printf '%s\n' "$out" | grep -c "ready $t" || true) $(printf '%s\n' "$out" | grep -c "launched $t execute" || true)"
+wname=$(printf '%s\n' "$out" | sed -n "s/^launched $t execute //p")
+assert_contains "H-023: the worker of the execution step gets the change as a note" "$(cat "$run/orch/$t/execute.prompt.md")" "Say hello in capitals."
+assert_eq "H-023: the note's delivery names the session that got it" 1 \
+  "$(jq -c --arg s "$wname" 'select(.kind == "change-to-worker" and .session == $s)' "$run/ledger.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
+
+# Executed again; on the way to the merge a change arrives during validation.
+printf 'HELLO\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "capitals"
+pass execute; tick >/dev/null
+out=$(tick)
+assert_contains "setup: code review runs again" "$out" "launched $t code-review"
+assert_eq "H-023: a note is given to a worker once" "" "$(grep -F 'Say hello in capitals.' "$run/orch/$t/code-review.prompt.md" || true)"
+pass code-review; tick >/dev/null
+out=$(tick)
+assert_contains "setup: the lane is ready" "$out" "ready $t t$t"
+out=$(tick)
+assert_contains "setup: the validator starts" "$out" "launched $t validator v$t"
+note 5 "Add a full stop."
+vs=$(sid_of "v$t")
+HO_SESSION_NAME=v$t HO_SESSION_ID=$vs "$h" verify "$run" tests "t$t" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
+printf 'passed\nfine\n' > "$run/orch/$t/verdict.md"
+HO_SESSION_NAME=v$t HO_SESSION_ID=$vs "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" < "$run/orch/$t/verdict.md" >/dev/null
+out=$(tick)
+assert_eq "D37-INTAKE-6: a change accepted before the merge stops the merge path" 0 "$(printf '%s\n' "$out" | grep -c "verdict $t passed" || true)"
+out="$out
+$(tick)"
+assert_contains "D37-INTAKE-6: the ticket returns to execution from validation" "$out" "launched $t execute"
+assert_contains "H-023: that worker gets the new change" "$(cat "$run/orch/$t/execute.prompt.md")" "Add a full stop."
+assert_eq "H-023: the earlier change is not given again" "" "$(grep -F 'Say hello in capitals.' "$run/orch/$t/execute.prompt.md" || true)"
+assert_eq "H-046: nothing was merged with a change pending" 0 "$(ledger_n merge-confirmed)"

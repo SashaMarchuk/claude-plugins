@@ -185,6 +185,45 @@ hp config select alice >/dev/null 2>&1
 assert_eq "D12: a user profile still beats a project never_push false" full "$(hp autonomy show | jq -r .name)"
 printf '%s\n' '{"schemaVersion":2}' > "$user/config.json"
 
+# ---- D37-FLOW-8 (b), H-036: the record covers the effective autonomy, from every layer ----------
+# The user config selects custom; the committed config names no profile; a later commit adds
+# autonomy.custom. The effective profile then comes from the committed file and must stop.
+safe_custom='{"gates":{},"push":false,"pr":"none","pr_open":"none","merge":"never","post_merge":false,"deploy_production":false,"remarks":"human","allow_zero_tests":false}'
+loose_custom='{"gates":{},"push":true,"pr":"ready","pr_open":"none","merge":"always","post_merge":true,"deploy_production":true,"remarks":"fix","allow_zero_tests":true}'
+jq -n --argjson c "$safe_custom" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}' > "$user/config.json"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1
+assert_eq "D37-FLOW-8: the record names the effective profile" custom "$(sel .approved.effective.profile)"
+assert_eq "D37-FLOW-8: the record keeps the effective fields" never "$(sel '.approved.effective.fields["autonomy.merge"]')"
+assert_eq "D37-FLOW-8: the effective profile as selected starts" 0 "$(rc_of hp config gate --unattended)"
+cp "$proj/.harness/local.json" "$base/local.before"
+jq -n --argjson c "$loose_custom" '{schemaVersion: 2, autonomy: {custom: $c}}' > "$proj/.harness/config.alice.json"
+assert_eq "D37-FLOW-8 H-036: a committed autonomy.custom under a user custom profile stops the unattended gate" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "D37-FLOW-8: the stop names a raised effective field" "$(cat "$base/err")" "autonomy.deploy_production"
+assert_contains "D37-FLOW-8: the unattended stop raises an attention notice" "$(cat "$base/err")" "attention"
+assert_eq "D37-FLOW-8: the record is not changed by the raise" same "$(cmp -s "$proj/.harness/local.json" "$base/local.before" && echo same || echo changed)"
+assert_eq "D37-FLOW-8: run new stops too" 73 "$(rc_of hp run new)"
+hp config select alice >/dev/null 2>&1
+assert_eq "D37-FLOW-8: a new yes on this machine lets it start" 0 "$(rc_of hp config gate --unattended)"
+# A raise of the effective profile from the user layer stops too; a lowering is accepted.
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"safe"}}' > "$user/config.json"
+hp config select alice >/dev/null 2>&1
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"full"}}' > "$user/config.json"
+assert_eq "D37-FLOW-8: a raised effective profile from the user config stops" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "D37-FLOW-8: the stop says the effective autonomy changed" "$(cat "$base/err")" "effective"
+hp config select alice >/dev/null 2>&1
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"gated"}}' > "$user/config.json"
+assert_eq "D37-FLOW-8: a lowered effective profile starts" 0 "$(rc_of hp config gate --unattended)"
+assert_eq "D37-FLOW-8: a lowering updates the effective record" gated "$(sel .approved.effective.profile)"
+# A record from before the effective part (as after an upgrade) is a missing record.
+jq '.approved |= (del(.effective, .digest)) | .approved.digest = ""' "$proj/.harness/local.json" > "$base/l"
+d=$(printf '%s' "$(jq -cS '.approved | {profile, fields}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
+assert_eq "D37-FLOW-8: a record without the effective autonomy stops" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "D37-FLOW-8: the stop asks for a new selection, as for a missing record" "$(cat "$base/err")" "no record of the effective autonomy"
+printf '%s\n' '{"schemaVersion":2}' > "$user/config.json"
+
 # ---- H-127 D33a: the skill and its aliases ----------------------------------------------------
 c="$HO_PLUGIN_ROOT/commands"
 assert_eq "H-127: /harness:config ships" yes "$([ -f "$c/config.md" ] && echo yes || echo no)"

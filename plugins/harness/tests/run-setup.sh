@@ -1,7 +1,8 @@
 # Shared setup for the orchestrator tests that drive "run start" and "run tick" with the fake
 # runtime, the fake terminal and the fake gh (t_run_changes.sh, t_run_step_runtime.sh).
 # Before sourcing, set RUN_STEPS to a jq array of the step ids of the own flow "mini" (copied
-# from basic); after sourcing, $run, $t and $wt are set, and the first step is launched.
+# from basic), and optionally RUN_FLOW_EDIT and RUN_CONFIG_EDIT (jq filters on that flow and on
+# the project config); after sourcing, $run, $t and $wt are set, and the first step is launched.
 h="$HO_PLUGIN_ROOT/bin/harness"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 base=$(cd -P "$PWD" && pwd)
@@ -43,7 +44,9 @@ cat > "$user/config.json" <<'JSON'
 JSON
 "$h" flow copy basic mini >/dev/null 2>&1 || true
 f="$proj/.harness/flows/mini/flow.json"
-jq --argjson keep "$RUN_STEPS" '.steps |= map(select(.id | IN($keep[])))' "$f" > "$f.t" && mv "$f.t" "$f"
+jq --argjson keep "$RUN_STEPS" '.steps |= map(select(.id | IN($keep[])))' "$f" | jq "${RUN_FLOW_EDIT:-.}" > "$f.t" && mv "$f.t" "$f"
+c="$proj/.harness/config.json"
+jq "${RUN_CONFIG_EDIT:-.}" "$c" > "$c.t" && mv "$c.t" "$c"
 printf '## Outcome\nA greeting file.\n\n## Scope\ngreeting.txt\n\n## Acceptance criteria\ngreeting.txt says hello.\n' > "$base/body.md"
 
 ledger_n() { jq -c "select(.kind == \"$1\")" "$run/ledger.jsonl" 2>/dev/null | wc -l | tr -d ' '; }

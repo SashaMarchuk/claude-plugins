@@ -668,3 +668,15 @@ assert_eq "H-079: no step-begin is written after the run end" 0 \
 "$h" state "$run" resume >/dev/null
 assert_exit "H-079: after a recorded resume a step begins again" 0 "$h" state "$run" begin --ticket 9 --step s1
 assert_eq "H-079: after a recorded resume the merge goes through" 0 "$(merge_rc st2)"
+
+# ---- D37-FLOW-8, H-046: a project on the confirmed default, with no project config at all ------
+# Nothing in the project can hold a gate command, so the gate check reads the user config's gate
+# and the merge goes through (release review finding: the absent config read as a held command).
+rm -f "$proj/.harness/config.json"
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"draft-pr"},"gate":{"use":"t","list":{"t":{"command":"test ! -e BROKEN && test -f shared.txt"}}}}' > "$PWD/user/config.json"
+(cd "$proj" && "$h" config select --default >/dev/null)
+assert_eq "D37-FLOW-8 setup: the project holds no config file" "" "$(ls "$proj/.harness"/config*.json 2>/dev/null || true)"
+lane nocfg nocfg.txt "no project config"
+verdict nocfg passed
+assert_eq "D37-FLOW-8: with no project config the user config's gate runs and the merge goes through" 0 "$(merge_rc nocfg)"
+assert_eq "D37-FLOW-8: no project-config gate command is reported" 0 "$(grep -c "holds a gate command" "$PWD/err" || true)"

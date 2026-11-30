@@ -623,6 +623,26 @@ ho_orch_ticket_state() {
   echo unknown
 }
 
+# ho_orch_pr_paths <ticket> <lane> <sha>: the changed paths of the whole remote PR diff, as a JSON
+# list: from the merge base of the PR's base branch, fetched from the remote, to the verified
+# commit. The ticket's own base_sha is not enough: under the full profile the ticket branch is cut
+# from the integration branch, which can hold earlier tickets whose remote merge still waits on an
+# always-a-human path, and the PR carries their changes too (release review finding; H-047,
+# S8-08b). Fails (the paths are then unknown and the merge is refused) when the base cannot be
+# fetched or git cannot list the diff.
+ho_orch_pr_paths() {
+  local wt remote base tip mb names
+  wt=$(ho_orch_get "$1" worktree)
+  remote=$(jq -r '.remote // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || return 1
+  base=$(jq -r '.base // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || return 1
+  [ -n "$remote" ] && [ -n "$base" ] || return 1
+  git -C "$wt" fetch -q "$remote" "refs/heads/$base" 2>/dev/null || return 1
+  tip=$(git -C "$wt" rev-parse -q --verify FETCH_HEAD) || return 1
+  mb=$(git -C "$wt" merge-base "$tip" "$3" 2>/dev/null) || return 1
+  names=$(git -C "$wt" diff --name-only "$mb" "$3" 2>/dev/null) || return 1
+  printf '%s' "$names" | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
+
 # The merge facts, from the engine's own records (agent decision; issue #110 "merge facts come
 # from a caller-supplied file").
 ho_orch_facts() {
@@ -639,7 +659,7 @@ ho_orch_facts() {
           elif .result == "passed" then {total: 0, failed: 0} else null end end' "$HO_RUN_DIR/verify/$lane.jsonl" 2>/dev/null) || tests=null
   ci=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null \
     | jq -r '(.statusCheckRollup // []) as $c | if ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
-  paths=$(git -C "$(ho_orch_get "$t" worktree)" diff --name-only "$(ho_orch_get "$t" base_sha)" "$sha" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))') || paths=null
+  paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
   jq -n --arg v "$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)" --argjson tests "${tests:-null}" --arg ci "$ci" --argjson paths "${paths:-null}" \
     '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths}' > "$out"
   printf '%s\n' "$out"

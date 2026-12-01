@@ -156,6 +156,24 @@ ho_sel_record() {
   printf '%s' "$body" | jq -c --arg d "$(printf '%s' "$body" | ho_sel_digest)" '. + {digest: $d}'
 }
 
+# ho_sel_tracker_changed: H-027. The ticket tracker fields (tickets.source, tickets.repo) of the
+# selected committed config that differ from the ones approved on this machine, one per line;
+# nothing when they match or no committed config is selected. A record written before the
+# tracker was recorded approves no tracker. The user config and the environment are not
+# compared: they are the caller's own (D61).
+ho_sel_tracker_changed() {
+  local proj s name f
+  proj=$(ho_project_root 2>/dev/null) || return 0
+  s=$(ho_sel_read "$proj" 2>/dev/null) || return 0
+  name=$(printf '%s' "$s" | jq -r '.config // empty' 2>/dev/null) || return 0
+  [ -n "$name" ] && ho_sel_name_ok "$name" || return 0
+  f=$(ho_sel_config_path "$proj" "$name")
+  [ -f "$f" ] || return 0
+  printf '%s' "$s" | jq -r --slurpfile c "$f" '
+    ["tickets.source", "tickets.repo"][] as $k
+    | select(((.approved // {}).fields // {})[$k] != ($c[0] | try getpath($k | split(".")) catch null)) | $k'
+}
+
 # ho_sel_raises <old-record> <new-record>: print each raised field, one per line.
 ho_sel_raises() {
   jq -rn --argjson o "$1" --argjson n "$2" --slurpfile r "$(ho_sel_ranking)" '
@@ -176,6 +194,7 @@ ho_sel_raises() {
       elif $rule.kind == "lower" then
         if ($old | type) != "number" or ($new | type) != "number" then true else $new < $old end
       elif $rule.kind == "from" then $new != $rule.safe
+      elif $rule.kind == "same" then true
       else true end;
     $r[0].fields | to_entries[] | select(raised(.value; $o.fields[.key]; $n.fields[.key])) | .key'
 }
@@ -298,7 +317,7 @@ ho_sel_stop() {
 }
 
 ho_sel_gate() {
-  local unattended=0 proj s name f rec new raises list ud body found
+  local unattended=0 proj s name f rec new raises list ud body found norm
   [ "${1-}" != --unattended ] || unattended=1
   proj=$(ho_project_root 2>/dev/null) || proj=""
   if [ -n "$proj" ] && [ -e "$(ho_sel_file "$proj")" ]; then
@@ -320,6 +339,10 @@ ho_sel_gate() {
       if [ -z "$body" ] || [ "$(printf '%s' "$body" | ho_sel_digest)" != "$(printf '%s' "$rec" | jq -r '.digest // ""')" ]; then
         ho_sel_stop "$unattended" "the record of the approved profile does not match its digest. Select $name again with /harness:config"; return
       fi
+      raises=$(ho_sel_tracker_changed)
+      if [ -n "$raises" ]; then
+        ho_sel_stop "$unattended" "the ticket tracker in the committed config $name is not the one approved on this machine ($(printf '%s' "$raises" | paste -sd ',' - | sed 's/,/, /g')); ticket changes would go to another tracker under your login. Review the change and select $name again with /harness:config"; return
+      fi
       new=$(ho_sel_record "$f") || { ho_sel_stop "$unattended" "cannot read the recorded fields of the selected config $name"; return; }
       raises=$(ho_sel_raises "$rec" "$new") || raises="the record cannot be compared"
       if [ -n "$raises" ]; then
@@ -334,8 +357,11 @@ ho_sel_gate() {
       fi
       # An effective profile that cannot be resolved is refused by the run (78); no yes was given,
       # so the record stays as approved.
+      # Fields compared without their unset (null) entries: a record written before a field was
+      # recorded is not a lowering.
+      norm='{profile, fields: ((.fields // {}) | with_entries(select(.value != null))), effective}'
       if [ "$(printf '%s' "$new" | jq -c '.effective.profile')" != null ] \
-        && [ "$(printf '%s' "$new" | jq -c '.digest')" != "$(printf '%s' "$rec" | jq -c '.digest')" ]; then
+        && [ "$(printf '%s' "$new" | jq -cS "$norm")" != "$(printf '%s' "$rec" | jq -cS "$norm")" ]; then
         ho_sel_write "$proj" "$(printf '%s' "$s" | jq -c --argjson a "$new" '.approved = $a')" || return 1
         ho_sel_err "notice: the autonomy with $name selected was lowered; the record is updated"
       fi

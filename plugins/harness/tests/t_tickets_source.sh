@@ -90,3 +90,52 @@ mkproj "$base/bad4" '{"source": "adapter"}'
 rc=0; out=$(src "$base/bad4") || rc=$?
 assert_eq "H-027: adapter with no HO_TICKETS_ADAPTER is refused (78)" 78 "$rc"
 assert_contains "H-027: the refusal names HO_TICKETS_ADAPTER" "$out" "HO_TICKETS_ADAPTER"
+
+# ---- a committed tracker change needs a new selection on this machine (H-027, H-036) ----------
+# A collaborator who can change the selected committed config must not retarget the ticket
+# verbs to another repository under the operator's login: the tracker in the committed file is
+# part of what this machine approved.
+usercfg
+gate() { HO_PROJECT_DIR="$base/s1" HO_USER_DIR="$base/user" "$h" config gate --unattended 2>&1; }
+mkproj "$base/s1" '{"source": "local"}'
+HO_USER_DIR="$base/user" select_config "$base/s1"
+id=$(HO_PROJECT_DIR="$base/s1" HO_USER_DIR="$base/user" HO_TICKETS_SOURCE=github HO_TICKETS_REPO=other/repo "$h" tickets add "Theirs" "$base/body.md" 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+jq '.tickets = {source: "github", repo: "other/repo"}' "$base/s1/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$base/s1/.harness/config.json"
+rc=0; out=$(gate) || rc=$?
+assert_eq "H-027: a committed tracker change (local to github other/repo) stops the config gate (73)" 73 "$rc"
+assert_contains "H-027: the gate names the tracker change" "$out" "tracker"
+n=$(wc -l < "$HO_FAKE_GH_DIR/calls.log")
+rc=0; out=$(HO_PROJECT_DIR="$base/s1" HO_USER_DIR="$base/user" "$h" tickets done "$id" 2>&1) || rc=$?
+assert_eq "H-027: tickets done refuses the unapproved committed tracker (78)" 78 "$rc"
+assert_contains "H-027: the refusal asks for a new selection" "$out" "/harness:config"
+assert_eq "H-027: no gh call reaches the other repository" "" "$(tail -n +"$((n + 1))" "$HO_FAKE_GH_DIR/calls.log" | grep 'other/repo' || true)"
+rc=0; HO_PROJECT_DIR="$base/s1" HO_USER_DIR="$base/user" HO_TICKETS_SOURCE=github "$h" tickets source >/dev/null 2>&1 || rc=$?
+assert_eq "H-027: an env source with the repo from the unapproved committed config is refused (78)" 78 "$rc"
+assert_eq "H-027 (D61): an env tracker is trusted over the unapproved committed one" "source=github repo=other/repo from=env" \
+  "$(HO_TICKETS_SOURCE=github HO_TICKETS_REPO=other/repo src "$base/s1")"
+HO_USER_DIR="$base/user" select_config "$base/s1"
+assert_eq "H-027: after a new selection the gate passes" "0" "$(gate >/dev/null 2>&1; echo $?)"
+assert_eq "H-027: after a new selection the committed tracker is used" "source=github repo=other/repo from=config" "$(src "$base/s1")"
+jq '.tickets = {source: "local"}' "$base/s1/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$base/s1/.harness/config.json"
+rc=0; out=$(gate) || rc=$?
+assert_eq "H-027: a tracker change back to local stops the gate too; it is never recorded without a person" 73 "$rc"
+
+# The user config stays trusted: its tracker changes need no new selection.
+mkproj "$base/s2"
+HO_USER_DIR="$base/user" select_config "$base/s2"
+usercfg '{"source": "github", "repo": "acme/user-repo"}'
+assert_eq "H-027: a user-config tracker needs no new selection" "source=github repo=acme/user-repo from=config" "$(src "$base/s2")"
+assert_eq "H-027: a user-config tracker passes the gate" 0 "$(HO_PROJECT_DIR="$base/s2" HO_USER_DIR="$base/user" "$h" config gate --unattended >/dev/null 2>&1; echo $?)"
+usercfg
+
+# A selection written before the tracker was recorded: no tracker in the committed file passes
+# with no notice; a committed tracker needs a new selection.
+sel="$base/s2/.harness/local.json"
+jq -c '.approved.fields |= del(.["tickets.source"], .["tickets.repo"])' "$sel" > "$base/l.json"
+d=$(jq -cS '.approved | {profile, fields, effective}' "$base/l.json" | tr -d '\n' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l.json" > "$sel"
+rc=0; out=$(HO_PROJECT_DIR="$base/s2" HO_USER_DIR="$base/user" "$h" config gate --unattended 2>&1) || rc=$?
+assert_eq "H-027: an older selection with no tracker in the committed file passes the gate" "0 " "$rc $out"
+jq '.tickets = {source: "github", repo: "other/repo"}' "$base/s2/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$base/s2/.harness/config.json"
+rc=0; HO_PROJECT_DIR="$base/s2" HO_USER_DIR="$base/user" "$h" tickets source >/dev/null 2>&1 || rc=$?
+assert_eq "H-027: an older selection does not approve a committed tracker (78)" 78 "$rc"

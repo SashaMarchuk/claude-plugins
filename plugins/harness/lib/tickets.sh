@@ -124,8 +124,17 @@ ho_tk_config_check() {
 # The repo, for github: HO_TICKETS_REPO, else tickets.repo, else the origin's owner/name. A set
 # HO_TICKETS_REPO is always kept. A bad setting fails (78); it never falls back to local.
 ho_tk_source_resolve() {
-  local src=${HO_TICKETS_SOURCE:-} repo=${HO_TICKETS_REPO:-} proj url from=env
-  if [ -z "$src" ] || [ -z "$repo" ]; then ho_tk_config_check || return 78; fi
+  local src=${HO_TICKETS_SOURCE:-} repo=${HO_TICKETS_REPO:-} proj url from=env chg
+  if [ -z "$src" ] || [ -z "$repo" ]; then
+    ho_tk_config_check || return 78
+    # A tracker the selected committed config changed since this machine approved it is not
+    # used: a ticket change would reach another tracker under the caller's login.
+    chg=$(ho_sel_tracker_changed)
+    if [ -n "$chg" ]; then
+      ho_tk_err "the ticket tracker in the selected committed config is not the one approved on this machine ($(printf '%s' "$chg" | paste -sd ',' - | sed 's/,/, /g')); review the change and select the config again with /harness:config"
+      return 78
+    fi
+  fi
   if [ -z "$src" ]; then
     from=config
     src=$(ho_cfg '.tickets.source' '') || return 78

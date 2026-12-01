@@ -1167,7 +1167,7 @@ ho_orch_wait() {
 
 # ho_orch_work_done: 0 when a running step or validator has finished, so the next tick has a move
 # to make now (A/B re-run of 1.0.1): a step's result file (once the turn that wrote it ended), a
-# step on a runtime with no terminal once its process exited (not at its result file), or the
+# step on a runtime with no terminal once its exit code is recorded (not at its result file), or the
 # validator's verdict. File tests only;
 # a ticket that waits for a person, a limit or a slot never wakes the wait early.
 ho_orch_work_done() {
@@ -1180,10 +1180,10 @@ ho_orch_work_done() {
         s=$(ho_orch_get "$t" step); base=$(ho_orch_get "$t" session)
         [ -n "$s" ] && [ -n "$base" ] || continue
         srec="$HO_RUN_DIR/sessions/$(ho_orch_session "$base").json"
-        # A step with no terminal session is taken only after its launcher recorded the exit
-        # (ho_orch_step_result), whether or not its result file is there yet.
+        # A step with no terminal session is taken only once its launcher is done and recorded
+        # the exit code (ho_orch_step_result), whether or not its result file is there yet.
         if [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then
-          if [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; then return 0; fi
+          if { [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; } && [ -s "${srec%.json}.exit" ]; then return 0; fi
         elif [ -f "$(ho_orch_dir)/$t/$s.result" ] && [ ! -L "$(ho_orch_dir)/$t/$s.result" ]; then
           ho_orch_settling "$srec" "$(ho_orch_dir)/$t/$s.result" || return 0
         fi ;;

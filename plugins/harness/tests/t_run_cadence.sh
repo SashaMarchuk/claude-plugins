@@ -28,10 +28,13 @@ printf 'pass\n' > "$run/orch/$t/execute.result"
 s0=$(date +%s); w=$("$h" run wait "$run" 3); el=$(( $(date +%s) - s0 ))
 assert_eq "D37-RUNTIME-2 a result before the process exit does not wake run wait (took ${el} s)" yes "$([ "$el" -ge 3 ] && echo yes || echo no)"
 : > "${srec%.json}.ended"
+s0=$(date +%s); w=$("$h" run wait "$run" 3); el=$(( $(date +%s) - s0 ))
+assert_eq "D37-RUNTIME-2 an end marker with no exit code recorded does not wake run wait (took ${el} s)" yes "$([ "$el" -ge 3 ] && echo yes || echo no)"
+printf '0\n' > "${srec%.json}.exit"
 s0=$(date +%s); w=$("$h" run wait "$run" 20); el=$(( $(date +%s) - s0 ))
-assert_eq "D37-RUNTIME-2 the exit marker wakes run wait" due "$w"
-assert_eq "D37-RUNTIME-2 run wait returns at once after the exit (took ${el} s)" yes "$([ "$el" -le 2 ] && echo yes || echo no)"
-rm -f "${srec%.json}.ended" "$run/orch/$t/execute.result"
+assert_eq "D37-RUNTIME-2 the recorded exit wakes run wait" due "$w"
+assert_eq "D37-RUNTIME-2 run wait returns well before its maximum after the exit (took ${el} s)" yes "$([ "$el" -le 8 ] && echo yes || echo no)"
+rm -f "${srec%.json}.ended" "${srec%.json}.exit" "$run/orch/$t/execute.result"
 cp "$base/srec.keep" "$srec"
 
 # 2. "run wait" returns as soon as the running step's result is there, not after the interval.

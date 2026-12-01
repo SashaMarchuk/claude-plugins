@@ -14,7 +14,8 @@
 #   tick    one pass: the context watcher is alive (H-098); limits are read (H-109); intake takes
 #           ready tickets (H-002, H-003); each taken ticket moves one move along its pipeline:
 #           step gate (state begin, H-086) and autonomy check per step (H-037), a worker session
-#           per flow step with --ticket (H-064), the step result, the finalize commit and
+#           per flow step with --ticket (H-064), shared by consecutive steps on the same runtime
+#           and model (H-165), the step result, the finalize commit and
 #           "loop ready", an independent validator session (H-055), the verdict, the
 #           engine-checked merge (H-046), ship and verify by the autonomy profile (H-042 to H-045,
 #           H-053), and the end of the ticket (H-081). Then recovery (H-088, H-091 to H-094) and
@@ -323,6 +324,8 @@ ho_orch_rearm() {
   local t=$1 phase steps next id when q
   phase=$(ho_orch_get "$t" phase)
   case $phase in blocked | done) ;; *) return 0 ;; esac
+  # H-165: a step after an unblock starts its own session.
+  ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   q=$(ho_orch_get "$t" questions)
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
@@ -362,6 +365,8 @@ ho_orch_rearm() {
 ho_orch_block() {
   local t=$1 how=$2 why=$3 f
   f="$(ho_orch_dir)/$t/why.md"
+  # H-165: no later step goes to a kept session; it closes (H-081).
+  ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   printf 'Reason: %s\nNext: A person with write access checks the ticket and sets the ready label to take it again.\n' "$why" > "$f"
   if [ "$how" = review ]; then ho_orch_h tickets review "$t" >/dev/null 2>&1 || true
   else ho_orch_h tickets block "$t" "$f" >/dev/null 2>&1 || true; fi
@@ -410,6 +415,8 @@ ho_orch_change_return() {
   local t=$1 from=$2 x
   x=$(ho_orch_exec_step "$t")
   [ -n "$x" ] || return 0
+  # H-165: the returned step starts in its own session; a kept one closes first.
+  ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # From here on, every result from the execution step on is stale until it passes again
   # (.redone), and the commit judged so far (.stale_sha) may not be judged again (H-055). The
   # next commit gets its own validator retry budget (.validator_base): validators that judged
@@ -421,8 +428,77 @@ ho_orch_change_return() {
   echo "change-return $t $x"
 }
 
+# Several steps in one worker session (H-165, D81). After a step passes, the engine keeps its
+# session open when the next step runs on the same runtime and model in an interactive session
+# (the share key below): the ticket record holds that session's base name in .keep and the key
+# of its steps in .session_key, while .session stays empty ("no step in flight"). The next
+# step's launch passes the same gates as any launch, then sends the step's instruction into
+# that session through "session deliver", with its id and proof, instead of opening a new one.
+# Everything else starts its own session: a step on another runtime, model or read-only
+# setting, a step after a block and an unblock (the block closed the session), a return for a
+# change, a recovery, and the validator (its own phase). A kept session that is not working
+# for this ticket, or a launch that does not deliver, closes it first (H-081). Agent decisions
+# (D37): the share key is the planned runtime and model of an interactive step (the worker
+# role's model chain is the same for every step on one runtime); a busy session gets the
+# instruction again at the next tick, at most HO_ORCH_KEEP_WAITS times, then it is closed and
+# the step starts in a new session; before the first delivery the session gets the mark
+# <name>.shared, so its launcher never starts another model with the first step's prompt.
+HO_ORCH_KEEP_WAITS=5
+
+# ho_orch_share_key <ticket> <step>: the key a step shares a session by, or nothing when the
+# step cannot share one: no terminal session (it ends with its process), or a review step. A
+# review never runs in the session that wrote the work it reviews, and its own session takes no
+# later step (agent decision D37, from the build lead's rule of 2026-12-01): a review step is
+# one of kind "review", or the shipped flows' "code-review" and "ui-check", which carry no kind.
+ho_orch_share_key() {
+  ho_orch_h flow plan "$(ho_orch_get "$1" flow)" --json 2>/dev/null \
+    | jq -r --arg s "$2" 'select(.id == $s and .mode == "interactive" and .kind != "review"
+        and (.id | IN("code-review", "ui-check") | not)) | "\(.runtime) \(.model // "")"' 2>/dev/null | head -n 1
+}
+
+# ho_orch_keep_name <ticket>: the kept session's name when it may take the ticket's next step:
+# its record is of this run, running, a worker of this ticket (one session never serves two
+# tickets) with a terminal session, not read-only, and its process works; else nothing.
+ho_orch_keep_name() {
+  local k n rec live
+  k=$(ho_orch_get "$1" keep)
+  [ -n "$k" ] || return 0
+  n=$(ho_orch_session "$k")
+  rec="$HO_RUN_DIR/sessions/$n.json"
+  [ -n "$n" ] && [ -f "$rec" ] || return 0
+  jq -e --arg t "$1" --arg r "$HO_RUN_ID" '.run == $r and .status == "running" and .role == "worker"
+    and ((.ticket // "") | tostring) == $t and (.mode // "interactive") != "noninteractive"
+    and (.read_only // false) != true' "$rec" >/dev/null 2>&1 || return 0
+  live=$(ho_orch_h session "$HO_RUN_DIR" status "$n" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
+  [ "$live" = working ] || return 0
+  printf '%s\n' "$n"
+}
+
+# ho_orch_drop_keep <ticket>: the kept session's task ended (H-081): close it and forget it.
+# 0 when nothing is kept any more; 1 when the close failed (the session stays open).
+ho_orch_drop_keep() {
+  local k n rc=0
+  k=$(ho_orch_get "$1" keep)
+  [ -n "$k" ] || return 0
+  n=$(ho_orch_session "$k")
+  if [ -n "$n" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" != closed ]; then
+    ho_orch_h lifecycle "$HO_RUN_DIR" done "$n" >/dev/null 2>&1 || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || return 1
+  ho_orch_set "$1" 'del(.keep, .keep_waits)'
+}
+
+# ho_orch_launch_step <ticket> <step>: the step starts, in the kept session or a new one. Any
+# way out that leaves the kept session without this step closes it, except a busy session that
+# gets the step again at the next tick.
 ho_orch_launch_step() {
-  local t=$1 s=$2 d rc name prompt notes res wt
+  HO_ORCH_KEEP_HOLD=0
+  ho_orch_launch_step1 "$@"
+  [ "$HO_ORCH_KEEP_HOLD" = 1 ] || [ -z "$(ho_orch_get "$1" keep)" ] || ho_orch_drop_keep "$1" || true
+}
+
+ho_orch_launch_step1() {
+  local t=$1 s=$2 d rc name prompt notes res wt kname
   d="$(ho_orch_dir)/$t"
   local sbase
   sbase="w$t-$s"
@@ -477,22 +553,62 @@ EOF
   rt=$(printf '%s' "$plan" | jq -r '.runtime')
   rtargs=(--runtime "$rt")
   [ "$(printf '%s' "$plan" | jq -r '.mode + " " + .kind')" != "noninteractive review" ] || rtargs+=(--read-only)
+  # H-165: the kept session takes this step when it still may and the step shares its key.
+  local key
+  key=$(ho_orch_share_key "$t" "$s")
+  kname=$(ho_orch_keep_name "$t")
+  if [ -n "$kname" ] && [ -n "$key" ] && [ "$key" = "$(ho_orch_get "$t" session_key)" ]; then
+    local id sent
+    id=$(printf 's%s-%s-%s%s' "$t" "$s" "$(date +%s)" "$RANDOM" | cut -c1-40 | sed 's/-*$//')
+    : > "$HO_RUN_DIR/sessions/$kname.shared"
+    rc=0
+    ho_orch_h session "$HO_RUN_DIR" deliver "$kname" --file "$prompt" --id "$id" >/dev/null 2>"$d/launch.err" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      ho_orch_set "$t" '.session = $n | del(.keep, .keep_waits)' --arg n "$(ho_orch_get "$t" keep)"
+      ho_orch_notes_handed "$t" "$kname" "$s"
+      ho_ledger_append orch-step-start ticket "$t" step "$s" session "$kname" how deliver id "$id"
+      echo "continued $t $s $kname"
+      return 0
+    fi
+    sent=$(ho_ledger_events | jq -r --arg i "$id" 'select(.kind == "deliver-failed" and .id == $i) | .sent // ""' | tail -n 1)
+    if [ "$rc" -eq 1 ] && [ "$sent" = none ] && [ "$(ho_orch_get "$t" keep_waits)" -lt "$HO_ORCH_KEEP_WAITS" ]; then
+      ho_orch_set "$t" '.keep_waits = ((.keep_waits // 0) + 1)'
+      HO_ORCH_KEEP_HOLD=1
+      echo "wait $t session-busy $s"
+      return 0
+    fi
+    # Not delivered, or delivery unknown: the session is closed before the step starts anew. A
+    # session that cannot be closed may hold the instruction, so the step does not start twice.
+    if ! ho_orch_drop_keep "$t"; then
+      ho_orch_block "$t" blocked "step $s could not be sent to its session $kname (exit $rc), and that session could not be closed"
+      return 0
+    fi
+  fi
+  # A kept session that does not take this step ends before a new one starts (it holds a slot).
+  ho_orch_drop_keep "$t" || { echo "wait $t session-close"; return 0; }
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.session = $n' --arg n "$sbase"
-       # H-023: the proof that each accepted change reached a worker, once, naming the session.
-       if [ -f "$d/notes.pending" ]; then
-         while IFS= read -r line; do
-           [ -z "$line" ] || ho_ledger_append change-to-worker ticket "$t" note "$line" session "$name" step "$s"
-         done < "$d/notes.pending"
-         rm -f "$d/notes.pending"
-       fi
+    0) ho_orch_set "$t" '.session = $n | .session_key = $k' --arg n "$sbase" --arg k "$key"
+       ho_orch_notes_handed "$t" "$name" "$s"
+       ho_ledger_append orch-step-start ticket "$t" step "$s" session "$name" how launch
        echo "launched $t $s $name" ;;
     73) echo "wait $t worker-slot" ;;
     74 | 75 | 76) echo "wait $t launch-refused $rc" ;;
     *) echo "error $t launch $s rc $rc" ;;
   esac
+}
+
+# ho_orch_notes_handed <ticket> <session> <step>: H-023, the proof that each accepted change
+# reached a worker, once, naming the session that got it.
+ho_orch_notes_handed() {
+  local d line
+  d="$(ho_orch_dir)/$1"
+  [ -f "$d/notes.pending" ] || return 0
+  while IFS= read -r line; do
+    [ -z "$line" ] || ho_ledger_append change-to-worker ticket "$1" note "$line" session "$2" step "$3"
+  done < "$d/notes.pending"
+  rm -f "$d/notes.pending"
 }
 
 # ho_orch_no_ui <step> <line>: 0 when the line is the UI-check step's "no UI change" (A/B
@@ -553,9 +669,21 @@ ho_orch_step_result() {
       [ "$first" = questions ] && ho_orch_set "$t" '.questions = true'
       # H-028, D2: the step's real result is the worktree's commit after the step.
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
-      ho_orch_close "$base"
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
+      # H-165: the session stays open for the next step when that step shares its key. It closes
+      # when a change waits for the boundary (the ticket returns first, D37-INTAKE-6) and while a
+      # stop is in force or unknown (H-086; agent decision D37: a step a stop still lets begin
+      # starts its own session).
+      local sst=0
+      ho_stopped >/dev/null 2>&1 || sst=$?
+      if [ -n "$next" ] && [ "$sst" -eq 1 ] && ! ho_orch_notes_pending "$t" && [ -n "$(ho_orch_get "$t" session_key)" ] \
+        && [ "$(ho_orch_share_key "$t" "$next")" = "$(ho_orch_get "$t" session_key)" ]; then
+        ho_orch_set "$t" '.keep = $b | .keep_waits = 0' --arg b "$base"
+        [ -n "$(ho_orch_keep_name "$t")" ] || ho_orch_drop_keep "$t" || true
+      else
+        ho_orch_close "$base"
+      fi
       if [ -n "$next" ]; then
         ho_orch_set "$t" '.step = $s | .session = "" | .last_worker = $w' --arg s "$next" --arg w "$(ho_orch_session "$base")"
       else

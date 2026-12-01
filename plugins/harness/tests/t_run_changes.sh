@@ -12,11 +12,11 @@ assert_contains "setup: the first step runs" "$out" "launched $t plan"
 
 pass plan; tick >/dev/null
 out=$(tick)
-assert_contains "setup: the execution step runs" "$out" "launched $t execute w$t-execute"
+assert_contains "setup: the execution step runs, in the plan step's session (H-165)" "$out" "continued $t execute w$t-plan"
 printf 'hello\n' > "$wt/greeting.txt"; git -C "$wt" add greeting.txt && git -C "$wt" commit -qm "add greeting"
 pass execute; tick >/dev/null
 out=$(tick)
-assert_contains "setup: code review runs" "$out" "launched $t code-review"
+assert_contains "setup: code review runs" "$out" "launched $t code-review w$t-code-review"
 
 # A change accepted while the last step runs waits for the step boundary (D37-INTAKE-3).
 note 3 "Say hello in capitals."

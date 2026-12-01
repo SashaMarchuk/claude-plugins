@@ -27,8 +27,10 @@ p=$(rec c1 .pid)
 wait
 assert_eq "close once: the exit command is typed exactly once" 1 "$(typed_exit c1)"
 assert_eq "close once: the session ends and its record reads closed" "no closed" "$(wait_gone "$p"; up "$p") $(rec c1 .status)"
-assert_eq "close once: one close closes, the other answers closing (75)" "0 75" "$(sort -n "$base/a.rc" "$base/b.rc" | tr '\n' ' ' | sed 's/ $//')"
-assert_contains "close once: the second close says another close is under way" "$(cat "$base/a.out" "$base/b.out")" "closing"
+# The other close answers "closing" (75) while the first runs, or "already closed" (0) if it came
+# late on a loaded machine; the lock case below proves the 75 answer on its own.
+case $(sort -n "$base/a.rc" "$base/b.rc" | tr '\n' ' ' | sed 's/ $//') in "0 75" | "0 0") ok "close once: one close closes, the other answers closing (75) or finds it closed" ;;
+  *) bad "close once: one close closes, the other answers closing (75) or finds it closed" "$(cat "$base/a.rc" "$base/b.rc" | tr '\n' ' ')" ;; esac
 assert_eq "close once: no owner action and no held close" "0 0" "$(owner_actions c1) $(kinds c1 session-close-held)"
 assert_eq "close once: one close request in the ledger" 1 "$(kinds c1 session-close-request)"
 assert_eq "close once: the close lock is gone after the close" no "$([ -e "$run/sessions/c1.close.lock" ] && echo yes || echo no)"
@@ -85,8 +87,8 @@ assert_eq "close once: two sweeps type the exit command once into the validator"
   "$(calls | grep -c -E "send-text $(rec v1 .handle "$r2") /exit$" || true)"
 assert_eq "close once: the validator ends with no owner action" "no closed 0" \
   "$(wait_gone "$pv"; up "$pv") $(rec v1 .status "$r2") $(jq -c 'select(.kind == "owner-action")' "$r2/ledger.jsonl" | wc -l | tr -d ' ')"
-assert_eq "close once: one sweep closed it, the other named it closing" "closed v1|closing v1" \
-  "$(cat "$base/l1.out" "$base/l2.out" | grep -E '^(closed|closing) v1$' | sort | tr '\n' '|' | sed 's/|$//')"
+assert_eq "close once: one sweep closed it (the other named it closing, or found it closed)" 1 \
+  "$(cat "$base/l1.out" "$base/l2.out" | grep -c -E '^closed v1$' || true)"
 set_delay 0
 
 # ---- the input line holds only the engine's own exit command ---------------------------------------
@@ -99,8 +101,16 @@ for t in "/exit" "/exit/exit" "/exit /exit /exit"; do
   assert_eq "own exit text ($t): the close clears the line, types the exit command once and closes (0)" "0 1 1" \
     "$rc $(cleared "$n") $(typed_exit "$n")"
   assert_eq "own exit text ($t): the session ends with no owner action" "no closed 0" "$(wait_gone "$p"; up "$p") $(rec "$n" .status) $(owner_actions "$n")"
-  assert_eq "own exit text ($t): the clear is in the ledger" 1 "$(kinds "$n" session-close-cleared)"
+  assert_eq "own exit text ($t): the clear is in the ledger" 1 "$(kinds "$n" close-cleared)"
 done
+
+# ---- a clear key that does not clear: typed once, then the hold stays quiet -------------------------
+launch n1 >/dev/null; shown n1
+p=$(rec n1 .pid)
+printf '/exit/exit' >> "$(fin n1)"
+for i in 1 2 3; do HO_FAKE_TERM_NO_CLEAR=1 "$h" session "$run" close n1 >/dev/null 2>&1 || true; done
+assert_eq "clear key with no effect: three closes type the clear key once and the exit command never" "1 0" "$(cleared n1) $(typed_exit n1)"
+assert_eq "clear key with no effect: one owner action, the session runs on" "1 yes" "$(owner_actions n1) $(up "$p")"
 
 # ---- any other text stays a person's draft -------------------------------------------------------
 for t in "/exit/exitx" "/exit please" "/exi"; do

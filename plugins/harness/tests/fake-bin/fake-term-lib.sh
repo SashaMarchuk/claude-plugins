@@ -46,7 +46,12 @@ ft_screen() {
   local f p=""
   f=$(ft_file "$1")
   if [ -s "$f.in" ] && [ -n "$(tail -c 1 "$f.in" | tr -d '\n')" ]; then
-    p=$(tail -n 1 "$f.in" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    # HO_FAKE_TERM_NO_CLEAR=1: a runtime whose line editor ignores Ctrl-U.
+    if [ "${HO_FAKE_TERM_NO_CLEAR:-}" = 1 ]; then
+      p=$(tail -n 1 "$f.in" | sed 's/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    else
+      p=$(tail -n 1 "$f.in" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    fi
   fi
   [ -z "$p" ] || p="$p${HO_FAKE_TERM_ECHO_EXTRA:-}"
   FT_P=$p awk -v e="$(printf '\033')" '

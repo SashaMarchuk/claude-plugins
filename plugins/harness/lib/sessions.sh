@@ -1297,6 +1297,14 @@ ho_session_close_clear() {
     echo "the input line holds only the exit command an earlier close typed, and the runtime data names no key that clears it"
     return 0
   fi
+  # A clear key that left the line as it was is not typed again: the newest held close of this
+  # session already says so, and the owner action of that hold stands.
+  why="the input line still holds the exit command after the clear key"
+  if [ "$(jq -r --arg n "$name" 'select(.name == $n and (.kind | startswith("session-close"))) | .kind + "\t" + (.reason // "")' \
+      "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null | tail -n 1)" = "$(printf 'session-close-held\t%s' "$why")" ]; then
+    printf '%s\n' "$why"
+    return 0
+  fi
   handle=$(jq -r '.handle // ""' "$rec") tag=$(jq -r '.term_tag // ""' "$rec") sid=$(jq -r '.session_id // ""' "$rec")
   # shellcheck disable=SC2086
   ho_term_bytes "$handle" "$tag" "$sid" $bytes >/dev/null 2>&1 || rc=$?
@@ -1304,7 +1312,7 @@ ho_session_close_clear() {
     echo "the clear key for the exit command left on the input line could not be typed"
     return 0
   fi
-  ho_ledger_append session-close-cleared name "$name" session_id "$sid" \
+  ho_ledger_append close-cleared name "$name" session_id "$sid" \
     result "the input line held only the exit command an earlier close typed; the runtime's clear key was typed"
   delay=$(ho_term_enter_delay 2>/dev/null) || delay=2
   sleep "$delay"

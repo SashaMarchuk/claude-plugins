@@ -51,6 +51,18 @@ assert_eq "H-154: a failing own check does not stop (exit 0)" 0 "$rc"
 assert_contains "H-154: a failing own check is a note" "$out" "note: runtime claude-code: its own check (claude doctor) exited 3"
 assert_contains "H-154: the verdict is ready with notes" "$out" "verdict: ready with notes"
 
+# Output that could end the check early never costs the verdict: a long own output (more than a
+# pipe holds), an output of blank lines only, and a version that holds no number.
+big=$(awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "own-check line %04d %s\n", i, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }')
+HO_FAKE_CLAUDE_STDOUT=$big doc
+assert_eq "H-154: a long own output still ends in a verdict (exit 0)" "0 ready" "$rc $(printf '%s\n' "$out" | sed -n 's/^verdict: \(ready\)$/\1/p')"
+assert_eq "H-154: a long own output is cut to its first 12 lines" 12 "$(printf '%s\n' "$out" | grep -c '^  | own-check line' || true)"
+HO_FAKE_CLAUDE_STDOUT=$'\n  \n' doc
+assert_eq "H-154: an own output of blank lines still ends in a verdict" "0 ready" "$rc $(printf '%s\n' "$out" | sed -n 's/^verdict: \(ready\)$/\1/p')"
+HO_FAKE_CLAUDE_VERSION=dev doc
+assert_eq "H-154: a version with no number still ends in a verdict" "0 ready" "$rc $(printf '%s\n' "$out" | sed -n 's/^verdict: \(ready\)$/\1/p')"
+assert_contains "H-154: a version with no number reads unknown" "$out" "versions: claude-code=unknown"
+
 # ---- config validity ------------------------------------------------------------------------------
 cp "$user/config.json" "$base/user.keep"
 printf '{"schemaVersion": 1, "workflow": "gsd"}\n' > "$user/config.json"
@@ -153,6 +165,10 @@ assert_eq "H-154: GSD versions differ: still ready (exit 0)" 0 "$rc"
 assert_contains "H-154: GSD versions differ: ready with notes" "$out" "verdict: ready with notes"
 assert_contains "H-154: the note names the older runtime" "$out" "codex has the older version 1.28.0"
 assert_contains "H-154: the note gives the update step" "$out" "npx @opengsd/gsd-core"
+echo dev > "$base/cx/get-shit-done/VERSION"
+doc
+assert_eq "H-154: a flow system version file with no number still ends in a verdict (exit 0)" 0 "$rc"
+assert_contains "H-154: that runtime's flow system version is not listed" "$out" "versions: claude-code=2.1.300 codex=unknown flow-system@claude-code=1.30.0"
 echo 1.30.0 > "$base/cx/get-shit-done/VERSION"
 # D68: the version a named flow system needs, from its system data.
 cp "$f" "$base/g2.keep"
@@ -161,8 +177,15 @@ doc
 assert_eq "H-154: a runtime below the flow system's minimum is a missing item (exit 69)" 69 "$rc"
 assert_contains "H-154: the item names the flow's minimum" "$out" "runtime claude-code: version 2.1.300 is below 2.5.0"
 # A flow file can name version files only under the runtime's own folder (D61: repository data).
+assert_exit "H-154: a flow with system.version_paths and system.min_versions passes the flow check" 0 "$h" flow check g2
 jq '.system.version_paths = ["/etc/hosts"]' "$base/g2.keep" > "$f"
-assert_exit "D61: a flow's version file outside the runtime folder is refused (exit 78)" 78 "$h" flow check g2
+rc=0; err=$("$h" flow check g2 2>&1) || rc=$?
+assert_eq "D61: a flow's version file outside the runtime folder is refused (exit 78)" 78 "$rc"
+assert_contains "D61: the refusal names system.version_paths" "$err" "system.version_paths must list paths under {config_dir}/ or {home}/"
+jq '.system.min_versions = {"claude-code": "new"}' "$base/g2.keep" > "$f"
+rc=0; err=$("$h" flow check g2 2>&1) || rc=$?
+assert_contains "H-154: a minimum that is not a version is refused by name" "$rc $err" "78 "
+assert_contains "H-154: that refusal names system.min_versions" "$err" "system.min_versions must map runtime names to versions"
 cp "$base/g2.keep" "$f"
 jq '.flow.use = "basic"' "$proj/.harness/config.json" > "$base/c" && mv "$base/c" "$proj/.harness/config.json"
 select_config "$proj"

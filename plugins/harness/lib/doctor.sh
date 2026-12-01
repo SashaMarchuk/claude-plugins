@@ -31,6 +31,12 @@
 
 HO_DOCTOR_OWN_LINES=12
 
+# ho_doctor_num <file>: the first dotted number in the file (a version), or nothing. One awk reads
+# the whole file, so no pipe can end early and stop the check (set -e, pipefail).
+ho_doctor_num() {
+  awk 'match($0, /[0-9]+(\.[0-9]+)+/) { print substr($0, RSTART, RLENGTH); exit }' "$1" 2>/dev/null || true
+}
+
 # ho_rt_facts <facts-file> <runtime> <profile> <command path> <account pairs> <env argv...>:
 # called by the start check for each runtime it found, in the login check's environment.
 ho_rt_facts() {
@@ -40,7 +46,7 @@ ho_rt_facts() {
   out="$facts.$rt.out"
   ho_rt_probe 5 "$out" "$@" "$cmdpath" --version || rc=$?
   v=""
-  [ "$rc" -ne 0 ] || v=$(grep -Eo '[0-9]+(\.[0-9]+)+' "$out" | head -n 1)
+  [ "$rc" -ne 0 ] || v=$(ho_doctor_num "$out")
   printf 'version\t%s\t%s\n' "$rt" "$v" >> "$facts"
   printf 'dir\t%s\t%s\t%s\n' "$rt" "$(ho_rt_config_dir "$f" "$pairs")" "$(ho_rt_home "$pairs")" >> "$facts"
   if [ "$(jq -r '.doctor.argv | type' "$f")" = array ]; then
@@ -167,7 +173,9 @@ ho_doctor_print() {
       f="$facts.$rt.own"
       [ -s "$f" ] || continue
       printf "%s's own check (%s), its first lines:\n" "$rt" "$cmd"
-      sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/[[:cntrl:]]//g' "$f" | grep -v '^[[:space:]]*$' | head -n "$HO_DOCTOR_OWN_LINES" | sed 's/^/  | /'
+      # One awk reads the whole file: escape codes and control bytes out, blank lines skipped.
+      awk -v max="$HO_DOCTOR_OWN_LINES" '{ gsub(/\033\[[0-9;?]*[A-Za-z]/, ""); gsub(/[[:cntrl:]]/, "") }
+        /^[[:space:]]*$/ { next } n < max { print "  | " $0; n++ }' "$f" 2>/dev/null || true
     done < "$facts"
   fi
   t=$(printf '%s' "$m" | grep -c '^- ' || true)
@@ -246,7 +254,7 @@ ho_doctor_versions() {
         [ -n "$p" ] || continue
         p=${p//\{config_dir\}/$d}; p=${p//\{home\}/$home}
         [ -f "$p" ] && [ ! -L "$p" ] || continue
-        sv=$(grep -Eo '[0-9]+(\.[0-9]+)+' "$p" | head -n 1)
+        sv=$(ho_doctor_num "$p")
         [ -z "$sv" ] || break
       done <<EOF_P
 $pats

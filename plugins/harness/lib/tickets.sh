@@ -147,6 +147,12 @@ ho_tk_source_resolve() {
     repo=$(ho_cfg '.tickets.repo' '') || return 78
     [ -n "$repo" ] || [ -z "$url" ] || repo=$(ho_tk_remote_repo "$url") || repo=""
   fi
+  # A tracker that cannot work stops here, so a launch never starts a session on it.
+  case $src in
+    github) [ -n "$repo" ] || { ho_tk_err "the github tracker needs a repo: tickets.repo in config, HO_TICKETS_REPO, or a github.com origin remote"; return 78; } ;;
+    adapter) [ -n "${HO_TICKETS_ADAPTER:-}" ] && [ -f "$HO_TICKETS_ADAPTER" ] && [ -x "$HO_TICKETS_ADAPTER" ] ||
+      { ho_tk_err "the adapter tracker needs HO_TICKETS_ADAPTER, an executable adapter program, in the environment"; return 78; } ;;
+  esac
   HO_TK_FROM=$from
   export HO_TICKETS_SOURCE=$src HO_TICKETS_REPO=$repo
 }

@@ -67,6 +67,8 @@ ho_orch_bind() {
   # only verb (HO_ORCH_READONLY=1) only says so.
   ho_run_user_dir_check ${HO_ORCH_READONLY:+warn} || return $?
   ho_tk_bind_project_dir
+  # H-027: the tracker (and the repo gh is given) from the variables or the config.
+  ho_tk_source_resolve || return 78
 }
 
 # ho_orch_run_arg [run-dir]: the given run, else the newest unfinished run of this project.

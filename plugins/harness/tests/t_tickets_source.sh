@@ -80,3 +80,13 @@ rc=0; out=$(HO_PROJECT_DIR="$base/bad2" HO_USER_DIR="$base/user" "$h" config che
 assert_eq "H-027: config check refuses a tickets.repo that is not owner/name" 78 "$rc"
 assert_contains "H-027: the refusal names tickets.repo" "$out" "tickets.repo must be owner/name"
 assert_exit "H-027: config check accepts a valid tracker" 0 env HO_PROJECT_DIR="$base/p1" HO_USER_DIR="$base/user" "$h" config check
+
+# A tracker that cannot work is refused by "tickets source" (and so by every launch), never later.
+mkproj "$base/bad3" '{"source": "github"}'
+rc=0; out=$(src "$base/bad3") || rc=$?
+assert_eq "H-027: github with no repo, no tickets.repo and no GitHub remote is refused (78)" 78 "$rc"
+assert_contains "H-027: the refusal says where a repo comes from" "$out" "tickets.repo"
+mkproj "$base/bad4" '{"source": "adapter"}'
+rc=0; out=$(src "$base/bad4") || rc=$?
+assert_eq "H-027: adapter with no HO_TICKETS_ADAPTER is refused (78)" 78 "$rc"
+assert_contains "H-027: the refusal names HO_TICKETS_ADAPTER" "$out" "HO_TICKETS_ADAPTER"

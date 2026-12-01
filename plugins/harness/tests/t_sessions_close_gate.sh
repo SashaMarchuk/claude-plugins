@@ -226,3 +226,15 @@ printf 'done\n\n%s\n\033[38;5;246m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout
 rc=0; out=$("$h" session "$run" close k2 2>&1) || rc=$?
 assert_eq "H-135: at run end, a prompt in the busy colour is held and nothing is typed (exit 1)" "1  0" "$rc $(typed_into k2) $(hp k2)"
 assert_contains "H-135: the refusal says the session is busy" "$out" "busy"
+
+# ---- the held line names the check that failed (build lead, after the run-end field report) ------
+# A close held on an unknown screen writes the fixed sub-reason of the screen reader in the field
+# "screen" of its session-close-held line, so the next real hold shows its cause. Fixed phrases
+# only: never screen text. Other holds (a draft, a busy session) carry no such field.
+hscreen() { jq -r --arg n "$1" 'select(.kind == "session-close-held" and .name == $n) | .screen // "none"' "$run/ledger.jsonl" | tail -n 1; }
+assert_eq "held line: a dialog names the missing input line" \
+  "no idle input line of the runtime is shown (a dialog, a notice or an unknown screen)" "$(hscreen k6)"
+assert_contains "held line: a line under the box names the status area check" "$(hscreen k5)" "a line under the input box is not the runtime's status area"
+assert_eq "held line: the sub-reason holds no screen text" "" \
+  "$(jq -c 'select(.kind == "session-close-held" and (.name == "k5" or .name == "k6"))' "$run/ledger.jsonl" | grep -E 'zq|Pick one|choice' || true)"
+assert_eq "held line: a draft and a busy hold carry no sub-reason" "none none" "$(hscreen k3) $(hscreen k2)"

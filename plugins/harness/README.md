@@ -1,8 +1,15 @@
 # Harness Orchestrator
 
-Harness Orchestrator (plugin id `harness`) runs agent sessions in real terminals, tmux or iTerm2, to work through a ticket queue unattended: pickup, a readiness grill, the flow's steps, an independent validator and an engine-checked merge under an autonomy profile. This is version `1.0.0-beta.1`, the stable beta that replaces 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full.
+Harness Orchestrator (plugin id `harness`) runs agent sessions in real terminals, tmux or iTerm2, to work through a ticket queue unattended: pickup, a readiness grill, the flow's steps, an independent validator and an engine-checked merge under an autonomy profile. This is version `1.0.1`. The stable beta `1.0.0-beta.1` replaced 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full.
 
 Install: [docs/INSTALL.md](docs/INSTALL.md) (short guide, with a multi-worker recipe).
+
+## Upgrading from 1.0.0-beta.1
+
+Run `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update harness`, and restart Claude Code. No reinstall is needed, and your configs stay as they are. Two changes may need a step:
+
+- **A run with only review tickets left now ends by itself.** To keep it open as in 1.0.0-beta.1, set `"run": {"on_only_review": "wait"}` in `.harness/config.json`. A run started by 1.0.0-beta.1 keeps waiting.
+- **Your own copy of the Claude Code runtime profile.** A profile in your user folder (`~/.claude/harness/runtimes/claude-code.json`) is read instead of the shipped one. Add the new keys `screen.link_osc` and `clear_input` from the shipped file, or the two close fixes of this release stay off.
 
 ## Upgrading from 0.6.0
 

@@ -60,7 +60,7 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42a
 ### Requirement: H-135 The terminal app is never quit or restarted, and nothing is closed under a busy session
 The harness MUST NOT quit or restart the terminal app. It MUST NOT close a window or a tab when that would end a busy session. It SHALL read the status of every affected session first, refuse, and list the busy sessions. A hard stop (H-087) is the only exception, and it closes only the run's own sessions. See design.md D42d.
 
-Decided: design.md D37-SESSIONS-9 (held close resolved)
+Decided: design.md D37-SESSIONS-9 (held close resolved), D82 (the engine's own sessions close at run end on hook proof)
 
 Source: owner message 2026-11-25 (iTerm2 incident); D42d
 
@@ -73,6 +73,13 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42d
 #### Scenario: A close would end a busy session
 - **WHEN** a harness command would close a window or a tab, and a session that would end with it is busy, which means its turn is running or one of its tool calls is open
 - **THEN** the command exits with a non-zero code, lists the busy sessions and closes nothing
+
+#### Scenario: The engine's own sessions close at run end on hook proof (design.md D82)
+- **WHEN** the run ends, the harness closes the orchestrator or the context watcher, and its screen read is unknown, which means the screen shows no idle input line and also no draft, no dialog and no running turn
+- **AND** the session's hook log shows `Stop` as the newest event, with no tool call that started and has not ended
+- **THEN** the harness counts the session as idle by this hook-log proof alone, which is the hook-log part of the iTerm2 idle proof, and closes it
+- **AND** a screen read that shows a draft, a dialog or a running turn still holds the close
+- **AND** this applies only to these two sessions and only at run end; the rules for typing an instruction into a session (H-099) do not change
 
 #### Scenario: Only the view closes
 - **WHEN** a harness command closes a view of a session that runs in the session host
@@ -224,3 +231,32 @@ Source: owner message 2026-11-25 (iTerm2 incident); D42c; re-validated 2026-11-3
 - **THEN** the run does not start, and the message names the hung app and the missing session host
 
 Re-validated 2026-11-30 (item B7): agent decision under the owner's instruction of 2026-11-30, open to his veto.
+
+### Requirement: H-165 Consecutive steps of one ticket on the same runtime and model run in one worker session
+Consecutive flow steps of one ticket on the same runtime and model SHALL run in one worker session, each step sent as a new instruction. Each step SHALL keep its own result line, proof and ledger lines. A step on another runtime, model or read-only setting, and a validator step, SHALL start their own session.
+Decided: design.md D81 (agent decision, open to the owner's veto)
+Source: owner instruction 2026-11-30; A/B check of 2026-11-30
+
+#### Scenario: Steps on the same runtime and model share one session
+- **WHEN** a ticket's next step runs on the same runtime and the same model as the step that just passed
+- **THEN** the harness sends that step to the same worker session as a new instruction, and opens no new session
+
+#### Scenario: A step on another runtime or model starts its own session
+- **WHEN** a ticket's next step names another runtime, another model or another read-only setting than the step before it
+- **THEN** that step starts in a new worker session, and the earlier session closes when its own last step ends
+
+#### Scenario: A validator step starts its own session
+- **WHEN** a ticket reaches its validator step
+- **THEN** the validator runs in its own new session, even when its runtime and model match the worker's
+
+#### Scenario: Results stay per step
+- **WHEN** several steps run in one worker session
+- **THEN** each step writes its own result line and its own proof, and the run ledger has the same lines for each step as when each step had its own session
+
+#### Scenario: A step in a shared session blocks or fails
+- **WHEN** a step in a shared worker session blocks or fails
+- **THEN** no later step of that ticket is sent to that session, and the session closes as H-081 states
+
+#### Scenario: The last step of a shared session ends
+- **WHEN** the last step of a group of steps that share one worker session ends
+- **THEN** that is the end of the session's task, and the session closes as H-081 states

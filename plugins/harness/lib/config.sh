@@ -225,6 +225,8 @@ ho_config_main() {
     check)
       ho_config_files >/dev/null
       ho_limits_check_config || exit 78
+      # H-027: the tracker settings (tickets.source, tickets.repo).
+      ho_tk_config_check || exit 78
       echo "config OK"
       ;;
     list)

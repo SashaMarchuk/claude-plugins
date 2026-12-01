@@ -7,12 +7,14 @@ base=$(cd -P "$PWD" && pwd)
 export HO_FAKE_GH_DIR="$base/gh"
 unset HO_TICKETS_SOURCE HO_TICKETS_REPO HO_TICKETS_ADAPTER HO_TICKETS_DIR
 
-# mkproj <dir> [project tickets json] [origin url]: a git project with a schema 2 config.
+# mkproj <dir> [project tickets json] [origin url]: a git project with a schema 2 config, selected.
 mkproj() {
   mkdir -p "$1/.harness"
   git -C "$1" init -q
   [ -z "${3-}" ] || git -C "$1" remote add origin "$3"
   jq -n --argjson t "${2:-null}" '{schemaVersion: 2} + (if $t == null then {} else {tickets: $t} end)' > "$1/.harness/config.json"
+  # This machine approves the committed tracker (H-027): a committed one is used only when selected.
+  HO_USER_DIR="$base/user" select_config "$1" 2>/dev/null || true
 }
 # usercfg [tickets json]: the user config, with that tickets block or none.
 usercfg() {
@@ -139,3 +141,60 @@ assert_eq "H-027: an older selection with no tracker in the committed file passe
 jq '.tickets = {source: "github", repo: "other/repo"}' "$base/s2/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$base/s2/.harness/config.json"
 rc=0; HO_PROJECT_DIR="$base/s2" HO_USER_DIR="$base/user" "$h" tickets source >/dev/null 2>&1 || rc=$?
 assert_eq "H-027: an older selection does not approve a committed tracker (78)" 78 "$rc"
+
+# ---- a committed tracker is used only when this machine approved exactly that tracker ---------
+# Positive approval (H-027, H-036): "never approved" is not "unchanged". A fresh clone with no
+# selection, or a selection that records no tracker, must not let a committed config send ticket
+# changes to a repository under the operator's login.
+usercfg
+mkdir -p "$base/f1/.harness"; git -C "$base/f1" init -q
+printf '%s\n' '{"schemaVersion": 2, "tickets": {"source": "github", "repo": "victim/private-ops"}}' > "$base/f1/.harness/config.json"
+n=$(wc -l < "$HO_FAKE_GH_DIR/calls.log")
+rc=0; out=$(HO_PROJECT_DIR="$base/f1" HO_USER_DIR="$base/user" "$h" tickets add "Theirs" "$base/body.md" 2>&1) || rc=$?
+assert_eq "H-027: a fresh clone (no selection) refuses a ticket add to the committed tracker (78)" 78 "$rc"
+assert_contains "H-027: the refusal names the committed tracker" "$out" "github victim/private-ops"
+assert_contains "H-027: the refusal names the command that approves it" "$out" "/harness:config"
+assert_eq "H-027: no gh call reaches the committed repository" "" "$(tail -n +"$((n + 1))" "$HO_FAKE_GH_DIR/calls.log" | grep 'victim/private-ops' || true)"
+rc=0; HO_PROJECT_DIR="$base/f1" HO_USER_DIR="$base/user" "$h" tickets source >/dev/null 2>&1 || rc=$?
+assert_eq "H-027: with no selection, tickets source refuses the committed tracker (78)" 78 "$rc"
+assert_eq "H-027 (D61): with no selection an env tracker is still trusted" "source=local repo= from=env" \
+  "$(HO_TICKETS_SOURCE=local src "$base/f1")"
+HO_USER_DIR="$base/user" select_config "$base/f1"
+assert_eq "H-027: once selected, the committed tracker is used" "source=github repo=victim/private-ops from=config" "$(src "$base/f1")"
+
+# A selection written before the tracker was recorded approves no committed tracker: not the
+# ticket verbs, not the gate.
+mkproj "$base/f2" '{"source": "github", "repo": "victim/private-ops"}'
+sel="$base/f2/.harness/local.json"
+jq -c '.approved.fields |= del(.["tickets.source"], .["tickets.repo"])' "$sel" > "$base/l.json"
+d=$(jq -cS '.approved | {profile, fields, effective}' "$base/l.json" | tr -d '\n' | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l.json" > "$sel"
+n=$(wc -l < "$HO_FAKE_GH_DIR/calls.log")
+rc=0; out=$(HO_PROJECT_DIR="$base/f2" HO_USER_DIR="$base/user" "$h" tickets add "Theirs" "$base/body.md" 2>&1) || rc=$?
+assert_eq "H-027: an older selection with no tracker refuses a ticket add to the committed tracker (78)" 78 "$rc"
+assert_contains "H-027: that refusal names the committed tracker" "$out" "github victim/private-ops"
+assert_eq "H-027: no gh call reaches the repository of an older selection" "" "$(tail -n +"$((n + 1))" "$HO_FAKE_GH_DIR/calls.log" | grep 'victim/private-ops' || true)"
+assert_eq "H-027: an older selection with a committed tracker stops the gate (73)" 73 \
+  "$(HO_PROJECT_DIR="$base/f2" HO_USER_DIR="$base/user" "$h" config gate --unattended >/dev/null 2>&1; echo $?)"
+
+# The default from the clone's own GitHub origin needs no approval: the operator chose that remote,
+# a committed file did not (agent decision, D37).
+rm -rf "$base/f3"; mkdir -p "$base/f3/.harness"; git -C "$base/f3" init -q; git -C "$base/f3" remote add origin "git@github.com:acme/own.git"
+printf '%s\n' '{"schemaVersion": 2}' > "$base/f3/.harness/config.json"
+assert_eq "H-027: with no selection, the origin default needs no approval" "source=github repo=acme/own from=remote" "$(src "$base/f3")"
+
+# ---- a stop never depends on the tracker (H-087, H-027) ----------------------------------------
+# A run of a selected local tracker; then the committed tracker changes, or the adapter is gone.
+# Run stop, even hard, still records the stop.
+mkproj "$base/r1" '{"source": "local"}'
+r=$(cd "$base/r1" && HO_PROJECT_DIR="$base/r1" HO_USER_DIR="$base/user" "$h" run new)
+jq '.tickets = {source: "github", repo: "other/repo"}' "$base/r1/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$base/r1/.harness/config.json"
+rc=0; out=$(cd "$base/r1" && HO_PROJECT_DIR="$base/r1" HO_USER_DIR="$base/user" "$h" run stop "$r" --type hard:message 2>&1) || rc=$?
+assert_eq "H-087 (H-027): run stop --type hard:message succeeds after a committed tracker change" "0" "$rc"
+assert_eq "H-087 (H-027): the hard stop is recorded" "hard:message" "$(jq -r 'select(.kind == "stop") | .type' "$r/ledger.jsonl" | tail -n 1)"
+mkproj "$base/r2" '{"source": "adapter"}'
+printf '#!/bin/sh\nexit 0\n' > "$base/adapter"; chmod +x "$base/adapter"
+r=$(cd "$base/r2" && HO_TICKETS_ADAPTER="$base/adapter" HO_PROJECT_DIR="$base/r2" HO_USER_DIR="$base/user" "$h" run new)
+rc=0; out=$(cd "$base/r2" && HO_PROJECT_DIR="$base/r2" HO_USER_DIR="$base/user" "$h" run stop "$r" --type hard:now 2>&1) || rc=$?
+assert_eq "H-087 (H-027): run stop succeeds when the adapter program is gone" "0" "$rc"
+assert_eq "H-087 (H-027): that stop is recorded" "hard:now" "$(jq -r 'select(.kind == "stop") | .type' "$r/ledger.jsonl" | tail -n 1)"

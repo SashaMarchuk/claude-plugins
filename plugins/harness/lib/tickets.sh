@@ -125,13 +125,21 @@ ho_tk_config_check() {
 # HO_TICKETS_REPO is always kept. A bad setting fails (78); it never falls back to local.
 ho_tk_source_resolve() {
   local src=${HO_TICKETS_SOURCE:-} repo=${HO_TICKETS_REPO:-} proj url from=env chg
-  if [ -z "$src" ] || [ -z "$repo" ]; then
+  # The config is read (and so checked) unless the variables set the whole tracker; a local or
+  # adapter source needs no repo.
+  if [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; then
     ho_tk_config_check || return 78
-    # A tracker the selected committed config changed since this machine approved it is not
-    # used: a ticket change would reach another tracker under the caller's login.
+    # A tracker a committed config sets is used only when this machine approved exactly that
+    # tracker (positive approval): a ticket change would otherwise reach a tracker a collaborator
+    # chose, under the caller's login. A fresh clone with no selection approves nothing.
     chg=$(ho_sel_tracker_changed)
     if [ -n "$chg" ]; then
-      ho_tk_err "the ticket tracker in the selected committed config is not the one approved on this machine ($(printf '%s' "$chg" | paste -sd ',' - | sed 's/,/, /g')); review the change and select the config again with /harness:config"
+      local cf="" cs="" cr=""
+      read -r cf cs cr <<EOF_TK || true
+$(ho_sel_tracker_committed)
+EOF_TK
+      if [ "${cs:-unset}" = unset ] && [ -z "$cr" ]; then cs="no tracker"; else cs="the ticket tracker $cs${cr:+ $cr}"; fi
+      ho_tk_err "the committed config $cf sets $cs, and this machine has not approved it ($(printf '%s' "$chg" | paste -sd ',' - | sed 's/,/, /g')); review it and select the config with /harness:config, or set HO_TICKETS_SOURCE in your environment"
       return 78
     fi
   fi

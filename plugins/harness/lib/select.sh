@@ -157,21 +157,34 @@ ho_sel_record() {
 }
 
 # ho_sel_tracker_changed: H-027. The ticket tracker fields (tickets.source, tickets.repo) of the
-# selected committed config that differ from the ones approved on this machine, one per line;
-# nothing when they match or no committed config is selected. A record written before the
-# tracker was recorded approves no tracker. The user config and the environment are not
-# compared: they are the caller's own (D61).
+# committed config the lookup reads that this machine has not approved, one per line; nothing
+# when no committed config is read or it matches the approved record. Approval is positive: a
+# value the committed config sets is used only when the selection of that config records exactly
+# that value. No selection (a fresh clone) and a record written before the tracker was recorded
+# approve no committed tracker. The user config, the environment and the default from the
+# clone's own origin remote are not compared: they are the caller's own (D61).
 ho_sel_tracker_changed() {
-  local proj s name f
+  local proj s f
   proj=$(ho_project_root 2>/dev/null) || return 0
-  s=$(ho_sel_read "$proj" 2>/dev/null) || return 0
-  name=$(printf '%s' "$s" | jq -r '.config // empty' 2>/dev/null) || return 0
-  [ -n "$name" ] && ho_sel_name_ok "$name" || return 0
-  f=$(ho_sel_config_path "$proj" "$name")
-  [ -f "$f" ] || return 0
-  printf '%s' "$s" | jq -r --slurpfile c "$f" '
-    ["tickets.source", "tickets.repo"][] as $k
-    | select(((.approved // {}).fields // {})[$k] != ($c[0] | try getpath($k | split(".")) catch null)) | $k'
+  f=$(ho_sel_project_config "$proj" 2>/dev/null) || return 0
+  [ -n "$f" ] && [ -f "$f" ] || return 0
+  s=$(ho_sel_read "$proj" 2>/dev/null) || s=""
+  printf '%s' "${s:-"{}"}" | jq -r --slurpfile c "$f" '
+    ((.approved // {}).fields // {}) as $a
+    | ["tickets.source", "tickets.repo"][] as $k
+    | ($c[0] | try getpath($k | split(".")) catch null) as $v
+    | select(($a[$k] // null) != $v or ($v != null and ($a | has($k) | not))) | $k' 2>/dev/null ||
+    printf 'tickets.source\n'
+}
+
+# ho_sel_tracker_committed: the committed config file the lookup reads, relative to the project,
+# and the tracker it sets ("<file> <source> <repo>"); for the refusal text.
+ho_sel_tracker_committed() {
+  local proj f
+  proj=$(ho_project_root 2>/dev/null) || return 0
+  f=$(ho_sel_project_config "$proj" 2>/dev/null) || return 0
+  [ -n "$f" ] && [ -f "$f" ] || return 0
+  jq -r --arg f "${f#"$proj"/}" '"\($f) \(.tickets.source // "unset") \(.tickets.repo // "")" | rtrimstr(" ")' "$f" 2>/dev/null || true
 }
 
 # ho_sel_raises <old-record> <new-record>: print each raised field, one per line.

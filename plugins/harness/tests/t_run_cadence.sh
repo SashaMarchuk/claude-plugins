@@ -18,6 +18,22 @@ out=$(tick)
 assert_contains "the tick takes the step's result" "$out" "step-done $t plan"
 assert_contains "the same tick begins the next step in the kept session" "$out" "continued $t execute w$t-plan"
 
+# 1b. A step with no terminal session (D37-RUNTIME-2) is taken only once its process exited, so
+# a result it wrote before the exit does not wake "run wait"; the launcher's exit marker does.
+# The record is edited to that mode for this check only, and put back after it.
+srec="$run/sessions/w$t-plan.json"
+cp "$srec" "$base/srec.keep"
+jq '.mode = "noninteractive"' "$base/srec.keep" > "$srec"
+printf 'pass\n' > "$run/orch/$t/execute.result"
+s0=$(date +%s); w=$("$h" run wait "$run" 3); el=$(( $(date +%s) - s0 ))
+assert_eq "D37-RUNTIME-2 a result before the process exit does not wake run wait (took ${el} s)" yes "$([ "$el" -ge 3 ] && echo yes || echo no)"
+: > "${srec%.json}.ended"
+s0=$(date +%s); w=$("$h" run wait "$run" 20); el=$(( $(date +%s) - s0 ))
+assert_eq "D37-RUNTIME-2 the exit marker wakes run wait" due "$w"
+assert_eq "D37-RUNTIME-2 run wait returns at once after the exit (took ${el} s)" yes "$([ "$el" -le 2 ] && echo yes || echo no)"
+rm -f "${srec%.json}.ended" "$run/orch/$t/execute.result"
+cp "$base/srec.keep" "$srec"
+
 # 2. "run wait" returns as soon as the running step's result is there, not after the interval.
 printf 'hello\n' > "$wt/greeting.txt"; git -C "$wt" add greeting.txt && git -C "$wt" commit -qm "add greeting"
 ( sleep 1; pass execute ) &

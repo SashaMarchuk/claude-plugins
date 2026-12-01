@@ -38,3 +38,51 @@ out=$(tick --max 1)
 assert_contains "H-012 with a free slot the ticket starts" "$out" "start $t2"
 assert_eq "H-012 the pickup ran its own check" "$((n0 + 2))" "$(judge_calls)"
 assert_eq "H-012 the pickup verdict is in the ledger" '"ready" ' "$(verdicts "$t2")"
+
+# A check ahead with no verdict (a timeout, an exit or unreadable output) is not kept as judged:
+# it gets the pickup's one retry, and still unknown the ticket goes to blocked with its comment
+# and owner action (item G), instead of waiting unjudged for a slot.
+t3=$(ticket "Judge fails ahead")
+label alice "$t3" ready
+n0=$(judge_calls)
+out=$(HO_FAKE_CLAUDE_STDOUT='no verdict here' tick --max 0)
+assert_eq "G: an unknown verdict ahead is not ready-waiting" "" "$(printf '%s\n' "$out" | grep "ready-waiting $t3" || true)"
+assert_eq "G: an unknown verdict ahead runs the judge once more (two runs)" "$((n0 + 2))" "$(judge_calls)"
+assert_eq "G: the retry ahead is in the ledger once" 1 \
+  "$(jq -c --arg t "$t3" 'select(.kind == "readiness-retry" and .ticket == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_contains "G: unknown twice ahead prints blocked" "$out" "blocked $t3"
+assert_eq "G: unknown twice ahead moves the ticket to blocked" '["harness:blocked"]' "$(labels "$t3")"
+assert_eq "G: one owner-action line names the ticket" 1 \
+  "$(jq -c --arg t "ticket $t3: the readiness check gave no answer twice" 'select(.kind == "owner-action" and .title == $t)' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+# A retry ahead that gives a ready verdict: the ticket still waits for a slot, unclaimed.
+mkdir -p "$base/flaky"
+real=$(command -v claude)
+cat > "$base/flaky/claude" <<SH
+#!/bin/bash
+for a in "\$@"; do
+  if [ "\$a" = -p ]; then
+    if [ ! -f "$base/flaky/once" ]; then : > "$base/flaky/once"; export HO_FAKE_CLAUDE_STDOUT='no verdict here'
+    else export HO_FAKE_CLAUDE_STDOUT='{"ready": true, "questions": []}'; fi
+  fi
+done
+exec "$real" "\$@"
+SH
+chmod +x "$base/flaky/claude"
+t4=$(ticket "Judge answers ahead on the retry")
+label alice "$t4" ready
+out=$(PATH="$base/flaky:$PATH" tick --max 0)
+assert_contains "G: a retry ahead with a ready verdict waits for a slot" "$out" "ready-waiting $t4"
+assert_eq "H-105 it is not claimed" '["harness:ready"]' "$(labels "$t4")"
+
+# More waiting tickets than one tick reads ahead (HO_IN_AHEAD_LOOK): the reads go on past the
+# tickets already judged, so a vague ticket further down the list is still judged ahead. Five
+# ticks judge the clear ones (two per tick); the vague one comes after them in the list.
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  c=$(ticket "Clear $i"); label alice "$c" ready
+done
+for i in 1 2 3 4 5; do tick --max 0 >/dev/null; done
+tv=$(ticket "Vague late" "" "make it better for power users")
+label alice "$tv" ready
+out=$(HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Who are the power users?"]}' tick --max 0)
+out2=$(HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Who are the power users?"]}' tick --max 0)
+assert_eq "H-012 H-105 a ticket past the first ten waiting is judged ahead and blocked" '["harness:blocked"]' "$(labels "$tv")"

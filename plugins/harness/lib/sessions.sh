@@ -722,6 +722,10 @@ ho_session_launcher_text() {
   printf '%s\n' "$attempts" | while IFS= read -r line; do
     [ -n "$line" ] || continue
     printf '[ -e %s ] && { ho_note "a close is under way; not starting"; : > %s; exit 0; }\n' "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.ended")"
+    # H-165: a session that took a later step of its ticket (lib/orch.sh writes <name>.shared
+    # before it sends one) never starts another model with its first step's prompt; it ends,
+    # and recovery starts the ticket's current step anew.
+    printf '[ -e %s ] && { ho_note "the session took a later step; no other model starts"; : > %s; exit 1; }\n' "$(ho_q "${pidfile%.pid}.shared")" "$(ho_q "${pidfile%.pid}.ended")"
     # A result file a failed attempt left behind is never read as the next attempt's (D37-RUNTIME-2).
     [ -z "$result" ] || printf 'rm -f -- %s\n' "$(ho_q "$result")"
     printf 'ho_t0=$(date +%%s)\n'

@@ -1,5 +1,10 @@
 # Changelog — harness
 
+## [next]
+
+- Several steps in one worker session (H-165, design D81). Consecutive flow steps of one ticket that run on the same runtime and model in a terminal session now share one worker session. After a step passes, the engine keeps its session open and sends the next step's instruction into it through `session deliver`, with its id and proof from the transcript; the tick prints `continued <ticket> <step> <session>` for it. Each step keeps its own result file, its own `step-begin` line, its own step record, and a new `orch-step-start` ledger line (`how` is `launch` or `deliver`, with the delivery id). A step on another runtime, model or read-only setting, the validator, a step after a block and an unblock, a return for a change and a recovery each start their own session. A review step never shares: it starts its own fresh session, and that session takes no later step, so a review never runs in the session that wrote the work (agent decision D37; a review step is one of kind `review`, or the shipped `code-review` and `ui-check`). Under a stop, a finished step's session closes at once, as before. The shared session closes after the last step of its group, or when a step blocks or fails (H-081). Agent decisions (D37): a busy session gets the instruction again at the next tick, at most 5 times, then it is closed and the step starts in a new session; a session that took a later step is marked `<name>.shared`, and its launcher then never starts another model with the first step's prompt. In the tests, three non-review steps on one runtime use 1 worker session instead of 3; the five steps plan, execute, code-review, verify (as a review) and ui-check use 4 instead of 5. In the shipped basic flow, classification, planning and execution share one session, and the later review steps keep their own.
+- Migration: nothing to change. A run started before the update keeps working; its next steps share sessions from the update on.
+
 ## 1.0.0-beta.1 — stable beta
 
 The first release of the stable-beta rebuild, published as "Harness Orchestrator". It replaces 0.6.0.

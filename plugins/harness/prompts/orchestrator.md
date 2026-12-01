@@ -11,7 +11,7 @@ The engine is `"@HARNESS@"`; below it is written `harness`. The run folder is `$
 Repeat until the tick prints `lifecycle end`, `lifecycle ended` or `ended`:
 
 1. Run `harness run tick "$HO_RUN_DIR"`. It prints one line per action: tickets taken
-   (`start`), sessions launched, steps done, verdicts, merges, shipping, waits and ends.
+   (`start`), sessions launched, steps sent into a session that stays open (`continued`), steps done, verdicts, merges, shipping, waits and ends.
 2. Act only on these lines:
    - `attention <ticket> <session> <liveness>`: a session of a running ticket reads dead, closed
      or unknown with no step result. Look with `harness session "$HO_RUN_DIR" status <session>`

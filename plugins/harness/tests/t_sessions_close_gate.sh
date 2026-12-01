@@ -252,3 +252,43 @@ assert_contains "held line: a line under the box names the status area check" "$
 assert_eq "held line: the sub-reason holds no screen text" "" \
   "$(jq -c 'select(.kind == "session-close-held" and (.name == "k5" or .name == "k6"))' "$run/ledger.jsonl" | grep -E 'zq|Pick one|choice' || true)"
 assert_eq "held line: a draft and a busy hold carry no sub-reason" "none none" "$(hscreen k3) $(hscreen k2)"
+
+# ---- A/B re-run of the 1.0.1 candidate: a link wrapper on the screen -------------------------------
+# Field report: at run end the watcher's close was held every time with "the screen holds escape
+# codes that cannot be read", the hook log proving it idle. A real capture showed the cause: after a
+# turn that names a file, the styled capture wraps the file name in a terminal link (OSC 8: ESC ]
+# 8 ; params ; URI ESC \, closed by ESC ] 8 ; ; ESC \), which the CSI strip leaves. Agent decision
+# (under D37): the runtime data names its link OSC number (screen.link_osc); only that complete,
+# single-line, printable form is stripped, and any other escape still reads as unknown (fail-closed,
+# PR #95 review round 7). The link text and URI here are synthetic.
+E=$(printf '\033')
+lnk="${E}]8;id=7;file:///x/y.z${E}\\y.z${E}]8;;${E}\\"
+# The run above has ended; these sessions start in a run of their own.
+run=$("$h" run new)
+held_esc() { jq -r --arg n "$1" 'select(.kind == "session-close-held" and .name == $n) | .screen // ""' "$run/ledger.jsonl" | tail -n 1; }
+for n in o1 o2 o3 o4 o5 o6 o7; do launch "$n" >/dev/null; shown "$n"; done
+o1p=$(rec o1 .pid)
+printf 'Wrote %s\n\n%s\n\033[39m> \033[2mrun the tests\033[0m\n%s\n' "$lnk" "$rule" "$rule" > "$(fout o1)"
+rc=0; out=$("$h" session "$run" close o1 2>&1) || rc=$?
+assert_eq "D42g: a link wrapper above an empty box with a dim suggestion does not hold the close (exit 0)" 0 "$rc"
+assert_eq "D42g: no owner-action line for the link wrapper" 0 "$(owner_actions o1)"
+assert_eq "D42g: the session with the link wrapper has ended" yes "$(wait_gone "$o1p" && echo yes || echo no)"
+# Another OSC number, an open link, a control byte in the URI and a non-CSI escape stay unknown.
+printf 'Wrote %s]0;title%s\\\n\n%s\n\033[39m> \n%s\n' "$E" "$E" "$rule" "$rule" > "$(fout o2)"
+printf 'Wrote %s]8;;file:///x/y.z\n\n%s\n\033[39m> \n%s\n' "$E" "$rule" "$rule" > "$(fout o3)"
+printf 'Wrote %s]8;;file:///x/\001y.z%s\\y.z%s]8;;%s\\\n\n%s\n\033[39m> \n%s\n' "$E" "$E" "$E" "$E" "$rule" "$rule" > "$(fout o4)"
+printf 'Wrote %sPq%s\\\n\n%s\n\033[39m> \n%s\n' "$E" "$E" "$rule" "$rule" > "$(fout o5)"
+for n in o2 o3 o4 o5; do
+  rc=0; "$h" session "$run" close "$n" >/dev/null 2>&1 || rc=$?
+  assert_eq "fail-closed: an escape that is not the runtime's link form ($n) still holds the close and types nothing" \
+    "1 the screen holds escape codes that cannot be read" "$rc $(held_esc "$n")$(typed_into "$n")"
+done
+# A link inside the box is text typed by a person; a link above a busy session is still busy.
+printf 'done\n\n%s\n\033[39m> see %s\n%s\n' "$rule" "$lnk" "$rule" > "$(fout o6)"
+rc=0; out=$("$h" session "$run" close o6 2>&1) || rc=$?
+assert_eq "D42g: a link on the input line is a draft; nothing is typed (exit 1)" "1 " "$rc $(typed_into o6)"
+assert_contains "D42g: the refusal names the draft" "$out" "text typed by a person"
+printf 'Wrote %s\nThinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$lnk" "$rule" "$rule" > "$(fout o7)"
+rc=0; out=$("$h" session "$run" close o7 2>&1) || rc=$?
+assert_eq "H-135: a link above a busy session: the close types nothing (exit 1)" "1 " "$rc $(typed_into o7)"
+assert_contains "H-135: the refusal says the session is busy" "$out" "busy"

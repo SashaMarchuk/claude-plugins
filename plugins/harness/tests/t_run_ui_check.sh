@@ -10,8 +10,8 @@ for fl in basic gsd; do
   assert_contains "A/B 1: the $fl UI-check prompt names the exact result line" "$(cat "$p")" 'The result line is exactly `pass`'
   assert_eq "A/B 1: the $fl UI-check prompt no longer says to write the reason and pass" "" "$(grep -F 'with the reason, and pass' "$p" || true)"
 done
-pass plan; tick >/dev/null
-out=$(tick)
+# One tick takes the result and begins the next step (A/B re-run of 1.0.1).
+pass plan; out=$(tick)
 assert_contains "setup: the UI-check step starts" "$out" "launched $t ui-check"
 printf 'no UI change\n\nReason: the ticket changes one helper; nothing a user sees.\n' > "$run/orch/$t/ui-check.result"
 out=$(tick)

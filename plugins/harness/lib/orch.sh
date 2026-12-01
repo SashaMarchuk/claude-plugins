@@ -12,7 +12,8 @@
 #           branch (Rebuild reuse list), the handoff prompt (D23, D24), the orchestrator session
 #           and the watch script (D22, D23, D32).
 #   tick    one pass: the context watcher is alive (H-098); limits are read (H-109); intake takes
-#           ready tickets (H-002, H-003); each taken ticket moves one move along its pipeline:
+#           ready tickets (H-002, H-003); each taken ticket moves along its pipeline until a move
+#           waits (a finished step is followed by the next step in the same tick):
 #           step gate (state begin, H-086) and autonomy check per step (H-037), a worker session
 #           per flow step with --ticket (H-064), shared by consecutive steps on the same runtime
 #           and model (H-165), the step result, the finalize commit and
@@ -20,7 +21,8 @@
 #           engine-checked merge (H-046), ship and verify by the autonomy profile (H-042 to H-045,
 #           H-053), and the end of the ticket (H-081). Then recovery (H-088, H-091 to H-094) and
 #           the lifecycle check (H-079 to H-082).
-#   wait    sleep until the next tick is due; a stop or the run end wakes it at once.
+#   wait    sleep until the next tick is due; a stop, the run end, or a step or validator that
+#           finished wakes it at once.
 #   status  read only: run, stop, sessions, tickets, merges, limits, owner actions.
 #   stop    "state stop", then a soft stop's text to every session it covers (H-085, H-086).
 #   resume  "state resume", "recover reopen", then the orchestrator and the watch script run.
@@ -444,6 +446,11 @@ ho_orch_change_return() {
 # the step starts in a new session; before the first delivery the session gets the mark
 # <name>.shared, so its launcher never starts another model with the first step's prompt.
 HO_ORCH_KEEP_WAITS=5
+# Step cadence (A/B re-run of 1.0.1; agent decisions D37): one tick makes at most
+# HO_ORCH_MOVES_MAX moves per ticket, each after a finished one. A result written while the
+# worker's turn still runs (its hook log reads busy) is taken once the turn ended, or once the
+# result is HO_ORCH_SETTLE_MAX seconds old, so the next step does not meet a busy session.
+HO_ORCH_MOVES_MAX=8 HO_ORCH_SETTLE_MAX=30
 
 # ho_orch_share_key <ticket> <step>: the key a step shares a session by, or nothing when the
 # step cannot share one: no terminal session (it ends with its process), or a review step. A
@@ -624,6 +631,15 @@ ho_orch_no_ui() {
   return 1
 }
 
+# ho_orch_settling <session-record> <result-file>: 0 while a terminal session's turn that wrote
+# the result still runs (its hook log reads busy, H-089) and the result is younger than
+# HO_ORCH_SETTLE_MAX seconds. A log that proves nothing never holds the result.
+ho_orch_settling() {
+  [ "$(jq -r '.mode // "interactive"' "$1" 2>/dev/null)" != noninteractive ] || return 1
+  [ $(( $(date +%s) - $(ho_tk_lock_mtime "$2") )) -lt "$HO_ORCH_SETTLE_MAX" ] || return 1
+  [ "$(ho_deliver_hooks_idle "$1")" = busy ]
+}
+
 # A step's result: the first line of the result file (prompts/worker.md, Report).
 ho_orch_step_result() {
   local t=$1 s=$2 res first next base
@@ -662,6 +678,7 @@ ho_orch_step_result() {
     esac
     return 0
   fi
+  if ho_orch_settling "$srec" "$res"; then echo "working $t $s"; return 0; fi
   first=$(head -n 1 "$res" | tr -d '\r')
   ! ho_orch_no_ui "$s" "$first" || first=pass
   case $first in
@@ -1085,13 +1102,27 @@ ho_orch_tick() {
       *) echo "intake $line" ;;
     esac
   done < <(ho_orch_h intake "$HO_RUN_DIR" tick --max "$(ho_orch_free)" || echo "intake-exit $?")
-  # Each taken ticket moves at most one move per tick (one bounded pass).
+  # Each taken ticket moves on until a move waits (one bounded pass): a finished move (a step
+  # result, the ready commit, a pass verdict, the merge) is followed at once by the next one, so
+  # a step's next step begins in the tick that took its result, not a "run wait" later (A/B
+  # re-run of 1.0.1). Every move still goes through ho_orch_advance and its gates.
+  # The moves' lines go through a file, never a pipe a launched process could hold open.
+  local mv n mf
+  mf="$(ho_orch_dir)/.moves"
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)
-    case $(ho_orch_get "$t" phase) in done | blocked) continue ;; esac
-    ho_orch_advance "$t"
+    n=0
+    while [ "$n" -lt "$HO_ORCH_MOVES_MAX" ]; do
+      case $(ho_orch_get "$t" phase) in done | blocked) break ;; esac
+      ho_orch_advance "$t" > "$mf"
+      cat "$mf"
+      mv=$(tail -n 1 "$mf")
+      n=$((n + 1))
+      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "*) ;; *) break ;; esac
+    done
   done
+  rm -f "$mf"
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true
   lout=$(ho_orch_h lifecycle "$HO_RUN_DIR" check) || true
@@ -1128,9 +1159,37 @@ ho_orch_wait() {
   while [ "$n" -lt "$iv" ]; do
     ho_run_ended && { echo ended; return 0; }
     ho_stopped >/dev/null 2>&1 && { echo stopped; return 0; }
+    ho_orch_work_done && { echo due; return 0; }
     sleep 1; n=$((n + 1))
   done
   echo due
+}
+
+# ho_orch_work_done: 0 when a running step or validator has finished, so the next tick has a move
+# to make now (A/B re-run of 1.0.1): a step's result file (once the turn that wrote it ended), a
+# step on a runtime with no terminal that exited, or the validator's verdict. File tests only;
+# a ticket that waits for a person, a limit or a slot never wakes the wait early.
+ho_orch_work_done() {
+  local f t s base srec
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    t=$(basename "$f" .json)
+    case $(jq -r '.phase // ""' "$f" 2>/dev/null) in
+      step)
+        s=$(ho_orch_get "$t" step); base=$(ho_orch_get "$t" session)
+        [ -n "$s" ] && [ -n "$base" ] || continue
+        srec="$HO_RUN_DIR/sessions/$(ho_orch_session "$base").json"
+        if [ -f "$(ho_orch_dir)/$t/$s.result" ] && [ ! -L "$(ho_orch_dir)/$t/$s.result" ]; then
+          ho_orch_settling "$srec" "$(ho_orch_dir)/$t/$s.result" || return 0
+        elif [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; then
+          [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" != noninteractive ] || return 0
+        fi ;;
+      validate)
+        [ -n "$(ho_orch_get "$t" validator)" ] || continue
+        [ ! -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ] || return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # ---- status ------------------------------------------------------------------------------

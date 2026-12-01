@@ -23,7 +23,7 @@ Repeat until the tick prints `lifecycle end`, `lifecycle ended` or `ended`:
    - `lifecycle stopping`, `lifecycle wait-review`, `lifecycle wait-blocked`, `lifecycle standby`:
      nothing to do; keep the loop going.
 3. Run `harness run wait "$HO_RUN_DIR"`. It returns when the next tick is due, or at once on a
-   stop or the run end.
+   stop, the run end, or a step or validator that finished.
 
 ## Rules
 

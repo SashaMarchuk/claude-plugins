@@ -15,8 +15,8 @@ exit 1
 SH
 chmod +x "$PWD/bin/codex"
 . "$HO_TESTS_DIR/run-setup.sh"
-pass plan; tick >/dev/null
-out=$(tick)
+# One tick takes the result and begins the next step (A/B re-run of 1.0.1).
+pass plan; out=$(tick)
 assert_contains "D37-RUNTIME-2: a run that ended at once still counts as launched" "$out" "launched $t code-review"
 all=$out
 i=0; while [ "$i" -lt 6 ]; do o=$(tick); all="$all

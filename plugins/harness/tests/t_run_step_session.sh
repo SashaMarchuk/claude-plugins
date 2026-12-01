@@ -14,11 +14,14 @@ worker_sessions() { # number of worker session records of ticket $t
   echo "$n"
 }
 # tick_until <pattern>: tick until a tick prints a line with the pattern (at most 20 ticks); every
-# tick's output is kept in $base/ticks.log.
+# tick's output is kept in $base/ticks.log. One tick can make several moves of a ticket (a step's
+# result and the next step), so the last tick's output counts first.
 tick_until() {
   local i=0 o
+  o=$(cat "$base/last-tick" 2>/dev/null || true)
+  case $o in *"$1"*) printf '%s\n' "$o"; return 0 ;; esac
   while [ "$i" -lt 20 ]; do
-    o=$(tick); printf '%s\n' "$o" >> "$base/ticks.log"
+    o=$(tick); printf '%s\n' "$o" >> "$base/ticks.log"; printf '%s\n' "$o" > "$base/last-tick"
     case $o in *"$1"*) printf '%s\n' "$o"; return 0 ;; esac
     sleep 0.3; i=$((i + 1))
   done

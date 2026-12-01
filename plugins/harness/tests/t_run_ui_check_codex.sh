@@ -13,8 +13,8 @@ printf 'no UI change\nReason: one helper moved; nothing a user sees.\n'
 SH
 chmod +x "$PWD/bin/codex"
 . "$HO_TESTS_DIR/run-setup.sh"
-pass plan; tick >/dev/null
-out=$(tick)
+# One tick takes the result and begins the next step (A/B re-run of 1.0.1).
+pass plan; out=$(tick)
 assert_contains "setup: the UI-check step starts on codex" "$out" "launched $t ui-check"
 i=0; out=""
 while [ "$i" -lt 20 ]; do out=$(tick); case $out in *"step-done $t ui-check"* | *"blocked $t"*) break ;; esac; sleep 0.5; i=$((i + 1)); done

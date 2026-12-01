@@ -756,6 +756,25 @@ start c7-esc
 out=$(deliver c7-esc --text "run tests" 2>&1) && rc=0 || rc=$?
 assert_eq "minor 6: an escape byte left after stripping reads as unknown (0 bytes)" "1 0" "$rc $(inbytes c7-esc)"
 
+# ---- A/B re-run of the 1.0.1 candidate: the runtime's link wrapper (OSC 8) ---------------------
+# A real styled capture wraps a file name in a terminal link: ESC ] 8 ; params ; URI ESC \ and
+# ESC ] 8 ; ; ESC \. The runtime data names that OSC number (screen.link_osc); only that complete,
+# printable, single-line form is stripped (agent decision under D37). Synthetic URI and text.
+LK="${E7}]8;id=3;file:///x/y.z${E7}\\y.z${E7}]8;;${E7}\\"
+start c7-link
+printf 'Wrote %s\n\n%s\n%s> \n%s\n' "$LK" "$R7" "$IC" "$R7" > "$(fout c7-link)"
+out=$(deliver c7-link --text "run tests" 2>&1) && rc=0 || rc=$?
+assert_eq "D42g: the runtime's link wrapper above an empty idle box: the instruction is typed and proven (exit 0)" 0 "$rc"
+# A runtime whose data names no link OSC strips nothing more: the same screen reads as unknown.
+jq 'del(.screen.link_osc)' "$plug/runtimes/claude-code.json" > "$plug/runtimes/claude-nolink.json"
+set_runtime claude-nolink
+start c7-nolink
+printf 'Wrote %s\n\n%s\n%s> \n%s\n' "$LK" "$R7" "$IC" "$R7" > "$(fout c7-nolink)"
+out=$(deliver c7-nolink --text "run tests" 2>&1) && rc=0 || rc=$?
+assert_eq "fail-closed: without screen.link_osc in the runtime data the link wrapper reads as unknown (0 bytes)" "1 0" "$rc $(inbytes c7-nolink)"
+assert_contains "fail-closed: the report names the escape codes" "$out" "escape codes that cannot be read"
+set_runtime claude-code
+
 # ---- minor 5: no capture file is left behind -----------------------------------------------------
 assert_eq "minor 5: no capture file of delivery is left in the run's screen folder" "" "$(ls -A "$run/screen" 2>/dev/null | grep '^\.deliver\.' || true)"
 

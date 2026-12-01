@@ -323,7 +323,9 @@ ho_deliver_scan() {
 # (and "busy" for --force-send) lets the typed fallback or the chord run (D42g). The rule is
 # fail-closed (PR #95 review, round 7):
 #   - Every CSI escape code is stripped first (any parameters, ";" or ":" forms, any final
-#     byte); a capture that still holds an escape byte reads as unknown.
+#     byte), and so is the runtime's link wrapper when its runtime data names one (screen.link_osc:
+#     the complete one-line form ESC ] N ; params ; URI ESC \, printable ASCII only; the link text
+#     stays). A capture that still holds an escape byte reads as unknown.
 #   - The same capture goes to the engine's screen reader (lib/screen.sh), with the pattern
 #     file of the session's own runtime. A limit notice, a trust dialog or a password prompt is
 #     a hold. If the reader cannot run, the screen reads as unknown.
@@ -367,11 +369,16 @@ ho_deliver_scan() {
 # not asked: a found, closed and empty box with no hold and no busy mark reads as empty. Every
 # other check stays, so a draft, a hold, a busy mark or a screen with no input line still reads so.
 ho_deliver_screen() {
-  local rec=$1 profile=$2 mode=${3-} hookproof=${4-} cap plain esc rc sgr bsgr isgr sep cutm k kend i n line raw text part mark p pfx="" prefixes marks cand=0 csi top busy="" learn_under=0
+  local rec=$1 profile=$2 mode=${3-} hookproof=${4-} cap plain esc lnk rc sgr bsgr isgr sep cutm k kend i n line raw text part mark p pfx="" prefixes marks cand=0 csi top busy="" learn_under=0
   esc=$(printf '\033')
   csi="$esc\\[[0-?]*[ -/]*[@-~]"
+  # The runtime's link wrapper (screen.link_osc, digits only): ESC ] N ; params ; URI ESC \, all
+  # printable ASCII on one line (params without ";"). With no such key, no OSC code is stripped.
+  lnk=$(jq -r '.screen.link_osc // "" | strings' "$profile")
+  case $lnk in '' | *[!0-9]*) lnk="" ;; *) lnk="$esc\\]$lnk;[ -:<-~]*;[ -~]*$esc\\\\" ;; esac
   cap=$(HO_TERM_BACKEND=$(jq -r '.backend // ""' "$rec") ho_term_capture "$(jq -r '.handle // ""' "$rec")" \
     "$(jq -r '.term_tag // ""' "$rec")" "$(jq -r '.session_id // ""' "$rec")" 60 styled 2>/dev/null) || { echo "unknown the screen could not be read"; return 0; }
+  [ -z "$lnk" ] || cap=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s$(printf '\001')$lnk$(printf '\001\001')g")
   plain=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s|$csi||g")
   case $plain in *"$esc"*) echo "unknown the screen holds escape codes that cannot be read"; return 0 ;; esac
   local class box

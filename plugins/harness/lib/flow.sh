@@ -127,7 +127,7 @@ HO_FLOW_STEP_KEYS='["id","title","when","prompt","enabled","runtime","kind","ski
 # The keys of the flow file and of its system object; any other key is refused by name too.
 # copied_from is written by flow copy.
 HO_FLOW_TOP_KEYS='["schemaVersion","name","description","source","system","install","steps","copied_from"]'
-HO_FLOW_SYSTEM_KEYS='["name","link","install","skills","agents","steps"]'
+HO_FLOW_SYSTEM_KEYS='["name","link","install","skills","agents","steps","version_paths","min_versions"]'
 
 # ho_flow_load <name>: check the whole flow; set HO_FLOW_DIR, HO_FLOW_JSON and HO_FLOW_ORIGIN
 # (project or shipped). Any problem stops with exit 78 and names the flow. It never falls back
@@ -195,6 +195,12 @@ ho_flow_load() {
           bad("system.skills must be a list of skill names (a-z, 0-9, -, one optional plugin: prefix)")
         elif (.system | has("agents")) and ((.system.agents | type) != "array" or (.system.agents | any(agent | not))) then
           bad("system.agents must be a list of agent names (a-z, 0-9, -)")
+        elif (.system | has("version_paths")) and ((.system.version_paths | type) != "array"
+          or (.system.version_paths | any((type != "string") or (test("\\A\\{(config_dir|home)\\}/[^[:cntrl:]]+\\z") | not) or test("\\.\\.")))) then
+          bad("system.version_paths must list paths under {config_dir}/ or {home}/, without .. (harness doctor, H-154)")
+        elif (.system | has("min_versions")) and ((.system.min_versions | type) != "object"
+          or (.system.min_versions | to_entries | any((.key | test("\\A[a-z0-9-]+\\z") | not) or (.value | type != "string") or (.value | test("\\A[0-9]+(\\.[0-9]+)*\\z") | not)))) then
+          bad("system.min_versions must map runtime names to versions such as 2.1.0 (harness doctor, H-154)")
         elif (.system.steps | type) != "array" or (.system.steps | length) == 0 or (.system.steps | any(type != "string")) then
           bad("system.steps must list the ids of the steps the chosen system owns")
         elif (.system.steps | unique | length) != (.system.steps | length) then

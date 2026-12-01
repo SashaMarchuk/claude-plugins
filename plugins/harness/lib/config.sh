@@ -115,7 +115,7 @@ ho_config_files() {
       ho_config_file_check "$pf"
       printf '%s\n' "$pf"
     fi
-  elif [ -n "${HO_PROJECT_DIR:-}" ]; then
+  elif [ -n "${HO_PROJECT_DIR:-}" ] && [ -z "${HO_DOCTOR_PLAN:-}" ]; then
     ho_project_root >/dev/null || true
     exit "$HO_EXIT_CONFIG"
   fi
@@ -137,6 +137,12 @@ ho_project_config_file() {
 ho_cfg() {
   local path=${1:?jq path required} def=${2-} files f v proj
   files=$(ho_config_files) || exit $?
+  # harness doctor --flow/--runtime/--profile: the plan the first setup checks before it saves
+  # anything (H-152, H-154); set only inside that verb.
+  if [ -n "${HO_DOCTOR_PLAN:-}" ]; then
+    v=$(printf '%s' "$HO_DOCTOR_PLAN" | jq -r "($path) // empty" 2>/dev/null) || v=""
+    [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
+  fi
   v=$(ho_sel_local_value override "$path")
   [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
   while IFS= read -r f; do

@@ -43,7 +43,9 @@ reading() {
 hit_and_reset() {
   local s u i=0
   for s in "$@"; do limit_screen "$s"; done
-  reading 100 "$(( $(date +%s) + 3 ))"
+  # The reset sits well past one slow watch cycle, so the hit cycle never sees it pass (a full
+  # suite under load once delivered the continue inside the hit cycle, before the case set its screen).
+  reading 100 "$(( $(date +%s) + 10 ))"
   "$h" watch "$run" cycle >/dev/null 2>&1 || true
   u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger")
   while [ "$(date +%s)" -le "$u" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done

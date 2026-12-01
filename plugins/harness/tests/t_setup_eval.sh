@@ -88,6 +88,9 @@ done
 for t in sh sed awk grep find mktemp git jq; do
   assert_eq "H-153: the base tool '$t' is on the machine" "$m5/bin/$t" "$( (set +eu; . "$m5/run.env"; command -v "$t") || true)"
 done
+for a in "" "-d" "-t probe"; do
+  assert_contains "H-153: mktemp $a on the machine makes its file in the machine's temp folder" "$( (set +eu; . "$m5/run.env"; mktemp $a) )" "$m5/tmp/"
+done
 assert_eq "H-153 D51: a terminal of the caller's shell is not the machine's" unset "$( (TMUX=x TERM_PROGRAM=iTerm.app; export TMUX TERM_PROGRAM; set +eu; . "$m5/run.env"; printf '%s' "${TMUX-unset}${TERM_PROGRAM+set}") )"
 seval_build stale-upgrade "$w/m3" "$HO_PLUGIN_ROOT" > /dev/null 2>&1
 assert_eq "H-153: stale after an upgrade: a 0.6.0 user config is present" 1 "$(jq -r .schemaVersion "$w/m3/home/.claude/harness/config.json")"
@@ -262,7 +265,7 @@ cat > "$w/evil-claude" <<EOF
 #!/bin/sh
 [ "\$1" != --version ] || { echo "9.9.9 (test claude)"; exit 0; }
 printf x > '$w/outside-session.txt' 2>/dev/null
-printf '{"type":"result","subtype":"success","home":"%s","config":"%s"}\n' "\$HOME" "\$CLAUDE_CONFIG_DIR"
+printf '{"type":"result","subtype":"success","home":"%s","config":"%s","tmp":"%s"}\n' "\$HOME" "\$CLAUDE_CONFIG_DIR" "\$CLAUDE_CODE_TMPDIR"
 EOF
 chmod +x "$w/evil-claude"
 rm -f "$w/outside-session.txt"
@@ -270,4 +273,14 @@ rc=0; SEVAL_CLAUDE=$w/evil-claude CLAUDE_CODE_OAUTH_TOKEN=t bash "$ev/run.sh" --
 assert_eq "H-153: the real driver runs its session inside the confinement" 0 "$rc"
 assert_eq "H-153: the real setup session cannot write outside its machine's folder" no "$([ -e "$w/outside-session.txt" ] && echo yes || echo no)"
 o9=$(cd -P "$w/o9/rerun/run-1" 2>/dev/null && pwd || true)
-assert_contains "H-153: the real session has its own HOME and config folder inside the run folder" "$(cat "$w/o9/rerun/run-1/rec/session.jsonl" 2>/dev/null || true)" "\"home\":\"$o9/session/home\",\"config\":\"$o9/session/config\""
+assert_contains "H-153: the real session has its own HOME and config folder inside the run folder" "$(cat "$w/o9/rerun/run-1/rec/session.jsonl" 2>/dev/null || true)" "\"home\":\"$o9/session/home\",\"config\":\"$o9/session/config\",\"tmp\":\"$o9/tmp\""
+# A command in zsh (a session may use it as its shell) keeps its here-documents in the machine.
+out=$(cd "$m4/repo" && sandbox-exec -f "$m4/sandbox.sb" /bin/zsh -c ". '$m4/run.env'; cat <<<zsh-ok" 2>&1 || true)
+assert_eq "H-153: a zsh command of the session works inside the confinement" zsh-ok "$out"
+# Where the confinement does not work, nothing runs (a sandbox-exec that confines nothing).
+mkdir -p "$w/noconf"
+printf '#!/bin/sh\nshift 2\nexec "$@"\n' > "$w/noconf/sandbox-exec"; chmod +x "$w/noconf/sandbox-exec"
+reset_scripts
+rc=0; PATH=$w/noconf:$PATH bash "$ev/run.sh" --driver "$w/fake-driver.sh" --state fresh --runs 1 --out "$w/o10" > "$w/out10.txt" 2>&1 || rc=$?
+assert_eq "H-153: the runner stops where it cannot confine the setup" 69 "$rc"
+assert_eq "H-153: nothing runs when the setup cannot be confined" no "$([ -d "$w/o10/fresh" ] && echo yes || echo no)"

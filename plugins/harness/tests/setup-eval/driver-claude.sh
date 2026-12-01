@@ -33,7 +33,9 @@ fi
 limit=${SEVAL_SESSION_LIMIT:-1200}
 rec=$run/rec
 mkdir -p "$run/session/home" "$run/session/config"
+# Its temp files too: TMPDIR, the runtime's own temp folder, zsh's here-documents.
 export HOME=$run/session/home CLAUDE_CONFIG_DIR=$run/session/config TMPDIR=$run/tmp
+export CLAUDE_CODE_TMPDIR=$run/tmp TMPPREFIX=$run/tmp/zsh
 "$claude" --version > "$rec/runtime.txt" 2>&1 || true
 model=()
 [ -z "${SEVAL_MODEL:-}" ] || model=(--model "$SEVAL_MODEL")

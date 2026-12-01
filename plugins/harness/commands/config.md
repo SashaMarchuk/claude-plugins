@@ -22,7 +22,7 @@ The engine commands below all start with `"${CLAUDE_PLUGIN_ROOT}/bin/harness"`. 
    - Permission mode: `session.permissions` (`bypass`, `auto`, `acceptEdits`, `dontAsk`), user config only.
    - Permission prompts: `session.permission_prompts` — `off` (the default; the harness never answers and escalates) or `analyse` (a model accepts a clearly acceptable prompt once and escalates any doubt).
    - Limits: the worker cap `limits.workers` (default 1), `limits.heavy`, `limits.stages.<id>`. Offer a threshold of 90% for every usage window, and switch thresholds on only after a yes (H-110).
-   - Run end: `run.standby` (true or false) and `run.on_only_human_blocked` (`wait` or `end`).
+   - Run end: `run.standby` (true or false), `run.on_only_human_blocked` (`wait` or `end`) and `run.on_only_review` (`end` or `wait`, default `end`).
    - Runtime and terminal: `runtime.main`, `terminal.app`.
    - Agent language: `agent.language` (English by default).
    - Commands (account commands, gate commands, channels wired by a command) go in the user config only; a project config may only name their label (D37-FLOW-8).

@@ -3,15 +3,20 @@
 # H-079: by default a run ends when all tickets are done. H-080: opt-in standby, where finished
 # terminals close and the orchestrator alone watches the tracker. H-081: a worker session closes
 # when its task ends, and only sessions of this run are closed, each by its exact process (S8-27,
-# through session close). H-082: when only review tickets remain the workers stop and the
-# orchestrator and the watcher wait. S8-20a: only human-blocked tickets left with standby off:
+# through session close). H-082, D80: when only review tickets remain (or review and
+# human-blocked tickets) with standby off, run.on_only_review decides: end (default) prints one
+# summary of what each ticket waits for, writes one run-end line and closes every session; wait
+# stops the workers while the orchestrator and the watcher wait. S8-20a: only human-blocked
+# tickets left with standby off:
 # on_only_human_blocked, default wait, with no nudges. D37-LIFECYCLE-3: the orchestrator and the
 # watcher are exempt from close-when-done and close when the run ends, also when a stop ends it.
 #
-#   <run>/lifecycle.json   {standby, standby_source, on_only_human_blocked}: written once by run new
+#   <run>/lifecycle.json   {standby, standby_source, on_only_human_blocked, on_only_review}: written
+#                          once by run new
 #
 # Settings (OPEN-9, settled under D37): run.standby (true or false, default false), overridden for
-# one run by "run new --standby on|off"; run.on_only_human_blocked (wait or end, default wait).
+# one run by "run new --standby on|off"; run.on_only_human_blocked (wait or end, default wait);
+# run.on_only_review (end or wait, default end).
 #
 # The run keeps no list of its own tickets. Its tickets are the tickets of the queue it runs
 # (tickets ids <state>); a done ticket of an earlier run counts as done. A queue that cannot be
@@ -20,15 +25,18 @@
 # Requires lib/run.sh, lib/config.sh, lib/tickets.sh, lib/sessions.sh, lib/liveness.sh and
 # lib/loop.sh (its lock).
 
-# ho_life_settings: set HO_LIFE_STANDBY and HO_LIFE_ONB from lifecycle.json. A run without the
-# file (started by older code) uses the defaults; an unreadable file is a config error.
+# ho_life_settings: set HO_LIFE_STANDBY, HO_LIFE_ONB and HO_LIFE_ONR from lifecycle.json. A run
+# without the file (started by older code) uses the defaults; an unreadable file is a config
+# error. A run stamped before on_only_review existed keeps the behaviour it started with: wait.
 ho_life_settings() {
   local f="$HO_RUN_DIR/lifecycle.json"
   HO_LIFE_STANDBY=false
   HO_LIFE_ONB=wait
+  HO_LIFE_ONR=wait
   [ -e "$f" ] || return 0
   HO_LIFE_STANDBY=$(jq -er '.standby | if . == true or . == false then tostring else error end' "$f" 2>/dev/null) \
     && HO_LIFE_ONB=$(jq -er '.on_only_human_blocked | select(. == "wait" or . == "end")' "$f" 2>/dev/null) \
+    && HO_LIFE_ONR=$(jq -er '(.on_only_review // "wait") | select(. == "wait" or . == "end")' "$f" 2>/dev/null) \
     || { printf 'harness: %s is unreadable\n' "$f" >&2; return 78; }
 }
 
@@ -146,10 +154,14 @@ ho_life_has() { printf '%s\n' $2 | grep -qx -- "$1"; }
 # back to work when a ticket appears or changes; only a run end stays.
 #   work          a ticket is ready or in progress
 #   stopping      a soft stop is in force and work it allows still runs; nothing is closed
-#   wait-review   every remaining ticket waits on review: workers close (H-082)
+#   wait-review   every remaining ticket waits on review (or a person), with on_only_review wait
+#                 or standby on: workers close (H-082)
 #   wait-blocked  only human-blocked tickets remain: workers close, nothing is sent (S8-20a)
 #   standby       all tickets done, standby on: finished terminals close (H-080)
-#   end           the run ends: every session of this run closes (H-079, D37-LIFECYCLE-3)
+#   end           the run ends: every session of this run closes (H-079, D37-LIFECYCLE-3). When
+#                 only review tickets (or review and human-blocked tickets) end it (H-082, D80),
+#                 the call that writes the run end prints one summary after this line:
+#                 "remaining <ticket> waits on review" or "remaining <ticket> waits on a person".
 #   ended         the run ended earlier; a session still open is closed again
 #   unknown       the stop state or the ticket queue cannot be read, or a ticket of the queue is
 #                 in none of the five states (D2) and the decision would end the run, wait or
@@ -192,7 +204,8 @@ ho_life_check() {
   elif [ -n "$ready$inprog" ]; then
     decision=work
   elif [ -n "$review" ]; then
-    decision=wait-review
+    # H-082, D80: on_only_review decides, also when the other tickets are blocked by a person.
+    if [ "$HO_LIFE_STANDBY" = false ] && [ "$HO_LIFE_ONR" = end ]; then decision=end reason=only-review; else decision=wait-review; fi
   elif [ -n "$blocked" ]; then
     if [ "$HO_LIFE_STANDBY" = false ] && [ "$HO_LIFE_ONB" = end ]; then decision=end reason=only-human-blocked; else decision=wait-blocked; fi
   elif [ "$HO_LIFE_STANDBY" = true ]; then
@@ -214,10 +227,17 @@ ho_life_check() {
   if [ "$decision" = end ]; then
     # Of checks that decide "end" at the same time, only the first writes the run end; the
     # others read "ended". Both close what is still open.
-    local erc=0
-    ho_life_end_once "$reason" || erc=$?
+    local erc=0 waiting=""
+    [ "$reason" != only-review ] || waiting=$(ho_life_waiting "$review" "$blocked")
+    ho_life_end_once "$reason" ${waiting:+"$waiting"} || erc=$?
     case $erc in
-      0) ho_life_say end ;;
+      0)
+        ho_life_say end
+        if [ "$reason" = only-review ]; then
+          for t in $review; do ho_life_say "remaining $t waits on review"; done
+          for t in $blocked; do ho_life_say "remaining $t waits on a person"; done
+        fi
+        ;;
       1) ho_life_say ended ;;
       *) ho_life_say unknown; return 2 ;;
     esac
@@ -241,7 +261,18 @@ ho_life_note() {
   [ "$prev" = "$1" ] || ho_ledger_append lifecycle decision "$1" standby "$HO_LIFE_STANDBY"
 }
 
-# ho_life_end_once <reason>: write the run end once (H-079). The ledger is read again under the
+# ho_life_waiting <review ids> <blocked ids>: the short count for the run-end line and its notice
+# (H-082, D80), e.g. "2 on review, 1 on a person". Counts only, so the line stays short whatever
+# the queue holds.
+ho_life_waiting() {
+  local nr nb
+  nr=$(printf '%s\n' $1 | grep -c . || true)
+  nb=$(printf '%s\n' $2 | grep -c . || true)
+  printf '%s on review' "$nr"
+  [ "$nb" -eq 0 ] || printf ', %s on a person' "$nb"
+}
+
+# ho_life_end_once <reason> [waiting]: write the run end once (H-079). The ledger is read again under the
 # lifecycle lock, so two checks never both write it. 0 this call ended the run, 1 the run had
 # already ended, 2 the lock stayed held. The lock covers only this read and write, never a close.
 # It is the merge lock's kind (lib/loop.sh): a lock whose holder is dead, or one with no holder
@@ -253,7 +284,7 @@ ho_life_end_once() {
     rc=1
   else
     ho_life_note end
-    ho_ledger_append run-end reason "$1"
+    if [ -n "${2-}" ]; then ho_ledger_append run-end reason "$1" waiting "$2"; else ho_ledger_append run-end reason "$1"; fi
   fi
   [ "$(cat "$lock/pid" 2>/dev/null || true)" != "$me" ] || rm -rf "$lock"
   return "$rc"
@@ -293,7 +324,10 @@ usage: harness lifecycle <run-dir> <verb>
   done <name>  the task of that session ended: record it and close the session (never the
                orchestrator or the watcher, never a session of another run)
 settings: run.standby (true|false, default false; "run new --standby on|off" for one run),
-          run.on_only_human_blocked (wait|end, default wait)
+          run.on_only_human_blocked (wait|end, default wait),
+          run.on_only_review (end|wait, default end): review tickets, alone or with
+          human-blocked ones, are all that is left; end prints "remaining <ticket> waits on ..."
+          lines after "end"
 USAGE
 }
 

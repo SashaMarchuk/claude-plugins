@@ -279,3 +279,17 @@ assert_eq "D37-LIFECYCLE-3: at the end the orchestrator and the watcher close (t
 assert_eq "#110: a tick after the end says ended" ended "$(tick)"
 rc=0; "$h" run resume "$run" >/dev/null 2>&1 || rc=$?
 assert_eq "H-079: a run that ended with all done is not resumed" 75 "$rc"
+
+# ---- H-082, D80: a tick that finds only a review ticket left ends the run (on_only_review at its
+# default end) and passes the summary on, one "lifecycle remaining" line per ticket.
+t3=$(cd "$proj" && "$h" tickets add "Wait for a review" "$base/body.md" needs-review 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+out=$("$base/cc/claude" -c '"$1" run start' _ "$h" 2>"$base/err") || true
+run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
+assert_eq "H-082, D80: a new run starts beside the review ticket" yes "$([ -n "$run" ] && [ -f "$run/run.json" ] && echo yes || echo no)"
+out=$(tick)
+assert_contains "H-082, D80: the tick ends the run" "$out" "lifecycle end"
+assert_contains "H-082, D80: the tick passes on what the review ticket waits for" "$out" "lifecycle remaining $t3 waits on review"
+assert_eq "H-082, D80: the run end is recorded with its reason" "only-review" "$(jq -r 'select(.kind == "run-end") | .reason' "$run/ledger.jsonl" | tail -n 1)"
+i=0; while [ -n "$(orch_name)" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "H-082, D80: the orchestrator and the watcher close (the orchestrator after its turn)" "" \
+  "$("$h" session "$run" list | awk '($2 == "orchestrator" || $2 == "watcher") && $3 != "closed" { print $1 }')"

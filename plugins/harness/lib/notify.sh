@@ -284,17 +284,18 @@ ho_nt_hook() {
 # ho_nt_ledger_event <kind> [key value]...: map a run ledger line to an event (S8-28a). Called by
 # ho_ledger_append after the line is written.
 ho_nt_ledger_event() {
-  local kind=$1 t=- reason="" type="" key=""
+  local kind=$1 t=- reason="" type="" key="" waiting=""
   [ -z "${HO_NT_IN_HOOK:-}" ] || return 0
   case $kind in pickup | run-end | stop | limits-over | orchestrator-down) ;; *) return 0 ;; esac
   shift
   while [ $# -ge 2 ]; do
-    case $1 in ticket) t=$2 ;; reason) reason=$2 ;; type) type=$2 ;; key) key=$2 ;; esac
+    case $1 in ticket) t=$2 ;; reason) reason=$2 ;; type) type=$2 ;; key) key=$2 ;; waiting) waiting=$2 ;; esac
     shift 2
   done
   case $kind in
     pickup) ho_nt_hook ho_nt_event taken "$t" "ticket $t was taken into work" ;;
-    run-end) ho_nt_hook ho_nt_event run-ended - "the run ended ($reason)" ;;
+    # H-082, D80: a run that ended on review tickets says how many wait on review or a person.
+    run-end) ho_nt_hook ho_nt_event run-ended - "the run ended ($reason)${waiting:+: $waiting}" ;;
     stop) ho_nt_hook ho_nt_event run-ended - "the run is stopping ($type): $reason" ;;
     limits-over) ho_nt_hook ho_nt_once "limit-$key" ho_nt_event limit-pause - "a subscription limit paused new work ($key)" ;;
     orchestrator-down) ho_nt_hook ho_nt_event orchestrator-down - "the orchestrator is down and is not restarted again this hour; run /harness:resume" ;;

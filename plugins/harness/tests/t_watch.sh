@@ -239,3 +239,34 @@ assert_eq "A/B 5: a hard stop in force ends the running loop by itself" no "$(al
 assert_exit "A/B 5, D32: a loop does not start while a hard stop is in force (75)" 75 "$h" watch "$r" loop --cycles 1
 "$h" state "$r" resume > /dev/null
 assert_exit "A/B 5, D32: after a resume the loop starts again" 0 "$h" watch "$r" loop --cycles 1
+
+# ---- H-082, D80: with on_only_review at its default end, the run end that the lifecycle check
+# writes when only review tickets are left ends the watch loop and the run's wake assertion; the
+# orchestrator and the context watcher close with every other session of the run.
+export HO_FAKE_CAFFEINATE_HOLD=1
+: > "$HO_FAKE_CAFFEINATE_LOG"
+jq '.watch.cycle_seconds = 1' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+r=$("$h" run new)
+export HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/tk-review"
+printf '## Outcome\nx\n## Scope\nx\n## Acceptance criteria\nx\n' > "$base/body.md"
+"$h" tickets add "t-review" "$base/body.md" needs-review > /dev/null
+orch "$r" orch
+"$h" session "$r" launch --role watcher --name watcher --cwd "$proj/src" --prompt "$base/prompt.md" > /dev/null
+po=$(rec orch .pid "$r") pw=$(rec watcher .pid "$r")
+"$h" watch "$r" loop > /dev/null 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ ! -s "$r/watch/watch.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ ! -s "$HO_FAKE_CAFFEINATE_LOG" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+cpid=$(cut -d' ' -f1 "$HO_FAKE_CAFFEINATE_LOG" | head -n 1)
+[ -z "$cpid" ] || echo "$cpid" >> "$base/extra.pids"
+assert_eq "H-082, D80: only review tickets left with the default setting ends the run" end \
+  "$(o=$("$h" lifecycle "$r" check 2>/dev/null); printf '%s\n' "$o" | head -n 1)"
+i=0; while alive "$lp" && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "H-082, D80: that run end ends the watch loop" no "$(alive "$lp" && echo yes || echo no)"
+if [ "$(uname -s)" = Darwin ]; then
+  assert_eq "H-082, D80, H-138: and the run's wake assertion" yes "$(wait_gone "$cpid" && echo yes || echo no)"
+fi
+assert_eq "H-082, D80: the orchestrator and the context watcher close" "yes yes" \
+  "$(wait_gone "$po" && echo yes || echo no) $(wait_gone "$pw" && echo yes || echo no)"
+unset HO_FAKE_CAFFEINATE_HOLD HO_TICKETS_SOURCE HO_TICKETS_DIR

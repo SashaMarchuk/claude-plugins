@@ -316,14 +316,14 @@ The four commands each call one engine verb; the control flow is in the engine (
 
 ## End of run and standby
 
-`bin/harness lifecycle <run-dir> check` decides what the run does now, acts on it, and prints the decision as the first line (H-079 to H-082, S8-20a, D37-LIFECYCLE-3). The decision is worked out again at every call. Only a run end stays, until a resume.
+`bin/harness lifecycle <run-dir> check` decides what the run does now, acts on it, and prints the decision as the first line (H-079 to H-082, S8-20a, D37-LIFECYCLE-3, D80). The decision is worked out again at every call. Only a run end stays, until a resume.
 
 - **`work`**: a ticket is ready or in progress.
 - **`stopping`**: a soft stop is in force, and work it allows still runs. Nothing is closed.
-- **`wait-review`**: every remaining ticket waits on review. The worker, validator and question sessions close. The orchestrator and the watcher wait, and nothing is sent to them.
+- **`wait-review`**: every remaining ticket waits on review (or some on review and the rest on a person), and `on_only_review` is `wait` or standby is on. The worker, validator and question sessions close. The orchestrator and the watcher wait, and nothing is sent to them.
 - **`wait-blocked`**: only human-blocked tickets remain. The same as `wait-review`, with no nudges.
 - **`standby`**: all tickets are done and standby is on. The finished sessions close. The orchestrator and the watcher keep running, and no other session starts.
-- **`end`**: all tickets are done and standby is off, or only human-blocked tickets remain with `on_only_human_blocked` set to `end`, or a soft stop has nothing left to finish. One `run-end` line goes to the ledger, and every session of the run closes. The calling session is never closed by itself; the output names it as `self <name>`.
+- **`end`**: all tickets are done and standby is off, or only human-blocked tickets remain with `on_only_human_blocked` set to `end`, or only review tickets remain (alone or with human-blocked ones) with standby off and `on_only_review` set to `end`, or a soft stop has nothing left to finish. One `run-end` line goes to the ledger, and every session of the run closes. When review tickets end the run, the run-end reason is `only-review`, and the call that writes it prints one line per ticket after `end`: `remaining <ticket> waits on review` or `remaining <ticket> waits on a person`. The tick passes these lines on as `lifecycle remaining ...`, and the run-ended notice gives the counts. The calling session is never closed by itself; the output names it as `self <name>`.
 - **`ended`**: the run ended earlier. A session that could not be closed at the run end (busy, or its terminal could not be reached) is tried again at every later call.
 - **`unknown`** (exit 2): the stop state or the ticket queue cannot be read, the local ticket folder does not exist, or a ticket of the queue is in none of the five states while the decision would be `end`, `standby`, `wait-review` or `wait-blocked`, and nothing changes. With such a ticket, `work`, `stopping` and the end that a stop asks for still go on, with a notice that names the ticket. On GitHub that last case is an open issue with a harness label (`<prefix>:...`) but no state label; an issue with no harness label is not a ticket.
 
@@ -331,7 +331,7 @@ The four commands each call one engine verb; the control flow is in the engine (
 
 Every close goes through `session close`, by the exact process, over this run's registry only. The run keeps no ticket list of its own: its tickets are those of the queue (`tickets ids <state>`, the folder `<project>/.harness/tickets` unless `HO_TICKETS_DIR` is set).
 
-Settings (OPEN-9): `run.standby` (`true` or `false`, default `false`), overridden for one run by `run new --standby on|off`. `run.on_only_human_blocked` (`wait` or `end`, default `wait`). Both are fixed in `<run>/lifecycle.json` at run start and written once to the ledger as `run-settings`. Any other value is a config error (exit 78).
+Settings (OPEN-9): `run.standby` (`true` or `false`, default `false`), overridden for one run by `run new --standby on|off`. `run.on_only_human_blocked` (`wait` or `end`, default `wait`): it decides when only human-blocked tickets remain. `run.on_only_review` (`end` or `wait`, default `end`; D80): it decides when review tickets remain, alone or with human-blocked ones. `wait` keeps the run open as in 1.0.0-beta.1. A run started by an older version has no such value and keeps `wait`. All three are fixed in `<run>/lifecycle.json` at run start and written once to the ledger as `run-settings`. Any other value is a config error (exit 78).
 
 ## Permission prompts (H-052, D37-AUTONOMY-1, D37-AUTONOMY-2)
 

@@ -1,7 +1,9 @@
 # H-079 (a run ends when all tickets are done; standby off by default), H-080 (opt-in standby:
 # finished terminals close, the orchestrator watches the tracker, no extra watcher), H-081
 # (worker sessions close when their task ends; only what this run started is closed), H-082
-# (only review tickets left: workers stop, the orchestrator and the watcher wait), design S8-20a
+# (only review tickets, or review and human-blocked tickets, left: run.on_only_review decides;
+# default end: one summary, one run-end line, every session closes; wait: workers stop, the
+# orchestrator and the watcher wait; design D80), design S8-20a
 # (only human-blocked tickets left: on_only_human_blocked, default wait, no nudges),
 # D37-LIFECYCLE-3 (the orchestrator and the watcher are exempt until the run ends), S8-27
 # (close by exact process). OPEN-9: standby is a config setting with a run flag override.
@@ -32,6 +34,9 @@ px=$(pid "$other" x1)
 r=$("$h" run new --workers 5)
 assert_eq "H-079: standby is off by default" "false default" "$(jq -r '"\(.standby) \(.standby_source)"' "$r/lifecycle.json")"
 assert_eq "S8-20a: on_only_human_blocked is wait by default" "wait" "$(jq -r .on_only_human_blocked "$r/lifecycle.json")"
+assert_eq "H-082, D80: on_only_review is end by default" "end" "$(jq -r .on_only_review "$r/lifecycle.json")"
+assert_eq "H-082, D80: the on_only_review choice is recorded in the run ledger" "end" \
+  "$(jq -r 'select(.kind == "run-settings") | .on_only_review' "$r/ledger.jsonl")"
 assert_eq "OPEN-9: the standby choice is recorded in the run ledger" "false default" \
   "$(jq -r 'select(.kind == "run-settings") | "\(.standby) \(.standby_source)"' "$r/ledger.jsonl")"
 cp "$proj/.harness/config.json" "$base/config.orig.json"
@@ -45,6 +50,12 @@ jq '.run = {standby: "yes"}' "$base/config.orig.json" > "$proj/.harness/config.j
 assert_exit "OPEN-9: a standby value that is not true or false is a config error (78)" 78 "$h" run new
 jq '.run = {on_only_human_blocked: "nudge"}' "$base/config.orig.json" > "$proj/.harness/config.json"
 assert_exit "S8-20a: an unknown on_only_human_blocked value is a config error (78)" 78 "$h" run new
+jq '.run = {on_only_review: "later"}' "$base/config.orig.json" > "$proj/.harness/config.json"
+assert_exit "H-082, D80: an unknown on_only_review value is a config error (78)" 78 "$h" run new
+jq '.run = {on_only_review: "wait"}' "$base/config.orig.json" > "$proj/.harness/config.json"
+rw=$("$h" run new --workers 5)
+assert_eq "H-082, D80: the owner sets on_only_review to wait in the configuration" "wait" "$(jq -r .on_only_review "$rw/lifecycle.json")"
+n_runs=$(ls "$proj/.harness/runs" | wc -l | tr -d ' ')
 cp "$base/config.orig.json" "$proj/.harness/config.json"
 assert_exit "OPEN-9: a bad --standby value is a usage error (64)" 64 "$h" run new --standby maybe
 assert_eq "OPEN-9: a refused run new leaves no run folder" "$n_runs" "$(ls "$proj/.harness/runs" | wc -l | tr -d ' ')"
@@ -66,8 +77,10 @@ assert_exit "H-081: done refuses a session this run did not start (66)" 66 "$h" 
 assert_eq "D37-LIFECYCLE-3: the orchestrator and the watcher are still open" "alive alive" "$(up "$po") $(up "$pw")"
 assert_eq "H-081: tickets in progress mean work" "work" "$(decision "$r")"
 
-# ---- H-082: only review tickets left: workers stop, the orchestrator and the watcher wait ------
+# ---- H-082 with on_only_review wait: workers stop, the orchestrator and the watcher wait -------
+jq '.run = {on_only_review: "wait"}' "$base/config.orig.json" > "$proj/.harness/config.json"
 r2=$("$h" run new --workers 5)
+cp "$base/config.orig.json" "$proj/.harness/config.json"
 export HO_TICKETS_DIR="$base/tk-b"
 tk "$HO_TICKETS_DIR" needs-review
 tk "$HO_TICKETS_DIR" done
@@ -106,6 +119,90 @@ jq '.run = {on_only_human_blocked: "end"}' "$base/config.orig.json" > "$proj/.ha
 r4=$("$h" run new --workers 5)
 cp "$base/config.orig.json" "$proj/.harness/config.json"
 assert_eq "S8-20a: with on_only_human_blocked end the run ends" "end" "$(decision "$r4")"
+
+# ---- H-082, D80: only review tickets left, default end: one summary, one run-end line, all close --
+rv=$("$h" run new --workers 5)
+export HO_TICKETS_DIR="$base/tk-rv"
+tk "$HO_TICKETS_DIR" needs-review
+tk "$HO_TICKETS_DIR" needs-review
+tk "$HO_TICKETS_DIR" done
+rids=$(HO_TICKETS_DIR=$HO_TICKETS_DIR "$h" tickets ids needs-review | tr '\n' ' ')
+sess "$rv" orchestrator orch
+sess "$rv" watcher watch
+sess "$rv" worker w1
+po=$(pid "$rv" orch) pw=$(pid "$rv" watch) p1=$(pid "$rv" w1)
+# A fake notification channel only (never a real one): the owner-facing notice of the run end.
+export HO_FAKE_CHANNEL_DIR="$base/channels"
+cp "$user/config.json" "$base/user.orig.json"
+jq '.notify.channels.tg = {"preset": "telegram", "via": "command", "argv": ["fake-channel", "tg"]}' "$base/user.orig.json" > "$user/config.json"
+out=$(check "$rv")
+cp "$base/user.orig.json" "$user/config.json"
+assert_eq "H-082, D80: with every remaining ticket on review and the default setting the run ends" "end" "$(printf '%s\n' "$out" | head -n 1)"
+assert_eq "H-082, D80: one run-end line with the reason only-review" "only-review" "$(jq -r 'select(.kind == "run-end") | .reason' "$rv/ledger.jsonl")"
+for t in $rids; do
+  assert_contains "H-082, D80: the summary names review ticket $t and what it waits for" "$out" "remaining $t waits on review"
+done
+assert_eq "H-082, D80: the summary lists only the remaining tickets" 2 "$(printf '%s\n' "$out" | grep -c '^remaining ')"
+assert_eq "H-082, D80: the run-end notice says the run ended on review tickets and how many wait" \
+  "run-ended|harness: the run ended (only-review): 2 on review" \
+  "$(jq -r 'select(.event == "run-ended") | "\(.event)|\(.text | rtrimstr("\n"))"' "$HO_FAKE_CHANNEL_DIR/tg/sent.jsonl" 2>/dev/null)"
+assert_eq "H-082, D80: the worker, the orchestrator and the watcher all close" "gone gone gone" "$(gone "$p1") $(gone "$po") $(gone "$pw")"
+out2=$(check "$rv")
+assert_eq "H-082, D80: a later check reads ended" "ended" "$(printf '%s\n' "$out2" | head -n 1)"
+assert_eq "H-082, D80: a later check prints no second summary" 0 "$(printf '%s\n' "$out2" | grep -c '^remaining ' || true)"
+assert_eq "H-082, D80: the run end is written once" 1 "$(jq -c 'select(.kind == "run-end")' "$rv/ledger.jsonl" | wc -l | tr -d ' ')"
+
+# Review and human-blocked tickets left: on_only_review decides, whatever on_only_human_blocked says.
+rm2=$("$h" run new --workers 5)
+export HO_TICKETS_DIR="$base/tk-rm"
+tk "$HO_TICKETS_DIR" needs-review
+tk "$HO_TICKETS_DIR" blocked
+bid=$(HO_TICKETS_DIR=$HO_TICKETS_DIR "$h" tickets ids blocked)
+sess "$rm2" orchestrator orch
+po=$(pid "$rm2" orch)
+out=$(check "$rm2")
+assert_eq "H-082, D80: review and blocked tickets left, on_only_human_blocked wait: the run still ends" "end" "$(printf '%s\n' "$out" | head -n 1)"
+assert_contains "H-082, D80: the summary names the blocked ticket and what it waits for" "$out" "remaining $bid waits on a person"
+assert_eq "H-082, D80: the orchestrator closes" gone "$(gone "$po")"
+assert_eq "H-082, D80: the run-end line counts the tickets on review and on a person" "1 on review, 1 on a person" \
+  "$(jq -r 'select(.kind == "run-end") | .waiting' "$rm2/ledger.jsonl")"
+jq '.run = {on_only_review: "wait"}' "$base/config.orig.json" > "$proj/.harness/config.json"
+rm3=$("$h" run new --workers 5)
+cp "$base/config.orig.json" "$proj/.harness/config.json"
+assert_eq "H-082, D80: with on_only_review wait the same queue waits" "wait-review" "$(decision "$rm3")"
+assert_eq "H-082, D80: and the run has not ended" "" "$(jq -r 'select(.kind == "run-end") | .kind' "$rm3/ledger.jsonl")"
+
+# Only blocked tickets left: on_only_human_blocked still decides, whatever on_only_review says.
+rb=$("$h" run new --workers 5)
+export HO_TICKETS_DIR="$base/tk-rb"
+tk "$HO_TICKETS_DIR" blocked
+assert_eq "H-082, S8-20a: only blocked tickets left with on_only_review end still waits" "wait-blocked" "$(decision "$rb")"
+
+# Standby on: nothing ends here; the run waits as with wait.
+rs=$("$h" run new --workers 5 --standby on)
+export HO_TICKETS_DIR="$base/tk-rv"
+sess "$rs" orchestrator orch
+po=$(pid "$rs" orch)
+assert_eq "H-082, D80: with standby on, review tickets left means wait" "wait-review" "$(decision "$rs")"
+assert_eq "H-082, D80: with standby on the run does not end" "" "$(jq -r 'select(.kind == "run-end") | .kind' "$rs/ledger.jsonl")"
+assert_eq "H-082, D80: with standby on the orchestrator keeps running" alive "$(up "$po")"
+
+# A run started by older code has no on_only_review in its lifecycle.json: it keeps the
+# behaviour it started with (wait), and the file is not unreadable.
+ro=$("$h" run new --workers 5)
+jq 'del(.on_only_review)' "$ro/lifecycle.json" > "$base/lc.json" && mv "$base/lc.json" "$ro/lifecycle.json"
+assert_eq "H-082, D80: a run stamped without on_only_review waits on review tickets" "wait-review" "$(decision "$ro")"
+
+# A review ticket next to a ticket in no known state: never an end (D2).
+ru=$("$h" run new --workers 5)
+export HO_TICKETS_DIR="$base/tk-ru"
+tk "$HO_TICKETS_DIR" needs-review
+tk "$HO_TICKETS_DIR" done
+uf=$(ls "$HO_TICKETS_DIR"/2-*.md)
+sed 's/^status: done$/status: paused/' "$uf" > "$base/tu.md" && cat "$base/tu.md" > "$uf"
+rc=0; check "$ru" >/dev/null || rc=$?
+assert_eq "H-082, D2: review tickets next to a ticket in no known state give unknown (exit 2)" 2 "$rc"
+assert_eq "H-082, D2: that unknown ends nothing" "" "$(jq -r 'select(.kind == "run-end") | .kind' "$ru/ledger.jsonl")"
 
 # ---- H-079: all tickets done, standby off: the run ends, every session of this run closes -------
 r5=$("$h" run new --workers 5)

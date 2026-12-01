@@ -1413,6 +1413,9 @@ ho_session_close() {
     hold*) seen="a hold appeared before Enter" ;;
   esac
   [ -n "$seen" ] || [ "$rbusy" != busy ] || seen="a busy mark appeared before Enter"
+  # The hook-proof re-read sets aside the status area and the idle colour, so the hook log is read
+  # again too: a tool call that opened since the first check gets no Enter (review P2 on #164).
+  [ -n "$seen" ] || [ -z "$hookproof" ] || [ "$(ho_deliver_hooks_idle "$rec")" = idle ] || seen="the hook log no longer proves idle before Enter"
   [ -n "$seen" ] || ho_deliver_line_is "$screen" "$exitcmd" || seen="the input line did not hold exactly the exit command before Enter"
   if [ -n "$seen" ]; then
     rm -f "$closing"

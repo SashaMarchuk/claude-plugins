@@ -183,7 +183,7 @@ assert_eq "D42g, H-099: the process has ended" yes "$(wait_gone "$p" && echo yes
 odd="  zq unknown footer 7"
 lw() { "$h" session "$run" launch --role "$1" --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md"; }
 hp() { jq -c --arg n "$1" 'select(.kind == "session-close-hook-proof" and .name == $n)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
-for n in k1 k2 k3 k4 k6; do lw watcher "$n" >/dev/null; shown "$n"; done
+for n in k1 k2 k3 k4 k6 k7; do lw watcher "$n" >/dev/null; shown "$n"; done
 lw worker k5 >/dev/null; shown k5
 for n in k1 k2 k4 k5; do printf 'done\n\n%s\n\033[39m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout "$n")"; done
 printf 'done\n\n%s\n\033[39m> half a plan\n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout k3)"
@@ -226,6 +226,20 @@ printf 'done\n\n%s\n\033[38;5;246m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout
 rc=0; out=$("$h" session "$run" close k2 2>&1) || rc=$?
 assert_eq "H-135: at run end, a prompt in the busy colour is held and nothing is typed (exit 1)" "1  0" "$rc $(typed_into k2) $(hp k2)"
 assert_contains "H-135: the refusal says the session is busy" "$out" "busy"
+# A tool call that opens after the exit command is typed and before Enter: the hook log no longer
+# proves idle, so no Enter is sent (external review P2 on #164).
+printf 'done\n\n%s\n\033[39m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout k7)"
+set_delay 2
+"$h" session "$run" close k7 > "$base/k7.out" 2>&1 &
+k7c=$!
+i=0; while ! calls | grep -qE "send-text $(rec k7 .handle) /exit$" && [ "$i" -lt 80 ]; do sleep 0.1; i=$((i + 1)); done
+jq -cn --arg s "$(rec k7 .session_id)" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PreToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_k7"}' >> "$run/hooks.jsonl"
+rc=0; wait "$k7c" || rc=$?
+set_delay 0
+assert_eq "H-089: a tool call opened before Enter: no Enter is sent and the close is held (exit 1)" "1 no" \
+  "$rc $([ -n "$(calls | grep -E "key $(rec k7 .handle) Enter")" ] && echo yes || echo no)"
+assert_contains "H-089: the owner is told the hook log no longer proves idle" \
+  "$(jq -r 'select(.kind == "owner-action") | .why' "$run/ledger.jsonl")" "hook log no longer proves idle"
 
 # ---- the held line names the check that failed (build lead, after the run-end field report) ------
 # A close held on an unknown screen writes the fixed sub-reason of the screen reader in the field

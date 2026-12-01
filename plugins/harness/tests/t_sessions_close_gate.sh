@@ -172,3 +172,83 @@ rc=0; out=$("$h" session "$run" close s1 2>&1) || rc=$?
 assert_eq "D42g, H-099: dim suggested text on tmux is no draft; the close goes through (exit 0)" 0 "$rc"
 assert_eq "D42g, H-099: no owner-action line for the suggestion" 0 "$(owner_actions s1)"
 assert_eq "D42g, H-099: the process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# ---- run end: the engine's own orchestrator or watcher with an unknown screen ----------------------
+# Field report (A/B of 1.0.0-beta.1): at run end the watcher's close was held twice with "no idle
+# input line", 8 s after its Stop, and a person had to type the exit command. Agent decision
+# (under D37, pending the spec text): for this run's orchestrator or watcher after the run end,
+# an unknown read of a box that was found, closed and empty (a line under it that is not the
+# status area, or a prompt not in the idle colour) may close when the hook log proves idle
+# (H-089: newest event Stop, no open tool call). A draft, a hold, a busy mark, a screen with no
+# input line, an open tool call, a worker, or a run that has not ended still hold (D42g, H-135).
+odd="  zq unknown footer 7"
+lw() { "$h" session "$run" launch --role "$1" --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md"; }
+hp() { jq -c --arg n "$1" 'select(.kind == "session-close-hook-proof" and .name == $n)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+for n in k1 k2 k3 k4 k6 k7; do lw watcher "$n" >/dev/null; shown "$n"; done
+lw worker k5 >/dev/null; shown k5
+for n in k1 k2 k4 k5; do printf 'done\n\n%s\n\033[39m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout "$n")"; done
+printf 'done\n\n%s\n\033[39m> half a plan\n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout k3)"
+printf 'Pick one of these\n  1. First choice\n  2. Second choice\n' > "$(fout k6)"
+k1p=$(rec k1 .pid)
+rc=0; out=$("$h" session "$run" close k1 2>&1) || rc=$?
+assert_eq "D42g: before the run end, the watcher's unknown screen is held and nothing is typed (exit 1)" "1 " "$rc $(typed_into k1)"
+assert_contains "D42g: the refusal says no idle input line shows" "$out" "no idle input line"
+jq -cn '{ts: (now | todate), run: "x", kind: "run-end", reason: "stop"}' | jq -c --arg r "$(basename "$run")" '.run = $r' >> "$run/ledger.jsonl"
+assert_exit "run end: the watcher with a line under its box that is not the status area closes on the hook-log proof" 0 "$h" session "$run" close k1
+assert_eq "run end: its process has ended" yes "$(wait_gone "$k1p" && echo yes || echo no)"
+assert_eq "run end: one hook-proof ledger line, with fixed fields and no screen text" "1 yes" \
+  "$(hp k1) $(jq -e 'select(.kind == "session-close-hook-proof" and .name == "k1") | (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0) and (tostring | contains("zq") | not)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
+assert_eq "run end: the exit command was typed with its Enter after the re-read" "1 yes" \
+  "$(calls | grep -cE "send-text $(rec k1 .handle) /exit$") $([ -n "$(calls | grep -E "key $(rec k1 .handle) Enter")" ] && echo yes || echo no)"
+# An open tool call: the hook log does not prove idle.
+jq -cn --arg s "$(rec k2 .session_id)" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PreToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_k2"}' >> "$run/hooks.jsonl"
+rc=0; "$h" session "$run" close k2 >/dev/null 2>&1 || rc=$?
+assert_eq "H-089: at run end, an unknown screen with an open tool call is held and nothing is typed (exit 1)" "1 0" "$rc $(hp k2)"
+assert_eq "H-089: nothing reached that session" "" "$(typed_into k2)"
+# A draft in the box still wins over the hook log.
+rc=0; out=$("$h" session "$run" close k3 2>&1) || rc=$?
+assert_eq "D42g: at run end, a draft above an odd line is held and nothing is typed (exit 1)" "1 " "$rc $(typed_into k3)"
+assert_contains "D42g: the refusal names the draft" "$out" "text typed by a person"
+# A worker never gets the fallback.
+rc=0; "$h" session "$run" close k5 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: at run end, a worker's unknown screen is held and nothing is typed (exit 1)" "1  0" "$rc $(typed_into k5) $(hp k5)"
+# No input line at all (a dialog): nothing is typed into it.
+rc=0; "$h" session "$run" close k6 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: at run end, a watcher showing a dialog is held and nothing is typed (exit 1)" "1  0" "$rc $(typed_into k6) $(hp k6)"
+# A prompt in another colour than the idle one, the box empty: the hook log proves idle.
+k4p=$(rec k4 .pid)
+printf 'done\n\n%s\n\033[36m> \n%s\n' "$rule" "$rule" > "$(fout k4)"
+assert_exit "run end: a watcher whose prompt is not in the idle colour closes on the hook-log proof" 0 "$h" session "$run" close k4
+assert_eq "run end: that process has ended" yes "$(wait_gone "$k4p" && echo yes || echo no)"
+# The busy colour of the prompt still holds, also with the hook-log proof.
+k2s=$(rec k2 .session_id)
+jq -cn --arg s "$k2s" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PostToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_k2"}, {t: $t, ts: ($t | todate), event: "Stop", session_id: $s}' >> "$run/hooks.jsonl"
+printf 'done\n\n%s\n\033[38;5;246m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout k2)"
+rc=0; out=$("$h" session "$run" close k2 2>&1) || rc=$?
+assert_eq "H-135: at run end, a prompt in the busy colour is held and nothing is typed (exit 1)" "1  0" "$rc $(typed_into k2) $(hp k2)"
+assert_contains "H-135: the refusal says the session is busy" "$out" "busy"
+# A tool call that opens after the exit command is typed and before Enter: the hook log no longer
+# proves idle, so no Enter is sent (external review P2 on #164).
+printf 'done\n\n%s\n\033[39m> \n%s\n%s\n' "$rule" "$rule" "$odd" > "$(fout k7)"
+set_delay 2
+"$h" session "$run" close k7 > "$base/k7.out" 2>&1 &
+k7c=$!
+i=0; while ! calls | grep -qE "send-text $(rec k7 .handle) /exit$" && [ "$i" -lt 80 ]; do sleep 0.1; i=$((i + 1)); done
+jq -cn --arg s "$(rec k7 .session_id)" '(now | floor) as $t | {t: $t, ts: ($t | todate), event: "PreToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_k7"}' >> "$run/hooks.jsonl"
+rc=0; wait "$k7c" || rc=$?
+set_delay 0
+assert_eq "H-089: a tool call opened before Enter: no Enter is sent and the close is held (exit 1)" "1 no" \
+  "$rc $([ -n "$(calls | grep -E "key $(rec k7 .handle) Enter")" ] && echo yes || echo no)"
+assert_contains "H-089: the owner is told the hook log no longer proves idle" \
+  "$(jq -r 'select(.kind == "owner-action") | .why' "$run/ledger.jsonl")" "hook log no longer proves idle"
+
+# ---- the held line names the check that failed (build lead, after the run-end field report) ------
+# A close held on an unknown screen writes the fixed sub-reason of the screen reader in the field
+# "screen" of its session-close-held line, so the next real hold shows its cause. Fixed phrases
+# only: never screen text. Other holds (a draft, a busy session) carry no such field.
+hscreen() { jq -r --arg n "$1" 'select(.kind == "session-close-held" and .name == $n) | .screen // "none"' "$run/ledger.jsonl" | tail -n 1; }
+assert_eq "held line: a dialog names the missing input line" \
+  "no idle input line of the runtime is shown (a dialog, a notice or an unknown screen)" "$(hscreen k6)"
+assert_contains "held line: a line under the box names the status area check" "$(hscreen k5)" "a line under the input box is not the runtime's status area"
+assert_eq "held line: the sub-reason holds no screen text" "" \
+  "$(jq -c 'select(.kind == "session-close-held" and (.name == "k5" or .name == "k6"))' "$run/ledger.jsonl" | grep -E 'zq|Pick one|choice' || true)"
+assert_eq "held line: a draft and a busy hold carry no sub-reason" "none none" "$(hscreen k3) $(hscreen k2)"

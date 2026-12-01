@@ -1205,14 +1205,32 @@ ho_session_launch_one() {
 
 # ho_session_close_gate <record> <profile>: prints nothing when the exit command may be typed,
 # "unreadable" when the terminal gives no screen for this launch, else a fixed reason (never
-# screen text). The screen must prove an idle session with an empty
+# screen text); for an unknown screen a second line holds the screen reader's fixed sub-reason. The screen must prove an idle session with an empty
 # input line, the same reading as the typed fallback (lib/deliver.sh ho_deliver_screen). Where
 # the screen cannot prove idle only for want of colour (iTerm2 gives none), the session's hook
 # log may prove it (H-089): its newest event is Stop, and no tool call is open. The screen still
 # showed no draft, busy mark or hold then. Anything else fails closed.
+# The run end (field report, A/B of 1.0.0-beta.1; agent decision under D37): for this run's
+# orchestrator or watcher after the run end, an unknown read gets one more read that sets aside
+# lines under the box that are not the status area and does not ask for the idle colour, when the
+# hook log proves idle. When that read finds a closed, empty box with no hold and no busy mark, the
+# gate prints "hook-proof": the close may type, and its re-read before Enter reads the same way.
+# A draft, a hold or a busy mark found then is named as such; anything else stays held.
 ho_session_close_gate() {
-  local screen
+  local screen again
   screen=$(ho_deliver_screen "$1" "$2")
+  case $screen in
+    empty | "unknown the screen could not be read" | "$HO_DELIVER_NO_COLOUR" | draft* | hold* | busy*) ;;
+    *)
+      if ho_session_close_keeper_ended "$1" && [ "$(ho_deliver_hooks_idle "$1")" = idle ]; then
+        again=$(ho_deliver_screen "$1" "$2" "" hookproof)
+        case $again in
+          empty) echo "hook-proof"; return 0 ;;
+          draft* | hold* | busy*) screen=$again ;;
+        esac
+      fi
+      ;;
+  esac
   case $screen in
     empty) return 0 ;;
     "unknown the screen could not be read") echo "unreadable" ;;
@@ -1222,8 +1240,19 @@ ho_session_close_gate() {
     draft*) echo "the input line holds text typed by a person" ;;
     hold*) echo "the screen shows a ${screen#hold } hold" ;;
     busy*) echo "the session is busy" ;;
-    *) echo "the screen shows no idle input line" ;;
+    *)
+      # A second line names the check of the screen reader that failed: its fixed phrase, with
+      # the screen's last lines (screen text) cut off.
+      screen=${screen#unknown }
+      printf 'the screen shows no idle input line\n%s\n' "${screen%%; last lines:*}" ;;
   esac
+}
+
+# ho_session_close_keeper_ended <record>: 0 when the record is this run's orchestrator or watcher
+# and the run has ended (ho_run_ended).
+ho_session_close_keeper_ended() {
+  case $(jq -r '.role // ""' "$1" 2>/dev/null) in orchestrator | watcher) ;; *) return 1 ;; esac
+  [ "$(jq -r '.run // ""' "$1" 2>/dev/null)" = "$HO_RUN_ID" ] && ho_run_ended
 }
 
 # Graceful close: refuse another run's session; a gone process is only marked closed (PR-3);
@@ -1311,8 +1340,15 @@ ho_session_close() {
   # The exit command is typed with an Enter, so it gets the screen gate of the typed fallback
   # first (D42g, H-135): a draft, a hold such as a dialog, a busy or an unknown screen gets
   # nothing typed, one owner-action line, and the session stays open.
-  local why
+  local why hookproof="" sub=""
   why=$(ho_session_close_gate "$rec" "$profile")
+  case $why in *$'\n'*) sub=${why#*$'\n'} why=${why%%$'\n'*} ;; esac
+  if [ "$why" = hook-proof ]; then
+    # Fixed phrase only: the ledger never gets screen text.
+    hookproof=hookproof why=""
+    ho_ledger_append session-close-hook-proof name "$name" session_id "$sid" \
+      result "run end: the screen read unknown, its input box was found closed and empty, and the hook log proves idle"
+  fi
   if [ "$why" = unreadable ]; then
     # The terminal answers no capture through this launch's tag and session ID (gone, or
     # another session's): the same refusal as a terminal that cannot be reached.
@@ -1335,7 +1371,11 @@ ho_session_close() {
       ho_ledger_append owner-action title "close session $name" why "$why; the exit command was not typed and the session is left open" \
         command "harness session $HO_RUN_DIR close $name" verify "harness session $HO_RUN_DIR list shows $name closed"
     fi
-    ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$why"
+    if [ -n "$sub" ]; then
+      ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$why" screen "$sub"
+    else
+      ho_ledger_append session-close-held name "$name" session_id "$sid" reason "$why"
+    fi
     printf 'harness: session %s was not closed: %s; nothing typed, left open. Close it again later.\n' "$name" "$why" >&2
     return 1
   fi
@@ -1359,7 +1399,7 @@ ho_session_close() {
   fi
   sleep "$delay"
   local screen rbusy="" seen=""
-  screen=$(ho_deliver_screen "$rec" "$profile" reread)
+  screen=$(ho_deliver_screen "$rec" "$profile" reread "$hookproof")
   case $screen in
     busy"
 "* | idle"
@@ -1373,6 +1413,9 @@ ho_session_close() {
     hold*) seen="a hold appeared before Enter" ;;
   esac
   [ -n "$seen" ] || [ "$rbusy" != busy ] || seen="a busy mark appeared before Enter"
+  # The hook-proof re-read sets aside the status area and the idle colour, so the hook log is read
+  # again too: a tool call that opened since the first check gets no Enter (review P2 on #164).
+  [ -n "$seen" ] || [ -z "$hookproof" ] || [ "$(ho_deliver_hooks_idle "$rec")" = idle ] || seen="the hook log no longer proves idle before Enter"
   [ -n "$seen" ] || ho_deliver_line_is "$screen" "$exitcmd" || seen="the input line did not hold exactly the exit command before Enter"
   if [ -n "$seen" ]; then
     rm -f "$closing"

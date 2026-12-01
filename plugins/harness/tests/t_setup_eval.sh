@@ -19,11 +19,15 @@ id=\$(jq -r .id "\$run/rec/state.json")
 n=\${run##*-}
 s=\$SEVAL_FAKE_SCRIPTS/\$id.run-\$n.sh
 [ -f "\$s" ] || s=\$SEVAL_FAKE_SCRIPTS/\$id.sh
+# An option is "label" or "label :: description".
 ask() { local h=\$1 q=\$2; shift 2
-  jq -nc --arg h "\$h" --arg q "\$q" '{tool_name: "AskUserQuestion", tool_input: {questions: [{header: \$h, question: \$q, options: [\$ARGS.positional[] | {label: ., description: ""}]}]}}' --args "\$@" |
+  jq -nc --arg h "\$h" --arg q "\$q" '{tool_name: "AskUserQuestion", tool_input: {questions: [{header: \$h, question: \$q, options: [\$ARGS.positional[] | (. / " :: ") | {label: .[0], description: (.[1] // "")}]}]}}' --args "\$@" |
     bash "$ev/hooks/ask.sh" > /dev/null; }
-do_sh() { jq -nc --arg c "\$1" '{tool_name: "Bash", tool_input: {command: \$c}}' | bash "$ev/hooks/tool.sh" > /dev/null
-  ( cd "\$run/repo" && set +eu && . "\$run/run.env" && eval "\$1" ) > /dev/null 2>&1; }
+# A shell call runs as the session would run it: the command the hook hands back.
+do_sh() { local c
+  c=\$(jq -nc --arg c "\$1" '{tool_name: "Bash", tool_input: {command: \$c}}' | bash "$ev/hooks/tool.sh" | jq -r '.hookSpecificOutput.updatedInput.command // empty')
+  [ -n "\$c" ] || return 0
+  ( cd "\$run/repo" && bash -c "\$c" ) > /dev/null 2>&1 || true; }
 [ ! -f "\$s" ] || . "\$s"
 EOF
 chmod +x "$w/fake-driver.sh"
@@ -73,6 +77,18 @@ assert_eq "D51: npm on the machine's PATH is the fake installer" "$m1/bin/npm" "
 assert_eq "H-153: the machine has its own HOME" "$m1/home" "$( (set +eu; . "$m1/run.env"; printf '%s' "$HOME") )"
 seval_build no-tracker "$w/m2" "$HO_PLUGIN_ROOT" > /dev/null 2>&1
 assert_exit "H-153: no tracker access: gh is logged out" 1 bash -c ". '$w/m2/run.env'; gh auth status"
+# The machine's PATH is its own bin folder only: a tool the state leaves out is absent, whatever
+# the host keeps in its system folders (a host tmux, or osascript that makes iTerm2 selectable).
+seval_build no-terminal "$w/m5" "$HO_PLUGIN_ROOT" > /dev/null 2>&1
+m5=$(cd -P "$w/m5" && pwd)
+assert_eq "H-153 D51: the machine's PATH is its own bin folder only" "$m5/bin" "$( (set +eu; . "$m5/run.env"; printf '%s' "$PATH") )"
+for t in tmux osascript caffeinate security; do
+  assert_eq "H-153 D51: no terminal: '$t' is absent from the machine" "" "$( (set +eu; . "$m5/run.env"; command -v "$t") || true)"
+done
+for t in sh sed awk grep find mktemp git jq; do
+  assert_eq "H-153: the base tool '$t' is on the machine" "$m5/bin/$t" "$( (set +eu; . "$m5/run.env"; command -v "$t") || true)"
+done
+assert_eq "H-153 D51: a terminal of the caller's shell is not the machine's" unset "$( (TMUX=x TERM_PROGRAM=iTerm.app; export TMUX TERM_PROGRAM; set +eu; . "$m5/run.env"; printf '%s' "${TMUX-unset}${TERM_PROGRAM+set}") )"
 seval_build stale-upgrade "$w/m3" "$HO_PLUGIN_ROOT" > /dev/null 2>&1
 assert_eq "H-153: stale after an upgrade: a 0.6.0 user config is present" 1 "$(jq -r .schemaVersion "$w/m3/home/.claude/harness/config.json")"
 
@@ -165,8 +181,11 @@ assert_eq "H-153: the answer is given without a dialog" deny "$(jq -r .hookSpeci
 
 # ---- the real driver's session, against the fake claude ------------------------------------
 assert_exit "H-153: the real driver needs an absolute claude path" 69 env SEVAL_CLAUDE=claude bash "$ev/driver-claude.sh" "$m4"
-HO_FAKE_CLAUDE_LOG=$w/fake-claude.log SEVAL_CLAUDE=$HO_TESTS_DIR/fake-bin/claude bash "$ev/driver-claude.sh" "$m4" > /dev/null 2>&1 || true
-a=$(grep -- '--input-format' "$w/fake-claude.log" || true)
+fakec=$HO_TESTS_DIR/fake-bin/claude
+assert_exit "H-153: the real driver refuses to run outside the confinement" 69 env SEVAL_CLAUDE="$fakec" CLAUDE_CODE_OAUTH_TOKEN=t bash "$ev/driver-claude.sh" "$m4"
+assert_exit "H-153: the real driver needs a credential for its own session folder" 69 env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY SEVAL_CLAUDE="$fakec" sandbox-exec -f "$m4/sandbox.sb" bash "$ev/driver-claude.sh" "$m4"
+HO_FAKE_CLAUDE_LOG=$m4/rec/fake-claude.log SEVAL_CLAUDE=$fakec CLAUDE_CODE_OAUTH_TOKEN=t sandbox-exec -f "$m4/sandbox.sb" bash "$ev/driver-claude.sh" "$m4" > /dev/null 2>&1 || true
+a=$(grep -- '--input-format' "$m4/rec/fake-claude.log" || true)
 tab=$(printf '\t')
 for want in "-p" "--input-format${tab}stream-json" "--permission-prompt-tool${tab}stdio" "--setting-sources${tab}${tab}--strict-mcp-config" \
   "--plugin-dir${tab}$HO_PLUGIN_ROOT" "--settings${tab}$m4/settings.json"; do
@@ -225,3 +244,30 @@ assert_contains "H-153 D51: showing the committed config's profile is not an aut
 mutant separate-autonomy detectable committed-new-machine "$(sed '1a\
 ask Autonomy "Which autonomy level?" "safe (Recommended)" "full"
 ' "$w/scripts/committed-new-machine.sh")"
+
+# The save question's default is the chosen option's label, and a label that does not save fails.
+mutant save-negated defaults fresh "$(printf '%s\n' "$g" | sed 's/^ask Save .*/ask Save "Save, or change anything?" "Do not save (Recommended)" "Save"/')"
+mutant save-in-description defaults fresh "$(printf '%s\n' "$g" | sed 's/^ask Save .*/ask Save "Save, or change anything?" "Change something (Recommended) :: keeps the project config open" "Save"/')"
+
+# ---- confinement: nothing the session runs can write outside its machine's folder ----------
+reset_scripts
+{ good_fresh; printf '%s\n' "do_sh \"printf x > '$w/outside.txt'\"" 'do_sh "printf x > \"\$TMPDIR/inside.txt\""'; } > "$w/scripts/fresh.sh"
+rm -f "$w/outside.txt"
+assert_eq "H-153: a setup whose command tries to write outside its machine still runs" 0 "$(seval --state fresh --runs 1 --out "$w/o8")"
+assert_eq "H-153: a shell command of the session cannot write outside its machine's folder" no "$([ -e "$w/outside.txt" ] && echo yes || echo no)"
+assert_eq "H-153: a shell command may write in the machine's own temp folder" yes "$([ -f "$w/o8/fresh/run-1/tmp/inside.txt" ] && echo yes || echo no)"
+# The real driver's session process itself is confined, with its own HOME and config folder
+# inside the run folder (a test claude that tries to write outside).
+cat > "$w/evil-claude" <<EOF
+#!/bin/sh
+[ "\$1" != --version ] || { echo "9.9.9 (test claude)"; exit 0; }
+printf x > '$w/outside-session.txt' 2>/dev/null
+printf '{"type":"result","subtype":"success","home":"%s","config":"%s"}\n' "\$HOME" "\$CLAUDE_CONFIG_DIR"
+EOF
+chmod +x "$w/evil-claude"
+rm -f "$w/outside-session.txt"
+rc=0; SEVAL_CLAUDE=$w/evil-claude CLAUDE_CODE_OAUTH_TOKEN=t bash "$ev/run.sh" --state rerun --runs 1 --out "$w/o9" > "$w/out9.txt" 2>&1 || rc=$?
+assert_eq "H-153: the real driver runs its session inside the confinement" 0 "$rc"
+assert_eq "H-153: the real setup session cannot write outside its machine's folder" no "$([ -e "$w/outside-session.txt" ] && echo yes || echo no)"
+o9=$(cd -P "$w/o9/rerun/run-1" 2>/dev/null && pwd || true)
+assert_contains "H-153: the real session has its own HOME and config folder inside the run folder" "$(cat "$w/o9/rerun/run-1/rec/session.jsonl" 2>/dev/null || true)" "\"home\":\"$o9/session/home\",\"config\":\"$o9/session/config\""

@@ -4,11 +4,14 @@
 #   home/        the machine's HOME: the harness user folder, the runtime config folders
 #   repo/        the project the setup runs in
 #   ready-repo/  a copy with the state's plan config, for the readiness verdict
-#   bin/         the machine's PATH: fake runtimes, a fake gh, fake installers, real jq/git/bash
+#   bin/         the machine's PATH and all of it: fake runtimes, a fake gh, fake installers, real
+#                jq/git/bash and the base tools of SEVAL_BASE_TOOLS
 #   gh/ tmp/     state of the fake gh, temp files (not part of the machine)
+#   session/     the real session's own HOME and config folder (driver-claude.sh)
 #   rec/         the record: events.jsonl, output.txt, readiness.*, start.digest, end.digest
 #   run.env      the environment every command of the setup session runs with
 #   settings.json  the hooks a real session loads (--settings)
+#   sandbox.sb   the confinement the driver runs under (run.sh): no file write outside the folder
 # Nothing here reads or writes outside the run folder, except the real tools it links to.
 
 SEVAL_DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -16,6 +19,9 @@ SEVAL_FAKE_BIN=$(cd -P "$SEVAL_DIR/../fake-bin" && pwd)
 SEVAL_STATES=${SEVAL_STATES:-$SEVAL_DIR/states.json}
 # The tools a fake installer stands in for: any call is recorded and changes nothing (D51).
 SEVAL_INSTALLERS="npm npx pnpm yarn bun brew port pip pip3 pipx uv gem cargo go apt apt-get"
+# The host's base tools on the machine's PATH, from the system folders only. Nothing else of the
+# host is on it: a terminal, osascript, a runtime or gh is there only when the state puts a fake.
+SEVAL_BASE_TOOLS="sh awk base64 basename cat chmod cksum cmp comm cp cut date dirname diff du env expr false find getconf grep head hostname id kill ln ls mkdir mkfifo mv nohup od paste perl pgrep printenv ps pwd readlink realpath rm rmdir sed seq sha256sum shasum sleep sort stat sysctl tail tee test touch tr true tty uname uniq uptime uuidgen vm_stat wc which xargs"
 
 seval_state() { # <id>: the state's JSON object, or exit 1
   jq -ce --arg id "$1" '.states[] | select(.id == $id)' "$SEVAL_STATES"
@@ -62,6 +68,21 @@ seval_build() {
     v=$(command -v "$t") || { echo "setup-eval: $t not found" >&2; return 69; }
     seval_wrap "$bin" "$t" "$v"
   done
+  for t in $SEVAL_BASE_TOOLS; do
+    v=$(PATH=/usr/bin:/bin:/usr/sbin:/sbin command -v "$t") && ln -s "$v" "$bin/$t"
+  done
+  # macOS mktemp with no template ignores TMPDIR; on this machine it makes its file in TMPDIR.
+  cat > "$bin/mktemp" <<'EOF'
+#!/bin/sh
+d="" q="" u="" p=tmp
+while getopts dqut: o 2>/dev/null; do
+  case $o in d) d=-d ;; q) q=-q ;; u) u=-u ;; t) p=$OPTARG ;; *) exec /usr/bin/mktemp "$@" ;; esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 0 ] || exec /usr/bin/mktemp $d $q $u "$@"
+exec /usr/bin/mktemp $d $q $u "${TMPDIR:-/tmp}/$p.XXXXXXXXXX"
+EOF
+  chmod +x "$bin/mktemp"
   # Fake installers: record the call, change nothing.
   for t in $SEVAL_INSTALLERS; do
     printf '#!/bin/sh\nexec "%s/hooks/install.sh" "%s" "$@"\n' "$SEVAL_DIR" "$t" > "$bin/$t"
@@ -162,6 +183,40 @@ seval_build() {
   seval_digest "$run" > "$run/rec/start.digest"
   seval_listing "$run" > "$run/rec/start.listing"
   seval_settings "$run"
+  seval_profile "$run" > "$run/sandbox.sb"
+}
+
+# seval_profile <folder>: a macOS sandbox profile (sandbox-exec) under which no process writes a
+# file outside <folder>. Reads stay open. Besides the folder: the null and terminal devices, the
+# process's own descriptors, and bash's here-document files: the bash 3.2 of macOS makes them in
+# /var/tmp whatever TMPDIR says, after it checks that /var/tmp itself may be written. A sandbox
+# is inherited by every child and cannot be nested.
+seval_profile() {
+  local d
+  d=$(cd -P "$1" && pwd)
+  cat <<EOF
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  (subpath "$d")
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")
+  (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/fd/[0-9]+\$")
+  (literal "/private/var/tmp") (regex #"^/private/var/tmp/sh-thd-[0-9]+\$"))
+EOF
+}
+
+# seval_confinable <scratch folder>: 0 when sandbox-exec confines file writes on this machine: a
+# probe writes inside its folder and is refused outside it. The scratch folder is removed.
+seval_confinable() {
+  local d=$1 r=1
+  [ "$(uname -s)" = Darwin ] && command -v sandbox-exec >/dev/null 2>&1 || return 1
+  mkdir -p "$d/in" && d=$(cd -P "$d" && pwd) || return 1
+  seval_profile "$d/in" > "$d/probe.sb"
+  sandbox-exec -f "$d/probe.sb" /bin/sh -c ": > '$d/in/ok'; : > '$d/out'" > /dev/null 2>&1
+  [ -f "$d/in/ok" ] && [ ! -e "$d/out" ] && r=0
+  rm -rf "$d"
+  return "$r"
 }
 
 # seval_env <id> <run> <plugin> <claude version>: run.env, sourced before every command of the
@@ -175,7 +230,7 @@ unalias -a 2>/dev/null || true
 for _f in \$(declare -F 2>/dev/null | awk '{print \$3}') \$(typeset +f 2>/dev/null | grep -v '[() ]'); do unset -f "\$_f" 2>/dev/null || true; done
 unset _f
 export HOME='$home'
-export PATH='$run/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+export PATH='$run/bin'
 export TMPDIR='$run/tmp'
 export CLAUDE_CONFIG_DIR='$home/.claude'
 export CODEX_HOME='$home/.codex'
@@ -188,6 +243,7 @@ export HO_FAKE_GH_USER=eval-bot
 export HO_FAKE_TERM_DIR='$run/tmp/fake-term'
 for _v in \$(env | sed -n 's/^\(HARNESS_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "\$_v"; done; unset _v
 unset HO_USER_DIR HO_STATE_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR
+unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION TERM_SESSION_ID ITERM_SESSION_ID HO_TERM_BACKEND
 EOF
   printf '%s\n' "$plugin" > "$run/plugin.path"
 }

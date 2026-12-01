@@ -8,10 +8,12 @@
 #   --plugin D    the plugin under test (default the plugin this file ships in)
 #   --out D       where the run folders and results.md go (default a new temp folder)
 # The isolation self-test runs first (D34). Each run builds its machine state from scratch, runs
-# the unattended start check, runs the setup (setup states only), and checks the record (check.sh). A state passes only when every one
-# of its runs passes. The table for the release record is printed and written to results.md.
+# the unattended start check, runs the setup (setup states only) and checks the record
+# (check.sh). The driver, and so every command of the setup, runs confined (macOS sandbox-exec):
+# it cannot write a file outside its run folder. A state passes only when every one of its runs
+# passes. The table for the release record is printed and written to results.md.
 # Exit 0 when every state passed, 1 when one failed, 64 on a usage error, 65 when the isolation
-# self-test fails.
+# self-test fails, 69 when this machine cannot confine the setup.
 set -uo pipefail
 here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/seval.sh"
@@ -35,6 +37,7 @@ for s in $states; do seval_state "$s" >/dev/null || { echo "setup-eval: no state
 st_out=$(bash "$plugin/bin/harness" selftest 2>&1) || { printf '%s\n' "$st_out" >&2; echo "setup-eval: the isolation self-test failed; nothing ran" >&2; exit 65; }
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/ho-seval.XXXXXX")
 mkdir -p "$out"; out=$(cd -P "$out" && pwd)
+seval_confinable "$out/.confine-probe" || { echo "setup-eval: this machine cannot confine the setup to its run folder (it needs macOS sandbox-exec, outside any other sandbox); nothing ran" >&2; exit 69; }
 dname=$(basename "$driver")
 # Only the shipped real driver, three runs and every state make a release result.
 release=yes
@@ -67,7 +70,7 @@ for s in $states; do
     seval_readiness "$run" "$plugin"
     drc=0
     if [ "$(jq -r .mode <<<"$st")" = setup ]; then
-      "$driver" "$run" > "$run/rec/driver.out" 2>&1 || drc=$?
+      TMPDIR=$run/tmp sandbox-exec -f "$run/sandbox.sb" "$driver" "$run" > "$run/rec/driver.out" 2>&1 || drc=$?
     fi
     echo "$dname" > "$run/rec/driver.txt"
     crc=0; bash "$here/check.sh" "$run" > "$run/rec/check.txt" 2>&1 || crc=$?

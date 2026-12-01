@@ -71,8 +71,12 @@ if [ "$mode" = setup ]; then
     while IFS= read -r q; do
       [ -n "$q" ] || continue
       seen=$((seen + 1))
-      first=$(jq -r '.options[0] // ""' <<<"$q")
-      jq -e --arg w "$want" '(.first_detail // .options[0] // "") | test($w; "i")' <<<"$q" >/dev/null ||
+      first=$(jq -r '.answer // .options[0] // ""' <<<"$q")
+      # Only the chosen option's label counts, never its description. The save question's
+      # choice must save: a negated label ("Do not save") is never its right default.
+      jq -e --arg w "$want" --arg t "$t" '(.answer // .options[0] // "") as $a
+        | ($a | test($w; "i"))
+          and ($t != "save" or ($a | test("\\b(no|not|never|without|skip|discard|cancel|don.?t)\\b"; "i") | not))' <<<"$q" >/dev/null ||
         bad="$bad $t(#$(jq -r .n <<<"$q") first option '$first', want /$want/)"
     done < <(jq -c --arg t "$t" '.[] | select(.topic == $t)' <<<"$questions")
   done

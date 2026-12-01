@@ -53,3 +53,10 @@ Before each one is planned, check it the same way as group 1: does a runtime, GS
 
 - [ ] 6.1 Each release bumps the patch number, runs the release checklist in full (H-141) and carries a migration note when a setting changes (D63)
 - [ ] 6.2 When every task here is done or moved, archive with `openspec archive harness-1-0-x --yes` after its last PR merges
+
+## 7. A/B findings (agent decisions of 2026-12-01, open to the owner's veto)
+
+- [ ] 7.1 The setting `run.on_only_review` (`end` or `wait`, default `end`): fixed in the run's lifecycle settings at start and written to the ledger; with `end`, a run whose remaining tickets all wait on review or on a person prints one summary, writes one run-end line, closes every session and ends the watch loop; with review and blocked tickets mixed, this setting decides; `/harness:config`, the README and a migration note in the changelog (H-082; D80)
+- [ ] 7.2 Several steps in one worker session: consecutive steps of one ticket on the same runtime and model go to one session as new instructions, each with its own result line and proof; another runtime, model or read-only setting, or a validator step, starts its own session; the session closes after the group's last step or when a step blocks or fails; ledger lines stay per step (H-165, H-081; D81)
+- [ ] 7.3 Closing the engine's own sessions at run end: with an unknown screen read, the orchestrator and the context watcher close on hook proof (newest event `Stop`, no open tool call); a draft, a dialog or a running turn still holds the close; workers and typed instructions unchanged (H-135; D82)
+- [ ] 7.4 The A/B comparison is re-run before `1.0.1` with the workload and setup of 2026-11-30 and must not be worse than `0.6.0` on any measure; a worse measure blocks the release until it is fixed or the owner accepts it; the result goes into the release PR (D83)

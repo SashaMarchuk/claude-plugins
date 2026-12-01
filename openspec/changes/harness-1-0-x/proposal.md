@@ -39,9 +39,18 @@ The check before the release also found smaller gaps in requirements that are ot
 - #158: `tickets show` and the tracker backend without labels use the ticket text that was approved at pickup.
 - #159: a fix after a failed smoke test pushes again and opens a new pull request.
 
+### 5. A/B findings (agent decisions of 2026-12-01, open to the owner's veto)
+
+The owner asked on 2026-11-30: «провалідувати що новий плагін не працює гірше на попередній», that is, check that the new plugin does not work worse than the previous one. The agent ran the same six tickets through `0.6.0` and `1.0.0-beta.1`. The new version was slower (46 min against 8 min) and needed three human actions to end the run, against none. Three items change requirement text:
+- **The run ends by itself (H-082).** A new setting `run.on_only_review`, `end` or `wait`, default `end`. When every remaining ticket waits on review or on a person, and nothing else can move, the run prints a summary, closes its sessions and ends its watch loop. `wait` keeps today's behaviour.
+- **Several steps in one worker session (H-165).** Steps of one ticket that run on the same runtime and model share one session. Each step is a new instruction with its own result line and proof. A step on another runtime, model or read-only setting, and a validator step, get their own session. In the A/B run, one fresh session per step gave 22 to 26 min per ticket, against about 4 min.
+- **Closing the engine's own sessions (H-135).** At run end, when the screen read of the orchestrator or the context watcher is unknown, the hook log alone can prove it idle (the hook-log part of the iTerm2 idle proof). A draft, a dialog or a running turn still holds the close.
+
+The A/B comparison runs again before `1.0.1`, and `1.0.1` must not be worse than `0.6.0`.
+
 ## For the owner to veto
 
-These seven points are the agent's choices. Each one changes an answer of 2026-11-26.
+These ten points are the agent's choices. Points 1 to 7 change an answer of 2026-11-26. Points 8 to 10 come from the A/B check (group 5); point 8 changes the answer R20.3 of 2026-11-24.
 
 1. The check after each terminal action has no model level. So the confidence log goes too.
 2. The reviewer is set once in setup, not looked for at every pull request. The fixed wait when there is no reviewer defaults to 0 seconds (see design.md D69).
@@ -50,6 +59,9 @@ These seven points are the agent's choices. Each one changes an answer of 2026-1
 5. tmux stays the session host. Claude Code and Codex background sessions are a later option.
 6. The readiness check is the engine command plus an optional thin command, with no naming test.
 7. These edits go in this spec PR to `main`, not in a code PR.
+8. A run whose remaining tickets all wait on review or on a person ends by itself by default (`run.on_only_review: end`). With review and blocked tickets mixed, this setting decides, not `on_only_human_blocked`.
+9. Consecutive steps on the same runtime and model share one worker session; a validator step never does.
+10. At run end, the hook-log part of the iTerm2 idle proof alone can prove the orchestrator or the context watcher idle when the screen read is unknown.
 
 ## Capabilities
 
@@ -59,6 +71,7 @@ None. Every capability here is added by `harness-stable-beta`, which is archived
 ### Modified Capabilities
 - `harness/verification`, `harness/sessions-and-liveness`, `harness/distribution-and-setup`, `harness/limits-and-resources`: the re-validated items and the owner decisions.
 - `harness/intake-and-tickets`, `harness/tracker-comments`, `harness/autonomy-and-git`, `harness/flow-and-configuration`, `harness/orchestrator-workflow`, `harness/notifications`, `harness/run-lifecycle`: carried requirements, unchanged.
+- `harness/run-lifecycle` (H-082) and `harness/sessions-and-liveness` (H-135, new H-165): the A/B findings of group 5.
 
 ## Non-goals
 
@@ -71,4 +84,4 @@ None. Every capability here is added by `harness-stable-beta`, which is archived
 
 - `plugins/harness/` gets the items above in patch releases `1.0.x`. Each release runs the release checklist in full (H-141).
 - Archive order: `harness-stable-beta` first (task 22.3 there), then this change after its last item ships. `harness-codex-parity` stays planned after it.
-- No user action is needed for this spec PR. Each code release carries its own migration note when a setting changes.
+- No user action is needed for this spec PR. Each code release carries its own migration note when a setting changes. The release with D80 carries one: a run now ends by itself when only review or blocked tickets remain; set `run.on_only_review: wait` to keep it open.

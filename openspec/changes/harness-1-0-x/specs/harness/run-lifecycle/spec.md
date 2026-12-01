@@ -1,8 +1,47 @@
 ## RENAMED Requirements
 - FROM: `### Requirement: H-084 Other tickets pause when no slot is free`
 - TO: `### Requirement: H-084 Other tickets pause when no slot is free, soft or hard by urgency`
+- FROM: `### Requirement: H-082 Workers stop and the orchestrator waits when only tickets on review remain`
+- TO: `### Requirement: H-082 When only tickets on review or blocked by a person remain, the run ends by itself or waits, by a setting`
 
 ## MODIFIED Requirements
+
+### Requirement: H-082 When only tickets on review or blocked by a person remain, the run ends by itself or waits, by a setting
+This requirement covers the state where standby is off, every remaining ticket of the run waits on review (needs-review) or is blocked until a person answers, and no other ticket can move. In that state, the harness SHALL act by the setting `run.on_only_review`. Its values are `end` and `wait`. The default is `end`.
+
+With `end`, the harness SHALL report and end the run by itself. It SHALL print one summary that lists each remaining ticket and what it waits for. It SHALL write one run-end line to the run ledger. It SHALL close every session of the run, the orchestrator and the context watcher included. It SHALL end the watch loop. No person has to act to end the run.
+
+With `wait`, the harness SHALL stop the worker sessions. The orchestrator and the context watcher SHALL stay and wait for a ticket to change.
+
+When at least one remaining ticket waits on review, `run.on_only_review` decides, also when the other tickets are blocked by a person. When only tickets blocked by a person remain, the setting `on_only_human_blocked` decides, default `wait` (delegated agent decision, design.md S8-20a). With standby on, the run does not end by itself here; it waits as with `wait`. After the run has ended, nothing starts by itself when a ticket changes; a later run treats that ticket by the usual intake rules.
+Decided: design.md D80 (agent decision of 2026-12-01 under the owner's instruction of 2026-11-30, open to his veto)
+Source: interview 2026-11-24 R20.3; S8-20a; owner instruction 2026-11-30 («провалідувати що новий плагін не працює гірше на попередній»); A/B check of 0.6.0 against 1.0.0-beta.1, 2026-11-30
+
+#### Scenario: Only review tickets remain
+- **WHEN** standby is off, every remaining ticket of the run is waiting on review, and `run.on_only_review` is `wait`
+- **THEN** the worker sessions stop, and the orchestrator and the context watcher keep running and wait
+
+#### Scenario: A waiting ticket changes
+- **WHEN** `run.on_only_review` is `wait`, the orchestrator is waiting, and a ticket on review changes so that work can continue
+- **THEN** the orchestrator starts work on that ticket again
+
+#### Scenario: Only review tickets remain, default setting
+- **WHEN** standby is off, every remaining ticket of the run is waiting on review, and `run.on_only_review` has its default value `end`
+- **THEN** the harness prints one summary that lists each remaining ticket and what it waits for
+- **AND** it writes one run-end line to the run ledger
+- **AND** it closes every session of the run, the orchestrator and the context watcher included, and ends the watch loop
+
+#### Scenario: Review tickets and tickets blocked by a person remain
+- **WHEN** standby is off, some remaining tickets wait on review, the others are blocked until a person answers, and `run.on_only_review` is `end`
+- **THEN** the run reports and ends by itself as with only review tickets, whatever `on_only_human_blocked` says
+
+#### Scenario: Only tickets blocked by a person remain
+- **WHEN** standby is off and every remaining ticket is blocked until a person answers
+- **THEN** `on_only_human_blocked` decides, and with its default `wait` the orchestrator and the context watcher stay and wait
+
+#### Scenario: A ticket changes after the run ended
+- **WHEN** the run ended with tickets on review, and a person later changes one of them so that work can continue
+- **THEN** nothing starts by itself, and a later run treats that ticket by the usual intake rules
 
 ### Requirement: H-083 One ticket can start out of turn at top priority
 The harness SHALL let the owner start development of one specific ticket. While other work is active, the owner SHALL be able to launch a ticket out of turn, and the harness SHALL carry it to the end at the highest priority. How a ticket is marked as urgent: see design.md D3.

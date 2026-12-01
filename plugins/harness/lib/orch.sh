@@ -495,6 +495,19 @@ EOF
   esac
 }
 
+# ho_orch_no_ui <step> <line>: 0 when the line is the UI-check step's "no UI change" (A/B
+# finding 1). Its prompt asks for `pass` as the result line and the reason on the next line; a
+# worker that writes "no UI change" as the result line has still found nothing to check, so the
+# engine reads that line from this step, and from no other, as a pass. Letter case, and a reason
+# after a colon or a full stop, are allowed.
+ho_orch_no_ui() {
+  [ "$1" = ui-check ] || return 1
+  case $(printf '%s' "$2" | tr '[:upper:]' '[:lower:]') in
+    "no ui change" | "no ui change."* | "no ui change:"*) return 0 ;;
+  esac
+  return 1
+}
+
 # A step's result: the first line of the result file (prompts/worker.md, Report).
 ho_orch_step_result() {
   local t=$1 s=$2 res first next base
@@ -517,6 +530,7 @@ ho_orch_step_result() {
     elif [ ! -f "$res" ] || [ -L "$res" ]; then
       rm -f "$res"
       first=$(awk 'NF { print; exit }' "${srec%.json}.out" 2>/dev/null | tr -d '\r')
+      ! { [ "$sx" = 0 ] && ho_orch_no_ui "$s" "$first"; } || first=pass
       case $sx:$first in
         0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
         *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" > "$res" ;;
@@ -533,6 +547,7 @@ ho_orch_step_result() {
     return 0
   fi
   first=$(head -n 1 "$res" | tr -d '\r')
+  ! ho_orch_no_ui "$s" "$first" || first=pass
   case $first in
     pass | questions)
       [ "$first" = questions ] && ho_orch_set "$t" '.questions = true'

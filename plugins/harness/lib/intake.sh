@@ -382,7 +382,14 @@ ho_in_set_state() { ho_tk_set_state "$@"; } # <id> <state>: on every backend
 
 # ho_in_pickup_steps <id>: returns 0 start, 1 handled (not started), 2 a step failed.
 ho_in_pickup_steps() {
-  local id=$1 state events ready blocked login="" ridx=-1 bidx=-1 repo body="" raw targets named qf
+  local id=$1 state events ready blocked login="" ridx=-1 bidx=-1 repo body="" raw targets named qf="" adig="" retried=""
+  HO_IN_AHEAD_JUDGED=0
+  if [ "$HO_IN_AHEAD" = 1 ]; then
+    adig=$(ho_in_ahead_digest "$id")
+    if [ -n "$adig" ] && [ "$(cat "$(ho_in_ahead_file "$id")" 2>/dev/null)" = "$adig" ]; then
+      echo "ready-waiting $id"; return 1
+    fi
+  fi
   if ho_tk_gh; then
     state=$(ho_tk_gh_state "$id") || { ho_in_err "cannot read the labels of #$id"; return 2; }
     # The listing is a snapshot from the start of the tick. A ready label removed since then (for
@@ -531,6 +538,32 @@ EOF_REPOS
     esac
   done
 
+  # Readiness ahead of a slot (see HO_IN_AHEAD_MAX): judge first; a not-ready ticket is claimed
+  # now, to be asked, and one with no verdict after the retry to go to blocked; a ready one
+  # waits, unclaimed, for its pickup.
+  if [ "$HO_IN_AHEAD" = 1 ]; then
+    HO_IN_STEP=readiness-ahead HO_IN_AHEAD_JUDGED=1
+    qf=$(mktemp "${TMPDIR:-/tmp}/ho-questions.XXXXXX") || return 2
+    ho_in_judge "$id" "$qf"
+    # Item G: a judge with no verdict gets its one more run here. Still unknown, the ticket is
+    # claimed like a not-ready one and goes to blocked below; only a ready verdict is kept as
+    # judged, so an unknown one is never taken for a finished check.
+    if [ "$HO_IN_VERDICT" = unknown ]; then
+      ho_ledger_append readiness-retry ticket "$id"
+      ho_in_judge "$id" "$qf"
+      retried=1
+    fi
+    ho_ledger_append readiness-ahead ticket "$id" verdict "$HO_IN_VERDICT"
+    if [ "$HO_IN_VERDICT" = ready ]; then
+      if ! { mkdir -p "$HO_RUN_DIR/intake/ahead" && printf '%s\n' "$adig" | ho_atomic_write "$(ho_in_ahead_file "$id")"; }; then
+        ho_in_rm_q "$qf"; return 2
+      fi
+      ho_in_rm_q "$qf"
+      echo "ready-waiting $id"
+      return 1
+    fi
+  fi
+
   # 2. Claim and comment.
   HO_IN_STEP=claim
   if ho_tk_gh; then
@@ -557,11 +590,14 @@ EOF_REPOS
 
   # 3. Readiness check, at every pickup (H-012), in the mode of H-016 (ask or assume).
   HO_IN_STEP=readiness
-  qf=$(mktemp "${TMPDIR:-/tmp}/ho-questions.XXXXXX") || return 2
-  ho_in_judge "$id" "$qf"
+  # A not-ready verdict from the check ahead of a slot, just now, is this pickup's verdict.
+  if [ -z "$qf" ]; then
+    qf=$(mktemp "${TMPDIR:-/tmp}/ho-questions.XXXXXX") || return 2
+    ho_in_judge "$id" "$qf"
+  fi
   # Item G (build lead decision under D37): a judge with no verdict (a timeout, an exit or
   # unreadable output) gets one more run; its result counts as usual.
-  if [ "$HO_IN_VERDICT" = unknown ]; then
+  if [ "$HO_IN_VERDICT" = unknown ] && [ -z "$retried" ]; then
     ho_ledger_append readiness-retry ticket "$id"
     ho_in_judge "$id" "$qf"
   fi
@@ -1133,15 +1169,54 @@ ho_in_tick() {
     done
     ids=$rest
   fi
+  local ahead=0 looked=0 waiting="" cur after="" upto="" hit=""
   for id in $ids; do
-    [ "$started" -lt "$free" ] || break
     # A stop or a run end recorded during an earlier pickup (a readiness check can take
     # minutes) is seen before the next claim (D25a).
-    ho_in_halted || return
-    if ho_in_pickup "$id"; then started=$((started + 1)); fi
+    if [ "$started" -lt "$free" ]; then
+      ho_in_halted || return
+      if ho_in_pickup "$id"; then started=$((started + 1)); fi
+    else
+      waiting="$waiting $id"
+    fi
   done
+  # No worker slot is free for the rest: the readiness check still runs now, since it needs no
+  # worker (A/B re-run of 1.0.1: a vague ticket waited 26 min for a slot before a 7 s check).
+  # The reads go on after the ticket the last tick read last, so every waiting ticket is read in
+  # turn however many wait.
+  [ -n "$waiting" ] || return 0
+  cur=$(cat "$(ho_in_ahead_cursor)" 2>/dev/null) || cur=""
+  for id in $waiting; do
+    if [ -n "$hit" ]; then after="$after $id"; else upto="$upto $id"; fi
+    [ "$id" != "$cur" ] || hit=1
+  done
+  for id in $after $upto; do
+    [ "$ahead" -lt "$HO_IN_AHEAD_MAX" ] && [ "$looked" -lt "$HO_IN_AHEAD_LOOK" ] || break
+    looked=$((looked + 1))
+    ho_in_halted || return
+    HO_IN_AHEAD=1
+    ho_in_pickup "$id" || true
+    HO_IN_AHEAD=0
+    [ "$HO_IN_AHEAD_JUDGED" = 1 ] && ahead=$((ahead + 1))
+    cur=$id
+  done
+  # A cursor that cannot be written only makes the next tick read from the start again.
+  { mkdir -p "$HO_RUN_DIR/intake" && printf '%s\n' "$cur" | ho_atomic_write "$(ho_in_ahead_cursor)"; } || true
   return 0
 }
+
+# Readiness ahead of a slot (agent decision D37, A/B re-run of 1.0.1): with no free worker slot,
+# a ready ticket goes through the pickup's checks and its readiness judge, without the claim.
+# Not ready: the ticket is claimed and asked as at any pickup (it needs no worker). Ready: it
+# stays ready and unclaimed ("ready-waiting"), and its real pickup judges it again (H-012: at
+# every pickup). A ticket whose text did not change since its check ahead is not judged ahead
+# again. At most HO_IN_AHEAD_MAX judges ahead per tick, as each one holds up the tick, and at most
+# HO_IN_AHEAD_LOOK waiting tickets read per tick; the next tick reads on from the last one read
+# (the cursor file), so the tickets judged already never use up the reads of every tick.
+HO_IN_AHEAD=0 HO_IN_AHEAD_JUDGED=0 HO_IN_AHEAD_MAX=2 HO_IN_AHEAD_LOOK=10
+ho_in_ahead_file() { printf '%s/intake/ahead/%s\n' "$HO_RUN_DIR" "$1"; }
+ho_in_ahead_cursor() { printf '%s/intake/ahead-cursor\n' "$HO_RUN_DIR"; }
+ho_in_ahead_digest() { ho_tickets show "$1" 2>/dev/null | ho_sel_digest; }
 
 # ho_in_halted: 0 when intake may claim; otherwise prints "stopped" or "ended" and returns 75.
 # A stop state that cannot be read counts as stopped. An ended run (its newest run-end line has

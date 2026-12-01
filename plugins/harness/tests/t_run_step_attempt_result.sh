@@ -21,8 +21,8 @@ printf 'fail: the review found a defect\n'
 SH
 chmod +x "$PWD/bin/codex"
 . "$HO_TESTS_DIR/run-setup.sh"
-pass plan; tick >/dev/null
-out=$(tick)
+# One tick takes the result and begins the next step (A/B re-run of 1.0.1).
+pass plan; out=$(tick)
 assert_contains "setup: the review step starts" "$out" "launched $t code-review w$t-code-review"
 i=0; while [ "$(grep -c '^exec' "$HO_FAKE_CODEX_LOG" 2>/dev/null)" -lt 2 ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 assert_eq "setup: the first model failed and the second ran" 2 "$(grep -c '^exec' "$HO_FAKE_CODEX_LOG" 2>/dev/null)"

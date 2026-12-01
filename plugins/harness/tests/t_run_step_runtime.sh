@@ -22,8 +22,8 @@ assert_contains "setup: the first step runs" "$out" "launched $t plan w$t-plan"
 assert_eq "H-075: a step with no runtime runs on the main runtime" claude-code "$(jq -r .runtime "$run/sessions/w$t-plan.json")"
 assert_contains "H-150: the main-runtime step gets the role's model for that runtime" "$(cat "$base/claude.log")" "sonnet"
 nclaude=$(wc -l < "$base/claude.log" | tr -d ' ')
-pass plan; tick >/dev/null
-out=$(tick)
+# One tick takes the result and begins the next step (A/B re-run of 1.0.1).
+pass plan; out=$(tick)
 assert_contains "H-075: the review step starts" "$out" "launched $t code-review w$t-code-review"
 assert_eq "H-075: the review step runs on the runtime the flow names" codex "$(jq -r .runtime "$run/sessions/w$t-code-review.json" 2>/dev/null)"
 assert_eq "D37-RUNTIME-2: the step on that runtime runs without a terminal session" noninteractive "$(jq -r .mode "$run/sessions/w$t-code-review.json" 2>/dev/null)"

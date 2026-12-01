@@ -191,11 +191,11 @@ assert_contains "H-064: the last step is done" "$out" "step-done $t execute"
 assert_eq "H-105: a ticket between two steps still holds its place under the cap" 0 "$(printf '%s\n' "$out" | grep -c "start $t2" || true)"
 assert_eq "H-028: each finished step is recorded on the ticket, so a resume finds it complete" complete \
   "$(cd "$proj" && "$h" tickets resume "$t" --repo "$wt" plan execute 2>&1)"
-out=$(tick)
+# One tick moves the ticket on after each finished move (A/B re-run of 1.0.1): the same tick
+# writes the finalize commit and starts the validator.
 assert_contains "Rebuild: the engine writes the finalize commit and the lane is ready" "$out" "ready $t t$t"
 assert_contains "Rebuild: the lane tip is the finalize commit" "$(git -C "$wt" log -1 --format=%s)" "finalize(t$t):"
 assert_eq "H-055: the lane's worker is the last worker session" "$(sid_of "w$t-execute")" "$(jq -r .worker_session "$run/lanes/t$t.json")"
-out=$(tick)
 assert_contains "H-055: an independent validator session starts" "$out" "launched $t validator v$t"
 assert_contains "H-055: the validator prompt gives the verdict command for the exact commit" "$(cat "$run/orch/$t/validator.prompt.md")" \
   "loop \"\$HO_RUN_DIR\" verdict t$t --sha $(rec "$t" .sha)"
@@ -206,9 +206,12 @@ printf 'passed\ngreeting.txt says hello\n' > "$run/orch/$t/verdict.md"
 HO_SESSION_NAME=v$t HO_SESSION_ID=$vs "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" < "$run/orch/$t/verdict.md" >/dev/null
 out=$(tick)
 assert_contains "H-055: the tick reads the validator's passed verdict" "$out" "verdict $t passed"
-out=$(tick)
 assert_contains "H-046: the engine-checked merge into the integration branch" "$out" "merged $t t$t"
 assert_eq "H-046: the merge is confirmed in the ledger" 1 "$(ledger_n merge-confirmed)"
+assert_contains "H-043: the full profile pushes the ticket branch" "$out" "pushed $t"
+assert_contains "H-043: and opens the PR" "$out" "pr $t #1"
+assert_contains "H-047: with no CI result yet the merge waits" "$out" "wait $t merge"
+assert_contains "H-047: and says why" "$out" "CI is not green"
 # Issue #129 item 3: a pass that finds the lane's merge already confirmed (a tick cut off after
 # the merge and before its record) moves the ticket on, never to blocked, and merges nothing.
 jq '.phase = "merge"' "$run/orch/$t.json" > "$base/o.t" && mv "$base/o.t" "$run/orch/$t.json"
@@ -216,12 +219,7 @@ out=$(tick)
 assert_contains "#129 H-046: a confirmed merge is not merged again; the ticket moves on" "$out" "merged $t t$t"
 assert_eq "#129 H-046: it is recorded once, and no second merge or refusal is" "1 1 0" \
   "$(ledger_n merge-already-confirmed) $(ledger_n merge-confirmed) $(ledger_n merge-refused)"
-assert_eq "#129 H-046: the ticket is not blocked" ship "$(rec "$t" .phase)"
-out=$(tick)
-assert_contains "H-043: the full profile pushes the ticket branch" "$out" "pushed $t"
-assert_contains "H-043: and opens the PR" "$out" "pr $t #1"
-assert_contains "H-047: with no CI result yet the merge waits" "$out" "wait $t merge"
-assert_contains "H-047: and says why" "$out" "CI is not green"
+assert_eq "#129 H-046: the ticket is not blocked; it moves on to the remote merge" wait-merge "$(rec "$t" .phase)"
 pf="$HO_FAKE_GH_DIR/prs/1.json"
 jq '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
 out=$(tick)

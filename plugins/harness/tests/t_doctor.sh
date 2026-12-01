@@ -131,6 +131,16 @@ jq --arg d "$base/cc2" '.accounts = {list: {main: {normal_login: true}, other: {
 doc
 assert_eq "H-154: a role's own account that is logged out is a missing item (exit 69)" 69 "$rc"
 assert_contains "H-154: the item names the role, its account and the runtime" "$out" "role orchestrator (account other): runtime claude-code: not logged in"
+# H-154: with no user config, the project config's role accounts are still checked (an absent
+# optional file must not hide them).
+rm -f "$user/config.json"
+jq '.accounts = {roles: {orchestrator: "no-such-account"}}' "$proj/.harness/config.json" > "$base/c" && mv "$base/c" "$proj/.harness/config.json"
+select_config "$proj"
+doc
+assert_eq "H-154: no user config, a project role on an undefined account is a missing item (exit 69)" 69 "$rc"
+assert_contains "H-154: no user config, the item names the role" "$out" "account of role orchestrator:"
+jq 'del(.accounts)' "$proj/.harness/config.json" > "$base/c" && mv "$base/c" "$proj/.harness/config.json"
+select_config "$proj"
 cp "$base/user.keep" "$user/config.json"
 # H-154 scenario "Limits cannot be read": a note, never a stop (H-111).
 jq 'del(.status_line)' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$user/runtimes/claude-code.json"

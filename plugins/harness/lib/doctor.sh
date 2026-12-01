@@ -188,12 +188,16 @@ ho_doctor_print() {
 # ho_doctor_accounts: each role's account label, worked out once (the account command runs once
 # per role): <role> TAB <exit code> TAB <label> lines in $facts.roles, the error in $facts.<role>.err.
 ho_doctor_accounts() {
-  local role l rc mainprof
+  local role l rc mainprof pc uc
   : > "$facts.roles"
   # No accounts.roles in either config: every role launches on the caller's login, the start
-  # check covers it, and no account command runs.
-  if ! cat "$(ho_project_config_file "${HO_PROJECT_DIR:-}")" "$(ho_user_config)" 2>/dev/null \
-      | jq -se 'any(.[]; type == "object" and ((.accounts // {}) | type) == "object" and (.accounts.roles // null) != null)' >/dev/null 2>&1; then
+  # check covers it, and no account command runs. A config file that does not exist reads as
+  # empty, so an absent user config never hides the project's role accounts.
+  pc=$(ho_project_config_file "${HO_PROJECT_DIR:-}"); uc=$(ho_user_config)
+  [ -f "$pc" ] || pc=/dev/null
+  [ -f "$uc" ] || uc=/dev/null
+  if ! jq -se 'any(.[]; type == "object" and ((.accounts // {}) | type) == "object" and (.accounts.roles // null) != null)' \
+      "$pc" "$uc" >/dev/null 2>&1; then
     return 0
   fi
   mainprof=$(ho_runtime_profile 2>/dev/null) || return 0

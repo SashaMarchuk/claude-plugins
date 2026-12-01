@@ -30,10 +30,13 @@ chmod +x "$base/bin/claude" "$base/bin/curl"
 export PATH="$base/bin:$PATH"
 jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$HOME/.claude.json"
 
+# run.on_only_review is wait: this file checks the ticket end, and the run must stay open after
+# it for the repeated end below (with the default end, H-082 and D80, the run ends in that tick).
 cat > "$proj/.harness/config.json" <<'JSON'
 {"schemaVersion": 2,
  "flow": {"use": "mini"}, "requirements": {"format": "none"},
  "autonomy": {"profile": "safe"},
+ "run": {"on_only_review": "wait"},
  "terminal": {"app": "tmux"},
  "session": {"boot_timeout_seconds": 30, "close_timeout_seconds": 5, "boot_grace_seconds": 5, "fatal_hold_seconds": 0},
  "watch": {"service_url": "https://service.invalid/", "internet_url": "https://net.invalid/", "cycle_seconds": 1},

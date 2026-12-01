@@ -491,11 +491,11 @@ ho_limits_stamp() {
     '{schemaVersion: 2, workers: $w, heavy: $h, stages: ({browser: 1} + $s)}' | ho_atomic_write "$dir/limits.json"
 }
 
-# Lifecycle settings (H-079, S8-20a, OPEN-9): read once at run start into <run>/lifecycle.json;
+# Lifecycle settings (H-079, H-082, S8-20a, OPEN-9, D80): read once at run start into <run>/lifecycle.json;
 # lib/lifecycle.sh acts on them.
 # ho_life_stamp <run-dir> <standby flag: on, off or empty>: write lifecycle.json once.
 ho_life_stamp() {
-  local dir=$1 flag=$2 standby source onb
+  local dir=$1 flag=$2 standby source onb onr
   standby=$(ho_cfg '.run.standby' 'false') || return 78
   source=config
   [ "$(ho_cfg '.run.standby' '__unset__')" != __unset__ ] || source=default
@@ -512,8 +512,15 @@ ho_life_stamp() {
     wait | end) ;;
     *) printf 'harness: config run.on_only_human_blocked=%s: it must be wait or end\n' "$onb" >&2; return 78 ;;
   esac
-  jq -n --argjson s "$standby" --arg src "$source" --arg onb "$onb" \
-    '{schemaVersion: 2, standby: $s, standby_source: $src, on_only_human_blocked: $onb}' | ho_atomic_write "$dir/lifecycle.json"
+  # H-082, D80: only review tickets (or review and human-blocked tickets) left: end or wait.
+  onr=$(ho_cfg '.run.on_only_review' 'end') || return 78
+  case $onr in
+    wait | end) ;;
+    *) printf 'harness: config run.on_only_review=%s: it must be end or wait\n' "$onr" >&2; return 78 ;;
+  esac
+  jq -n --argjson s "$standby" --arg src "$source" --arg onb "$onb" --arg onr "$onr" \
+    '{schemaVersion: 2, standby: $s, standby_source: $src, on_only_human_blocked: $onb, on_only_review: $onr}' \
+    | ho_atomic_write "$dir/lifecycle.json"
 }
 
 # ho_life_standby_arg <value>: check a --standby value.
@@ -568,7 +575,8 @@ ho_run_new() {
   mkdir "$dir/markers"
   # Limits are fixed for the run before the stamp is written: a run never starts without them.
   ho_limits_stamp "$dir" "$workers" || { local rc=$?; rm -rf "$dir"; exit "$rc"; }
-  # Standby and on_only_human_blocked (H-079, S8-20a, OPEN-9) are fixed for the run as well.
+  # Standby, on_only_human_blocked and on_only_review (H-079, H-082, S8-20a, OPEN-9, D80) are
+  # fixed for the run as well.
   ho_life_stamp "$dir" "$standby" || { local rc=$?; rm -rf "$dir"; exit "$rc"; }
   # The permission prompt setting (H-052, D37-FLOW-8) is fixed for the run as well.
   ho_perm_stamp "$dir" || { local rc=$?; rm -rf "$dir"; exit "$rc"; }
@@ -583,7 +591,8 @@ ho_run_new() {
   HO_RUN_ID=$id
   ho_ledger_append run-start
   ho_ledger_append run-settings standby "$(jq -r .standby "$dir/lifecycle.json")" \
-    standby_source "$(jq -r .standby_source "$dir/lifecycle.json")" on_only_human_blocked "$(jq -r .on_only_human_blocked "$dir/lifecycle.json")"
+    standby_source "$(jq -r .standby_source "$dir/lifecycle.json")" on_only_human_blocked "$(jq -r .on_only_human_blocked "$dir/lifecycle.json")" \
+    on_only_review "$(jq -r .on_only_review "$dir/lifecycle.json")"
   printf '%s\n' "$dir"
 }
 

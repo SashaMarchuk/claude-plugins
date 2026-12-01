@@ -942,7 +942,7 @@ ho_orch_free() {
 }
 
 ho_orch_tick() {
-  local line t rc f life
+  local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
   mkdir -p "$(ho_orch_dir)"
   ho_orch_watcher
@@ -966,8 +966,11 @@ ho_orch_tick() {
   done
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true
-  life=$(ho_orch_h lifecycle "$HO_RUN_DIR" check | head -n 1) || true
+  lout=$(ho_orch_h lifecycle "$HO_RUN_DIR" check) || true
+  life=$(printf '%s\n' "$lout" | head -n 1)
   echo "lifecycle ${life:-unknown}"
+  # H-082, D80: the summary of a run that ended on review tickets, one line per ticket.
+  printf '%s\n' "$lout" | sed -n 's/^remaining /lifecycle remaining /p'
   # The check never closes the session that calls it. When the orchestrator itself sees the end,
   # a detached check closes it a little later, after its turn ends (D37-LIFECYCLE-3).
   case $life in end | ended)

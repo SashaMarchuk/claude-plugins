@@ -3,30 +3,81 @@ description: "Configure the harness for this project and for you: flow, requirem
 argument-hint: "[what you want to change, optional]"
 ---
 
-Fit the harness to this project (H-127, H-128). Stay short: ask only what you cannot read. Use AskUserQuestion for every question, at most 4 per round, with concrete options and the recommended one first. Write in the person's agent language (`"${CLAUDE_PLUGIN_ROOT}/bin/harness" config language`; English by default). If `$ARGUMENTS` names one setting, change only that one and skip the rest.
+Fit the harness to this project (H-127, H-128). The first setup is short (H-152): study the machine first, then ask only what you cannot find out and what the person must choose. Write in the person's agent language (`"${CLAUDE_PLUGIN_ROOT}/bin/harness" config language`; English by default). The engine commands below all start with `"${CLAUDE_PLUGIN_ROOT}/bin/harness"`. Run them from the project's main checkout.
 
-The engine commands below all start with `"${CLAUDE_PLUGIN_ROOT}/bin/harness"`. Run them from the project's main checkout.
+If `$ARGUMENTS` names one setting, change only that one: read its current value, ask about it with AskUserQuestion (recommended value first), write it only after a yes, then run step 5. Skip everything else.
 
-0. **A 0.6.0 config.** If an engine command stops because a config file has schemaVersion 1 (a 0.6.0 config), the message names the file and the one-step fix. Tell the person, and ask with AskUserQuestion: "Move it aside and set up a new config (Recommended)" or "Leave it and stop". Move the file only after a yes, with the exact `mv` command from the message; never edit or delete the old file. Then run `autonomy migrate <the moved file>` and recommend the profile it prints in step 4, and read the old file for values that still apply (the "Upgrading from 0.6.0" table in the plugin CHANGELOG maps them). On "Leave it", stop and change nothing.
+## Rules of the first setup
 
-1. **Read what exists.** Run `config list` (the committed configs: `.harness/config.json` and `.harness/config.<name>.json`, each named for its owner) and `config status` (this machine's local selection). Read your harness user config: `config path` prints where it is (it follows `HO_USER_DIR`); a missing file is a normal case. Never read or write a user config at any other path. Check the person's memory and installed tools for a flow system they already use (for example a GSD install, its skills or a `.planning/` folder).
+- **At most five questions.** A question is any prompt that waits for an answer: every AskUserQuestion question counts, and so does a question asked in plain text. The only exception is what the person opens by choosing "Change something" in the Save question. Never ask a question in plain text; use AskUserQuestion, one question per call.
+- **Fixed headers.** Each question has exactly one of these headers, in this order, and is about that topic only: `Runtime`, `Flow`, `Autonomy`, `Thresholds`, `Save`. Skip a question when the scan already gives its answer. The Save question is always the last one.
+- **A recommendation for each question.** The first option is the recommended one, marked "(Recommended)", and its description says why.
+- **Write nothing and install nothing before the person's yes to the Save question.** Until then, run only the read-only commands of step 1. No file is moved, written or deleted, and no install command runs, even one the person has agreed to in an earlier answer.
+- **Never pick a flow for the person.** You recommend; the person's answer chooses.
+- **Never ask what the machine shows.** With one account and one supported terminal app, ask neither about the account nor about the terminal.
+- **Never asked in a first setup:** terminal, models, agent language (`agent.language`), permission mode, worker cap, stage limits, tracker labels, channels. They keep their defaults. The person changes them through "Change something" (step 4).
 
-2. **Committed configs exist.** Offer to use one. Show each name, its flow, its requirements format and its autonomy profile (`autonomy show` after a selection, or read `autonomy.profile`). A saved user default never accepts a committed config; only the person's yes does. On yes: `config select <name>`. That writes `.harness/local.json`, which git ignores through the clone's local exclude file only, and records the approved autonomy profile, so the first start does not stop again (D37-FLOW-8). If the person declines, go on to step 3 and build a new config.
+## 1. Scan (read-only, no question)
 
-3. **No committed config, or a new one.** Recommend the flow the person already uses, if you found one, and say whether the README lists it as tested (`flow list` shows the shipped flows; the tested list is in the plugin README). If you found more than one, name a tested one first. An untested flow is still recommended, with a plain note that it is not tested with the harness. If you found none, offer the default for one confirmation: the `gsd` flow with `openspec` requirements. The other choice is an own flow started from `basic` (`flow copy basic <new>`). Never select a flow yourself; the person makes the final choice.
-   - Requirements format (`requirements.format`): `openspec` or `none`. With `openspec` and no `openspec/` folder in the project, offer to set OpenSpec up and do it only after a yes. On no: `config format none`. After that yes, first run `config openspec`. It prints whether the OpenSpec CLI is present and, if not, the exact pinned install command from the plugin's own data. If it is missing, ask a separate yes with AskUserQuestion that quotes that exact command; the yes to setting up OpenSpec is not a yes to installing anything. On yes run `config openspec --yes`; it runs only that command and checks again. On no, stop the OpenSpec setup: show the printed command so the person can run it later, and use `config format none`. You never choose a package, a version or an install method yourself, and never install the CLI any other way (no `npm`, `npx`, `brew` or other installer of your own). With the CLI present, set OpenSpec up in the project with `openspec init`. Ask whether grilling should use the requirements (`requirements.use_in_grilling`, default true).
-   - To use the default without writing a project config: `config select --default` (add `--flow <name>` or `--format none` for another choice). Then ask whether to save the same confirmation for other projects: `config save-default` with the same flags.
+Run these read-only commands, in parallel where you can. None of them writes a file.
 
-4. **Walk the settings** (every setting the plugin offers; skip what the person already has and does not want to change). Write the answers into the project config (`.harness/config.json`, or `.harness/config.<owner>.json` when the person wants a config named for them) or into the user config (the file `config path` prints), as the person chooses, each file with `"schemaVersion": 2`:
-   - Autonomy: `autonomy.profile` — `safe` (the default; nothing leaves the machine), `gated`, `draft-pr`, `full`, or `custom` with every field in `autonomy.custom`. `autonomy list` describes them. The "always a human" paths: `autonomy.always_human_paths`.
-   - Permission mode: `session.permissions` (`bypass`, `auto`, `acceptEdits`, `dontAsk`), user config only.
-   - Permission prompts: `session.permission_prompts` — `off` (the default; the harness never answers and escalates) or `analyse` (a model accepts a clearly acceptable prompt once and escalates any doubt).
-   - Limits: the worker cap `limits.workers` (default 1), `limits.heavy`, `limits.stages.<id>`. Offer a threshold of 90% for every usage window, and switch thresholds on only after a yes (H-110).
-   - Run end: `run.standby` (true or false), `run.on_only_human_blocked` (`wait` or `end`) and `run.on_only_review` (`end` or `wait`, default `end`).
-   - Runtime and terminal: `runtime.main`, `terminal.app`.
-   - Agent language: `agent.language` (English by default).
-   - Commands (account commands, gate commands, channels wired by a command) go in the user config only; a project config may only name their label (D37-FLOW-8).
+- `config list` (the committed configs: `.harness/config.json` and `.harness/config.<name>.json`), `config status` (this machine's local selection) and `config path` (where your harness user config is; it follows `HO_USER_DIR`). Read that user config file if it exists; a missing file is a normal case. Never read or write a user config at any other path.
+- `doctor`: the readiness check of the selected plan. It prints one verdict and every missing item with its install step. It changes nothing.
+- The plan check of the default plan: `doctor --flow gsd --runtime claude-code --profile safe`. It shows whether Claude Code is present and logged in, whether the GSD skills are installed, the terminal backend, and the remote access (`remote access: write`, `read-only` or `unknown`). Run it with `--runtime codex` as well when the `codex` command exists, to learn whether Codex is logged in.
+- `flow list` (the shipped flows; the plugin README lists which are tested), and look for a flow system the person already uses (a GSD install, its skills, a `.planning/` folder).
+- `config openspec` (read-only without `--yes`): whether the OpenSpec CLI is present, or the exact pinned install command from the plugin's own data. Note whether the project has an `openspec/` folder.
+- `autonomy list` (the profiles and their push, PR and merge values).
+- **A 0.6.0 config.** If a command stops because a config file has schemaVersion 1 (a 0.6.0 config), note the file and the exact `mv` command the message names, and run `autonomy migrate <that file>` (it only prints the autonomy profile the old file maps to). Do not move the file now: the move is part of the Save question. Never edit or delete the old file.
 
-5. **Newcomer note.** If the project config will be committed and `.harness/README.md` does not exist, offer to copy `${CLAUDE_PLUGIN_ROOT}/templates/harness-folder-README.md` there, so a newcomer learns that the harness is optional and how to set it up (design D19). Do not change the project's own README.
+Then show one short summary in plain text, with no question: the runtimes and their logins, the flow systems found, the committed configs, the terminal backend, the remote access, and anything missing with its install step.
 
-6. **Check and finish.** Run `config check`. If you wrote or changed a committed config, select it again with `config select <name>`, so the record of the approved profile matches what the person saw. Run `config gate`; it prints nothing on success. Tell the person which config this machine uses now, and that committing the project config lets other machines reuse it after their own short `/harness:config`.
+## 2. When to ask nothing
+
+- **Already set up.** If the plain `doctor` says `verdict: ready` or `verdict: ready with notes`, and this machine has a selection (`config status`), tell the person the verdict and which config this machine uses, and stop. Ask nothing and write nothing.
+- **No Claude Code.** The orchestrator runs as a Claude Code session, so a machine where Claude Code is missing or logged out cannot run the harness. Say so in one plain message with the install and login step from the doctor output, and stop. Ask nothing and write nothing.
+
+## 3. The questions (at most five)
+
+1. **`Runtime`**: only when Claude Code and Codex are both present and logged in. Options: "Claude Code for every step (Recommended)" (the shipped flows run every step on the main runtime, `runtime.main` is `claude-code`), and "Codex for the code review step" (an own flow copied from the chosen one, with that step on `codex`; it is copied after the Save question). Never ask which account to use: the run uses the current login. Several accounts are set up later through "Change something" (`accounts.list`, `accounts.roles`).
+2. **`Flow`**: the flow and the requirements format (`requirements.format`: `openspec` or `none`) in one question. Each option label names the flow, for example "gsd with OpenSpec requirements".
+   - A committed config comes first, as "Use the committed config <file> (Recommended)". Its description shows that config's flow, requirements format, autonomy profile and its push, PR and merge values. Taking it selects that autonomy profile (H-036), so the `Autonomy` question is not asked.
+   - Otherwise recommend a flow that runs now: the flow the person already uses, if it is installed, else `basic`. Say whether the README lists it as tested; an untested flow is still offered, with a plain note.
+   - The shipped default, `gsd` with `openspec` requirements, is always offered. When GSD is not installed for the main runtime, mark it "not installed", give its install step from the doctor output, and name the flow that runs now.
+   - With `openspec` chosen and no `openspec/` folder in the project, setting OpenSpec up is an offer in the Save question, done only after a yes.
+3. **`Autonomy`**: `autonomy.profile`. The first option is `safe` "(Recommended)": nothing leaves the machine. After a 0.6.0 config, recommend the profile `autonomy migrate` printed, with that reason. Offer `gated`, `draft-pr` and `full` as well, with their push, PR and merge values. When the plan check shows `remote access: read-only` or `unknown`, mark the profiles that push as unavailable and say why. `custom` goes through "Change something".
+4. **`Thresholds`**: the usage-limit thresholds (H-110). The first option is "Pause new workers at 90% of every usage window (Recommended)", which writes `"limits": {"thresholds": {"*": {"at": 90, "action": "pause_spawns"}}}`. The other option is "No thresholds". Thresholds are switched on only after this yes.
+5. **`Save`**: always last. Before you ask it, run the plan check on the chosen plan: `doctor --flow <flow> --runtime <main runtime> --profile <profile>`. Show its verdict and every missing item in the question. A plan that is not ready can still be saved, but say that a run will not start until the items are set up. The description lists every file this yes writes and every command it runs. Each offer below is a choice in this question, with its recommended value, and none of them runs before this yes:
+   - moving a 0.6.0 config aside, with the exact `mv` command from the message (needed before anything can be saved);
+   - setting OpenSpec up (`openspec` chosen and no `openspec/` folder): `config openspec --yes`, which runs only the exact pinned install command that `config openspec` printed (quote it), and then `openspec init`. This yes is the separate yes to that exact command; the yes to the `openspec` format in the `Flow` question is not a yes to installing anything. You never choose a package, a version or an install method yourself, and never install the CLI any other way (no `npm`, `npx`, `brew` or other installer of your own);
+   - keeping the flow choice as your user default for projects with no config (`config save-default`);
+   - a newcomer note: copying `${CLAUDE_PLUGIN_ROOT}/templates/harness-folder-README.md` to `.harness/README.md` when the project config will be committed and that file does not exist (design D19). Do not change the project's own README.
+
+   Options: "Save (Recommended)" with the recommended offers; "Save without the extras" when there are extras; "Change something" (step 4); "Stop without saving" (nothing is written).
+
+If the person leaves the setup before the Save question is answered, nothing is written.
+
+## 4. Change something
+
+Only when the person chooses it. These prompts do not count toward the five. Ask about each setting the person names; write nothing until the Save question is answered again. The settings:
+
+- Autonomy: `autonomy.profile`, `custom` with every field in `autonomy.custom` (`autonomy list` describes the profiles); the "always a human" paths `autonomy.always_human_paths`.
+- Permission mode: `session.permissions` (`bypass`, `auto`, `acceptEdits`, `dontAsk`), user config only. Permission prompts: `session.permission_prompts`, `off` (the default) or `analyse`.
+- Limits: the worker cap `limits.workers` (default 1), `limits.heavy`, `limits.stages.<id>`, and the thresholds (90% for every window is the recommended value, H-110).
+- Run end: `run.standby`, `run.on_only_human_blocked` (`wait` or `end`) and `run.on_only_review` (`end` or `wait`, default `end`).
+- Runtime, accounts and terminal: `runtime.main`, `accounts.list`, `accounts.roles`, `terminal.app`.
+- Agent language: `agent.language` (English by default).
+- Where the config goes: the project config (`.harness/config.json`, or `.harness/config.<owner>.json` for a config named for its owner) or the user config (the file `config path` prints).
+- Commands (account commands, gate commands, channels wired by a command) go in the user config only; a project config may only name their label (D37-FLOW-8).
+
+## 5. After the yes
+
+Do only what the Save answer chose, in this order:
+
+1. The 0.6.0 move, with the exact `mv` command, if it was part of the yes.
+2. A committed config taken: `config select <name>`. It writes `.harness/local.json`, which git ignores through the clone's local exclude file only, and records the approved autonomy profile (D37-FLOW-8). A saved user default never accepts a committed config; only the person's yes does.
+3. A new config: write `.harness/config.json` (or the file chosen in step 4) with `"schemaVersion": 2`, `runtime.main`, `flow.use`, `requirements.format`, `autonomy.profile` and, after a yes to the thresholds, `limits.thresholds`. Write no home path, user name or e-mail address into a project file. Then `config select config` (or the config's name), so the record of the approved profile matches what the person saw. For the Codex review option, `flow copy <flow> <new>` and set `"runtime": "codex"` on its code review step, then use the new flow. To use the default without writing a project config: `config select --default` (add `--flow <name>` or `--format none`).
+4. OpenSpec, if chosen: `config openspec --yes`, then `openspec init`. If the install fails or the CLI is still missing, show the printed command so the person can run it later, and use `config format none`. Ask whether grilling should use the requirements (`requirements.use_in_grilling`, default true) only through "Change something".
+5. The user default, if chosen: `config save-default` with the same `--flow` and `--format`.
+6. The newcomer note, if chosen.
+
+Then run `config check` and `config gate` (it prints nothing on success), and end with the readiness check: run `doctor` and show its verdict and every missing item with its install step. Tell the person which config this machine uses now, and that committing the project config lets other machines reuse it after their own short `/harness:config`.

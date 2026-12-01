@@ -193,3 +193,18 @@ rc=0; out=$(cd "$fresh" && env -u HO_PROJECT_DIR "$h" doctor --flow basic --runt
 assert_contains "H-152: the plan check reports the remote access the autonomy question needs" "$out" "remote access: "
 assert_exit "H-154: an unknown option is a usage error (exit 64)" 64 "$h" doctor --nope
 
+# ---- H-152 (D74): /harness:config is the short, scan-first setup and ends with the readiness check --
+# The question cap and the order are prompt text that no tool enforces; the setup evaluation (H-153,
+# tests/setup-eval) checks the behaviour. These lines keep the rules the evaluation relies on.
+cfg=$(cat "$HO_PLUGIN_ROOT/commands/config.md")
+assert_contains "H-152: the setup asks at most five questions" "$cfg" "At most five questions"
+assert_contains "H-152: the setup scans with the read-only readiness check first" "$cfg" "## 1. Scan (read-only, no question)"
+assert_contains "H-152: every question has a recommended first option" "$cfg" 'The first option is the recommended one, marked "(Recommended)"'
+assert_contains "H-152: nothing is written or installed before the last yes" "$cfg" "Write nothing and install nothing before the person's yes to the Save question"
+assert_contains "H-152: the offers are choices in the final save question" "$cfg" "Each offer below is a choice in this question"
+assert_contains "H-152: the 0.6.0 move waits for the final save" "$cfg" "the move is part of the Save question"
+assert_contains "H-152: what the machine shows is not asked" "$cfg" "ask neither about the account nor about the terminal"
+assert_contains "H-154 (D74): the setup checks the chosen plan before the save question" "$cfg" 'doctor --flow <flow> --runtime <main runtime> --profile <profile>'
+assert_contains "H-154: the setup ends with the readiness verdict" "$cfg" "end with the readiness check: run \`doctor\`"
+assert_eq "H-152: the setup uses only the five fixed question headers" "Autonomy Flow Runtime Save Thresholds" \
+  "$(printf '%s\n' "$cfg" | sed -n 's/^- \*\*Fixed headers\.\*\* .*topic only: \(.*\)\. Skip .*/\1/p' | tr -d '`,' | tr ' ' '\n' | grep -v '^and$' | grep . | sort | tr '\n' ' ' | sed 's/ $//')"

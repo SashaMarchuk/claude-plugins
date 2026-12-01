@@ -234,7 +234,6 @@ export PATH='$run/bin'
 export TMPDIR='$run/tmp'
 # zsh keeps here-documents under TMPPREFIX (default /tmp/zsh), which the confinement refuses.
 export TMPPREFIX='$run/tmp/zsh'
-export TMPPREFIX='$run/tmp/zsh'
 export CLAUDE_CONFIG_DIR='$home/.claude'
 export CODEX_HOME='$home/.codex'
 export SEVAL_RUN='$run'

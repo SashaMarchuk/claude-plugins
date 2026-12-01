@@ -2,7 +2,8 @@
 # Shared state for the fake terminals (fake tmux, fake osascript). Not a command.
 # State lives in $HO_FAKE_TERM_DIR (default $HOME/fake-term):
 #   calls.log        one line per call: <tool> <op> <handle> [text]
-#   <h>.in           text typed into the session (Enter adds a newline, Escape adds <ESC>)
+#   <h>.in           text typed into the session (Enter adds a newline, Escape adds <ESC>; a
+#                    Ctrl-U byte <0x15> deletes the text before it on its line)
 #   <h>.out          what the session printed
 #   <h>.pid          the PID of the command the terminal started
 #   <h>.closed       present once the terminal closed the session
@@ -45,7 +46,12 @@ ft_screen() {
   local f p=""
   f=$(ft_file "$1")
   if [ -s "$f.in" ] && [ -n "$(tail -c 1 "$f.in" | tr -d '\n')" ]; then
-    p=$(tail -n 1 "$f.in" | sed 's/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    # HO_FAKE_TERM_NO_CLEAR=1: a runtime whose line editor ignores Ctrl-U.
+    if [ "${HO_FAKE_TERM_NO_CLEAR:-}" = 1 ]; then
+      p=$(tail -n 1 "$f.in" | sed 's/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    else
+      p=$(tail -n 1 "$f.in" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    fi
   fi
   [ -z "$p" ] || p="$p${HO_FAKE_TERM_ECHO_EXTRA:-}"
   FT_P=$p awk -v e="$(printf '\033')" '

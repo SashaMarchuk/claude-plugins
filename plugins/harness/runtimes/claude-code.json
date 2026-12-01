@@ -167,6 +167,12 @@
   "exit_panel": {
     "choose_key": "1"
   },
+  "_comment_clear_input": "A close whose input line holds only the exit command an earlier close typed (once or more, nothing else) types these control bytes to clear the line, reads the screen again and types the exit command only on an empty, idle input line. Any other text stays a person's draft and is never cleared. 21 is Ctrl-U, which deletes from the cursor to the line start; the cursor sits after the typed text. Assumed, not yet checked against the real runtime.",
+  "clear_input": {
+    "bytes": [
+      21
+    ]
+  },
   "force_send": {
     "bytes": [
       24,

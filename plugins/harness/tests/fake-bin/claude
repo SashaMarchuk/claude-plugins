@@ -87,10 +87,12 @@ if [ -n "${HO_FAKE_CLAUDE_STDOUT:-}" ]; then
   printf '%s\n' "$HO_FAKE_CLAUDE_STDOUT"
 fi
 # exit_line <file>: 0 when the file holds a whole "/exit" line. read fails on a last line with
-# no newline, so text typed before its Enter does not count (the engine sends them apart).
+# no newline, so text typed before its Enter does not count (the engine sends them apart). A
+# Ctrl-U byte (<0x15>) deletes what was typed before it on that line, as a line editor does.
 exit_line() {
   local l
   while IFS= read -r l; do
+    l=${l##*<0x15>}
     [ "$l" = /exit ] && return 0
   done < "$1"
   return 1
@@ -135,7 +137,7 @@ tr_step() {
     n=$((n + 1))
     [ "$n" -gt "$tr_lines" ] || continue
     tr_lines=$n
-    l=$(printf '%s' "$l" | sed 's/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+    l=$(printf '%s' "$l" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
     [ -n "$l" ] && [ "$l" != /exit ] || continue
     [ "${HO_FAKE_CLAUDE_DEAF:-}" != 1 ] || continue
     if [ -e "$busy" ]; then

@@ -102,14 +102,14 @@ The beta release 1.0.0-beta.1 does not wait for it (D64): the evaluation is buil
 How to run, from the repository root, with Claude Code logged in:
 
 ```
-SEVAL_CLAUDE="$(command -v claude)" bash plugins/harness/tests/setup-eval/run.sh --out <tmp>/setup-eval
+SEVAL_CLAUDE=<absolute path of the real claude binary> bash plugins/harness/tests/setup-eval/run.sh --out <tmp>/setup-eval
 ```
 
-`SEVAL_CLAUDE` must be the absolute path of the real `claude` binary, not a shell function or a wrapper that switches accounts. The runner builds every machine state in a throwaway folder, runs `/harness:config` three times on each in a real Claude Code session, and checks each run. The session loads only the plugin under test and the evaluation's hooks; every command it runs sees the throwaway machine, never your real home folder or tools. A hook answers each question with its recommended first option. [tests/setup-eval/README.md](tests/setup-eval/README.md) lists the machine states, the pass criteria and the limits of the method. It starts one short session per setup run, 45 in all; one run took under a minute in the first dry run.
+`SEVAL_CLAUDE` must be the real `claude` binary itself, not a shell function or a wrapper that switches accounts. The runner builds every machine state in a throwaway folder, runs `/harness:config` three times on each in a real Claude Code session, and checks each run. The session loads only the plugin under test and the evaluation's hooks; every command it runs sees the throwaway machine, never your real home folder or tools. A hook answers each question with its recommended first option. [tests/setup-eval/README.md](tests/setup-eval/README.md) lists the machine states, the pass criteria and the limits of the method. It starts one short session per setup run, 45 in all; one run took under a minute in the first dry run.
 
 Passes when the last line ends with `failed=0` and `release-result=yes`. A run with a fake driver, fewer than three runs or only some states prints `release-result=no` and counts as skipped.
 
-Record: the table of `<tmp>/setup-eval/results.md` (each machine state, the three run results and the verdict), the head SHA and the `claude --version` it ran with.
+Record: the table of `<tmp>/setup-eval/results.md` (each machine state, the three run results and the verdict), the head SHA, the `claude --version` and the model it ran with.
 
 ## 5. Version, rollback tag and release
 

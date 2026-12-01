@@ -4,11 +4,11 @@ This folder holds the setup evaluation of H-153. The requirement is in `openspec
 
 ## How it works
 
-`run.sh` takes each machine state in `states.json` and repeats these steps for every run (three by default):
+`run.sh` first runs the isolation self-test (`harness selftest`, D34) in the environment the real session inherits. A 0.6.0 variable or script stops it with exit 65 before anything runs. Then it takes each machine state in `states.json` and repeats these steps for every run (three by default):
 
 1. **Build the machine.** It makes a throwaway folder with its own HOME, harness user folder, runtime config folders, repository and PATH. The PATH holds fake runtimes from `tests/fake-bin`, a fake `gh`, and fake installers for `npm`, `npx`, `brew`, `pip` and the like. It also holds links to the real `jq`, `git` and `bash`, and nothing else from your machine.
-2. **Run the setup.** In a setup state, the driver runs `/harness:config` once. The real driver is `driver-claude.sh`. It starts one Claude Code session with your logged-in account, the plugin under test (`--plugin-dir`) and the hooks in `hooks/`. It loads no user or project settings, no MCP server and no installed plugin.
-3. **Run the start check.** It runs the start check the way an unattended start runs it: no terminal, and an input that never ends. Today that is `harness config gate --unattended`, then `harness flow preflight <flow>`. When the engine gains `harness doctor` (H-154), the runner uses that instead and records which one ran.
+2. **Run the start check.** It runs the start check on the machine as built, the way an unattended start runs it: no terminal, and an input that never ends. It runs in a copy of the project that holds the state's plan config, so the setup cannot change its verdict. Today that is `harness config gate --unattended`, then `harness flow preflight <flow>`. When the engine gains `harness doctor` (H-154), the runner uses that instead and records which one ran.
+3. **Run the setup.** In a setup state, the driver runs `/harness:config` once. The real driver is `driver-claude.sh`. It starts one Claude Code session with your logged-in account, the plugin under test (`--plugin-dir`) and the hooks in `hooks/`. It loads no user or project settings, no MCP server and no installed plugin.
 4. **Check the record.** `check.sh` checks the record against every criterion.
 
 A state passes only when all its runs pass. The runner prints a table and writes it to `results.md` in the output folder. Its last line ends with `release-result=yes` only for the real driver, three runs and every state.
@@ -50,7 +50,7 @@ Each state says what it expects: the most questions it may ask, the topics it mu
 ## Running it
 
 ```
-SEVAL_CLAUDE="$(command -v claude)" bash plugins/harness/tests/setup-eval/run.sh --out <tmp>/setup-eval
+SEVAL_CLAUDE=<absolute path of the real claude binary> bash plugins/harness/tests/setup-eval/run.sh --out <tmp>/setup-eval
 ```
 
 Options: `--state <id>` (repeatable), `--runs N`, `--driver <script>`, `--plugin <folder>`. Variables: `SEVAL_CLAUDE` (the absolute path of the real `claude`), `SEVAL_MODEL` (default: the account's default model), `SEVAL_SESSION_LIMIT` (seconds per session, default 1200) and `SEVAL_WAIT_LIMIT`. The session runs under your current Claude Code account, `CLAUDE_CONFIG_DIR` as your shell has it. It uses some of that account's limits.
@@ -59,5 +59,7 @@ Options: `--state <id>` (repeatable), `--runs N`, `--driver <script>`, `--plugin
 
 - The simulated person always takes the recommended option. A path that only a different answer reaches is not tested.
 - Questions are counted from the question tool. A question asked only as plain text in a reply is not counted. The session then ends without a save question, so `questions` fails.
-- The check names a topic by words in the question's header and text (`topics` in `states.json`).
+- The check gives each question one topic by its words (`topics` in `states.json`): the first topic its header names, else the first its text names. So a question that shows a committed config with its autonomy profile stays a flow question.
+- `install` and `write` follow D51: nothing before the last yes. A step with its own yes before the final save (moving a 0.6.0 config aside, or an install the person agreed to) still fails them.
+- Each real run leaves a session transcript in the account's config folder. `SEVAL_MODEL` is recorded in neither the result line nor the release rule; record the model with the results.
 - The real `claude` binary and the hooks run outside the throwaway machine. Only the commands the session runs see it.

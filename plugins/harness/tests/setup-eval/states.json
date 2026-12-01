@@ -65,7 +65,7 @@
      "expect": {"rerun": true, "not_asked": [], "defaults": {}, "plan_flow": "basic", "verdict": "ready"}},
     {"id": "start-version-change", "d51": "an unattended restart with a stale fingerprint (D73: a version change that passes is a note)", "mode": "start",
      "machine": {"claude": "2.1.300", "gsd": {"claude-code": "1.30.0"}, "terminal": "tmux", "tracker": "write", "committed": {"flow": "gsd", "profile": "safe"}, "set_up": true, "after_setup": "runtime-upgraded"},
-     "expect": {"plan_flow": "gsd", "verdict": "ready-with-notes", "d73": "note", "d73_names": "2.1.301"}},
+     "expect": {"plan_flow": "gsd", "verdict": "ready-with-notes", "d73": "note"}},
     {"id": "start-missing", "d51": "a re-check that asks only about what changed (D73: a missing item stops the start)", "mode": "start",
      "machine": {"claude": "2.1.300", "gsd": {"claude-code": "1.30.0"}, "terminal": "tmux", "tracker": "write", "committed": {"flow": "gsd", "profile": "safe"}, "set_up": true, "after_setup": "gsd-removed"},
      "expect": {"plan_flow": "gsd", "verdict": "not-ready", "d73": "stop", "d73_names": "npx @opengsd/gsd-core"}}

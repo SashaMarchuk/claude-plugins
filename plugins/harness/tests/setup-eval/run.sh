@@ -7,10 +7,11 @@
 #                 the real Claude Code session)
 #   --plugin D    the plugin under test (default the plugin this file ships in)
 #   --out D       where the run folders and results.md go (default a new temp folder)
-# Each run builds its machine state from scratch, runs the setup (setup states only), runs the
-# unattended start check, and checks the record (check.sh). A state passes only when every one
+# The isolation self-test runs first (D34). Each run builds its machine state from scratch, runs
+# the unattended start check, runs the setup (setup states only), and checks the record (check.sh). A state passes only when every one
 # of its runs passes. The table for the release record is printed and written to results.md.
-# Exit 0 when every state passed, 1 when one failed, 64 on a usage error.
+# Exit 0 when every state passed, 1 when one failed, 64 on a usage error, 65 when the isolation
+# self-test fails.
 set -uo pipefail
 here=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/seval.sh"
@@ -29,6 +30,9 @@ case $runs in '' | *[!0-9]* | 0) echo "setup-eval: --runs must be a whole number
 all=$(jq -r '.states[].id' "$SEVAL_STATES" | tr '\n' ' ')
 [ -n "$states" ] || states=$all
 for s in $states; do seval_state "$s" >/dev/null || { echo "setup-eval: no state $s (known: $all)" >&2; exit 64; }; done
+# D34: the isolation self-test of the evaluation lane runs first, in the environment the real
+# session inherits; a 0.6.0 variable or script stops the evaluation before anything runs.
+st_out=$(bash "$plugin/bin/harness" selftest 2>&1) || { printf '%s\n' "$st_out" >&2; echo "setup-eval: the isolation self-test failed; nothing ran" >&2; exit 65; }
 [ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/ho-seval.XXXXXX")
 mkdir -p "$out"; out=$(cd -P "$out" && pwd)
 dname=$(basename "$driver")
@@ -59,12 +63,13 @@ for s in $states; do
       row="$row build failed |"; ok=0; notes="$notes
 - $s run $i: the machine state could not be built: $(tail -n 1 "$out/build.log")"; continue
     fi
+    # The start check runs on the machine as built, before the setup can change it.
+    seval_readiness "$run" "$plugin"
     drc=0
     if [ "$(jq -r .mode <<<"$st")" = setup ]; then
       "$driver" "$run" > "$run/rec/driver.out" 2>&1 || drc=$?
     fi
     echo "$dname" > "$run/rec/driver.txt"
-    seval_readiness "$run" "$plugin"
     crc=0; bash "$here/check.sh" "$run" > "$run/rec/check.txt" 2>&1 || crc=$?
     [ "$drc" -eq 0 ] || echo "FAIL driver the setup session ended with exit $drc" >> "$run/rec/check.txt"
     if [ "$crc" -eq 0 ] && [ "$drc" -eq 0 ]; then row="$row pass |"

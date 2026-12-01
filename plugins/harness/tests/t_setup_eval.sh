@@ -95,8 +95,8 @@ mutant() { # <name> <criterion> <state> <script text>
   printf '%s\n' "$4" > "$w/scripts/$3.sh"
   rm -rf "$w/o-$1"
   rc=$(seval --state "$3" --runs 1 --out "$w/o-$1")
-  assert_eq "$2: the mutant '$1' fails the evaluation" 1 "$rc"
-  assert_eq "$2: the mutant '$1' fails on exactly that criterion" "$2" "$(fails "$w/o-$1" "$3")"
+  assert_eq "H-153 D51 $2: the mutant '$1' fails the evaluation" 1 "$rc"
+  assert_eq "H-153 D51 $2: the mutant '$1' fails on exactly that criterion" "$2" "$(fails "$w/o-$1" "$3")"
 }
 g=$(good_fresh)
 mutant six-questions questions fresh "$(printf '%s\n' "$g" | sed '1a\
@@ -134,8 +134,8 @@ engine_mutant() { # <name> <criterion> <state>
   rm -rf "$w/o-$1"
   local rc=0
   SEVAL_WAIT_LIMIT=3 bash "$ev/run.sh" --driver "$w/fake-driver.sh" --plugin "$w/p-$1" --state "$3" --runs 1 --out "$w/o-$1" > "$w/out.txt" 2>&1 || rc=$?
-  assert_eq "$2: the engine mutant '$1' fails the evaluation" 1 "$rc"
-  assert_eq "$2: the engine mutant '$1' fails on exactly that criterion" "$2" "$(fails "$w/o-$1" "$3")"
+  assert_eq "H-153 D51 $2: the engine mutant '$1' fails the evaluation" 1 "$rc"
+  assert_eq "H-153 D51 $2: the engine mutant '$1' fails on exactly that criterion" "$2" "$(fails "$w/o-$1" "$3")"
 }
 reset_scripts
 mutplugin waits 's/(ho_flow_preflight\(\) \{\n)/$1  read -r _seval_mutant_answer || true\n/'
@@ -191,3 +191,37 @@ reset_scripts
 printf '%s\n' "$g" | sed 's/^ask Save .*/ask Save "Where to save this choice?" "Project config (Recommended)" "User config"/' > "$w/scripts/fresh.sh"
 assert_eq "D51: a save question that recommends a place to save passes" 0 "$(seval --state fresh --runs 1 --out "$w/o4")"
 mutant save-not-recommended defaults fresh "$(printf '%s\n' "$g" | sed 's/^ask Save .*/ask Save "Save, or change anything?" "Change something (Recommended)" "Save"/')"
+
+# The start check runs on the machine as built, before the setup: what the setup saves never
+# changes the verdict (a setup that leaves a 0.6.0 user config behind is not the fixture's fault).
+reset_scripts
+{ good_fresh; printf '%s\n' 'do_sh "mkdir -p \$HOME/.claude/harness && printf %s \"{\\\"schemaVersion\\\": 1}\" > \$HOME/.claude/harness/config.json"'; } > "$w/scripts/fresh.sh"
+seval --state fresh --runs 1 --out "$w/o5" > /dev/null
+assert_eq "H-153: the setup left a 0.6.0 user config (fixture of this test)" 1 "$(jq -r .schemaVersion "$w/o5/fresh/run-1/home/.claude/harness/config.json" 2>/dev/null || true)"
+assert_contains "H-153: the start check's verdict is about the machine as built" "$(cat "$w/o5/fresh/run-1/rec/check.txt")" "PASS verdict ready"
+
+# D34: the evaluation lane's isolation self-test runs first; a 0.6.0 variable stops the runner.
+reset_scripts
+rc=0; HARNESS_PROJECT=x bash "$ev/run.sh" --driver "$w/fake-driver.sh" --state fresh --runs 1 --out "$w/o6" > "$w/out6.txt" 2>&1 || rc=$?
+assert_eq "D34: the runner stops when the isolation self-test fails" 65 "$rc"
+assert_contains "D34: the runner names the isolation problem" "$(cat "$w/out6.txt")" "ISOLATION FAIL"
+assert_eq "D34: nothing runs after a failed self-test" no "$([ -d "$w/o6/fresh" ] && echo yes || echo no)"
+
+# The fake installer records the exact command line.
+SEVAL_RUN=$m4 bash "$ev/hooks/install.sh" npm install -g "a b" > /dev/null
+assert_eq "D51: the fake installer records the tool and its arguments" 'npm ["install","-g","a b"]' \
+  "$(tail -n 1 "$m4/rec/events.jsonl" | jq -rc '"\(.tool) \(.argv)"')"
+
+# A topic is read from the question's header first: a committed config's question may show
+# its autonomy profile without being an autonomy question.
+reset_scripts
+cat > "$w/scripts/committed-new-machine.sh" <<'EOS'
+ask Flow "Use the committed config .harness/config.json (flow basic, profile safe)?" "Use .harness/config.json (Recommended)" "Set up a new config"
+ask Limits "Switch on a 90% threshold for every usage window?" "Yes, 90% (Recommended)" "No"
+ask Save "Save, or change anything?" "Save (Recommended)" "Change something"
+EOS
+seval --state committed-new-machine --runs 1 --out "$w/o7" > /dev/null
+assert_contains "H-153 D51: showing the committed config's profile is not an autonomy question" "$(cat "$w/o7/committed-new-machine/run-1/rec/check.txt")" "PASS detectable"
+mutant separate-autonomy detectable committed-new-machine "$(sed '1a\
+ask Autonomy "Which autonomy level?" "safe (Recommended)" "full"
+' "$w/scripts/committed-new-machine.sh")"

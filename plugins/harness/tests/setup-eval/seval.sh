@@ -186,6 +186,7 @@ export HO_FAKE_CODEX_LOG='$run/rec/fake-codex.log'
 export HO_FAKE_GH_DIR='$run/gh'
 export HO_FAKE_GH_USER=eval-bot
 export HO_FAKE_TERM_DIR='$run/tmp/fake-term'
+for _v in \$(env | sed -n 's/^\(HARNESS_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "\$_v"; done; unset _v
 unset HO_USER_DIR HO_STATE_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR
 EOF
   printf '%s\n' "$plugin" > "$run/plugin.path"

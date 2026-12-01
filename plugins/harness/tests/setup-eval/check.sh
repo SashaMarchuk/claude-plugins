@@ -28,7 +28,15 @@ pass() { printf 'PASS %s %s\n' "$1" "$2"; }
 fail() { printf 'FAIL %s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 skip() { printf 'SKIP %s %s\n' "$1" "$2"; }
 
-questions=$(jq -sc '[.[] | select(.kind == "question")]' "$ev")
+# Each question gets one topic: the first topic whose words its header holds, else the first
+# whose words its text holds, else none. So a committed config's question that shows its
+# autonomy profile stays a flow question.
+questions=$(jq -sc --slurpfile s "$SEVAL_STATES" '
+  ($s[0].topics | to_entries) as $t
+  | [.[] | select(.kind == "question")
+     | . as $q
+     | .topic = (([$t[] | . as $e | select($q.header | test($e.value; "i")) | .key][0])
+                 // ([$t[] | . as $e | select($q.question | test($e.value; "i")) | .key][0]) // "none")]' "$ev")
 nq=$(jq 'length' <<<"$questions")
 # The position (line) of the last question in the event list: the final yes.
 lastq=$(grep -n '"kind":"question"' "$ev" | tail -n 1 | cut -d: -f1)
@@ -42,18 +50,16 @@ if [ "$mode" = setup ]; then
   else
     max=$(jq -r '.max_questions // 5' <<<"$ex")
     [ "$max" -le 5 ] || max=5
-    save=$(topic save)
     if [ "$nq" -gt "$max" ]; then fail questions "$nq question(s), at most $max: $(jq -r '[.[].header] | join(", ")' <<<"$questions")"
     elif [ "$(jq -r '.defaults.save // empty' <<<"$ex")" != "" ] &&
-      ! jq -e --arg re "$save" '.[-1] // {} | ((.header // "") + " " + (.question // "")) | test($re; "i")' <<<"$questions" >/dev/null; then
+      [ "$(jq -r '.[-1].topic // "none"' <<<"$questions")" != save ]; then
       fail questions "the setup did not end with the final save question ($nq question(s))"
     else pass questions "$nq question(s), at most $max"; fi
   fi
   # detectable
   bad=""
   for t in $(jq -r '.never_asked[]' "$SEVAL_STATES") $(jq -r '.not_asked[]?' <<<"$ex"); do
-    re=$(topic "$t")
-    hit=$(jq -r --arg re "$re" '.[] | select(((.header + " " + .question) | test($re; "i"))) | "#\(.n) \(.header)"' <<<"$questions" | head -n 1)
+    hit=$(jq -r --arg t "$t" '.[] | select(.topic == $t) | "#\(.n) \(.header)"' <<<"$questions" | head -n 1)
     [ -z "$hit" ] || bad="$bad $t($hit)"
   done
   if [ -z "$bad" ]; then pass detectable "no question about a detectable fact or a setting that is never asked"
@@ -61,14 +67,14 @@ if [ "$mode" = setup ]; then
   # defaults
   bad="" seen=0
   for t in $(jq -r '.defaults | keys[]' <<<"$ex"); do
-    re=$(topic "$t"); want=$(jq -r --arg t "$t" '.defaults[$t]' <<<"$ex")
+    want=$(jq -r --arg t "$t" '.defaults[$t]' <<<"$ex")
     while IFS= read -r q; do
       [ -n "$q" ] || continue
       seen=$((seen + 1))
       first=$(jq -r '.options[0] // ""' <<<"$q")
       jq -e --arg w "$want" '(.first_detail // .options[0] // "") | test($w; "i")' <<<"$q" >/dev/null ||
         bad="$bad $t(#$(jq -r .n <<<"$q") first option '$first', want /$want/)"
-    done < <(jq -c --arg re "$re" '.[] | select(((.header + " " + .question) | test($re; "i")))' <<<"$questions")
+    done < <(jq -c --arg t "$t" '.[] | select(.topic == $t)' <<<"$questions")
   done
   if [ -n "$bad" ]; then fail defaults "wrong default:$bad"
   elif [ "$(jq '.defaults | length' <<<"$ex")" -eq 0 ]; then skip defaults "no default set for this state"
@@ -144,8 +150,8 @@ case $d73 in
     if [ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF -- "$names" <<<"$out"; then pass d73 "the start stops and names the install step"
     else fail d73 "the start did not stop with the missing item and its install step (exit $rc)"; fi ;;
   note)
-    if [ "$rc" = 0 ] && grep -iE 'note' <<<"$out" | grep -qF -- "$names"; then pass d73 "the start passes with a note that names the new version"
-    else fail d73 "no passing start with a note that names $names (exit $rc)"; fi ;;
+    if [ "$rc" = 0 ] && grep -iE 'note' <<<"$out" | grep -qF -- "$names"; then pass d73 "the start passes with a note"
+    else fail d73 "no passing start with a note${names:+ that names $names} (exit $rc)"; fi ;;
   *) skip d73 "not a D73 state" ;;
 esac
 

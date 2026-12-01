@@ -967,7 +967,7 @@ ho_orch_tick() {
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true
   lout=$(ho_orch_h lifecycle "$HO_RUN_DIR" check) || true
-  life=$(printf '%s\n' "$lout" | head -n 1)
+  life=${lout%%$'\n'*}
   echo "lifecycle ${life:-unknown}"
   # H-082, D80: the summary of a run that ended on review tickets, one line per ticket.
   printf '%s\n' "$lout" | sed -n 's/^remaining /lifecycle remaining /p'

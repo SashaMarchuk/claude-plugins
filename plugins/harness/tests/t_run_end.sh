@@ -164,6 +164,8 @@ out=$(check "$rm2")
 assert_eq "H-082, D80: review and blocked tickets left, on_only_human_blocked wait: the run still ends" "end" "$(printf '%s\n' "$out" | head -n 1)"
 assert_contains "H-082, D80: the summary names the blocked ticket and what it waits for" "$out" "remaining $bid waits on a person"
 assert_eq "H-082, D80: the orchestrator closes" gone "$(gone "$po")"
+assert_eq "H-082, D80: the run-end line counts the tickets on review and on a person" "1 on review, 1 on a person" \
+  "$(jq -r 'select(.kind == "run-end") | .waiting' "$rm2/ledger.jsonl")"
 jq '.run = {on_only_review: "wait"}' "$base/config.orig.json" > "$proj/.harness/config.json"
 rm3=$("$h" run new --workers 5)
 cp "$base/config.orig.json" "$proj/.harness/config.json"

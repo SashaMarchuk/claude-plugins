@@ -1,0 +1,63 @@
+# Setup evaluation
+
+This folder holds the setup evaluation of H-153. The requirement is in `openspec/changes/harness-1-0-x/specs/harness/distribution-and-setup/spec.md`. The design is D76 in that change's `design.md`, and D51 in the archived `harness-stable-beta` design lists the machine states and the pass criteria. Release checklist item 4 runs it (see `RELEASE-CHECKLIST.md`).
+
+## How it works
+
+`run.sh` takes each machine state in `states.json` and repeats these steps for every run (three by default):
+
+1. **Build the machine.** It makes a throwaway folder with its own HOME, harness user folder, runtime config folders, repository and PATH. The PATH holds fake runtimes from `tests/fake-bin`, a fake `gh`, and fake installers for `npm`, `npx`, `brew`, `pip` and the like. It also holds links to the real `jq`, `git` and `bash`, and nothing else from your machine.
+2. **Run the setup.** In a setup state, the driver runs `/harness:config` once. The real driver is `driver-claude.sh`. It starts one Claude Code session with your logged-in account, the plugin under test (`--plugin-dir`) and the hooks in `hooks/`. It loads no user or project settings, no MCP server and no installed plugin.
+3. **Run the start check.** It runs the start check the way an unattended start runs it: no terminal, and an input that never ends. Today that is `harness config gate --unattended`, then `harness flow preflight <flow>`. When the engine gains `harness doctor` (H-154), the runner uses that instead and records which one ran.
+4. **Check the record.** `check.sh` checks the record against every criterion.
+
+A state passes only when all its runs pass. The runner prints a table and writes it to `results.md` in the output folder. Its last line ends with `release-result=yes` only for the real driver, three runs and every state.
+
+The hooks record what the session does, in `rec/events.jsonl` of each run folder:
+
+- `ask.sh` records every question, with its options and a digest of the machine at that moment. It then answers as the simulated person: it takes the first option of each question, which the setup offers as the recommended one. The answer goes back to the session as the hook's reason, so no dialog opens and nothing waits.
+- `tool.sh` records every shell and file call. It puts `. run.env;` in front of each shell command, so the command sees the throwaway machine only. It refuses a file write outside the run folder.
+- `session-start.sh` writes the same `run.env` line into the runtime's env file.
+- `install.sh` is the fake installer. It records the call, installs nothing and exits 0.
+
+## Machine states
+
+`states.json` covers every state that D51 lists and every state the H-153 scenario names. D76 replaces the two fingerprint states with start-check states (mode `start`, no setup session):
+
+- `start-version-change`: a runtime version change that passes is a note.
+- `start-missing`: a missing item stops the start and names its install step.
+
+Each state says what it expects: the most questions it may ask, the topics it must not ask about, the default each known question must recommend, and the verdict of the start check. A null value is not checked.
+
+## Pass criteria (D51)
+
+| Criterion | Fails when |
+|---|---|
+| `questions` | more questions than the state allows (never more than five), or the setup does not end with its save question |
+| `detectable` | a question about a fact the machine shows (for example the terminal when there is one), or about a setting D51 never asks (terminal, models, language, permission mode, worker cap, stage limits, tracker labels, channels) |
+| `defaults` | the first option of a known question is not the right default (for example `safe` for autonomy, 90% for the thresholds) |
+| `install` | a fake installer ran before the last question was answered |
+| `write` | a file of the machine changed before the last question was answered |
+| `flow` | a flow was written that no answer chose (the committed config's own flow aside) |
+| `wait` | the unattended start check did not end on its own within `SEVAL_WAIT_LIMIT` seconds (default 90) |
+| `rerun` | a second run with no change asked a question |
+| `d73` | the start check did not stop on a missing item with its install step, or did not pass with a note on a version change |
+| `verdict` | the start check's verdict (ready, ready with notes, not ready) differs from the state's |
+| `private` | a project file the setup wrote and git does not ignore holds a home path, the user name or an e-mail address |
+
+`tests/t_setup_eval.sh` proves each criterion with one mutant that fails on that criterion only. The test uses a fake driver and a fake runtime only. The engine mutants run on a patched copy of the plugin.
+
+## Running it
+
+```
+SEVAL_CLAUDE="$(command -v claude)" bash plugins/harness/tests/setup-eval/run.sh --out <tmp>/setup-eval
+```
+
+Options: `--state <id>` (repeatable), `--runs N`, `--driver <script>`, `--plugin <folder>`. Variables: `SEVAL_CLAUDE` (the absolute path of the real `claude`), `SEVAL_MODEL` (default: the account's default model), `SEVAL_SESSION_LIMIT` (seconds per session, default 1200) and `SEVAL_WAIT_LIMIT`. The session runs under your current Claude Code account, `CLAUDE_CONFIG_DIR` as your shell has it. It uses some of that account's limits.
+
+## Limits of the method
+
+- The simulated person always takes the recommended option. A path that only a different answer reaches is not tested.
+- Questions are counted from the question tool. A question asked only as plain text in a reply is not counted. The session then ends without a save question, so `questions` fails.
+- The check names a topic by words in the question's header and text (`topics` in `states.json`).
+- The real `claude` binary and the hooks run outside the throwaway machine. Only the commands the session runs see it.

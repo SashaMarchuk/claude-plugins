@@ -1,6 +1,6 @@
 # Harness Orchestrator
 
-Harness Orchestrator (plugin id `harness`) runs agent sessions in real terminals, tmux or iTerm2, to work through a ticket queue unattended: pickup, a readiness grill, the flow's steps, an independent validator and an engine-checked merge under an autonomy profile. This is version `1.0.0-beta.1`, the stable beta that replaces 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full.
+Harness Orchestrator (plugin id `harness`) runs agent sessions in real terminals, tmux or iTerm2, to work through a ticket queue unattended: pickup, a readiness grill, the flow's steps, an independent validator and an engine-checked merge under an autonomy profile. This is version `1.0.0-beta.1`, the stable beta that replaces 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full, including the setup evaluation in [tests/setup-eval/](tests/setup-eval/README.md).
 
 Install: [docs/INSTALL.md](docs/INSTALL.md) (short guide, with a multi-worker recipe).
 

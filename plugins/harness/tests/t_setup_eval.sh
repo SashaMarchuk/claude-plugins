@@ -186,3 +186,8 @@ out=$(jq -nc '{tool_name: "Bash", tool_input: {command: "harness config path", d
 assert_eq "H-153: every shell command of the session runs on the machine's environment" ". '$m4/run.env'; harness config path" \
   "$(jq -r .hookSpecificOutput.updatedInput.command <<<"$out" 2>/dev/null || true)"
 assert_eq "H-153: the rewritten shell call keeps its other fields" d "$(jq -r .hookSpecificOutput.updatedInput.description <<<"$out" 2>/dev/null || true)"
+# The save question's default: any saving choice is right; a choice that does not save is wrong.
+reset_scripts
+printf '%s\n' "$g" | sed 's/^ask Save .*/ask Save "Where to save this choice?" "Project config (Recommended)" "User config"/' > "$w/scripts/fresh.sh"
+assert_eq "D51: a save question that recommends a place to save passes" 0 "$(seval --state fresh --runs 1 --out "$w/o4")"
+mutant save-not-recommended defaults fresh "$(printf '%s\n' "$g" | sed 's/^ask Save .*/ask Save "Save, or change anything?" "Change something (Recommended)" "Save"/')"

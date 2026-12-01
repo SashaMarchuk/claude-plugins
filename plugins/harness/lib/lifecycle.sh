@@ -99,11 +99,16 @@ ho_life_say() { HO_LIFE_OUT="${HO_LIFE_OUT-}$*"$'\n'; }
 ho_life_flush() { printf '%s' "${HO_LIFE_OUT-}" 2>/dev/null || true; HO_LIFE_OUT=""; }
 
 # ho_life_close <name>: one graceful close in a subshell (session close may exit). Prints one
-# line: "closed <name>" or "left-open <name> exit <code>".
+# line: "closed <name>", "closing <name>" when another close of that session is under way (exit
+# 75: this one typed nothing) or "left-open <name> exit <code>".
 ho_life_close() {
   local rc=0
   (ho_session_close "$1") >/dev/null 2>&1 || rc=$?
-  if [ "$rc" -eq 0 ]; then ho_life_say "closed $1"; else ho_life_say "left-open $1 exit $rc"; fi
+  case $rc in
+    0) ho_life_say "closed $1" ;;
+    75) ho_life_say "closing $1" ;;
+    *) ho_life_say "left-open $1 exit $rc" ;;
+  esac
 }
 
 # ho_life_sweep <workers|keepers>: close the sessions of this run that are not closed. "workers"

@@ -225,6 +225,32 @@ assert_eq "A/B 4: the retry closes the watcher once its screen is idle" closed "
 assert_eq "A/B 4: its process has ended" yes "$(wait_gone "$wp" && echo yes || echo no)"
 assert_eq "A/B 4: the watch script ends after the retries" no "$(alive "$lp" && echo yes || echo no)"
 
+# ---- close once (A/B run 3 of 1.0.1): at the run end another close of the watcher is under way
+# (its close lock names a live closer). The watch script's pass types nothing and reads "closing";
+# it tries again, so the session still closes once that other closer is gone, whatever it did.
+r=$("$h" run new)
+run=$r
+"$h" session "$r" launch --role watcher --name watcher --cwd "$proj/src" --prompt "$base/prompt.md" > /dev/null
+fo="$HO_FAKE_TERM_DIR/$(printf '%s' "$(rec watcher .handle "$r")" | tr -c 'A-Za-z0-9-' '_').out"
+i=0; while [ ! -s "$fo" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+wp=$(rec watcher .pid "$r")
+sleep 300 & sp=$!
+echo "$sp" >> "$base/extra.pids"
+mkdir "$r/sessions/watcher.close.lock"
+printf '%s %s\n' "$sp" "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$sp" | sed 's/^ *//; s/ *$//')" > "$r/sessions/watcher.close.lock/pid"
+jq -cn --arg run "$(basename "$r")" '{ts: (now | todate), run: $run, kind: "run-end", reason: "all-done"}' >> "$r/ledger.jsonl"
+"$h" watch "$r" loop > /dev/null 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ "$(events "$r" close-in-progress)" -lt 1 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "close once: the watch script's pass finds the watcher's close under way and types nothing" "yes 0" \
+  "$([ "$i" -lt 100 ] && echo yes || echo no) $(calls | grep -c -E "send-text $(rec watcher .handle "$r") /exit$" || true)"
+kill "$sp" 2>/dev/null || true
+i=0; while alive "$lp" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "close once: a later pass closes the watcher once the other closer is gone" closed "$(rec watcher .status "$r")"
+assert_eq "close once: its process has ended, the exit command typed once" "yes 1" \
+  "$(wait_gone "$wp" && echo yes || echo no) $(calls | grep -c -E "send-text $(rec watcher .handle "$r") /exit$" || true)"
+
 # ---- A/B finding 5, the loop's own check: a hard stop recorded while the loop runs (its process
 # not ended by the stop verb) ends the loop at the next cycle; a loop does not start while a hard
 # stop is in force (exit 75); after a resume it starts again.

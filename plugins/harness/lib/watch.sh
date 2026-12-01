@@ -378,8 +378,9 @@ ho_watch_end() {
 # ho_watch_end_sweep: at the run end, a held close of the orchestrator or the context watcher is
 # tried again here, in the process that runs no session and outlives them (A/B finding 4;
 # D37-LIFECYCLE-3). "lifecycle check" on an ended run closes what is still open; it runs again,
-# watch.cycle_seconds apart and at most 8 times, while a close is held (exit 1). It runs with no
-# session identity, so no session counts as the caller.
+# watch.cycle_seconds apart and at most 8 times, while a close is held (exit 1) or another close
+# of a session is under way ("closing": that close may still be held). It runs with no session
+# identity, so no session counts as the caller.
 ho_watch_end_sweep() {
   local n=0 every out
   every=$(ho_cfg_int '.watch.cycle_seconds' 15)
@@ -387,7 +388,7 @@ ho_watch_end_sweep() {
   while :; do
     out=$(HO_PROJECT_DIR=$HO_PROJECT_DIR env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE \
       "$HO_ROOT/bin/harness" lifecycle "$HO_RUN_DIR" check 2>/dev/null) || true
-    printf '%s\n' "$out" | grep -Eq '^left-open [^ ]+ exit 1$' || return 0
+    printf '%s\n' "$out" | grep -Eq '^(left-open [^ ]+ exit 1|closing [^ ]+)$' || return 0
     n=$((n + 1))
     [ "$n" -lt 8 ] || return 0
     sleep "$every"

@@ -123,11 +123,17 @@ assert_eq "D42g: that session keeps running and stays open" "yes running" "$(ali
 assert_contains "D42g: the refusal says no Enter was sent" "$out" "no Enter was sent"
 assert_eq "D42g: one owner-action line and one held record" "1 1" "$(owner_actions e1) $(held e1)"
 assert_eq "D42g: the closing flag is removed" no "$([ -e "$run/sessions/e1.closing" ] && echo yes || echo no)"
-# A retry finds the typed exit command on the input line: nothing is typed again, and the owner
-# already has the line that tells them so.
-rc=0; "$h" session "$run" close e1 >/dev/null 2>&1 || rc=$?
-assert_eq "D42g: a retry over the typed exit command types nothing (exit 1)" "1 1 " "$rc $(sent_exit e1) $(enter_to e1)"
+# A retry while the person's key still sits next to the typed exit command: that is a draft, so
+# nothing is cleared or typed again, and the owner already has the line that tells them so.
+rc=0; HO_FAKE_TERM_ECHO_EXTRA=x "$h" session "$run" close e1 >/dev/null 2>&1 || rc=$?
+assert_eq "D42g: a retry over the typed exit command and a person's key types nothing (exit 1)" "1 1 " "$rc $(sent_exit e1) $(enter_to e1)"
 assert_eq "D42g: the retry adds no second owner-action line" 1 "$(owner_actions e1)"
+assert_eq "I: a held close writes no re-read line" 0 "$(jq -c 'select(.kind == "session-close-reread" and .name == "e1")' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+# Close once (A/B run 3 of 1.0.1): a retry that finds only the engine's own exit command there
+# clears it with the runtime's clear key, types the exit command again and closes.
+rc=0; "$h" session "$run" close e1 >/dev/null 2>&1 || rc=$?
+assert_eq "close once: a retry over only the typed exit command clears it and closes (0)" "0 2 closed" "$rc $(sent_exit e1) $(rec e1 .status)"
+assert_eq "close once: that session's process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
 
 # A busy mark that appears during the Enter delay gets no Enter.
 cp "$proj/.harness/config.json" "$base/c133.bak"
@@ -159,7 +165,7 @@ assert_eq "I: the passed re-read before Enter writes one ledger line" 1 "$(rerea
 assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "session-close-reread" and .name == "e3") | .result' "$run/ledger.jsonl")" "the input line held exactly the exit command"
 assert_eq "I: the line holds the session ID and no screen text" "yes" \
   "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
-assert_eq "I: a held close writes no re-read line" "0 0" "$(reread e1) $(reread e2)"
+assert_eq "I: a held close writes no re-read line" 0 "$(reread e2)"
 
 # ---- A/B finding 4: dim suggested text on the idle input line (tmux) ---------------------------
 # Delivery reads dim suggested text in the runtime's suggestion style as an empty input line

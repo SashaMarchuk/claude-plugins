@@ -19,6 +19,9 @@
 #                                  where the runtime's data folder below it resolved at launch
 #                                  (it may be a link); copied into the record
 #   <run>/sessions/<name>.closing  present while a close is under way (stops model fallback)
+#   <run>/sessions/<name>.close.lock/pid
+#                                  the close lock: the PID and start time of the one close
+#                                  that runs (ho_session_close)
 #   <run>/sessions/<name>.failed   written by the launcher when the session could not start
 #   <run>/launchers/<name>.sh      the generated launcher
 #   <run>/logs/launcher.log        what the launchers report
@@ -27,7 +30,8 @@
 # folder or the plugin's runtimes/ (lib/runtime.sh, D37-RUNTIME-1). Accounts come from the user config only (agent decision, T7).
 # Exit codes: 64 usage, 65 refused, 66 not found or another run's session, 69 the session
 # did not start, 70 terminal failed, 71 the process facts cannot be read (nothing changed),
-# 73 no free worker slot, 75 the run is stopped, 78 config, 1 close timed out.
+# 73 no free worker slot, 75 the run is stopped (close: another close of the session is under
+# way), 78 config, 1 close timed out.
 #
 # Requires lib/files.sh, lib/config.sh, lib/run.sh, lib/term.sh and lib/isolation.sh.
 
@@ -1220,6 +1224,10 @@ ho_session_launch_one() {
 # hook log proves idle. When that read finds a closed, empty box with no hold and no busy mark, the
 # gate prints "hook-proof": the close may type, and its re-read before Enter reads the same way.
 # A draft, a hold or a busy mark found then is named as such; anything else stays held.
+# With the exit command as third argument, an input line that holds only that command (once or
+# more, spaces aside, nothing else: what an earlier close typed and sent no Enter for) on a screen
+# with no busy mark prints "own-exit": the close may clear it (ho_session_close_clear). Any other
+# text is a person's draft.
 ho_session_close_gate() {
   local screen again
   screen=$(ho_deliver_screen "$1" "$2")
@@ -1241,7 +1249,19 @@ ho_session_close_gate() {
     "$HO_DELIVER_NO_COLOUR")
       [ "$(ho_deliver_hooks_idle "$1")" != idle ] || return 0
       echo "the screen shows no colour and the hook log does not prove the session idle" ;;
-    draft*) echo "the input line holds text typed by a person" ;;
+    draft*)
+      if [ -n "${3-}" ] && ho_session_own_exit "${screen#draft }" "$3"; then
+        # The busy mark is read again: a draft hides it in the first read.
+        again=$(ho_deliver_screen "$1" "$2" reread)
+        case $again in
+          idle"
+draft "*) ho_session_own_exit "${again#idle
+draft }" "$3" && { echo own-exit; return 0; } ;;
+          busy"
+"*) echo "the session is busy"; return 0 ;;
+        esac
+      fi
+      echo "the input line holds text typed by a person" ;;
     hold*) echo "the screen shows a ${screen#hold } hold" ;;
     busy*) echo "the session is busy" ;;
     *)
@@ -1252,6 +1272,47 @@ ho_session_close_gate() {
   esac
 }
 
+# ho_session_own_exit <text> <exit command>: 0 when the text is the exit command one or more
+# times and nothing else, spaces aside. Whole repeats are stripped one by one; no pattern.
+ho_session_own_exit() {
+  local t c
+  t=$(printf '%s' "$1" | tr -d ' ')
+  c=$(printf '%s' "$2" | tr -d ' ')
+  [ -n "$c" ] && [ -n "$t" ] || return 1
+  while [ -n "$t" ]; do
+    case $t in "$c"*) t=${t#"$c"} ;; *) return 1 ;; esac
+  done
+}
+
+# ho_session_close_clear <record> <profile> <name> <exit command>: the input line holds only the
+# exit command an earlier close typed (gate "own-exit"). Type the runtime's clear key
+# (clear_input.bytes in the runtime data: control bytes 1-31, not 10 or 13), wait the Enter delay
+# and read the gate again. Prints what the gate prints then (nothing: the exit command may be
+# typed), or a fixed reason. A runtime with no clear key keeps the hold.
+ho_session_close_clear() {
+  local rec=$1 profile=$2 name=$3 exitcmd=$4 bytes delay why rc=0 handle tag sid
+  bytes=$(jq -r '.clear_input.bytes // [] | if length > 0 and all(type == "number" and . == floor and . >= 1 and . <= 31 and . != 10 and . != 13)
+      then map(tostring) | join(" ") else "" end' "$profile" 2>/dev/null) || bytes=""
+  if [ -z "$bytes" ]; then
+    echo "the input line holds only the exit command an earlier close typed, and the runtime data names no key that clears it"
+    return 0
+  fi
+  handle=$(jq -r '.handle // ""' "$rec") tag=$(jq -r '.term_tag // ""' "$rec") sid=$(jq -r '.session_id // ""' "$rec")
+  # shellcheck disable=SC2086
+  ho_term_bytes "$handle" "$tag" "$sid" $bytes >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "the clear key for the exit command left on the input line could not be typed"
+    return 0
+  fi
+  ho_ledger_append session-close-cleared name "$name" session_id "$sid" \
+    result "the input line held only the exit command an earlier close typed; the runtime's clear key was typed"
+  delay=$(ho_term_enter_delay 2>/dev/null) || delay=2
+  sleep "$delay"
+  why=$(ho_session_close_gate "$rec" "$profile" "$exitcmd")
+  [ "$why" != own-exit ] || why="the input line still holds the exit command after the clear key"
+  [ -z "$why" ] || printf '%s\n' "$why"
+}
+
 # ho_session_close_keeper_ended <record>: 0 when the record is this run's orchestrator or watcher
 # and the run has ended (ho_run_ended).
 ho_session_close_keeper_ended() {
@@ -1259,13 +1320,85 @@ ho_session_close_keeper_ended() {
   [ "$(jq -r '.run // ""' "$1" 2>/dev/null)" = "$HO_RUN_ID" ] && ho_run_ended
 }
 
-# Graceful close: refuse another run's session; a gone process is only marked closed (PR-3);
-# a live one is asked to exit through its own terminal, and the close counts only when that
-# exact process has ended. A session still busy at the timeout is left open, never forced.
+# ho_session_close_lock <name> <me>: take the close lock of that session, a folder
+# <run>/sessions/<name>.close.lock whose file "pid" names the closer: its process ID and start
+# time. 0 taken; 1 another close that still runs holds it (its PID goes to standard output).
+# A lock whose closer is gone (no such process, or the PID now names a process with another start
+# time), or one with no closer after a minute, is taken over in place under a takeover folder, as
+# the merge lock does (lib/loop.sh), with one ledger line. Never waits.
+ho_session_close_lock() {
+  local lock="$HO_RUN_DIR/sessions/$1.close.lock" me=$2 held hpid hstart n=0
+  while ! mkdir "$lock" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 3 ] || { printf '%s\n' "${hpid:-unknown}"; return 1; }
+    held=$(cat "$lock/pid" 2>/dev/null || true)
+    hpid=${held%% *} hstart=""
+    [ "$hpid" = "$held" ] || hstart=${held#* }
+    case $hpid in '' | *[!0-9]*) hpid="" ;; esac
+    if [ -n "$hpid" ] && kill -0 "$hpid" 2>/dev/null && [ "$(ho_proc_start "$hpid")" = "$hstart" ]; then
+      printf '%s\n' "$hpid"
+      return 1
+    fi
+    if [ -z "$hpid" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      # A closer that has made the folder but not yet written its PID: still under way.
+      printf 'unknown\n'
+      return 1
+    fi
+    if mkdir "$lock/takeover" 2>/dev/null; then
+      if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$held" ]; then
+        printf '%s %s\n' "$me" "$(ho_proc_start "$me")" > "$lock/pid.$me" && mv -f "$lock/pid.$me" "$lock/pid"
+        rmdir "$lock/takeover" 2>/dev/null || true
+        ho_ledger_append close-lock-taken-over name "$1" from "${hpid:-none}"
+        return 0
+      fi
+      rm -f "$lock/pid.$me"
+      rmdir "$lock/takeover" 2>/dev/null || true
+    elif [ -n "$(find "$lock/takeover" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      # A closer that died while taking over leaves an empty takeover folder; after a minute it goes.
+      rmdir "$lock/takeover" 2>/dev/null || true
+    fi
+  done
+  printf '%s %s\n' "$me" "$(ho_proc_start "$me")" > "$lock/pid"
+}
+
+# ho_session_close_unlock <name> <me>: free the close lock, only while it is still our own.
+ho_session_close_unlock() {
+  local lock="$HO_RUN_DIR/sessions/$1.close.lock"
+  [ "$(cut -d' ' -f1 "$lock/pid" 2>/dev/null || true)" = "$2" ] || return 0
+  rm -rf "$lock"
+}
+
+# Graceful close: one close of a session at a time (A/B run 3 of 1.0.1: two run-end sweeps that
+# typed the exit command into one session at the same second left it there twice). The close
+# takes the session's close lock first; while another close of the session runs, this one types
+# nothing, writes nothing to the ledger but its own line, prints "closing" and exits 75. Then
+# ho_session_close_locked does the close.
 ho_session_close() {
-  local name=${1-} rec owner status sid pid handle tag profile exitcmd
+  local name=${1-} me holder rc=0
   [ -n "$name" ] || { ho_session_usage; return 64; }
   ho_session_name_ok "$name" || return 65
+  [ -f "$HO_RUN_DIR/sessions/$name.json" ] || { printf 'harness: no session %s in run %s\n' "$name" "$HO_RUN_ID" >&2; return 66; }
+  # The process ID of this (sub)shell: in a subshell (lib/lifecycle.sh ho_life_close) $$ names
+  # the parent, which outlives the close. Bash 3.2 has no BASHPID: the PPID of a program that
+  # replaces a command substitution's subshell is this shell.
+  me=${BASHPID:-}
+  [ -n "$me" ] || me=$(exec sh -c 'echo "$PPID"')
+  if ! holder=$(ho_session_close_lock "$name" "$me"); then
+    ho_ledger_append close-in-progress name "$name" holder "$holder"
+    printf 'session %s: closing (another close, process %s, is under way); nothing typed\n' "$name" "$holder"
+    return 75
+  fi
+  ho_session_close_locked "$name" || rc=$?
+  ho_session_close_unlock "$name" "$me"
+  return "$rc"
+}
+
+# ho_session_close_locked <name>: the close itself, under the session's close lock. Refuse another
+# run's session; a gone process is only marked closed (PR-3);
+# a live one is asked to exit through its own terminal, and the close counts only when that
+# exact process has ended. A session still busy at the timeout is left open, never forced.
+ho_session_close_locked() {
+  local name=${1-} rec owner status sid pid handle tag profile exitcmd
   rec="$HO_RUN_DIR/sessions/$name.json"
   [ -f "$rec" ] || { printf 'harness: no session %s in run %s\n' "$name" "$HO_RUN_ID" >&2; return 66; }
   owner=$(jq -r 'if type == "object" then (.run // "") else "" end' "$rec" 2>/dev/null || echo "")
@@ -1345,7 +1478,9 @@ ho_session_close() {
   # first (D42g, H-135): a draft, a hold such as a dialog, a busy or an unknown screen gets
   # nothing typed, one owner-action line, and the session stays open.
   local why hookproof="" sub=""
-  why=$(ho_session_close_gate "$rec" "$profile")
+  why=$(ho_session_close_gate "$rec" "$profile" "$exitcmd")
+  # Only the exit command an earlier close typed sits on the input line: cleared, then gated again.
+  [ "$why" != own-exit ] || why=$(ho_session_close_clear "$rec" "$profile" "$name" "$exitcmd")
   case $why in *$'\n'*) sub=${why#*$'\n'} why=${why%%$'\n'*} ;; esac
   if [ "$why" = hook-proof ]; then
     # Fixed phrase only: the ledger never gets screen text.

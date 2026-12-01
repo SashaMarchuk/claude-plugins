@@ -207,6 +207,6 @@ ho_stop_hard() {
     ho_stop_now "$id" $escalated || bad=1
   fi
   # The deliveries end by their own timeouts; each is waited for by its exact process ID.
-  for i in "${dpids[@]}"; do wait "$i" 2>/dev/null || true; done
+  for i in ${dpids[@]+"${dpids[@]}"}; do wait "$i" 2>/dev/null || true; done
   return "$bad"
 }

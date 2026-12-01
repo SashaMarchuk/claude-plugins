@@ -361,8 +361,13 @@ ho_deliver_scan() {
 # "learn" (issue #108, harness screen learn), lines under the box that are not the status area
 # do not stop the read; every other check stays, and an idle screen ends with "learn <width>"
 # (the frame width) and then the lines under the box, or "learned" when they all read already.
+# With the fourth argument "hookproof" (only the close of this run's orchestrator or watcher after
+# the run end, when the hook log already proves idle: lib/sessions.sh ho_session_close_gate), lines
+# under the box that are not the status area do not stop the read either, and the idle colour is
+# not asked: a found, closed and empty box with no hold and no busy mark reads as empty. Every
+# other check stays, so a draft, a hold, a busy mark or a screen with no input line still reads so.
 ho_deliver_screen() {
-  local rec=$1 profile=$2 mode=${3-} cap plain esc rc sgr bsgr isgr sep cutm k kend i n line raw text part mark p pfx="" prefixes marks cand=0 csi top busy="" learn_under=0
+  local rec=$1 profile=$2 mode=${3-} hookproof=${4-} cap plain esc rc sgr bsgr isgr sep cutm k kend i n line raw text part mark p pfx="" prefixes marks cand=0 csi top busy="" learn_under=0
   esc=$(printf '\033')
   csi="$esc\\[[0-?]*[ -/]*[@-~]"
   cap=$(HO_TERM_BACKEND=$(jq -r '.backend // ""' "$rec") ho_term_capture "$(jq -r '.handle // ""' "$rec")" \
@@ -457,6 +462,7 @@ EOF_PFX2
       0) ;;
       1)
         if [ "$mode" = learn ]; then learn_under=1
+        elif [ "$hookproof" = hookproof ]; then :
         else echo "unknown a line under the input box is not the runtime's status area (a custom status line can be learned once: harness screen <run> learn <session>)"; return 0; fi
         ;;
       *) echo "unknown the status area under the input box could not be read"; return 0 ;;
@@ -535,6 +541,7 @@ EOF_BUSY2
   [ "$mode" != reread ] || { [ -n "$busy" ] && echo busy || echo idle; }
   [ -z "$text" ] || { echo "draft $text"; return 0; }
   [ -z "$busy" ] || { echo "busy $busy"; return 0; }
+  [ "$hookproof" != hookproof ] || { echo "empty"; return 0; }
   # Idle is proven by the idle prompt colour; anything else reads as unknown.
   case ${R[k]-} in
     *"$esc["*) ;;

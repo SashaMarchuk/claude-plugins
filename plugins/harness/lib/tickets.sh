@@ -130,8 +130,14 @@ ho_tk_source_resolve() {
   proj=$(ho_project_root 2>/dev/null) || { proj=""; cfg=0; }
   # The config is read (and so checked) unless the variables set the whole tracker; a local or
   # adapter source needs no repo.
-  if [ "$cfg" = 1 ] && { [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; }; then
+  # Outside a project only the user config is read, with the same checks (#181).
+  # A function-local value: it never reaches a later lookup or a launched session.
+  local HO_CFG_USER_ONLY=""
+  [ "$cfg" = 1 ] || HO_CFG_USER_ONLY=1
+  if [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; then
     ho_tk_config_check || return 78
+  fi
+  if [ "$cfg" = 1 ] && { [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; }; then
     # A tracker a committed config sets is used only when this machine approved exactly that
     # tracker (positive approval): a ticket change would otherwise reach a tracker a collaborator
     # chose, under the caller's login. A fresh clone with no selection approves nothing.
@@ -146,24 +152,9 @@ EOF_TK
       return 78
     fi
   fi
-  if [ -z "$src" ] && [ "$cfg" = 1 ]; then
-    from=config
+  if [ -z "$src" ]; then
     src=$(ho_cfg '.tickets.source' '') || return 78
-  elif [ -z "$src" ]; then
-    # The user's own config still applies outside a project; its values are checked as in one.
-    local uf; uf=$(ho_user_config)
-    if [ -f "$uf" ]; then
-      src=$(jq -r '.tickets.source // empty' "$uf" 2>/dev/null) || { ho_tk_err "cannot read tickets.source from $uf"; return 78; }
-      [ -z "$repo" ] && { repo=$(jq -r '.tickets.repo // empty' "$uf" 2>/dev/null) || repo=""; }
-      case $src in
-        '' ) from=default ;;
-        local | github | adapter) from=config ;;
-        *) ho_tk_err "tickets.source must be local, github or adapter, not $src"; return 78 ;;
-      esac
-      [ -z "$repo" ] || ho_tk_repo_ok "$repo" || { ho_tk_err "tickets.repo must be owner/name, not $repo"; return 78; }
-    else
-      from=default
-    fi
+    from=config
   else
     case $src in
       local | github | adapter) ;;
@@ -179,7 +170,7 @@ EOF_TK
     else src=local from=default; fi
   fi
   if [ -z "$repo" ] && [ "$src" = github ]; then
-    if [ "$cfg" = 1 ]; then repo=$(ho_cfg '.tickets.repo' '') || return 78; fi
+    repo=$(ho_cfg '.tickets.repo' '') || return 78
     [ -n "$repo" ] || [ -z "$url" ] || repo=$(ho_tk_remote_repo "$url") || repo=""
   fi
   # A tracker that cannot work stops here, so a launch never starts a session on it.

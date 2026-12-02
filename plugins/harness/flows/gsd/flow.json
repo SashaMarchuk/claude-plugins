@@ -7,6 +7,7 @@
     "name": "GSD (get-shit-done)",
     "link": "https://www.npmjs.com/package/@opengsd/gsd-core",
     "install": "npx @opengsd/gsd-core@latest (installs GSD for each runtime it supports; run it once per runtime that runs a GSD step)",
+    "version_paths": ["{config_dir}/gsd-core/VERSION", "{config_dir}/get-shit-done/VERSION"],
     "steps": ["grill", "plan", "execute", "code-review", "verify", "ui-check"],
     "skills": ["gsd-phase", "gsd-discuss-phase", "gsd-plan-phase", "gsd-execute-phase", "gsd-code-review", "gsd-ui-review"],
     "agents": ["gsd-verifier"]

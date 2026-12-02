@@ -7,7 +7,8 @@
 # process, so each keeps its own checks and exit codes:
 #
 #   start   the newest unfinished run is resumed (D32), a stopped one is refused (resume lifts a
-#           stop); else: config gate (H-072), flow preflight (D31, H-073), run new, hooks check
+#           stop); else: config gate (H-072), harness doctor (H-151, H-154: the flow preflight of
+#           D31 and H-073 and the other readiness checks), run new, hooks check
 #           (D42l), limits gate (H-110), autonomy start check (H-036), the run's integration
 #           branch (Rebuild reuse list), the handoff prompt (D23, D24), the orchestrator session
 #           and the watch script (D22, D23, D32).
@@ -192,9 +193,13 @@ ho_orch_start() {
   # Each start check stops the start with its own exit code; nothing is created before them.
   ho_orch_h config gate || return $?
   flow=$(ho_orch_flow) || return 78
-  # The start check's list of missing items reaches the person (on stderr), with the D49 offer.
+  # H-151, H-154 (D73): the start runs harness doctor, which runs the flow preflight and the other
+  # readiness checks. Its list of missing items and its verdict reach the person (on stderr), with
+  # the D49 offer; a missing item stops the start (69) before any run or worker exists. Its notes
+  # are shown too, and the start goes on.
   local pf
-  pf=$(ho_orch_h flow preflight "$flow") || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
+  pf=$(ho_orch_h doctor) || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
+  printf '%s\n' "$pf" | grep '^note: ' >&2 || true
   ho_orch_gate_check || return $?
   # H-150 (task 20a.4): a role with no model for the main runtime stops the run at start.
   ho_in_judge_model >/dev/null || return 78
@@ -202,6 +207,10 @@ ho_orch_start() {
   hints=$(ho_orch_h flow hints "$flow") || return $?
   run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?
   ho_run_open "$run"
+  # H-151 (D73): one ledger line with the versions doctor read and any change since the last run
+  # start; the next start compares with it. No other record of the machine is kept.
+  ho_ledger_append versions versions "$(printf '%s\n' "$pf" | sed -n 's/^versions: //p' | head -n 1)" \
+    changes "$(printf '%s\n' "$pf" | sed -n 's/^note: \(.* at the last run start, .*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')"
   # H-067, D37-FLOW-2: the hints the run passes to a chosen system's steps are listed at start.
   ho_ledger_append flow-hints flow "$flow" count "$(printf '%s' "$hints" | grep -c . || true)" \
     hints "$(printf '%s' "$hints" | tr '\t' ' ' | paste -sd ';' - | sed 's/;/; /g')"

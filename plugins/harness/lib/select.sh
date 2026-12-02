@@ -183,6 +183,8 @@ ho_sel_raises() {
 # ho_sel_write <project> <json>: write the selector and make sure git ignores it (only it).
 ho_sel_write() {
   local proj=$1 json=$2 f prefix common
+  # harness doctor reads the gate's verdict and writes nothing (H-154).
+  [ -z "${HO_SEL_READONLY:-}" ] || return 0
   f=$(ho_sel_file "$proj")
   [ ! -L "$proj/.harness" ] && [ ! -L "$f" ] || { ho_sel_err "$f or its folder is a link; nothing is written through it"; return 77; }
   mkdir -p "$proj/.harness" || return 1

@@ -11,6 +11,8 @@ while [ -L "$ho_src" ]; do
 done
 HO_ROOT=$(cd -P "$(dirname "$ho_src")/.." && pwd)
 export HO_ROOT
+# Set only inside the doctor verb, never taken from the caller (H-154).
+unset HO_DOCTOR_PLAN HO_DOCTOR_PROJECT HO_SEL_READONLY HO_PREFLIGHT_FACTS HO_PREFLIGHT_ROLE HO_PREFLIGHT_LOGIN_ONLY
 
 # shellcheck source=../lib/common.sh
 . "$HO_ROOT/lib/common.sh"
@@ -72,6 +74,8 @@ export HO_ROOT
 . "$HO_ROOT/lib/notify.sh"
 # shellcheck source=../lib/orch.sh
 . "$HO_ROOT/lib/orch.sh"
+# shellcheck source=../lib/doctor.sh
+. "$HO_ROOT/lib/doctor.sh"
 
 ho_usage() {
   cat <<USAGE
@@ -91,6 +95,7 @@ verbs:
   ship       ship <run-dir> push|pr|merged|status: ticket branch, draft PR, merge confirmed by git
   verify     verify <run-dir> record|tests|block|comment|remarks|reviews: the Verification block and verdict paths
   autonomy   autonomy show|list|migrate, or autonomy <run-dir> check|approve|end: profile checks
+  doctor     doctor [--flow F] [--runtime R] [--profile P]: can the settings work here? read-only
   flow       flows: list | check | steps | plan | preflight <flow> | install <flow> --yes | copy <flow> <new> | render <flow> <role> ...
   screen     screen text: classify a capture, watch a session, pre-trust a folder, wait
   intake     intake <run-dir> interval|tick|poll: take labelled tickets, check access and readiness
@@ -133,6 +138,7 @@ case $verb in
   resources) ho_res_main "$@" ;;
   watch)    ho_watch_main "$@" ;;
   notify)   ho_notify_main "$@" ;;
+  doctor)   ho_doctor_main "$@" ;;
   *)
     [ -n "$verb" ] && printf 'harness: unknown verb: %s\n' "$verb" >&2
     ho_usage >&2

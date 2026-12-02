@@ -107,6 +107,7 @@ rc=0; "$h" run start >/dev/null 2>"$base/err" || rc=$?
 assert_eq "H-073: run start stops at the start check on a missing runtime (exit 69)" 69 "$rc"
 assert_contains "H-073: the stopped start shows the missing item" "$(cat "$base/err")" "runtime ghostrt: command ho-no-such-rt not found"
 assert_contains "D49: the stopped start shows the attended install offer" "$(cat "$base/err")" "harness flow install mini --yes"
+assert_contains "H-151 (D73): the start runs harness doctor and stops with its verdict" "$(cat "$base/err")" "verdict: not ready"
 assert_eq "H-073: the start stopped by the start check created no run" 0 "$(ls "$proj/.harness/runs" 2>/dev/null | wc -l | tr -d ' ')"
 mv "$base/user-config.keep" "$user/config.json"
 # H-138, D42j: the start runs from an attended controlling session. Bash, run through a link named
@@ -120,6 +121,9 @@ run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
 assert_eq "#129: the orchestrator gets the run's user config folder" "export HO_USER_DIR=$user" \
   "$(grep '^export HO_USER_DIR=' "$(jq -r .launcher "$run/sessions/orchestrator.json")" | tr -d "'")"
 assert_eq "#110: run start prints the new run" yes "$([ -n "$run" ] && [ -f "$run/run.json" ] && echo yes || echo no)"
+assert_eq "H-151 (D73): a passing start writes one versions line to the run ledger" 1 "$(ledger_n versions)"
+assert_contains "H-151 (D73): the versions line names the main runtime's version" \
+  "$(jq -r 'select(.kind == "versions") | .versions' "$run/ledger.jsonl" 2>/dev/null)" "claude-code="
 assert_eq "H-067 (#101): run start lists the flow's hints in the ledger (an own flow: none)" "1 0" \
   "$(ledger_n flow-hints) $(jq -r 'select(.kind == "flow-hints") | .count' "$run/ledger.jsonl" 2>/dev/null)"
 assert_eq "D23 D24: the handoff prompt is written with the engine path" yes \

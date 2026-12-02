@@ -201,7 +201,9 @@ ho_flow_preflight() {
   local a
   ho_flow_load "$flow"
   HO_FLOW_NAME=$flow
-  proj=$(ho_project_root 2>/dev/null) || { echo "harness: the start check needs a project (a folder with .harness/config.json)" >&2; exit "$HO_EXIT_FLOW"; }
+  # harness doctor checks an unsaved plan (the first setup, H-152) in the project it names.
+  proj=$(ho_project_root 2>/dev/null) || proj=${HO_DOCTOR_PROJECT:-}
+  [ -n "$proj" ] || { echo "harness: the start check needs a project (a folder with .harness/config.json)" >&2; exit "$HO_EXIT_FLOW"; }
   HO_PROJECT_DIR=$proj
   rows=$(ho_flow_plan_rows "$flow") || exit $?
   tmpd=$(mktemp -d "${TMPDIR:-/tmp}/ho-preflight.XXXXXX") || ho_die "mktemp failed"
@@ -215,9 +217,12 @@ ho_flow_preflight() {
   # (runtime.main) removed (issue #119).
   local mainprof
   mainprof=$(ho_runtime_profile 2>/dev/null) || mainprof=""
-  ho_session_account worker "" "$mainprof" > "$tmpd/acct" || exit $?
+  # harness doctor (H-154) also checks the login of another role's account (HO_PREFLIGHT_ROLE).
+  ho_session_account "${HO_PREFLIGHT_ROLE:-worker}" "" "$mainprof" > "$tmpd/acct" || exit $?
   acct=$(cat "$tmpd/acct")
-  if [ -n "$acct" ]; then
+  # An account on the normal login (normal_login: true) has no variables: the checks run as the
+  # caller's own login, like its sessions.
+  if [ -n "$acct" ] && [ -n "$HO_SESSION_ACCOUNT_ENV" ]; then
     pairs=$(printf '%s\n' "$HO_SESSION_ACCOUNT_ENV" | ho_account_env_parse) || {
       echo "harness: the account command of the worker role printed no usable KEY=VALUE line" >&2; exit "$HO_EXIT_DATA"; }
     while IFS= read -r t; do [ -n "$t" ] && envs+=("${t%%"$(printf '\t')"*}=${t#*"$(printf '\t')"}"); done <<EOF_ENV
@@ -247,8 +252,12 @@ EOF_ENV
   local src_note=""
   [ "$HO_FLOW_ORIGIN" != project ] || src_note=" (from the project flow $HO_FLOW_JSON, not checked)"
 
-  # Runtimes, each once, in step order.
-  for rt in $(printf '%s\n' "$rows" | jq -r '.runtime' | awk '!seen[$0]++'); do
+  # Runtimes, each once, in step order. With HO_PREFLIGHT_LOGIN_ONLY (harness doctor, for a role
+  # other than the worker) only the main runtime's login is checked: that role runs no flow step.
+  local rts
+  rts=$(printf '%s\n' "$rows" | jq -r '.runtime' | awk '!seen[$0]++')
+  [ -z "${HO_PREFLIGHT_LOGIN_ONLY:-}" ] || rts=$(ho_cfg '.runtime.main' '')
+  for rt in $rts; do
     f=$(ho_rt_file "$rt")
     cmd=$(jq -r .command "$f")
     t=$(jq -r '.install' "$f")
@@ -288,7 +297,17 @@ EOF_ARGV
     elif [ -n "$expect" ] && ! jq -Rse --arg re "$expect" 'test($re)' "$tmpd/check.out" >/dev/null 2>&1; then
       add "runtime $rt: not logged in (the login check output does not show a login). Install step: $t"
     fi
+    # harness doctor (H-154, D68) asks for the facts it adds, read in the same environment as the
+    # login check: the version, the runtime's own check and the runtime's folder.
+    if [ -n "${HO_PREFLIGHT_FACTS:-}" ]; then
+      ho_rt_facts "$HO_PREFLIGHT_FACTS" "$rt" "$f" "$cmdpath" "$pairs" \
+        /usr/bin/env ${unsets[@]+"${unsets[@]}"} PATH="$(ho_session_clean_path)" ${envs[@]+"${envs[@]}"}
+    fi
   done
+  if [ -n "${HO_PREFLIGHT_LOGIN_ONLY:-}" ]; then
+    [ -z "$missing" ] || { printf '%s' "$missing"; exit "$HO_EXIT_UNAVAILABLE"; }
+    return 0
+  fi
 
   # Skills: (skill, runtime) pairs, each once.
   local need skill dir home pattern found install

@@ -62,6 +62,13 @@
     ],
     "timeout_seconds": 20
   },
+  "_comment_doctor": "The runtime's own read-only check; harness doctor shows its first lines and notes a failure (H-154, D68). Checked against the CLI help: 'doctor'.",
+  "doctor": {
+    "argv": [
+      "doctor"
+    ],
+    "timeout_seconds": 30
+  },
   "skill_paths": [
     "{config_dir}/skills/{skill}/SKILL.md",
     "{config_dir}/prompts/{skill}.md"

@@ -198,3 +198,15 @@ r=$(cd "$base/r2" && HO_TICKETS_ADAPTER="$base/adapter" HO_PROJECT_DIR="$base/r2
 rc=0; out=$(cd "$base/r2" && HO_PROJECT_DIR="$base/r2" HO_USER_DIR="$base/user" "$h" run stop "$r" --type hard:now 2>&1) || rc=$?
 assert_eq "H-087 (H-027): run stop succeeds when the adapter program is gone" "0" "$rc"
 assert_eq "H-087 (H-027): that stop is recorded" "hard:now" "$(jq -r 'select(.kind == "stop") | .type' "$r/ledger.jsonl" | tail -n 1)"
+
+# ---- outside a harness project: the user's own config still sets the tracker (#181) ----------
+np=$(mktemp -d "$HOME/noproj.XXXXXX"); nu=$(mktemp -d "$HOME/nouser.XXXXXX")
+printf '%s\n' '{"schemaVersion":2,"tickets":{"source":"github","repo":"acme/queue"}}' > "$nu/config.json"
+out=$( (cd "$np" && unset HO_PROJECT_DIR HO_TICKETS_SOURCE HO_TICKETS_REPO; HO_USER_DIR=$nu "$HO_PLUGIN_ROOT/bin/harness" tickets source) 2>&1 || true)
+assert_contains "#181: outside a project the user config's github tracker is used" "$out" "source=github repo=acme/queue"
+printf '%s\n' '{"schemaVersion":2,"tickets":{"source":"jira"}}' > "$nu/config.json"
+rc=0; (cd "$np" && unset HO_PROJECT_DIR HO_TICKETS_SOURCE HO_TICKETS_REPO; HO_USER_DIR=$nu "$HO_PLUGIN_ROOT/bin/harness" tickets source) > /dev/null 2>&1 || rc=$?
+assert_eq "#181: outside a project a bad user tracker still fails" 78 "$rc"
+rm -f "$nu/config.json"
+out=$( (cd "$np" && unset HO_PROJECT_DIR HO_TICKETS_SOURCE HO_TICKETS_REPO; HO_USER_DIR=$nu "$HO_PLUGIN_ROOT/bin/harness" tickets source) 2>&1 || true)
+assert_contains "#181: outside a project with no config the tracker is local" "$out" "source=local"

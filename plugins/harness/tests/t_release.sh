@@ -75,15 +75,22 @@ assert_eq "H-141: every bin/harness verb in the checklist exists" "" "$missing"
 assert_eq "T43: the checklist holds no local path" "" "$(grep -nE '/(Users|home)/[A-Za-z]' "$list" 2>/dev/null || true)"
 
 # ---- task 22.2, H-125: version, display name, upgrade notes ---------------------------------
-assert_eq "task 22.2: the manifest version is 1.0.0-beta.1" "1.0.0-beta.1" "$(jq -r .version "$m")"
-assert_eq "task 22.2: the newest CHANGELOG entry is the manifest version" "## 1.0.0-beta.1" "$(grep -m1 '^## ' "$log" | awk '{print $1, $2}')"
+# Every release (D63: a release after 1.0.0-beta.1 bumps the third number): the manifest version
+# is the newest CHANGELOG heading, and the newest section carries exactly one Migration line.
+ver=$(jq -r .version "$m")
+assert_eq "task 22.2: the newest CHANGELOG entry is the manifest version" "## $ver" "$(grep -m1 '^## ' "$log" | awk '{print $1, $2}')"
+newest=$(awk '/^## /{n++} n==1' "$log")
+assert_eq "H-125: the newest CHANGELOG entry has one Migration line" 1 "$(printf '%s\n' "$newest" | grep -c '^- Migration:' || true)"
+assert_contains "H-125: the newest migration note says /plugin update" "$(printf '%s\n' "$newest" | grep '^- Migration:' || true)" "/plugin update"
+assert_contains "H-125: the newest migration note says no reinstall" "$(printf '%s\n' "$newest" | grep '^- Migration:' || true)" "no reinstall"
 assert_eq "H-125: the marketplace entry keeps the id harness" harness "$(jq -r '.plugins[] | select(.source == "./plugins/harness") | .name' "$mkt")"
 assert_eq "H-125: the marketplace entry shows Harness Orchestrator" "Harness Orchestrator" "$(jq -r '.plugins[] | select(.name == "harness") | .displayName' "$mkt")"
 assert_eq "H-125: the README title is Harness Orchestrator" "# Harness Orchestrator" "$(head -n 1 "$readme")"
 assert_eq "task 22.2: the manifest no longer says it is unusable" "" "$(jq -r .description "$m" | grep -i 'not usable' || true)"
+# The beta's own section (1.0.0-beta.1) keeps its display-name migration note.
 e=$(sed -n '/^## 1\.0\.0-beta\.1/,/^## 0\.6\.0/p' "$log")
 mig=$(printf '%s\n' "$e" | grep '^- Migration:' || true)
-assert_eq "H-125: the release entry has one Migration line" 1 "$(printf '%s\n' "$e" | grep -c '^- Migration:' || true)"
+assert_eq "H-125: the 1.0.0-beta.1 entry has one Migration line" 1 "$(printf '%s\n' "$e" | grep -c '^- Migration:' || true)"
 assert_contains "H-125: the migration note names the new display name" "$mig" "Harness Orchestrator"
 assert_contains "H-125: the migration note says /plugin update" "$mig" "/plugin update"
 assert_contains "H-125: the migration note says no reinstall" "$mig" "no reinstall"

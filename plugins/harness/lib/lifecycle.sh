@@ -46,7 +46,9 @@ ho_life_ids() {
   (
     ho_tk_bind_project_dir
     # A missing local ticket folder lists nothing, which must never read as "all done".
-    if [ "${HO_TICKETS_SOURCE:-local}" = local ] && [ ! -d "$HO_TICKETS_DIR" ]; then
+    # H-027: the tracker from the variables or the config, as the ticket verbs read it.
+    ho_tk_source_resolve || exit 78
+    if [ "$HO_TICKETS_SOURCE" = local ] && [ ! -d "$HO_TICKETS_DIR" ]; then
       printf 'harness: the ticket folder %s does not exist\n' "$HO_TICKETS_DIR" >&2
       exit 74
     fi

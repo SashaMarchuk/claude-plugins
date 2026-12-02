@@ -1279,6 +1279,9 @@ ho_orch_resume() {
     ho_orch_err "run $HO_RUN_ID has ended; start a new one with /harness:run"; return 75
   fi
   ho_orch_h config gate || return $?
+  # H-027: the tracker (and the repo gh is given), only on the paths that read or change tickets:
+  # a stop, a wait and a status never depend on it.
+  ho_tk_source_resolve || return 78
   ho_orch_h state "$HO_RUN_DIR" resume || return $?
   ho_orch_h recover "$HO_RUN_DIR" reopen ${yes[@]+"${yes[@]}"} || { rc=$?; return "$rc"; }
   [ -s "$HO_RUN_DIR/handoff.md" ] || ho_orch_prompt orchestrator "$HO_RUN_DIR/handoff.md" || return 1
@@ -1317,7 +1320,10 @@ ho_orch_main() {
       [ $# -ge 1 ] || { ho_orch_usage; exit 64; }
       ho_orch_bind "$1" || exit $?
       shift
-      if [ "$verb" = tick ]; then ho_orch_tick || rc=$?; else ho_orch_wait "$@" || rc=$?; fi ;;
+      if [ "$verb" = tick ]; then
+        ho_tk_source_resolve || exit 78
+        ho_orch_tick || rc=$?
+      else ho_orch_wait "$@" || rc=$?; fi ;;
     status)
       HO_PROJECT_DIR=${HO_PROJECT_DIR:-$(ho_project_root 2>/dev/null || true)}
       run=$(ho_orch_run_arg "${1-}" 2>/dev/null || ho_orch_newest) || { ho_orch_err "no run in this project"; exit 66; }

@@ -455,6 +455,8 @@ ho_ship_main() {
   ho_run_open "$1"
   ho_session_bind_project || exit $?
   ho_tk_bind_project_dir
+  # H-027: the tracker (and its repo for gh) from the variables or the config, once for the verb.
+  ho_tk_source_resolve || exit 78
   local verb=$2 rc=0
   shift 2
   mkdir -p "$HO_RUN_DIR/logs"

@@ -659,6 +659,14 @@ ho_session_launcher_text() {
   # Issue #129: the user config folder of the run, so "run tick" inside a session reads the same
   # gate, accounts, limits and channels as the start (checked by the launch).
   printf 'export HO_USER_DIR=%s\n' "$(ho_q "$(ho_user_dir)")"
+  # H-027: the tracker, resolved by the launch (ho_tk_source_resolve), always written, because a
+  # terminal tab opens a clean shell. The other ticket variables are passed on when the caller
+  # set them (an override; the adapter program only ever comes from the caller, D61).
+  printf 'export HO_TICKETS_SOURCE=%s HO_TICKETS_REPO=%s\n' "$(ho_q "${HO_TICKETS_SOURCE-}")" "$(ho_q "${HO_TICKETS_REPO-}")"
+  local tv
+  for tv in HO_TICKETS_ADAPTER HO_TICKETS_DIR HO_STATE_PREFIX; do
+    [ -z "${!tv-}" ] || printf 'export %s=%s\n' "$tv" "$(ho_q "${!tv}")"
+  done
   # H-089 (D37-SESSIONS-2): the mark the liveness hook needs; without it the hook does nothing.
   # A config read that fails keeps every event on, never silently none.
   local hook_events
@@ -888,6 +896,9 @@ ho_session_launch_one() {
   # Issue #129: a session gets the run's user config folder, never another one.
   ho_run_user_dir_check || return 65
   udir=$(ho_user_dir) || return 65
+  # H-027: the tracker this session works on, from the caller's variables or the config, worked
+  # out before anything is written. A bad setting stops the launch; it never falls back to local.
+  ho_tk_source_resolve || return 78
   # H-075 (D37-RUNTIME-2): the step's runtime, or the main one. A profile with no interactive mode
   # runs without a terminal session of its own (mode noninteractive): no resume, no pre-trust.
   profile=$(ho_runtime_profile "$runtime") || return $?

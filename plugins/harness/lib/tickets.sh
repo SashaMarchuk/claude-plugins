@@ -13,9 +13,13 @@
 #           the comment parser starts after the body and never reads body text as a record.
 # Five states (design D2): ready, in-progress, blocked, needs-review, done.
 #
-# Settings (own HO_ variables; the config lookup is a separate task and can set them later):
-#   HO_TICKETS_SOURCE     local (default) | github | adapter
-#   HO_TICKETS_REPO       owner/name, required for github
+# Settings. The tracker (H-027) comes from config: tickets.source and tickets.repo, project
+# config first, then user config (ho_tk_source_resolve). With neither, the tracker is github when
+# the project's origin remote is on github.com (the repo is that remote's owner/name), else local.
+# The variables below override the config; the resolved pair is exported, and every session the
+# engine launches gets it from its launcher (lib/sessions.sh).
+#   HO_TICKETS_SOURCE     local | github | adapter (overrides tickets.source)
+#   HO_TICKETS_REPO       owner/name for github (overrides tickets.repo and the remote)
 #   HO_TICKETS_ADAPTER    the adapter program, required for adapter. It comes from the caller's
 #                         environment (trusted, D61), never from a project config (D37-FLOW-8).
 #   HO_TICKETS_DIR        local ticket folder (default ./.harness/tickets)
@@ -32,6 +36,13 @@
 # a longer number is not a ticket id.
 
 HO_STATES="ready in-progress blocked needs-review done"
+
+# The tracker setting (H-027) is read through the config lookup. Load it here, so this file is
+# safe to source alone.
+if ! declare -F ho_cfg >/dev/null 2>&1; then
+  # shellcheck source=config.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+fi
 
 ho_tk_usage() {
   cat <<'USAGE'
@@ -55,6 +66,7 @@ verbs:
                                      inside a session the next poll closes that session
   answer <id> <author> <body-file>   record an answer that arrived elsewhere, with its author (H-034);
                                      author "-" plus a sender id: an unmapped sender (H-035)
+  source                             the tracker in use: source=<s> repo=<owner/name> from=<env|config|remote|default>
   step <id> <step> <result>          record a finished step; result commit:<sha> or file:<path>
   resume <id> --repo <dir> <step>... print "next <step>" (first step without a real result) or "complete"
   unblock <id>                       blocked -> ready, only for an account with write access and
@@ -75,9 +87,97 @@ ho_tk_bind_project_dir() {
   [ -n "${HO_TICKETS_DIR:-}" ] || export HO_TICKETS_DIR="$HO_PROJECT_DIR/.harness/tickets"
 }
 
+# ho_tk_remote_repo <url>: the owner/name of a github.com remote URL (https, scp-like or ssh
+# form), or fail. Read from the URL text only; gh is never asked.
+ho_tk_remote_repo() {
+  local u=$1 r
+  case $u in
+    https://github.com/* | http://github.com/*) r=${u#*://github.com/} ;;
+    https://*@github.com/*) r=${u#https://*@github.com/} ;;
+    ssh://git@github.com/*) r=${u#ssh://git@github.com/} ;;
+    git@github.com:*) r=${u#git@github.com:} ;;
+    *) return 1 ;;
+  esac
+  r=${r%/}; r=${r%.git}
+  ho_tk_repo_ok "$r" || return 1
+  printf '%s\n' "$r"
+}
+
+ho_tk_repo_ok() { printf '%s' "$1" | grep -Eqx '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'; }
+
+# ho_tk_config_check: the tracker settings in config, checked (78 with the reason): tickets.source
+# is one of local, github or adapter, and tickets.repo is owner/name. Unset is fine.
+ho_tk_config_check() {
+  local v
+  v=$(ho_cfg '.tickets.source' '') || return 78
+  case $v in
+    '' | local | github | adapter) ;;
+    *) ho_tk_err "tickets.source must be local, github or adapter, not $v"; return 78 ;;
+  esac
+  v=$(ho_cfg '.tickets.repo' '') || return 78
+  [ -z "$v" ] || ho_tk_repo_ok "$v" || { ho_tk_err "tickets.repo must be owner/name, not $v"; return 78; }
+}
+
+# ho_tk_source_resolve: H-027. Sets and exports HO_TICKETS_SOURCE and HO_TICKETS_REPO, and sets
+# HO_TK_FROM (env, config, remote or default). The source: HO_TICKETS_SOURCE, else tickets.source
+# (project, then user config), else github when the project's origin is on github.com, else local.
+# The repo, for github: HO_TICKETS_REPO, else tickets.repo, else the origin's owner/name. A set
+# HO_TICKETS_REPO is always kept. A bad setting fails (78); it never falls back to local.
+ho_tk_source_resolve() {
+  local src=${HO_TICKETS_SOURCE:-} repo=${HO_TICKETS_REPO:-} proj url from=env chg
+  # The config is read (and so checked) unless the variables set the whole tracker; a local or
+  # adapter source needs no repo.
+  if [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; then
+    ho_tk_config_check || return 78
+    # A tracker a committed config sets is used only when this machine approved exactly that
+    # tracker (positive approval): a ticket change would otherwise reach a tracker a collaborator
+    # chose, under the caller's login. A fresh clone with no selection approves nothing.
+    chg=$(ho_sel_tracker_changed)
+    if [ -n "$chg" ]; then
+      local cf="" cs="" cr=""
+      read -r cf cs cr <<EOF_TK || true
+$(ho_sel_tracker_committed)
+EOF_TK
+      if [ "${cs:-unset}" = unset ] && [ -z "$cr" ]; then cs="no tracker"; else cs="the ticket tracker $cs${cr:+ $cr}"; fi
+      ho_tk_err "the committed config $cf sets $cs, and this machine has not approved it ($(printf '%s' "$chg" | paste -sd ',' - | sed 's/,/, /g')); review it and select the config with /harness:config, or set HO_TICKETS_SOURCE in your environment"
+      return 78
+    fi
+  fi
+  if [ -z "$src" ]; then
+    from=config
+    src=$(ho_cfg '.tickets.source' '') || return 78
+  else
+    case $src in
+      local | github | adapter) ;;
+      *) ho_tk_err "unknown HO_TICKETS_SOURCE: $src (local, github or adapter)"; return 78 ;;
+    esac
+  fi
+  url=""
+  if proj=$(ho_project_root 2>/dev/null); then
+    url=$(git -C "$proj" remote get-url origin 2>/dev/null) || url=""
+  fi
+  if [ -z "$src" ]; then
+    if [ -n "$url" ] && ho_tk_remote_repo "$url" >/dev/null; then src=github from=remote
+    else src=local from=default; fi
+  fi
+  if [ -z "$repo" ] && [ "$src" = github ]; then
+    repo=$(ho_cfg '.tickets.repo' '') || return 78
+    [ -n "$repo" ] || [ -z "$url" ] || repo=$(ho_tk_remote_repo "$url") || repo=""
+  fi
+  # A tracker that cannot work stops here, so a launch never starts a session on it.
+  case $src in
+    github) [ -n "$repo" ] || { ho_tk_err "the github tracker needs a repo: tickets.repo in config, HO_TICKETS_REPO, or a github.com origin remote"; return 78; } ;;
+    adapter) [ -n "${HO_TICKETS_ADAPTER:-}" ] && [ -f "$HO_TICKETS_ADAPTER" ] && [ -x "$HO_TICKETS_ADAPTER" ] ||
+      { ho_tk_err "the adapter tracker needs HO_TICKETS_ADAPTER, an executable adapter program, in the environment"; return 78; } ;;
+  esac
+  HO_TK_FROM=$from
+  export HO_TICKETS_SOURCE=$src HO_TICKETS_REPO=$repo
+}
+
 ho_tk_settings() {
-  HO_TK_SOURCE=${HO_TICKETS_SOURCE:-local}
-  HO_TK_REPO=${HO_TICKETS_REPO:-}
+  ho_tk_source_resolve || return 78
+  HO_TK_SOURCE=$HO_TICKETS_SOURCE
+  HO_TK_REPO=$HO_TICKETS_REPO
   HO_TK_DIR=${HO_TICKETS_DIR:-$PWD/.harness/tickets}
   # An absolute path, so a relative one that starts with a tab survives the tab-split rows (#88).
   case $HO_TK_DIR in /*) ;; *) HO_TK_DIR=$PWD/$HO_TK_DIR ;; esac
@@ -88,7 +188,7 @@ ho_tk_settings() {
   HO_TK_LOCK_STALE=${HO_TICKET_LOCK_STALE:-120}
   case $HO_TK_SOURCE in
     local) ;;
-    github) [ -n "$HO_TK_REPO" ] || { ho_tk_err "HO_TICKETS_SOURCE=github needs HO_TICKETS_REPO"; return 78; } ;;
+    github) [ -n "$HO_TK_REPO" ] || { ho_tk_err "HO_TICKETS_SOURCE=github needs HO_TICKETS_REPO (or tickets.repo in config, or a github.com origin remote)"; return 78; } ;;
     adapter)
       HO_TK_ADAPTER=${HO_TICKETS_ADAPTER:-}
       [ -n "$HO_TK_ADAPTER" ] && [ -f "$HO_TK_ADAPTER" ] && [ -x "$HO_TK_ADAPTER" ] ||
@@ -960,6 +1060,10 @@ ho_tickets() {
   case $verb in
     '') ho_tk_usage >&2; return 64 ;;
     help|-h|--help) ho_tk_usage; return 0 ;;
+    source)
+      ho_tk_source_resolve || return
+      printf 'source=%s repo=%s from=%s\n' "$HO_TICKETS_SOURCE" "$HO_TICKETS_REPO" "$HO_TK_FROM"
+      return 0 ;;
   esac
   ho_tk_settings || return
   # Every verb that names a ticket gets the id in base 10 (08 is ticket 8).

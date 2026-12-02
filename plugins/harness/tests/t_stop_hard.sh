@@ -150,3 +150,17 @@ out=$(HO_SESSION_NAME=me "$h" state "$r5" stop --type hard:now 2>&1) || true
 assert_eq "H-087: the other session of the run is force-closed" yes "$(gone "$pc1")"
 assert_eq "H-087: the calling session is not closed by its own stop" "yes running" "$(alive "$pme" && echo yes || echo no) $(rec me .status "$r5")"
 assert_contains "H-087: the output names the calling session as self" "$out" "self me"
+
+# ---- a tracker change in the selected config never blocks a stop (H-087, H-027) -----------------
+# The run's tracker was selected; a committed change to it is not approved on this machine. Run
+# stop resolves no tracker, so a hard stop still records and closes the sessions.
+jq '.tickets = {source: "local"}' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+select_config "$proj"
+r6=$("$h" run new --workers 20)
+HO_FAKE_CLAUDE_HOLD=ignore start "$r6" k1
+pk1=$(pid_of "$r6" k1)
+jq '.tickets = {source: "github", repo: "other/repo"}' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+out=$("$h" run stop "$r6" --type hard:message 2>&1) && rc=0 || rc=$?
+assert_eq "H-087 (H-027): run stop --type hard:message succeeds after a committed tracker change" 0 "$rc"
+assert_eq "H-087 (H-027): the hard stop is recorded" "hard:message" "$(jq -r 'select(.kind == "stop") | .type' "$r6/ledger.jsonl" | tail -n 1)"
+assert_eq "H-087 (H-027): the hard stop closes the session" yes "$(gone "$pk1")"

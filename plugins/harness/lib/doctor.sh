@@ -315,13 +315,10 @@ ho_doctor_last_versions() {
 
 # ho_doctor_terminal: the backend terminal.app names (or auto finds) is present.
 ho_doctor_terminal() {
-  local b rc=0 why="" step="Install step: install tmux or iTerm2, or set terminal.app to the one you have"
+  local b rc=0 why="" step="Install step: install tmux, or install iTerm2, or set terminal.app to the one you have"
   b=$( (ho_term_backend) 2>"$facts.term.err") || rc=$?
   if [ "$rc" -ne 0 ]; then miss "terminal: $(one "$(cat "$facts.term.err")"). $step"; return; fi
-  case $b in
-    tmux) PATH=$(ho_session_clean_path) command -v tmux >/dev/null 2>&1 || why="terminal.app is tmux, and tmux is not found" ;;
-    iterm2) { [ -d /Applications/iTerm.app ] && command -v osascript >/dev/null 2>&1; } || why="terminal.app is iterm2, and iTerm2 is not found" ;;
-  esac
+  why=$(ho_term_missing "$b")
   if [ -n "$why" ]; then miss "terminal: $why. $step"; else echo "terminal: $b"; fi
 }
 

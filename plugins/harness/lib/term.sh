@@ -69,6 +69,15 @@ ho_term_owner_ok() {
 
 # HO_TERM_BACKEND, when set, wins over the config: a close uses the backend its session was
 # launched with, even if terminal.app changed since.
+# ho_term_missing <backend>: print why that backend's app is missing on this machine, or nothing.
+# Read-only (harness doctor); it opens and types nothing.
+ho_term_missing() {
+  case $1 in
+    tmux) PATH=$(ho_session_clean_path) command -v tmux >/dev/null 2>&1 || echo "terminal.app is tmux, and tmux is not found" ;;
+    iterm2) { [ -d /Applications/iTerm.app ] && command -v osascript >/dev/null 2>&1; } || echo "terminal.app is iterm2, and iTerm2 is not found" ;;
+  esac
+}
+
 ho_term_backend() {
   local app
   app=${HO_TERM_BACKEND:-}

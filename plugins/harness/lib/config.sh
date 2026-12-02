@@ -109,7 +109,11 @@ ho_config_file_check() {
 ho_config_files() {
   local proj user pf
   user=$(ho_user_config)
-  if proj=$(ho_project_root 2>/dev/null); then
+  # HO_CFG_USER_ONLY=1: the caller is outside a harness project and reads the user config alone
+  # (the ticket tracker, #181), with the same checks.
+  if [ "${HO_CFG_USER_ONLY:-}" = 1 ]; then
+    :
+  elif proj=$(ho_project_root 2>/dev/null); then
     pf=$(ho_sel_project_config "$proj") || exit "$HO_EXIT_CONFIG"
     if [ -n "$pf" ]; then
       ho_config_file_check "$pf"
@@ -143,8 +147,10 @@ ho_cfg() {
     v=$(printf '%s' "$HO_DOCTOR_PLAN" | jq -r "($path) // empty" 2>/dev/null) || v=""
     [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
   fi
-  v=$(ho_sel_local_value override "$path")
-  [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
+  if [ "${HO_CFG_USER_ONLY:-}" != 1 ]; then
+    v=$(ho_sel_local_value override "$path")
+    [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
+  fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     v=$(jq -r "$path" "$f" 2>/dev/null) || {
@@ -158,6 +164,7 @@ ho_cfg() {
   done <<EOF_FILES
 $files
 EOF_FILES
+  [ "${HO_CFG_USER_ONLY:-}" != 1 ] || { printf '%s\n' "$def"; return 0; }
   v=$(ho_sel_local_value default "$path")
   [ -z "$v" ] || { printf '%s\n' "$v"; return 0; }
   if proj=$(ho_project_root 2>/dev/null) && [ -f "$(ho_sel_file "$proj")" ]; then

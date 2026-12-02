@@ -124,11 +124,20 @@ ho_tk_config_check() {
 # The repo, for github: HO_TICKETS_REPO, else tickets.repo, else the origin's owner/name. A set
 # HO_TICKETS_REPO is always kept. A bad setting fails (78); it never falls back to local.
 ho_tk_source_resolve() {
-  local src=${HO_TICKETS_SOURCE:-} repo=${HO_TICKETS_REPO:-} proj url from=env chg
+  local src=${HO_TICKETS_SOURCE:-} repo=${HO_TICKETS_REPO:-} proj url from=env chg cfg=1
+  # A folder that is not a harness project has no project config: the tracker then comes from
+  # the environment, the user's own config, or the local default.
+  proj=$(ho_project_root 2>/dev/null) || { proj=""; cfg=0; }
   # The config is read (and so checked) unless the variables set the whole tracker; a local or
   # adapter source needs no repo.
+  # Outside a project only the user config is read, with the same checks (#181).
+  # A function-local value: it never reaches a later lookup or a launched session.
+  local HO_CFG_USER_ONLY=""
+  [ "$cfg" = 1 ] || HO_CFG_USER_ONLY=1
   if [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; then
     ho_tk_config_check || return 78
+  fi
+  if [ "$cfg" = 1 ] && { [ -z "$src" ] || { [ -z "$repo" ] && [ "$src" = github ]; }; }; then
     # A tracker a committed config sets is used only when this machine approved exactly that
     # tracker (positive approval): a ticket change would otherwise reach a tracker a collaborator
     # chose, under the caller's login. A fresh clone with no selection approves nothing.
@@ -144,8 +153,8 @@ EOF_TK
     fi
   fi
   if [ -z "$src" ]; then
-    from=config
     src=$(ho_cfg '.tickets.source' '') || return 78
+    from=config
   else
     case $src in
       local | github | adapter) ;;
@@ -153,7 +162,7 @@ EOF_TK
     esac
   fi
   url=""
-  if proj=$(ho_project_root 2>/dev/null); then
+  if [ -n "$proj" ]; then
     url=$(git -C "$proj" remote get-url origin 2>/dev/null) || url=""
   fi
   if [ -z "$src" ]; then

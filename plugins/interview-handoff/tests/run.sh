@@ -270,6 +270,31 @@ if req_grep 'the files of the one requirements-format change the person linked t
   pass "OpenSpec: IH-069 lists what the plugin may write, including the format change"
 else fail "OpenSpec: IH-069" "edit limit does not cover requirements-format writes"; fi
 
+# ============================================================ Pace, confirmation, technical context (IH-075..077)
+# IH-075: no pause after a number of questions, in the rules or the skeleton.
+if grep -qiE 'three to five questions|then stop and wait' "$PROMPT_REF"; then
+  fail "interviewer-prompt: IH-075" "a pause-after-N-questions rule is back"
+elif grep -q 'no pause after any number of questions' "$PROMPT_REF"; then
+  pass "interviewer-prompt: no pause after N questions (IH-075)"
+else fail "interviewer-prompt: IH-075" "the no-pause rule is missing from the skeleton"; fi
+# IH-076: a yes inside the answer is the confirmation, in the rules and the skeleton.
+if grep -q 'A yes inside the answer is the confirmation' "$PROMPT_REF" \
+   && grep -q 'that is the yes: state it and move on' "$PROMPT_REF"; then
+  pass "interviewer-prompt: a yes inside the answer is not re-asked (IH-076)"
+else fail "interviewer-prompt: IH-076" "the no-re-confirmation rule is missing"; fi
+if grep -q 'their answer itself already said yes' "$ANALYSIS_REF"; then
+  pass "analysis: a yes inside the answer counts as confirmed (IH-061)"
+else fail "analysis: IH-061" "a yes inside the answer is not counted as confirmed"; fi
+# IH-077: technical items carry researched context; the interviewer never researches live.
+if grep -q 'Every item that touches a technical system' "$SKILL" \
+   && grep -q 'never research live' "$PROMPT_REF"; then
+  pass "SKILL + prompt: technical context researched before the round (IH-077)"
+else fail "SKILL + prompt: IH-077" "technical-context rule missing"; fi
+for id in 075 076 077; do
+  if req_grep "^### Requirement: IH-$id "; then pass "OpenSpec: IH-$id recorded"
+  else fail "OpenSpec: IH-$id" "requirement not written down in specs or an active change"; fi
+done
+
 # ============================================================ Manifest / registry
 if json_valid "$MANIFEST"; then pass "plugin.json: valid JSON"
 else fail "plugin.json: valid JSON" "does not parse"; fi

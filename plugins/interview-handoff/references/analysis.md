@@ -32,7 +32,7 @@ An interviewer restating something is not the person deciding it. In one real se
 
 So every recorded answer carries how it was confirmed:
 
-- **confirmed**: they said yes to the restatement.
+- **confirmed**: they said yes to the restatement, or their answer itself already said yes or clearly picked an option, so the interviewer rightly asked for no second yes.
 - **not ratified**: the interviewer formulated it and moved on without a yes, or they asked for a repeat and never got one.
 
 A `not ratified` item is never treated as settled. It goes into the next package as a short ratification block at the very front: the sentence as recorded, and a yes-or-a-correction. That block is quick, and it comes before the new questions.

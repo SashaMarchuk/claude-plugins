@@ -301,8 +301,12 @@ ho_orch_vote() {
   rm -rf "$d"; mkdir -p "$d" || return 1
   prof=$(ho_runtime_profile) || return 1
   jq -e '.sandbox["no-tools"] | type == "array" and length > 0' "$prof" >/dev/null 2>&1 || none=1
+  # Exactly three judges, always: a list that is not three different role names is ignored, and
+  # the time limit is at most 600 s, so a config change cannot start more paid runs (Codex
+  # security review of PR #187).
   timeout=$(ho_cfg_int '.path_vote.timeout_seconds' 180) || timeout=180
-  voters=$(ho_cfg '.path_vote.voters | if type == "array" then map(strings | select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ") else empty end' '') || voters=""
+  [ "$timeout" -ge 1 ] 2>/dev/null && [ "$timeout" -le 600 ] || timeout=180
+  voters=$(ho_cfg '.path_vote.voters | if type == "array" and length == 3 and (map(strings | select(test("^[a-z0-9][a-z0-9-]{0,30}$"))) | unique | length) == 3 then join(" ") else empty end' '') || voters=""
   [ -n "$voters" ] || voters="strong standard advisor"
   ticket=$(ho_orch_text "$t")
   prompt=$(while IFS= read -r line || [ -n "$line" ]; do
@@ -1055,7 +1059,9 @@ ho_orch_risk() {
     o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
     olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
     [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
-    [ -z "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$olane.json" 2>/dev/null)" ] || continue
+    # Merged counts only while it stands: a shipment whose smoke test failed (and may have been
+    # reverted) still holds the risk (Codex security review of PR #187).
+    [ -z "$(jq -r 'if (.smoke_failed // "") != "" then "" else .merged // "" end' "$HO_RUN_DIR/ship/$olane.json" 2>/dev/null)" ] || continue
     git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
     [ "$(ho_orch_own_risk "$o")" != safe ] || continue
     echo "critical: it holds ticket $o, which waits for a person to merge it"; return 0

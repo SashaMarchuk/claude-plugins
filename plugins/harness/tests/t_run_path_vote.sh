@@ -6,12 +6,14 @@
 RUN_STEPS='["classify","plan","execute"]'
 RUN_FLOW_EDIT='.steps |= (map(if .id == "classify" then . + {model: "strong"} elif .id == "plan" or .id == "execute" then . + {when: "full"} else . end)
   | .[0:1] + [{id: "quick", title: "Quick task", when: "quick", prompt: "steps/execute.md", model: "standard"}] + .[1:])'
+# A voter list that is not three different roles is ignored (Codex security review of #187).
+RUN_CONFIG_EDIT='.path_vote.voters = ["strong", "strong", "standard", "advisor", "checker"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 
 # ---- the first ticket: the judges answer no path (the fake readiness answer), so it is full ----
 assert_eq "home#173: a vote with no readable answer gives the full path" full "$(rec "$t" .path)"
 assert_eq "home#173: the vote is in the ledger, one line per ticket" 1 "$(ledger_n path-vote)"
-assert_contains "home#173: the ledger names each voter and its model" \
+assert_contains "home#173: the ledger names each voter and its model; a list of five is ignored, three judges run" \
   "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl")" "strong (opus): none, standard (sonnet): none, advisor (fable): none"
 assert_contains "home#173: the first step runs" "$out" "launched $t classify w$t-classify"
 assert_contains "home#173: the step's model role reaches its session" "$(grep -v "^-p$(printf '\t')" "$base/claude.log" | tail -n 1)" "opus"

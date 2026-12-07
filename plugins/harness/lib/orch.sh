@@ -323,8 +323,9 @@ ho_orch_vote() {
     (cd "$d/cwd$i" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
       pid=$HO_GROUP_PID; k=0
       while kill -0 "$pid" 2>/dev/null && [ "$k" -lt $((timeout * 5)) ]; do sleep 0.2; k=$((k + 1)); done
-      if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; exit 124; fi
-      wait "$pid") &
+      if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; echo 124 > "$d/$i.rc"; exit 124; fi
+      rc=0; wait "$pid" || rc=$?
+      echo "$rc" > "$d/$i.rc") &
     pids="$pids $!"
   done
   for v in $pids; do wait "$v" 2>/dev/null || true; done
@@ -332,6 +333,8 @@ ho_orch_vote() {
   for v in $voters; do
     i=$((i + 1))
     a=$(LC_ALL=C tr -d '\r' < "$d/$i.out" 2>/dev/null | jq -rR 'fromjson? | select(type == "object") | .path | select(. == "quick" or . == "full")' 2>/dev/null | tail -n 1)
+    # A judge that failed or timed out has no vote, whatever it printed.
+    [ "$(cat "$d/$i.rc" 2>/dev/null)" = 0 ] || a=""
     [ -n "$a" ] || a=none
     [ "$a" != quick ] || quick=$((quick + 1))
     votes="$votes${votes:+, }$(cat "$d/$i.who"): $a"
@@ -1041,7 +1044,29 @@ ho_orch_pr_paths() {
 # its lane was cut on top of, so a change that holds a critical ticket not yet merged on the
 # remote is critical too: it waits for the person who merges that one.
 ho_orch_risk() {
-  local t=$1 lane sha vf r f o osha olane
+  local t=$1 sha f o osha olane r
+  r=$(ho_orch_own_risk "$t")
+  [ "$r" = safe ] || { printf '%s\n' "$r"; return 0; }
+  sha=$(ho_orch_get "$t" sha)
+  # Any other ticket of the run whose commit this one holds, unmerged, and whose own verdict is
+  # not safe (read from its saved verdict, so a ticket that never reached its PR counts too).
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
+    olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
+    [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
+    [ -z "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$olane.json" 2>/dev/null)" ] || continue
+    git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
+    [ "$(ho_orch_own_risk "$o")" != safe ] || continue
+    echo "critical: it holds ticket $o, which waits for a person to merge it"; return 0
+  done
+  echo safe
+}
+
+# ho_orch_own_risk <ticket>: the risk line of the ticket's own verdict: safe, "critical: <why>" or
+# "unknown: ..." when the verdict has none.
+ho_orch_own_risk() {
+  local t=$1 lane sha vf r
   lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
   vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
   r=$(jq -r '.text | split("\n") | map(select(test("^\\s*Risk:"; "i")))[0] // ""
@@ -1051,15 +1076,6 @@ ho_orch_risk() {
     critical*) printf 'critical: %s\n' "$(printf '%s' "$r" | sed 's/^[A-Za-z]*[[:space:]]*[-:]*[[:space:]]*//' | cut -c1-160)"; return 0 ;;
     *) echo "unknown: the verdict has no Risk line"; return 0 ;;
   esac
-  for f in "$(ho_orch_dir)"/*.json; do
-    [ -f "$f" ] || continue
-    o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
-    [ "$(jq -r '.risk // ""' "$f" 2>/dev/null)" = critical ] || continue
-    olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
-    [ -n "$osha" ] && [ -z "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$olane.json" 2>/dev/null)" ] || continue
-    git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
-    echo "critical: it holds ticket $o, which waits for a person to merge it"; return 0
-  done
   echo safe
 }
 
@@ -1249,7 +1265,9 @@ ho_orch_free() {
   cap=$(ho_orch_h slot "$HO_RUN_DIR" limits 2>/dev/null | jq -r '.workers // 1') || cap=1
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
-    case $(jq -r '.phase // ""' "$f") in done | blocked) ;; *) n=$((n + 1)) ;; esac
+    # home#173: a ticket that only waits for a person to merge its PR holds no worker.
+    case $(jq -r 'if .phase == "wait-merge" and .human_merge == true then "human" else .phase // "" end' "$f") in
+      done | blocked | human) ;; *) n=$((n + 1)) ;; esac
   done
   [ "$cap" -gt "$n" ] 2>/dev/null && echo $((cap - n)) || echo 0
 }

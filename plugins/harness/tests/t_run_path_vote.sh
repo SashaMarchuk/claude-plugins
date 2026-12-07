@@ -51,3 +51,28 @@ i=0; o=""
 while [ "$i" -lt 10 ]; do o=$(tick); case $o in *"launched $t2"*) break ;; esac; i=$((i + 1)); done
 assert_contains "home#173: on the quick path the quick step follows classification (plan is skipped)" "$o" "launched $t2 quick w$t2-quick"
 assert_contains "home#173: the quick step runs on its own model role" "$(grep -v "^-p$(printf '\t')" "$base/claude.log" | tail -n 1)" "sonnet"
+
+# ---- a judge that fails has no vote, whatever it printed (Codex review of PR #187) ----
+cat > "$base/bin/claude" <<SH
+#!/bin/bash
+p=0; m=""; vote=0
+prev=""
+for a in "\$@"; do [ "\$a" = -p ] && p=1; [ "\$prev" = --model ] && m=\$a; case \$a in *'"path"'*) vote=1 ;; esac; prev=\$a; done
+if [ "\$p" = 1 ]; then
+  unset HO_FAKE_CLAUDE_HOLD
+  case \$m in opus | sonnet) v=quick ;; *) v=full ;; esac
+  [ "\$vote" = 1 ] && [ "\$m" = opus ] && export HO_FAKE_CLAUDE_EXIT=1
+  export HO_FAKE_CLAUDE_STDOUT="{\"path\": \"\$v\", \"why\": \"test\"}
+{\"ready\": true, \"questions\": []}"
+fi
+exec "$real" "\$@"
+SH
+chmod +x "$base/bin/claude"
+for f in "$run/orch/$t2/"*.prompt.md; do s=$(basename "$f" .prompt.md); [ -f "$run/orch/$t2/$s.result" ] || printf 'fail: the test ends this ticket\n' > "$run/orch/$t2/$s.result"; done
+i=0; while [ "$(rec "$t2" .phase)" != blocked ] && [ "$i" -lt 10 ]; do out=$(tick); i=$((i + 1)); done
+t3=$(cd "$proj" && "$h" tickets add "Rename a file" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+i=0
+while [ ! -f "$run/orch/$t3.json" ] && [ "$i" -lt 10 ]; do out=$(tick); i=$((i + 1)); done
+assert_contains "home#173: the failed judge's answer is not counted" \
+  "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl" | tail -n 1)" "strong (opus): none"
+assert_eq "home#173: one quick vote of the two that ran gives the full path" full "$(rec "$t3" .path)"

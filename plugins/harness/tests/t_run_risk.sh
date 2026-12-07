@@ -3,7 +3,7 @@
 # злито.»): the validator's verdict names the risk. A critical change waits for a person at the
 # remote merge; the run's next ticket is cut from the integration branch, so it builds on the
 # unmerged change, and its own PR, which carries that change, waits for a person too. Same fakes
-# as t_run_protected.sh.
+# as t_run_protected.sh, with one worker: a ticket that waits for a person to merge holds none.
 h="$HO_PLUGIN_ROOT/bin/harness"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 base=$(cd -P "$PWD" && pwd)
@@ -39,7 +39,7 @@ cat > "$proj/.harness/config.json" <<'JSON'
  "terminal": {"app": "tmux"},
  "session": {"boot_timeout_seconds": 30, "close_timeout_seconds": 5, "boot_grace_seconds": 5, "fatal_hold_seconds": 0},
  "watch": {"service_url": "https://service.invalid/", "internet_url": "https://net.invalid/", "cycle_seconds": 1},
- "limits": {"workers": 2}}
+ "limits": {"workers": 1}}
 JSON
 cat > "$user/config.json" <<'JSON'
 {"schemaVersion": 2, "runtime": {"main": "claude-code"}, "terminal": {"enter_delay_seconds": 0},

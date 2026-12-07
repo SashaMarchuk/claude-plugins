@@ -477,12 +477,21 @@ ho_orch_close() { # <base>: the task of that session ended (H-081)
   s=$(ho_orch_session "$1")
   [ -n "$s" ] || return 0
   ho_orch_h lifecycle "$HO_RUN_DIR" done "$s" >/dev/null 2>&1 || true
-  # home#173: the step's result proves the task ended, so its worker slot is free for the next
-  # step even while the close is held (a busy-looking screen held a slot up to an hour in the
-  # eval of 06.12). The close itself is tried again as before.
+  # home#173: a held close kept the worker slot up to an hour in the eval of 06.12. The slot is
+  # given back at once when the session is gone, or when its hook log proves the turn ended
+  # with no tool call open (the process then waits idle and costs nothing). A session that is
+  # still busy keeps its slot (Codex security review of PR #187). The close is tried again as
+  # before.
   if [ -f "$HO_RUN_DIR/slots/worker/$s.json" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null)" != closed ]; then
-    ho_slot_give worker "$s"
-    ho_ledger_append slot-given-at-task-end holder "$s"
+    local st
+    st=$(ho_orch_h session "$HO_RUN_DIR" status "$s" 2>/dev/null | jq -r '
+      if .liveness == "dead" or .liveness == "closed" then "gone"
+      elif .hooks.last_event == "Stop" and ((.hooks.open_tools // [1]) | length) == 0 then "idle"
+      else "busy" end' 2>/dev/null) || st=busy
+    if [ "$st" = gone ] || [ "$st" = idle ]; then
+      ho_slot_give worker "$s"
+      ho_ledger_append slot-given-at-task-end holder "$s" session "$st"
+    fi
   fi
 }
 
@@ -1075,11 +1084,11 @@ ho_orch_own_risk() {
   lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
   vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
   r=$(jq -r '.text | split("\n") | map(select(test("^\\s*Risk:"; "i")))[0] // ""
-    | sub("^\\s*Risk:\\s*"; ""; "i") | gsub("[[:cntrl:]]"; " ")' "$vf" 2>/dev/null) || r=""
+    | sub("^\\s*Risk:\\s*"; ""; "i") | gsub("[[:cntrl:]]"; " ") | sub("\\s+$"; "")' "$vf" 2>/dev/null) || r=""
   case $(printf '%s' "$r" | tr '[:upper:]' '[:lower:]') in
-    safe*) ;;
+    safe | safe. ) ;;
     critical*) printf 'critical: %s\n' "$(printf '%s' "$r" | sed 's/^[A-Za-z]*[[:space:]]*[-:]*[[:space:]]*//' | cut -c1-160)"; return 0 ;;
-    *) echo "unknown: the verdict has no Risk line"; return 0 ;;
+    *) echo "unknown: the verdict has no exact Risk: safe or Risk: critical line"; return 0 ;;
   esac
   echo safe
 }

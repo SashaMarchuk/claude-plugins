@@ -263,7 +263,7 @@ ho_vf_remarks() {
   if [ "$mode" = note ]; then
     # home#173: the remarks are notes, and the change merges. The notes stay in the run folder: the
     # validator read untrusted ticket and repository text, so its words never reach the tracker
-    # by themselves (Codex security review of PR #187). The ticket gets a fixed line naming the
+    # by themselves (security review of PR #187). The ticket gets a fixed line naming the
     # file, for a person to read.
     local nf="$HO_RUN_DIR/verify/$lane.notes.md" cf
     mkdir -p "$HO_RUN_DIR/verify"

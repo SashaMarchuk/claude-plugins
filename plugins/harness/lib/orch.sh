@@ -302,7 +302,7 @@ ho_orch_vote() {
   prof=$(ho_runtime_profile) || return 1
   jq -e '.sandbox["no-tools"] | type == "array" and length > 0' "$prof" >/dev/null 2>&1 || none=1
   # Exactly three judges, always: a list that is not three different role names is ignored, and
-  # the time limit is at most 600 s, so a config change cannot start more paid runs (Codex
+  # the time limit is at most 600 s, so a config change cannot start more paid runs (see the
   # security review of PR #187).
   timeout=$(ho_cfg_int '.path_vote.timeout_seconds' 180) || timeout=180
   [ "$timeout" -ge 1 ] 2>/dev/null && [ "$timeout" -le 600 ] || timeout=180
@@ -480,7 +480,7 @@ ho_orch_close() { # <base>: the task of that session ended (H-081)
   # home#173: a held close kept the worker slot up to an hour in the eval of 06.12. The slot is
   # given back at once when the session is gone, or when its hook log proves the turn ended
   # with no tool call open (the process then waits idle and costs nothing). A session that is
-  # still busy keeps its slot (Codex security review of PR #187). The close is tried again as
+  # still busy keeps its slot (security review of PR #187). The close is tried again as
   # before.
   if [ -f "$HO_RUN_DIR/slots/worker/$s.json" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null)" != closed ]; then
     local st
@@ -1064,7 +1064,7 @@ ho_orch_risk() {
   # Any other ticket of the run whose commit this one holds and whose own verdict is not safe
   # (read from its saved verdict, so a ticket that never reached its PR counts too). Merged or
   # not: a merge can be squashed or reverted later, so a ticket built on a critical change always
-  # waits for a person (Codex security review of PR #187).
+  # waits for a person (security review of PR #187).
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue

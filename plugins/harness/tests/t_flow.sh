@@ -21,17 +21,23 @@ for flow in gsd basic; do
   assert_eq "H-064: flow check passes for $flow" "flow $flow OK" "$("$h" flow check "$flow" 2>&1)"
 
   steps=$("$h" flow steps "$flow" 2>&1 || true)
-  assert_eq "H-064: $flow gives the full ordered cycle, ship last" "$cycle" \
+  # home#173: gsd adds the quick step; the vote picks quick or full per ticket.
+  fcycle=$cycle; n="1 2 3 4 5 6 7 8"; nalways=7; last="8. Shipping"
+  [ "$flow" != gsd ] || { fcycle="classify grill plan quick execute code-review verify ui-check ship"; n="$n 9"; nalways=4; last="9. Shipping"; }
+  assert_eq "H-064: $flow gives the full ordered cycle, ship last" "$fcycle" \
     "$(printf '%s\n' "$steps" | cut -f2 | tr '\n' ' ' | sed 's/ $//')"
-  assert_eq "H-064: $flow numbers its steps 1..8 in order" "1 2 3 4 5 6 7 8" \
+  assert_eq "H-064: $flow numbers its steps in order" "$n" \
     "$(printf '%s\n' "$steps" | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
   assert_eq "H-064: in $flow only the grilling step waits for open questions" "grill" \
     "$(printf '%s\n' "$steps" | awk -F '\t' '$3 == "questions" { print $2 }')"
-  assert_eq "H-064: in $flow every other step always runs" "7" \
+  assert_eq "H-064: in $flow the steps that always run" "$nalways" \
     "$(printf '%s\n' "$steps" | awk -F '\t' '$3 == "always"' | wc -l | tr -d ' ')"
+  [ "$flow" != gsd ] || assert_eq "home#173: in gsd the quick step runs on the quick path, plan, execute and verify on the full path" \
+    "execute:full plan:full quick:quick verify:full" \
+    "$(printf '%s\n' "$steps" | awk -F '\t' '$3 == "quick" || $3 == "full" { print $2 ":" $3 }' | sort | tr '\n' ' ' | sed 's/ $//')"
 
   all=""
-  for step in $cycle; do
+  for step in $fcycle; do
     rc=0; out=$(render "$flow" worker --step "$step" 2>&1) || rc=$?
     assert_eq "H-064: $flow worker prompt renders for step $step" "0" "$rc"
     assert_contains "H-064: $flow worker prompt for $step carries its step id" "$out" "($step)"
@@ -46,7 +52,7 @@ for flow in gsd basic; do
     "$(printf '%s' "$all" | grep -oE '\{\{|\}\}' || true)"
   assert_contains "H-064: the $flow worker prompt carries the ticket text" "$all" "ticket body line 1
 line 2"
-  assert_contains "H-064: the $flow validator prompt lists the cycle" "$out" "8. Shipping"
+  assert_contains "H-064: the $flow validator prompt lists the cycle" "$out" "$last"
 done
 
 # S8-16a: every step of `basic` is written out (a prompt file of its own, with real text).
@@ -58,7 +64,7 @@ done
 
 # Shipped templates are plain ASCII and hold no double-brace token.
 tpl=$(cd "$HO_PLUGIN_ROOT" && find prompts flows -type f -name '*.md' 2>/dev/null | sort || true)
-assert_eq "H-064 D41: 2 flow role prompts, the orchestrator and watcher prompts, 16 step prompts and the requirements block ship" "21" "$(printf '%s\n' "$tpl" | grep -c . || true)"
+assert_eq "H-064 D41: 2 flow role prompts, the orchestrator and watcher prompts, 17 step prompts and the requirements block ship" "22" "$(printf '%s\n' "$tpl" | grep -c . || true)"
 assert_eq "H-064: shipped templates hold no double-brace token" "" \
   "$(cd "$HO_PLUGIN_ROOT" && grep -lE '\{\{|\}\}' $tpl /dev/null || true)"
 assert_eq "H-064: shipped templates are plain ASCII" "" \

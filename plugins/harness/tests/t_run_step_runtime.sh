@@ -31,7 +31,7 @@ i=0; while ! grep -q '^exec' "$HO_FAKE_CODEX_LOG" 2>/dev/null && [ "$i" -lt 50 ]
 line=$(grep "^exec" "$HO_FAKE_CODEX_LOG" 2>/dev/null | head -n 1 || true)
 assert_contains "H-075: the second runtime's launcher runs its non-interactive command" "$line" "exec"
 assert_contains "D37-RUNTIME-2: a review step on it runs read-only" "$line" "--sandbox	read-only"
-assert_contains "H-150: it gets the role's model for that runtime" "$line" "-m	sol"
+case $line in *"-m	"*) bad "home#173: a role mapped to default passes no model flag to Codex" "$line" ;; *) ok "home#173: a role mapped to default passes no model flag to Codex" ;; esac
 assert_contains "H-075: it gets the step's prompt" "$line" "step code-review"
 assert_eq "H-075: the main runtime gets no launch for that step" "$nclaude" "$(wc -l < "$base/claude.log" | tr -d ' ')"
 i=0; out=""

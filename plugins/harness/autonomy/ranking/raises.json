@@ -9,7 +9,7 @@
     "autonomy.merge": {"kind": "order", "order": ["never", "classifier", "always"]},
     "autonomy.post_merge": {"kind": "order", "order": [false, true]},
     "autonomy.deploy_production": {"kind": "order", "order": [false, true]},
-    "autonomy.remarks": {"kind": "order", "order": ["human", "fix"]},
+    "autonomy.remarks": {"kind": "order", "order": ["human", "fix", "note"]},
     "autonomy.allow_zero_tests": {"kind": "order", "order": [false, true]},
     "autonomy.always_human_paths": {"kind": "remove"},
     "session.permissions": {"kind": "order", "order": ["dontAsk", "acceptEdits", "auto", "bypass"]},

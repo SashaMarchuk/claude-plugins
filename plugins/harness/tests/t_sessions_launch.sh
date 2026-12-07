@@ -43,14 +43,14 @@ assert_eq "#129: the session record names it too" "$user" "$(rec w1 '.user_dir /
 # A launched session may not have the plugin installed, so the hooks ride in the settings file the
 # engine passes to every session, next to the status line, built from hooks/hooks.json.
 sl="$run/status-line-settings.json"
-seven_sorted="PostToolUse PostToolUseFailure PreToolUse SessionEnd SessionStart Stop StopFailure"
+seven_sorted="Notification PostToolUse PostToolUseFailure PreToolUse SessionEnd SessionStart Stop StopFailure"
 assert_contains "H-089: the session starts with the run settings file" "$args" "--settings	$sl"
 assert_contains "D28: the run settings file keeps the status line record command" "$(jq -r '.statusLine.command // ""' "$sl")" "limits record"
-assert_eq "H-089 (H-142): the run settings file declares the seven hook events" "$seven_sorted" \
+assert_eq "H-089 (H-142): the run settings file declares the eight hook events" "$seven_sorted" \
   "$(jq -r '.hooks // {} | keys | join(" ")' "$sl")"
 assert_eq "H-089 (D42l): every hook in the run settings file has a 2 s limit" "2" \
   "$(jq -r '[.hooks // {} | .[][].hooks[].timeout] | unique | map(tostring) | join(",")' "$sl")"
-assert_eq "H-089 (H-142): each event calls the plugin's own hook script by absolute path with its name" "7" \
+assert_eq "H-089 (H-142): each event calls the plugin's own hook script by absolute path with its name" "8" \
   "$(jq -r --arg s "'$HO_PLUGIN_ROOT/hooks/liveness-hook.sh'" '.hooks // {} | to_entries
     | map(.key as $k | select(.value | length == 1 and (.[0].hooks | length == 1) and .[0].hooks[0].type == "command"
       and .[0].hooks[0].command == ($s + " " + $k + " run-settings"))) | length' "$sl")"

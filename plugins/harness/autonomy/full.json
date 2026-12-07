@@ -9,6 +9,6 @@
   "merge": "always",
   "post_merge": true,
   "deploy_production": false,
-  "remarks": "fix",
+  "remarks": "note",
   "allow_zero_tests": false
 }

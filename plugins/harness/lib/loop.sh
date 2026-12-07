@@ -176,6 +176,8 @@ ho_loop_verdict_check() {
   sid=$(printf '%s' "$snap" | jq -r .session_id)
   why=$(ho_loop_author_ok "$sid" "$worker") || { HO_LOOP_VWHY="the verdict for $sha is not from the independent validator: $why"; return 1; }
   first=$(printf '%s' "$snap" | jq -r '.text | split("\n")[0]')
+  # home#173: under remarks: note, "passed with remarks" is a pass whose remarks are notes.
+  if [ "$first" = "passed with remarks" ] && ho_au_remarks_note; then first=passed; fi
   [ "$first" = passed ] || { HO_LOOP_VWHY="the verdict for $sha is not \"passed\" (first line: ${first:0:60})"; return 1; }
   # The remarks path (H-058, D37-VERIFICATION-6, lib/verify.sh): a lane handed to a human never
   # merges by itself, and after fix rounds only a validator session not used in a round counts.
@@ -558,9 +560,16 @@ ho_loop_lock_take() {
 # which stops the gate, rolls back as far as it safely can, releases its lock and exits 75; the
 # caller then returns that code. So a killed caller never leaves a merge running behind it.
 ho_loop_merge() {
-  local lane=${1-} mpid rc
   [ $# -eq 1 ] || { ho_loop_usage; return 64; }
-  ho_loop_lane_ok "$lane" || return 65
+  ho_loop_lane_ok "$1" || return 65
+  ho_loop_locked ho_loop_merge_locked "$1"
+}
+
+# ho_loop_locked <function> [args]: runs the function under the run's merge lock, in a child that
+# a signal reaches; returns its exit code.
+ho_loop_locked() {
+  local fn=$1 mpid rc
+  shift
   # Armed before the fork, so a signal that comes before the PID is known is passed on too.
   mpid=""
   ho_loop_caller_sig=0
@@ -581,7 +590,7 @@ ho_loop_merge() {
           if [ "$held" = 1 ] && [ "$(cat "$HO_LOOP_LOCK/pid" 2>/dev/null || true)" = "$me" ]; then rm -rf "$HO_LOOP_LOCK"; fi
           exit "$ho_loop_rc"' EXIT
     if ho_loop_lock_take "$HO_LOOP_LOCK" "$me"; then held=1; else ho_loop_rc=$?; exit "$ho_loop_rc"; fi
-    if ho_loop_merge_locked "$lane"; then ho_loop_rc=0; else ho_loop_rc=$?; fi
+    if "$fn" "$@"; then ho_loop_rc=0; else ho_loop_rc=$?; fi
     exit "$ho_loop_rc"
   ) &
   mpid=$!
@@ -592,6 +601,40 @@ ho_loop_merge() {
   done
   trap - TERM INT HUP
   return "$rc"
+}
+
+# ---- refresh: the integration branch takes the remote target's new commits (home#173) ----------
+# The eval of 06.12 lost hours to an integration branch frozen at run start: merges a person made
+# on the target were invisible, lanes went stale and PRs conflicted. Before each new lane the
+# orchestrator calls refresh: under the merge lock it fetches git.target (or the stage branch)
+# from git.remote and merges it into the integration branch, which keeps the run's own merges.
+# 0 merged, 69 nothing new, 70 not done (a conflict, which is aborted, or a branch that is not
+# clean or not at its recorded tip), 75 stopped.
+ho_loop_refresh_locked() {
+  local ij="$HO_RUN_DIR/integration.json" iwt branch old cur remote target up new
+  [ "$ho_loop_sig" -eq 0 ] || return 75
+  [ -f "$ij" ] || { ho_loop_err "run $HO_RUN_ID has no integration branch"; return 65; }
+  iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && old=$(ho_loop_field "$ij" tip) \
+    || { ho_loop_err "integration.json is unreadable"; return 65; }
+  [ "$(git -C "$iwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$branch" ] || { ho_loop_err "$branch is not checked out in $iwt"; return 70; }
+  cur=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 70
+  [ "$cur" = "$old" ] || { ho_loop_err "$branch is at $cur, not at its recorded tip $old; no refresh"; return 70; }
+  [ -z "$(git -C "$iwt" status --porcelain 2>/dev/null)" ] || { ho_loop_err "the integration worktree is not clean; no refresh"; return 70; }
+  remote=$(ho_ship_remote) || return 78
+  target=$(ho_ship_base) || return 78
+  git -C "$iwt" fetch -q "$remote" "refs/heads/$target" 2>/dev/null || { ho_loop_err "cannot fetch $target from $remote"; return 70; }
+  up=$(git -C "$iwt" rev-parse -q --verify FETCH_HEAD) || return 70
+  if git -C "$iwt" merge-base --is-ancestor "$up" "$old" 2>/dev/null; then return 69; fi
+  if ! git -C "$iwt" merge -q --no-edit -m "refresh: $remote/$target at $up into $branch" "$up" >/dev/null 2>&1; then
+    git -C "$iwt" merge --abort >/dev/null 2>&1 || git -C "$iwt" reset -q --hard "$old" >/dev/null 2>&1 || true
+    ho_loop_ledger integration-refresh-conflict branch "$branch" tip "$old" upstream "$up" || true
+    ho_loop_err "$remote/$target does not merge cleanly into $branch; the branch stays at $old"
+    return 70
+  fi
+  new=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 70
+  jq --arg tip "$new" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
+  ho_loop_ledger integration-refreshed branch "$branch" base "$old" tip "$new" upstream "$up" || return 1
+  printf 'refreshed %s from %s/%s: %s\n' "$branch" "$remote" "$target" "$new"
 }
 
 ho_loop_status() {
@@ -612,6 +655,8 @@ usage: harness loop <run-dir> <verb> [args]
   merge <lane>                                 merge only on a "passed" verdict of the validator,
                                                clean trees and checked tips; confirmed through
                                                git; gate re-run
+  refresh                                      merge the remote target's new commits into the
+                                               integration branch (before a new lane)
   status                                       the integration tip and the confirmed merges
 exit: 64 usage, 65 refused, 69 no-op, 70 not confirmed or left for a person, 72 gate failed,
       75 run stopped, merge stopped by a signal or merge lock held by another merge,
@@ -632,6 +677,7 @@ ho_loop_main() {
     ready) ho_loop_ready "$@" || rc=$? ;;
     verdict) ho_loop_verdict "$@" || rc=$? ;;
     merge) ho_loop_merge "$@" || rc=$? ;;
+    refresh) [ $# -eq 0 ] || { ho_loop_usage; exit 64; }; ho_loop_locked ho_loop_refresh_locked || rc=$? ;;
     status) ho_loop_status || rc=$? ;;
     *) ho_loop_usage; rc=64 ;;
   esac

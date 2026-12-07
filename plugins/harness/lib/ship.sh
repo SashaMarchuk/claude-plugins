@@ -394,6 +394,11 @@ ho_ship_merged() {
     fi
     ho_ledger_append smoke-passed lane "$lane" ticket "$S_TICKET"
     printf 'smoke test passed\n'
+  elif ho_ship_au post-merge "$S_TICKET" 2>/dev/null; then
+    # home#173 (owner, 07.12: «Лише попередження»): a profile that runs post-merge steps with no
+    # smoke test set warns once per merge and goes on; the ticket still completes.
+    ho_ledger_append smoke-not-set lane "$lane" ticket "$S_TICKET" why "no smoke test is set (smoke.use in the user config); the merge was not checked after it landed"
+    printf 'warning: no smoke test is set (smoke.use in the user config %s); the merge of PR #%s was not checked after it landed\n' "$(ho_user_config)" "$S_PR"
   fi
   # D11: done, and closed unless close_on_merge is false.
   close=$(ho_cfg '.close_on_merge' true) || return 78

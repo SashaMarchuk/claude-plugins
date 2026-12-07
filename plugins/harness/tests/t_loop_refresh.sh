@@ -1,0 +1,41 @@
+# home#173 (owner 07.12, Q11 «Так, одразу після відповідей»: a fresh branch at lane start):
+# `loop refresh` merges the remote target's new commits into the run's integration branch under
+# the merge lock: 0 merged, 69 nothing new, 70 a conflict (aborted, the branch stays as it was).
+h="$HO_PLUGIN_ROOT/bin/harness"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+base=$(cd -P "$PWD" && pwd)
+git init -q --bare -b main "$base/remote.git"
+git clone -q "$base/remote.git" "$base/proj" 2>/dev/null
+proj="$base/proj"
+mkdir -p "$proj/.harness" "$base/user"
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"draft-pr"}}' > "$proj/.harness/config.json"
+printf '.harness/\n' >> "$proj/.git/info/exclude"
+printf 'base\n' > "$proj/shared.txt"
+git -C "$proj" add shared.txt && git -C "$proj" commit -qm base && git -C "$proj" push -q origin main
+export HO_PROJECT_DIR="$proj" HO_USER_DIR="$base/user"
+select_config "$proj"
+run=$("$h" run new)
+"$h" loop "$run" integration --repo "$proj" --base main --worktree "$base/int" >/dev/null
+iwt=$(jq -r .worktree "$run/integration.json")
+# push <file> <content>: a commit someone else merged on the remote target.
+git clone -q "$base/remote.git" "$base/other" 2>/dev/null
+push() { printf '%s\n' "$2" > "$base/other/$1"; git -C "$base/other" add "$1"; git -C "$base/other" commit -qm "other $1"; git -C "$base/other" push -q origin main; }
+
+rc=0; "$h" loop "$run" refresh >/dev/null 2>&1 || rc=$?
+assert_eq "home#173: with nothing new on the target, refresh changes nothing (69)" 69 "$rc"
+push new.txt hello
+rc=0; out=$("$h" loop "$run" refresh 2>&1) || rc=$?
+assert_eq "home#173: refresh merges the target's new commit (0)" 0 "$rc"
+assert_eq "home#173: the integration branch now holds it" hello "$(cat "$iwt/new.txt" 2>/dev/null)"
+assert_eq "home#173: the recorded tip follows the branch" "$(git -C "$iwt" rev-parse HEAD)" "$(jq -r .tip "$run/integration.json")"
+assert_eq "home#173: one integration-refreshed ledger line" 1 "$(jq -c 'select(.kind == "integration-refreshed")' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+# A run-side change and a target change to the same line conflict: the branch stays as it was.
+printf 'run side\n' > "$iwt/shared.txt"; git -C "$iwt" commit -qam "run side"
+jq --arg t "$(git -C "$iwt" rev-parse HEAD)" '.tip = $t' "$run/integration.json" > "$base/i.json" && mv "$base/i.json" "$run/integration.json"
+before=$(git -C "$iwt" rev-parse HEAD)
+push shared.txt "target side"
+rc=0; "$h" loop "$run" refresh >/dev/null 2>&1 || rc=$?
+assert_eq "home#173: a conflict is not merged (70)" 70 "$rc"
+assert_eq "home#173: after a conflict the branch stays at its tip" "$before" "$(git -C "$iwt" rev-parse HEAD)"
+assert_eq "home#173: after a conflict the worktree is clean" "" "$(git -C "$iwt" status --porcelain)"
+assert_eq "home#173: the conflict has its ledger line" 1 "$(jq -c 'select(.kind == "integration-refresh-conflict")' "$run/ledger.jsonl" | wc -l | tr -d ' ')"

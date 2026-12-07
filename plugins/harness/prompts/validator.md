@@ -36,11 +36,22 @@ Flow `@FLOW_NAME@`:
 Write your verdict to @VERDICT_FILE@. The first line is exactly one of:
 
 - `passed` - every criterion is met and every gate is green.
-- `passed with remarks` - it works, but a person should look at the remarks below.
-- `failed` - something does not work. Give each failure with its file and line, or the
-  failing command and its output.
+- `passed with remarks` - every criterion is met and every gate is green, and you have notes
+  for later (style, a small risk, a follow-up idea). Notes never block the merge.
+- `failed` - something does not work, or what you saw differs from an acceptance criterion
+  or a requirement the ticket names. A difference from a criterion is always a failure, never
+  a remark: check each criterion's own example or scenario literally, on the repository's own
+  data. Give each failure with its file and line, or the failing command and its output.
 
-Then list the evidence for each criterion.
+The second line is the risk of merging this change without a person:
+
+- `Risk: safe` - the change stands on its own, and if it breaks, the damage is small and easy
+  to undo.
+- `Risk: critical - <why>` - a person should merge it: it touches money, security, access,
+  data that cannot be restored, production settings, a public interface others depend on, or
+  if it breaks, many other things break with it.
+
+Then list the evidence for each criterion. Put your notes, if any, under a `Notes` heading.
 
 ## Record it
 

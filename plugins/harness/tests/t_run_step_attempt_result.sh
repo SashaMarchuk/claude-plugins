@@ -4,12 +4,12 @@
 # model's outcome, never the file the failed attempt left behind.
 RUN_STEPS='["plan","code-review"]'
 RUN_FLOW_EDIT='.steps |= map(if .id == "code-review" then . + {runtime: "codex", kind: "review"} else . end)'
-RUN_CONFIG_EDIT='.models.worker = "checker|standard"'
+RUN_CONFIG_EDIT='.models.worker = "luna|sol"'
 export HO_FAKE_CODEX_LOG="$PWD/codex.log"
 mkdir -p "$PWD/bin"
 real_codex=$(command -v codex)
-# The first model (the checker role's) writes a passing result file, then fails at once; the
-# second model (the standard role's) prints a failing verdict and exits 0.
+# The first model (luna) writes a passing result file, then fails at once; the
+# second model (sol) prints a failing verdict and exits 0.
 cat > "$PWD/bin/codex" <<SH
 #!/bin/bash
 "$real_codex" "\$@" || exit \$?

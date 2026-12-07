@@ -14,7 +14,7 @@ line() {
   local t=$(($(date +%s) - $1))
   jq -cn --argjson t "$t" --arg sid "$2" --arg e "$3" --arg id "${4-}" --arg err "${5-}" '{t: $t, ts: ($t | todate),
     event: $e, session_id: $sid} + (if $id != "" then {tool: "Bash", tool_use_id: $id} else {} end)
-    + (if $err != "" then {error: $err} else {} end)' >> "$hlog"
+    + (if $err != "" and $e == "Notification" then {notice: $err} elif $err != "" then {error: $err} else {} end)' >> "$hlog"
 }
 
 # ---- the launcher marks each session it starts (D37-SESSIONS-2) ----
@@ -26,13 +26,13 @@ assert_eq "H-089 (D37-SESSIONS-2): the launcher marks the session with the run's
 cfg '.liveness.hook_events = ["Stop", "PreToolUse", "NotAnEvent"]'
 HO_FAKE_CLAUDE_SHOW_ENV=HO_HOOK_EVENTS launch w0 >/dev/null
 i=0; while ! grep -q '^env HO_HOOK_EVENTS=' "$HO_FAKE_CLAUDE_LOG" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-assert_eq "H-089 (D37-SESSIONS-2): liveness.hook_events reaches the hook, kept to the seven events" "env HO_HOOK_EVENTS=PreToolUse Stop" \
+assert_eq "H-089 (D37-SESSIONS-2): liveness.hook_events reaches the hook, kept to the eight events" "env HO_HOOK_EVENTS=PreToolUse Stop" \
   "$(grep '^env HO_HOOK_EVENTS=' "$HO_FAKE_CLAUDE_LOG" | tail -n 1)"
 cfg 'del(.liveness)'
 HO_FAKE_CLAUDE_SHOW_ENV=HO_HOOK_EVENTS launch w00 >/dev/null
 i=0; while [ "$(grep -c '^env HO_HOOK_EVENTS=' "$HO_FAKE_CLAUDE_LOG" 2>/dev/null)" -lt 2 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-assert_eq "H-089 (D37-SESSIONS-2): by default all seven events are on" \
-  "env HO_HOOK_EVENTS=SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd" \
+assert_eq "H-089 (D37-SESSIONS-2): by default all eight events are on" \
+  "env HO_HOOK_EVENTS=SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd Notification" \
   "$(grep '^env HO_HOOK_EVENTS=' "$HO_FAKE_CLAUDE_LOG" | tail -n 1)"
 
 # ---- no hook log: the facts of T12 stay, and quiet is not judged ----
@@ -55,6 +55,30 @@ assert_eq "H-089 (D37-SESSIONS-2): a PreToolUse with no closing record is an ope
 assert_eq "H-089: a recent event is not quiet" false "$(printf '%s' "$out" | jq -r .quiet)"
 touch -t "$(date -v-3H '+%Y%m%d%H%M' 2>/dev/null || date -d '-3 hours' '+%Y%m%d%H%M')" "$hlog"
 assert_eq "H-105: the age never comes from the file's mtime" false "$(hk w1 .quiet)"
+
+# ---- home#173: a permission prompt with no later event is a wait on a person ----
+: > "$hlog"
+line 400 "$sid" PreToolUse toolu_p
+line 300 "$sid" Notification "" permission_prompt
+out=$(st w1)
+assert_eq "home#173: a permission prompt with nothing after it is a wait on a person" "true" \
+  "$(printf '%s' "$out" | jq -r '.hooks.permission_wait_seconds >= 299 and .hooks.permission_wait_seconds <= 310')"
+line 10 "$sid" PostToolUse toolu_p
+assert_eq "home#173: a later tool event ends the wait" null "$(hk w1 .hooks.permission_since)"
+: > "$hlog"
+line 300 "$sid" Notification "" idle_prompt
+assert_eq "home#173: another notification type is no permission wait" null "$(hk w1 .hooks.permission_since)"
+# The watch script raises one alert per prompt after liveness.permission_alert_minutes (3).
+: > "$hlog"
+line 120 "$sid" Notification "" permission_prompt
+"$h" watch "$run" permission-check >/dev/null 2>&1
+assert_eq "home#173: a wait shorter than 3 minutes raises nothing" 0 "$(jq -c 'select(.kind == "owner-action")' "$run/ledger.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
+: > "$hlog"
+line 240 "$sid" Notification "" permission_prompt
+"$h" watch "$run" permission-check >/dev/null 2>&1
+"$h" watch "$run" permission-check >/dev/null 2>&1
+assert_eq "home#173: a wait of 4 minutes raises one owner action, once" 1 \
+  "$(jq -c 'select(.kind == "owner-action" and (.title | test("permission")))' "$run/ledger.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
 
 # ---- the quiet flag of D20: no hook event for 15 minutes ----
 : > "$hlog"

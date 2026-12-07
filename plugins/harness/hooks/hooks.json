@@ -1,5 +1,5 @@
 {
-  "description": "Liveness hooks (H-089, D37-SESSIONS-2, D42l): seven events, one script, a 2 s limit. The script acts only in sessions the harness launched.",
+  "description": "Liveness hooks (H-089, D37-SESSIONS-2, D42l): eight events, one script, a 2 s limit. The script acts only in sessions the harness launched.",
   "hooks": {
     "SessionStart": [
       {
@@ -73,6 +73,17 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/liveness-hook.sh\" SessionEnd",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/liveness-hook.sh\" Notification",
             "timeout": 2
           }
         ]

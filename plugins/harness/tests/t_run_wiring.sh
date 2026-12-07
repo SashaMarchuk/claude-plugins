@@ -206,7 +206,7 @@ assert_contains "H-055: the validator prompt gives the verdict command for the e
 # The validator does its part from inside its session.
 vs=$(sid_of "v$t")
 HO_SESSION_NAME=v$t HO_SESSION_ID=$vs "$h" verify "$run" tests "t$t" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
-printf 'passed\ngreeting.txt says hello\n' > "$run/orch/$t/verdict.md"
+printf 'passed\nRisk: safe\ngreeting.txt says hello\n' > "$run/orch/$t/verdict.md"
 HO_SESSION_NAME=v$t HO_SESSION_ID=$vs "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" < "$run/orch/$t/verdict.md" >/dev/null
 out=$(tick)
 assert_contains "H-055: the tick reads the validator's passed verdict" "$out" "verdict $t passed"
@@ -265,7 +265,7 @@ for i in $(seq 1 14); do
   if [ -n "$v" ] && [ ! -f "$run/verdicts/t$t2/$(rec "$t2" .sha).json" ]; then
     vsid=$(sid_of "$v")
     HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" verify "$run" tests "t$t2" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
-    printf 'passed\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t2" --sha "$(rec "$t2" .sha)" >/dev/null
+    printf 'passed\nRisk: safe\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t2" --sha "$(rec "$t2" .sha)" >/dev/null
   fi
   pf="$HO_FAKE_GH_DIR/prs/2.json"
   [ ! -f "$pf" ] || { jq '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"; }

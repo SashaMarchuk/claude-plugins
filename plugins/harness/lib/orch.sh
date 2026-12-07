@@ -250,6 +250,11 @@ ho_orch_gate_check() {
     ho_orch_err "profile $(printf '%s' "$prof" | jq -r .name) merges each ticket into the run's integration branch, and every merge runs the gate; configure the gate (gate.use, with its command in gate.list of the user config $(ho_user_config)) before the run starts"
     return 78
   }
+  # home#173 (owner, 07.12: «Лише попередження»): a profile that merges and runs post-merge steps
+  # with no smoke test set starts, with one warning; each merge warns again (lib/ship.sh).
+  if [ "$(printf '%s' "$prof" | jq -r '.merge != "never" and .post_merge == true')" = true ] && [ -z "$(ho_cfg '.smoke.use' '' 2>/dev/null)" ]; then
+    ho_orch_err "warning: profile $(printf '%s' "$prof" | jq -r .name) merges by itself, but no smoke test is set (smoke.use in the user config $(ho_user_config)); merges will not be checked after they land"
+  fi
 }
 
 # A start refused after the run was created ends that run, so the next start does not resume a
@@ -269,6 +274,81 @@ ho_orch_steps() {
   ho_orch_h flow steps "$(ho_orch_get "$1" flow)" | awk -F '\t' '{ print $2 "\t" $3 }'
 }
 
+# ho_orch_on_path <ticket> <when>: 0 when a step with that "when" runs on the ticket's path
+# (home#173): "quick" steps only on the quick path, "full" steps on any other (the default).
+ho_orch_on_path() {
+  case $2 in
+    quick) [ "$(ho_orch_get "$1" path)" = quick ] ;;
+    full) [ "$(ho_orch_get "$1" path)" != quick ] ;;
+    *) return 0 ;;
+  esac
+}
+
+# ---- the path vote (home#173) ----------------------------------------------------------------
+# Owner, 07.12: «Оркестратор визначає, методом голосування. Де будуть 3 моделі голосувати. Тобто
+# три незалежні агенти.» When the ticket's flow has a "quick" or "full" step, three judges on three
+# models (path_vote.voters, default the roles strong, standard and advisor) each read the ticket
+# and answer quick or full; two quick votes make the quick path, anything else the full path.
+# Like the readiness judge (lib/intake.sh), each judge runs with no tools, in an empty folder, on
+# the ticket text as untrusted data, with a time limit (path_vote.timeout_seconds, default 180).
+# The three run at the same time; the pickup waits for them.
+ho_orch_vote_needed() {
+  ho_orch_steps "$1" | awk -F '\t' '$2 == "quick" || $2 == "full" { f = 1 } END { exit !f }'
+}
+ho_orch_vote() {
+  local t=$1 prof voters v m ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
+  d="$(ho_orch_dir)/$t/vote"
+  rm -rf "$d"; mkdir -p "$d" || return 1
+  prof=$(ho_runtime_profile) || return 1
+  jq -e '.sandbox["no-tools"] | type == "array" and length > 0' "$prof" >/dev/null 2>&1 || none=1
+  # Exactly three judges, always: a list that is not three different role names is ignored, and
+  # the time limit is at most 600 s, so a config change cannot start more paid runs (see the
+  # security review of PR #187).
+  timeout=$(ho_cfg_int '.path_vote.timeout_seconds' 180) || timeout=180
+  [ "$timeout" -ge 1 ] 2>/dev/null && [ "$timeout" -le 600 ] || timeout=180
+  voters=$(ho_cfg '.path_vote.voters | if type == "array" and length == 3 and (map(strings | select(test("^[a-z0-9][a-z0-9-]{0,30}$"))) | unique | length) == 3 then join(" ") else empty end' '') || voters=""
+  [ -n "$voters" ] || voters="strong standard advisor"
+  ticket=$(ho_orch_text "$t")
+  prompt=$(while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$line" = "@TICKET@" ]; then printf '%s\n' "$ticket"; else printf '%s\n' "$line"; fi
+  done < "$HO_ROOT/templates/path-vote-prompt.md")
+  for v in $voters; do
+    i=$((i + 1))
+    m=$(ho_model_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || m=""
+    [ "$m" != '*' ] || m=""
+    printf '%s\n' "$v${m:+ ($m)}" > "$d/$i.who"
+    local -a argv=()
+    while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$(ho_session_new_id)" --arg p "$prompt" --arg none "$none" --arg m "$m" '
+      [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
+      + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
+      + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
+      | .[] | ., "\u0000"' "$prof")
+    mkdir -p "$d/cwd$i"
+    (cd "$d/cwd$i" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
+      pid=$HO_GROUP_PID; k=0
+      while kill -0 "$pid" 2>/dev/null && [ "$k" -lt $((timeout * 5)) ]; do sleep 0.2; k=$((k + 1)); done
+      if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; echo 124 > "$d/$i.rc"; exit 124; fi
+      rc=0; wait "$pid" || rc=$?
+      echo "$rc" > "$d/$i.rc") &
+    pids="$pids $!"
+  done
+  for v in $pids; do wait "$v" 2>/dev/null || true; done
+  i=0
+  for v in $voters; do
+    i=$((i + 1))
+    a=$(LC_ALL=C tr -d '\r' < "$d/$i.out" 2>/dev/null | jq -rR 'fromjson? | select(type == "object") | .path | select(. == "quick" or . == "full")' 2>/dev/null | tail -n 1)
+    # A judge that failed or timed out has no vote, whatever it printed.
+    [ "$(cat "$d/$i.rc" 2>/dev/null)" = 0 ] || a=""
+    [ -n "$a" ] || a=none
+    [ "$a" != quick ] || quick=$((quick + 1))
+    votes="$votes${votes:+, }$(cat "$d/$i.who"): $a"
+  done
+  rm -rf "$d"/cwd*
+  [ "$quick" -lt 2 ] || path=quick
+  ho_orch_set "$t" '.path = $p | .path_votes = $v' --arg p "$path" --arg v "$votes"
+  ho_ledger_append path-vote ticket "$t" path "$path" votes "$votes"
+}
+
 # ho_orch_next_step <ticket> [after]: the next step to run, or nothing.
 ho_orch_next_step() {
   local t=$1 after=${2-} seen=0 id when q
@@ -278,6 +358,7 @@ ho_orch_next_step() {
     [ -n "$id" ] || continue
     if [ "$seen" -eq 0 ]; then [ "$id" = "$after" ] && seen=1; continue; fi
     [ "$when" = questions ] && [ "$q" != true ] && continue
+    ho_orch_on_path "$t" "$when" || continue
     printf '%s\n' "$id"; return 0
   done <<EOF
 $(ho_orch_steps "$t")
@@ -317,6 +398,9 @@ ho_orch_claim() {
   local ibr
   ibr=$(jq -r .branch "$HO_RUN_DIR/integration.json")
   mkdir -p "$HO_RUN_DIR/worktrees"
+  # home#173: a new lane starts from a fresh base: the integration branch first takes what was
+  # merged on the remote target since (a conflict leaves it as it was, with a ledger line).
+  [ -d "$wt" ] || ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
   if [ ! -d "$wt" ]; then
     git -C "$HO_PROJECT_DIR" worktree add -q -b "$branch" "$wt" "$ibr" >/dev/null 2>&1 \
       || { ho_orch_err "cannot create the worktree of ticket $t"; return 1; }
@@ -325,6 +409,7 @@ ho_orch_claim() {
     --arg bsha "$(git -C "$wt" rev-parse HEAD)" \
     '{schemaVersion: 2, ticket: $t, lane: $lane, worktree: $wt, branch: $br, base: $base, base_sha: $bsha, flow: $flow, title: $title,
       phase: "step", step: "", session: "", questions: false}' | ho_atomic_write "$(ho_orch_rec "$t")" || return 1
+  if ho_orch_vote_needed "$t"; then ho_orch_vote "$t" || ho_orch_set "$t" '.path = "full" | .path_votes = "the vote could not run"'; fi
   ho_orch_set "$t" '.step = $s' --arg s "$(ho_orch_next_step "$t")" || return 1
   ho_ledger_append orch-claim ticket "$t" lane "$lane" flow "$flow"
 }
@@ -341,6 +426,7 @@ ho_orch_rearm() {
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
     [ "$when" = questions ] && [ "$q" != true ] && continue
+    ho_orch_on_path "$t" "$when" || continue
     printf '%s\n' "$id"
   done)
   local cs before="" st r
@@ -391,6 +477,22 @@ ho_orch_close() { # <base>: the task of that session ended (H-081)
   s=$(ho_orch_session "$1")
   [ -n "$s" ] || return 0
   ho_orch_h lifecycle "$HO_RUN_DIR" done "$s" >/dev/null 2>&1 || true
+  # home#173: a held close kept the worker slot up to an hour in the eval of 06.12. The slot is
+  # given back at once when the session is gone, or when its hook log proves the turn ended
+  # with no tool call open (the process then waits idle and costs nothing). A session that is
+  # still busy keeps its slot (security review of PR #187). The close is tried again as
+  # before.
+  if [ -f "$HO_RUN_DIR/slots/worker/$s.json" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null)" != closed ]; then
+    local st
+    st=$(ho_orch_h session "$HO_RUN_DIR" status "$s" 2>/dev/null | jq -r '
+      if .liveness == "dead" or .liveness == "closed" then "gone"
+      elif .hooks.last_event == "Stop" and ((.hooks.open_tools // [1]) | length) == 0 then "idle"
+      else "busy" end' 2>/dev/null) || st=busy
+    if [ "$st" = gone ] || [ "$st" = idle ]; then
+      ho_slot_give worker "$s"
+      ho_ledger_append slot-given-at-task-end holder "$s" session "$st"
+    fi
+  fi
 }
 
 # ho_orch_notes_pending <ticket>: 0 when an accepted change (intake, H-023) has not reached a
@@ -411,7 +513,13 @@ ho_orch_notes_pending() {
 # (D37-INTAKE-6). Agent decision (D37): the step "execute" when the flow has it on, else the
 # flow's first step; the flow schema gets no new key.
 ho_orch_exec_step() {
-  ho_orch_steps "$1" | awk -F '\t' '$1 == "" { next } !f { f = $1 } $1 == "execute" { x = 1 } END { print (x ? "execute" : f) }'
+  local p
+  p=$(ho_orch_get "$1" path)
+  # home#173: on the quick path the "quick" step (when the flow has one) is the execution step.
+  ho_orch_steps "$1" | awk -F '\t' -v p="$p" '$1 == "" { next } !f { f = $1 }
+    $1 == "quick" && $2 == "quick" && p == "quick" { q = 1 }
+    $1 == "execute" && ((p == "quick" && $2 != "full") || (p != "quick" && $2 != "quick")) { x = 1 }
+    END { print (q ? "quick" : (x ? "execute" : f)) }'
 }
 
 # ho_orch_step_pos <ticket> <step>: the step's place in the flow (1 is first), 0 when not found.
@@ -551,6 +659,11 @@ ho_orch_launch_step1() {
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
     --set WORKDIR "$wt" --set STEP_RESULT_FILE "$res" > "$prompt" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the worker prompt of step $s cannot be rendered (exit $rc)"; return 0; }
+  # home#173: the path the vote chose goes with every step of the ticket.
+  if [ -n "$(ho_orch_get "$t" path)" ]; then
+    printf '\n## Path\n\nThe orchestrator\047s vote chose the %s path for this ticket (%s).\n' \
+      "$(ho_orch_get "$t" path)" "$(ho_orch_get "$t" path_votes)" >> "$prompt"
+  fi
   # Changes accepted since the last step boundary go with the instructions (H-023).
   local line nf
   while IFS= read -r line; do
@@ -568,6 +681,10 @@ EOF
   [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
   rt=$(printf '%s' "$plan" | jq -r '.runtime')
   rtargs=(--runtime "$rt")
+  # home#173: the step's model role (flow "model"), unless the user config sets models.worker.
+  local smodel
+  smodel=$(printf '%s' "$plan" | jq -r '.model // ""')
+  [ -z "$smodel" ] || [ -n "$(ho_cfg '.models["worker"]' '' 2>/dev/null)" ] || rtargs+=(--model "$smodel")
   [ "$(printf '%s' "$plan" | jq -r '.mode + " " + .kind')" != "noninteractive review" ] || rtargs+=(--read-only)
   # H-165: the kept session takes this step when it still may and the step shares its key.
   local key
@@ -674,7 +791,8 @@ ho_orch_step_result() {
       ! { [ "$sx" = 0 ] && ho_orch_no_ui "$s" "$first"; } || first=pass
       case $sx:$first in
         0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
-        *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" > "$res" ;;
+        *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
+             "$(tail -n 3 "${srec%.json}.out.err" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | awk -v h="${HOME:-/nonexistent}" '{ n = index($0, h); while (n > 0 && length(h) > 1) { $0 = substr($0, 1, n - 1) "~" substr($0, n + length(h)); n = index($0, h) } print }' | cut -c1-200 | sed 's/^./; error output: &/')" > "$res" ;;
       esac
     fi
   fi
@@ -778,7 +896,8 @@ ho_orch_validate() {
         local rout
         rc=0; rout=$(ho_orch_h verify "$HO_RUN_DIR" remarks "$lane" 2>/dev/null) || rc=$?
         # Agent decision: the wiring runs no remarks fix round yet; a round the profile opens goes
-        # to a person, as remarks: human does (H-058).
+        # to a person, as remarks: human does (H-058). Under remarks: note the answer is "clean:"
+        # and the change merges (home#173).
         if [ "$rc" -eq 0 ] && [ "${rout#clean:}" != "$rout" ]; then ho_orch_set "$t" '.phase = "merge"'; echo "verdict $t passed"
         else ho_orch_block "$t" review "the verdict has remarks for a person"; fi ;;
       *) ho_orch_block "$t" blocked "the validator verdict is not a pass: ${first:0:200}" ;;
@@ -817,8 +936,12 @@ ho_orch_validate() {
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
   rc=0
+  # home#173 (the owner's model profile: acceptance on the strong role): the validator runs on it,
+  # unless the user config sets models.validator.
+  local -a vm=()
+  [ -n "$(ho_cfg '.models["validator"]' '' 2>/dev/null)" ] || vm=(--model strong)
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
-    --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
+    --prompt "$d/validator.prompt.md" --ticket "$t" ${vm[@]+"${vm[@]}"} >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
     0) ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
     73 | 74 | 75 | 76) echo "wait $t validator-launch $rc" ;;
@@ -928,6 +1051,48 @@ ho_orch_pr_paths() {
   printf '%s\n' "$names"
 }
 
+# ho_orch_risk <ticket>: "safe", or "critical: <why>" / "unknown: <why>" (home#173, owner 07.12:
+# «Сам вирішує, чи це безпечне злити, чи це щось критичне»). The independent validator judges
+# the risk on its verdict's "Risk:" line. A PR also carries every earlier ticket of the run that
+# its lane was cut on top of, so a change that holds a critical ticket not yet merged on the
+# remote is critical too: it waits for the person who merges that one.
+ho_orch_risk() {
+  local t=$1 sha f o osha olane r
+  r=$(ho_orch_own_risk "$t")
+  [ "$r" = safe ] || { printf '%s\n' "$r"; return 0; }
+  sha=$(ho_orch_get "$t" sha)
+  # Any other ticket of the run whose commit this one holds and whose own verdict is not safe
+  # (read from its saved verdict, so a ticket that never reached its PR counts too). Merged or
+  # not: a merge can be squashed or reverted later, so a ticket built on a critical change always
+  # waits for a person (security review of PR #187).
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
+    olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
+    [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
+    git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
+    [ "$(ho_orch_own_risk "$o")" != safe ] || continue
+    echo "critical: it holds ticket $o, whose change the validator judged critical"; return 0
+  done
+  echo safe
+}
+
+# ho_orch_own_risk <ticket>: the risk line of the ticket's own verdict: safe, "critical: <why>" or
+# "unknown: ..." when the verdict has none.
+ho_orch_own_risk() {
+  local t=$1 lane sha vf r
+  lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
+  vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
+  r=$(jq -r '.text | split("\n") | map(select(test("^\\s*Risk:"; "i")))[0] // ""
+    | sub("^\\s*Risk:\\s*"; ""; "i") | gsub("[[:cntrl:]]"; " ") | sub("\\s+$"; "")' "$vf" 2>/dev/null) || r=""
+  case $(printf '%s' "$r" | tr '[:upper:]' '[:lower:]') in
+    safe | safe. ) ;;
+    critical*) printf 'critical: %s\n' "$(printf '%s' "$r" | sed 's/^[A-Za-z]*[[:space:]]*[-:]*[[:space:]]*//' | cut -c1-160)"; return 0 ;;
+    *) echo "unknown: the verdict has no exact Risk: safe or Risk: critical line"; return 0 ;;
+  esac
+  echo safe
+}
+
 # The merge facts, from the engine's own records (agent decision; issue #110 "merge facts come
 # from a caller-supplied file").
 ho_orch_facts() {
@@ -945,8 +1110,11 @@ ho_orch_facts() {
   ci=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null \
     | jq -r '(.statusCheckRollup // []) as $c | if ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
   paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
+  local risk
+  risk=$(ho_orch_risk "$t")
   jq -n --arg v "$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)" --argjson tests "${tests:-null}" --arg ci "$ci" --argjson paths "${paths:-null}" \
-    '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths}' > "$out"
+    --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" \
+    '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why}' > "$out"
   printf '%s\n' "$out"
 }
 
@@ -995,6 +1163,21 @@ ho_orch_ship() {
   fi
   merge=$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')
   [ "$merge" != never ] || { ho_orch_end "$t"; return 0; }
+  # home#173: a change the validator judged critical (or one that holds such a change) waits for
+  # a person to merge it. The run goes on: later tickets build on the run's integration branch,
+  # which already holds this change.
+  local risk
+  risk=$(ho_orch_risk "$t")
+  if [ "$risk" != safe ]; then
+    # Like an always-a-human path (H-047), the ticket stays in the run: each tick asks git whether
+    # a person merged the PR, and then the ticket is done.
+    ho_orch_set "$t" '.phase = "wait-merge" | .human_merge = true | .risk = "critical" | .why = $w' --arg w "$risk"
+    ho_ledger_append owner-action title "merge PR #$(jq -r '.pr' "$HO_RUN_DIR/ship/$lane.json") of ticket $t" why "$risk" \
+      command "review and merge the PR" verify "the ticket is done after the merge"
+    echo "wait $t merge by a person ($risk)"
+    return 0
+  fi
+  ho_orch_set "$t" '.risk = "safe"'
   rc=0; ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
   [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
   case $rc in
@@ -1010,6 +1193,7 @@ ho_orch_wait_merge() {
   local t=$1 rc=0 lane
   lane=$(ho_orch_get "$t" lane)
   if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
+      && [ "$(ho_orch_get "$t" human_merge)" != true ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ]; then
     ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
@@ -1090,7 +1274,9 @@ ho_orch_free() {
   cap=$(ho_orch_h slot "$HO_RUN_DIR" limits 2>/dev/null | jq -r '.workers // 1') || cap=1
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
-    case $(jq -r '.phase // ""' "$f") in done | blocked) ;; *) n=$((n + 1)) ;; esac
+    # home#173: a ticket that only waits for a person to merge its PR holds no worker.
+    case $(jq -r 'if .phase == "wait-merge" and .human_merge == true then "human" else .phase // "" end' "$f") in
+      done | blocked | human) ;; *) n=$((n + 1)) ;; esac
   done
   [ "$cap" -gt "$n" ] 2>/dev/null && echo $((cap - n)) || echo 0
 }

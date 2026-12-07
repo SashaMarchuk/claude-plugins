@@ -164,7 +164,8 @@ ho_in_judge_model() {
   chain=$(ho_cfg '.models["checker"]' '') || return 78
   [ -n "$chain" ] || chain=checker
   models=$(ho_model_resolve "$chain") || return 78
-  printf '%s\n' "$models" | head -n 1
+  # "*" (a role mapped to "default"): no model flag, the runtime's own model.
+  printf '%s\n' "$models" | head -n 1 | sed 's/^\*$//'
 }
 
 # ---- readiness judge -------------------------------------------------------------------------

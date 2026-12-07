@@ -11,9 +11,15 @@
 #               "source": "own" | "system",
 #               "system": {"name", "link", "install", "skills": [...], "agents": [...], "steps": [ids]},
 #               "install": {"<skill>": "<install step>"},
-#               "steps": [{"id", "title", "when": "always" | "questions", "prompt",
+#               "steps": [{"id", "title", "when": "always" | "questions" | "quick" | "full", "prompt",
 #                          "enabled": false, "runtime": "<label>", "kind": "review" | "grilling",
-#                          "skills": [...], "agents": [...]}]}
+#                          "skills": [...], "agents": [...], "model": "<role>"}]}
+#
+# home#173: "quick" and "full" steps run only on that path. When a flow has such a step, the
+# orchestrator picks the path of each ticket at pickup by a vote of three independent judges on
+# three models (lib/orch.sh, ho_orch_vote); a tie, a failed vote or doubt is the full path.
+# "model" names a model role of models.json for the step's session; the user config's
+# models.worker, when set, still wins.
 #
 # Step order is file order (H-066). "enabled": false switches a step off: it leaves every
 # step list, the numbering and the render. "runtime" names the step's runner, a runtime
@@ -123,7 +129,7 @@ HO_FLOW_AUTONOMY_KEYS='["gates","push","pr","pr_open","merge","post_merge","depl
 
 # The keys a step may hold. Any other key is refused by name, so a typo such as "enable" never
 # passes as a step that stays on.
-HO_FLOW_STEP_KEYS='["id","title","when","prompt","enabled","runtime","kind","skills","agents"]'
+HO_FLOW_STEP_KEYS='["id","title","when","prompt","enabled","runtime","kind","skills","agents","model"]'
 # The keys of the flow file and of its system object; any other key is refused by name too.
 # copied_from is written by flow copy.
 HO_FLOW_TOP_KEYS='["schemaVersion","name","description","source","system","install","steps","copied_from"]'
@@ -174,12 +180,13 @@ ho_flow_load() {
       [ .steps[] | select(type != "object"
           or ((.id | type) != "string") or (.id | test("\\A[a-z0-9][a-z0-9-]*\\z") | not)
           or (.title | line | not) or .title == ""
-          or (.when | IN("always", "questions") | not)
+          or (.when | IN("always", "questions", "quick", "full") | not)
           or ((.prompt | type) != "string")
           or (.prompt | test("\\A[A-Za-z0-9_-][A-Za-z0-9_./-]*\\z") | not)
           or (.prompt | split("/") | any(. == ".." or . == "."))
           or (has("enabled") and ((.enabled | type) != "boolean"))
           or (has("runtime") and (.runtime | rtname | not))
+          or (has("model") and (.model | rtname | not))
           or (has("kind") and (.kind | IN("review", "grilling") | not))
           or (has("skills") and ((.skills | type) != "array" or (.skills | any(skill | not))))
           or (has("agents") and ((.agents | type) != "array" or (.agents | any(agent | not))))) ] as $bad
@@ -433,7 +440,9 @@ ho_flow_render() {
         HARNESS: $harness,
         FLOW_STEP_LIST: ([[$c.steps[] | select(.enabled != false)] | to_entries[]
           | "\(.key + 1). \(.value.title) (\(.value.id))"
-            + (if .value.when == "questions" then ", only when classification finds open questions" else "" end)]
+            + (if .value.when == "questions" then ", only when classification finds open questions"
+               elif .value.when == "quick" then ", only on the quick path"
+               elif .value.when == "full" then ", only on the full path" else "" end)]
           | join("\n"))
       }) as $base
     | (if $step == "" then $base

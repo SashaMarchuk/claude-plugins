@@ -1,5 +1,5 @@
 #!/bin/bash
-# Liveness hook (H-089; design S8-SESSIONS, D37-SESSIONS-2, D42l). One script for seven
+# Liveness hook (H-089; design S8-SESSIONS, D37-SESSIONS-2, D42l). One script for eight
 # events; hooks.json passes the event name as the first argument. It appends one short line
 # per event to the run's hook log and does nothing else:
 #   - It prints nothing and always exits 0, so it adds no text to the session's conversation
@@ -13,8 +13,11 @@
 #     copy, in a session that also has the plugin installed) writes nothing, so each event is
 #     logged once. Without the mark both forms write, so no event is ever lost.
 #   - A line holds the time (t, epoch seconds; ts), the event, the session ID, the tool name
-#     and tool call ID when the event has them, and for StopFailure the error type (a short
-#     word, else "unknown"). It never stores tool input, tool output or failure text. It
+#     and tool call ID when the event has them, for StopFailure the error type (a short
+#     word, else "unknown"), and for Notification its type word (home#173: "permission_prompt"
+#     marks a session that waits on a permission prompt; a message that names permission with no
+#     type counts as one). Other notifications, such as the idle notice after a turn, write nothing,
+#     so a turn that ended still reads as ended. It never stores tool input, tool output or failure text. It
 #     never creates a folder.
 exec >/dev/null 2>&1
 # ho_hook_drain: read the rest of stdin, so a hook that returns early never makes the
@@ -24,7 +27,7 @@ ho_hook_main() {
   local log=${HO_HOOK_LOG-} ev=${1-} line
   case $log in /*.jsonl) ;; *) return 0 ;; esac
   [ "${HO_HOOK_VIA-}" != settings ] || [ "${2-}" = run-settings ] || return 0
-  case " SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd " in
+  case " SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd Notification " in
     *" $ev "*) ;;
     *) return 0 ;;
   esac
@@ -45,7 +48,10 @@ ho_hook_main() {
     | def s: if type == "string" then .[0:200] else null end;
     {t: $t, ts: ($t | todate), event: $ev, session_id: (.session_id | s)}
     + (if .tool_use_id != null then {tool: (.tool_name | s), tool_use_id: (.tool_use_id | s)} else {} end)
-    + (if $ev == "StopFailure" then {error: (if (.error | type) == "string" and (.error | test("^[a-z_]{1,40}$")) then .error else "unknown" end)} else {} end)'
+    + (if $ev == "StopFailure" then {error: (if (.error | type) == "string" and (.error | test("^[a-z_]{1,40}$")) then .error else "unknown" end)} else {} end)
+    + (if $ev == "Notification" then {notice: (if (.notification_type | type) == "string" and (.notification_type | test("^[a-z_]{1,40}$")) then .notification_type
+        elif (.message | type) == "string" and (.message | test("permission"; "i")) then "permission_prompt" else "other" end)} else {} end)
+    | select(.event != "Notification" or .notice == "permission_prompt")'
   if [ "$mode" = whole ]; then
     line=$(printf '%s' "$body" | jq -c --arg ev "$ev" "select(type == \"object\") | $pick" 2>/dev/null) || return 0
   else

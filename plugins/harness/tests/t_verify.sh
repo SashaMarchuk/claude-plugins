@@ -129,14 +129,17 @@ assert_eq "H-058: a clean pass from a fresh validator on the new head is clean (
 assert_contains "H-058: reported as clean" "$(cat "$base/out")" "clean"
 
 # home#173 (owner 07.12: «Нотатки не блокують, блокує лише розбіжність з вимогою»): under full
-# (remarks: note) a pass with remarks is clean, and the remarks go to the ticket as notes.
+# (remarks: note) a pass with remarks is clean; the notes stay in the run folder and the ticket
+# gets a fixed line that names the file, never the validator's words (Codex security review, #187).
 mkrun full
 t=$(issue "remarks note")
 ship push "$lane" --ticket "$t" --title "remarks note" >/dev/null
 as_val val "$vsid" 'passed with remarks\nRisk: safe\nrename a variable later\n'
 assert_eq "home#173: under full a pass with remarks is clean (0)" 0 "$(v_rc remarks "$lane")"
 assert_contains "home#173: it says the remarks are notes" "$(cat "$base/out")" "clean: the remarks"
-assert_contains "home#173: the notes go to the ticket" "$(comments "$t")" "rename a variable later"
+assert_contains "home#173: the notes are kept in the run folder" "$(cat "$run/verify/$lane.notes.md")" "rename a variable later"
+assert_contains "home#173: the ticket gets a line that names the notes file" "$(comments "$t")" "verify/$lane.notes.md"
+assert_eq "home#173: the validator's words never reach the ticket" 0 "$(comments "$t" | grep -c "rename a variable later" || true)"
 verify tests "$lane" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
 assert_exit "home#173: the verdict gate takes a pass with remarks under remarks: note (the PR opens)" 0 "$h" ship "$run" pr "$lane"
 

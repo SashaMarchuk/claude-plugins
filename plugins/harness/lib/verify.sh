@@ -261,14 +261,22 @@ ho_vf_remarks() {
   prof=$(ho_au_profile) || return 78
   mode=$(printf '%s' "$prof" | jq -r .remarks)
   if [ "$mode" = note ]; then
-    # home#173: the remarks are notes. They go to the ticket for later, and the change merges.
-    local nf="$HO_RUN_DIR/verify/$lane.notes.md"
+    # home#173: the remarks are notes, and the change merges. The notes stay in the run folder: the
+    # validator read untrusted ticket and repository text, so its words never reach the tracker
+    # by themselves (Codex security review of PR #187). The ticket gets a fixed line naming the
+    # file, for a person to read.
+    local nf="$HO_RUN_DIR/verify/$lane.notes.md" cf
     mkdir -p "$HO_RUN_DIR/verify"
     { printf '### Validator notes (do not block the merge)\n\n'; jq -r '.text | split("\n")[1:] | join("\n")' "$vf"; } > "$nf"
-    [ -z "$ticket" ] || ho_tickets comment "$ticket" "$nf" --role orchestrator >/dev/null 2>&1 \
-      || ho_ledger_append remarks-notes-not-posted lane "$lane" ticket "${ticket:-?}"
+    if [ -n "$ticket" ]; then
+      cf="$HO_RUN_DIR/verify/$lane.notes-comment.md"
+      printf 'The validator passed %s with notes that do not block the merge. They are in the run folder: verify/%s.notes.md (run %s).\n' \
+        "${sha:0:12}" "$lane" "$HO_RUN_ID" > "$cf"
+      ho_tickets comment "$ticket" "$cf" --role orchestrator >/dev/null 2>&1 \
+        || ho_ledger_append remarks-notes-not-posted lane "$lane" ticket "$ticket"
+    fi
     ho_ledger_append remarks-noted lane "$lane" sha "$sha"
-    printf 'clean: the remarks for %s are notes (remarks: note); they went to the ticket\n' "$sha"
+    printf 'clean: the remarks for %s are notes (remarks: note); they are in verify/%s.notes.md\n' "$sha" "$lane"
     return 0
   fi
   if [ "$mode" != fix ]; then

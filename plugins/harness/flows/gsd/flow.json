@@ -1,25 +1,26 @@
 {
   "schemaVersion": 2,
   "name": "gsd",
-  "description": "The default cycle run by the GSD (get-shit-done) flow system. Classification and shipping are harness steps before and after it; system.steps lists the steps GSD owns. GSD itself is linked, not shipped: it must be installed for each runtime that runs these steps. To add a step between GSD steps, copy this flow into an own flow with harness flow copy gsd <new-name>.",
+  "description": "The default cycle run by the GSD (get-shit-done) flow system. Classification and shipping are harness steps before and after it; system.steps lists the steps GSD owns. The orchestrator picks each ticket's path by a vote of three models (home#173): a small, clear ticket takes the quick path (classify, quick task, code review, UI check, ship); any other takes the full phase (plan, execute, verify). Model roles per step follow the owner's GSD profile: research and planning strong (Opus), code standard (Sonnet), review, verification and acceptance strong (Opus); the advisor role (Fable) advises every session. GSD itself is linked, not shipped: it must be installed for each runtime that runs these steps. To add a step between GSD steps, copy this flow into an own flow with harness flow copy gsd <new-name>.",
   "source": "system",
   "system": {
     "name": "GSD (get-shit-done)",
     "link": "https://www.npmjs.com/package/@opengsd/gsd-core",
     "install": "npx @opengsd/gsd-core@latest (installs GSD for each runtime it supports; run it once per runtime that runs a GSD step)",
     "version_paths": ["{config_dir}/gsd-core/VERSION", "{config_dir}/get-shit-done/VERSION"],
-    "steps": ["grill", "plan", "execute", "code-review", "verify", "ui-check"],
-    "skills": ["gsd-phase", "gsd-discuss-phase", "gsd-plan-phase", "gsd-execute-phase", "gsd-code-review", "gsd-ui-review"],
+    "steps": ["grill", "plan", "quick", "execute", "code-review", "verify", "ui-check"],
+    "skills": ["gsd-phase", "gsd-discuss-phase", "gsd-plan-phase", "gsd-quick", "gsd-execute-phase", "gsd-code-review", "gsd-ui-review"],
     "agents": ["gsd-verifier"]
   },
   "steps": [
-    { "id": "classify",    "title": "Classification", "when": "always",    "prompt": "steps/classify.md" },
-    { "id": "grill", "kind": "grilling",       "title": "Discussion (grilling)", "when": "questions", "prompt": "steps/grill.md" },
-    { "id": "plan",        "title": "Planning",       "when": "always",    "prompt": "steps/plan.md" },
-    { "id": "execute",     "title": "Execution",      "when": "always",    "prompt": "steps/execute.md" },
-    { "id": "code-review", "title": "Code review",    "when": "always",    "prompt": "steps/code-review.md" },
-    { "id": "verify",      "title": "Verification",   "when": "always",    "prompt": "steps/verify.md" },
-    { "id": "ui-check",    "title": "UI check",       "when": "always",    "prompt": "steps/ui-check.md" },
-    { "id": "ship",        "title": "Shipping",       "when": "always",    "prompt": "steps/ship.md" }
+    { "id": "classify",    "title": "Classification", "when": "always",    "model": "strong",   "prompt": "steps/classify.md" },
+    { "id": "grill", "kind": "grilling",       "title": "Discussion (grilling)", "when": "questions", "model": "strong", "prompt": "steps/grill.md" },
+    { "id": "plan",        "title": "Planning",       "when": "full",      "model": "strong",   "prompt": "steps/plan.md" },
+    { "id": "quick",       "title": "Quick task",     "when": "quick",     "model": "standard", "prompt": "steps/quick.md" },
+    { "id": "execute",     "title": "Execution",      "when": "full",      "model": "standard", "prompt": "steps/execute.md" },
+    { "id": "code-review", "title": "Code review",    "when": "always",    "model": "strong",   "prompt": "steps/code-review.md" },
+    { "id": "verify",      "title": "Verification",   "when": "full",      "model": "strong",   "prompt": "steps/verify.md" },
+    { "id": "ui-check",    "title": "UI check",       "when": "always",    "model": "strong",   "prompt": "steps/ui-check.md" },
+    { "id": "ship",        "title": "Shipping",       "when": "always",    "model": "standard", "prompt": "steps/ship.md" }
   ]
 }

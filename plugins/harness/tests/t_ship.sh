@@ -120,7 +120,7 @@ assert_contains "H-053: the PR body now shows the new commit" "$(prf "$pr7" .bod
 assert_eq "H-055: the new head has no verdict yet, so it is not merged" 70 "$(ship_rc merged "$lane")"
 
 # ---- H-050: the remote merge, only under a profile that may merge -------------------------------
-printf '{"validator": "passed", "tests": {"total": 1, "failed": 0}, "ci": "green", "open_questions": 0, "paths": ["f.txt"]}\n' > "$base/facts.json"
+printf '{"validator": "passed", "tests": {"total": 1, "failed": 0}, "ci": "green", "open_questions": 0, "paths": ["f.txt"], "risk": "safe"}\n' > "$base/facts.json"
 rm -f "$base/smoke-fail"
 user_cfg
 pass_ok

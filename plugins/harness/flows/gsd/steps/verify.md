@@ -4,7 +4,10 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
    `/gsd-verify-work`: it is a conversation and waits for answers.
 2. Read the verification file it writes. Every acceptance check of the ticket must be shown
    as met, with evidence.
-3. A `gaps_found` or `human_needed` item is not a pass. Report it.
+3. A gap against an acceptance check of the ticket is a failure. Report it.
+4. A `human_needed` item, or a gap that no acceptance check names, is a note, not a failure:
+   write it under "Notes" in the step result. Notes do not block; the independent validator,
+   which runs after this step, reads them.
 
-Result: `pass` when the verifier finds no gap. This step does not replace the independent
-validator, which runs after it.
+Result: `pass` when no acceptance check has a gap (notes may follow on later lines).
+`fail: <the check and the gap>` otherwise.

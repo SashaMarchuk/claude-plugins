@@ -69,7 +69,7 @@ assert_eq "D20 (#110): the future line is not counted as an event" 1 "$(hk b1 .h
 : > "$hlog"
 line 100 "$sid" PreToolUse toolu_a
 assert_eq "D37-SESSIONS-2: the record keeps the hook events of the launch" \
-  "SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd" "$(rec b1 '.hook_events // ""')"
+  "SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd Notification" "$(rec b1 '.hook_events // ""')"
 cfg '.liveness.hook_events = ["Stop"]'
 assert_eq "D37-SESSIONS-2 (#110): a later config change does not change what a running session tracks" "true" \
   "$(hk b1 .hooks.tools_tracked)"

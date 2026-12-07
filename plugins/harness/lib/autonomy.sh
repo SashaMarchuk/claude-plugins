@@ -14,7 +14,8 @@
 #            merge             "never" | "always" | "classifier" (classifier: custom only)
 #            post_merge        true | false (run the project's post-merge steps)
 #            deploy_production true | false (false in every ready-made profile)
-#            remarks           "human" | "fix"
+#            remarks           "human" | "fix" | "note" (note: remarks are notes for the ticket;
+#                              "passed with remarks" merges like "passed", home#173)
 #            allow_zero_tests  true | false
 #
 # The engine checks the profile at every step boundary and before push, PR, merge and deploy
@@ -60,7 +61,7 @@ ho_au_problems() {
              else empty end) end]
       + [bool("push"), bool("post_merge"), bool("deploy_production"), bool("allow_zero_tests")]
       + [one("pr"; ["none", "draft", "ready"]), one("merge"; ["never", "always", "classifier"]),
-         one("remarks"; ["human", "fix"])]
+         one("remarks"; ["human", "fix", "note"])]
       + [if (.pr_open | type) == "string" and ((.pr_open | IN("none", "after-validator")) or (.pr_open | test($re)))
          then empty else "pr_open must be none, after-validator or a step id" end]
       + (if $ready == 1 then
@@ -124,6 +125,12 @@ ho_au_resolve() {
 }
 
 # ho_au_profile: the run's profile, read once and kept in <run>/autonomy.json (H-036).
+# ho_au_remarks_note: 0 when the run's profile reads remarks as notes (remarks: note, home#173):
+# the owner's rule «Нотатки не блокують, блокує лише розбіжність з вимогою».
+ho_au_remarks_note() {
+  [ "$(ho_au_profile 2>/dev/null | jq -r '.remarks // ""' 2>/dev/null)" = note ]
+}
+
 ho_au_profile() {
   local f="$HO_RUN_DIR/autonomy.json" prof
   [ ! -L "$f" ] || { ho_au_err "$f is a link; a profile is never read through a link"; return 78; }
@@ -164,14 +171,15 @@ ho_au_merge_conditions() {
   if [ -L "$facts" ] || [ ! -f "$facts" ] || ! jq -e 'type == "object"' "$facts" >/dev/null 2>&1; then
     echo "no readable merge facts"; return 0
   fi
-  out=$(jq -r --argjson zero "$(printf '%s' "$prof" | jq '.allow_zero_tests')" '
+  out=$(jq -r --argjson zero "$(printf '%s' "$prof" | jq '.allow_zero_tests')" --argjson note "$(printf '%s' "$prof" | jq '.remarks == "note"')" '
     def int: type == "number" and . == floor and . >= 0;
-    (if .validator == "passed" then empty else "no clean validator pass" end),
+    (if .validator == "passed" or ($note and .validator == "passed with remarks") then empty else "no clean validator pass" end),
     (if (.tests | type) == "object" and (.tests.total | int) and (.tests.failed | int) then
        (if .tests.failed == 0 then empty else "\(.tests.failed) test(s) failed" end),
        (if .tests.total > 0 or $zero then empty else "zero tests ran" end)
      else "the test count is unknown" end),
     (if .ci == "green" then empty else "CI is not green" end),
+    (if .risk == "safe" then empty else "the change is not judged safe to merge without a person (risk: \(.risk // "unknown")\(if (.risk_why // "") != "" then ", " + .risk_why else "" end))" end),
     (if (.open_questions | int) and .open_questions == 0 then empty else "an open question is not answered (or the count is unknown)" end),
     (if (.paths | type) == "array" and (.paths | all(type == "string" and (test("[\u0000-\u001f]") | not)))
      then empty else "the changed paths are unknown" end)' "$facts" 2>/dev/null) || out="the merge facts cannot be read"

@@ -98,11 +98,12 @@ assert_eq "H-058: below full, passed with remarks goes to a human (76)" 76 "$(v_
 assert_eq "H-058: the ticket is needs-review" "OPEN harness:needs-review" "$(istate "$t")"
 assert_exit "H-058: passed with remarks never merges by itself (no PR before a clean pass)" 65 "$h" ship "$run" pr "$lane"
 
-mkrun full
+FIXP='{"autonomy":{"custom":{"gates":{},"push":true,"pr":"ready","pr_open":"after-validator","merge":"always","post_merge":true,"deploy_production":false,"remarks":"fix","allow_zero_tests":false}}}'
+mkrun custom "$FIXP"
 t=$(issue "remarks fix")
 ship push "$lane" --ticket "$t" --title "remarks fix" >/dev/null
 as_val val "$vsid" 'passed with remarks\nr1\n'
-assert_eq "H-058: in full, round 1 is a fix round" 0 "$(v_rc remarks "$lane")"
+assert_eq "H-058: with remarks: fix, round 1 is a fix round" 0 "$(v_rc remarks "$lane")"
 assert_contains "H-058: the output names the round and the fresh validator" "$(cat "$base/out")" "fix round 1 of 3"
 refinalize
 as_val val "$vsid" 'passed\nok\n'
@@ -119,13 +120,25 @@ refinalize
 as_val val4 22222222-0000-4000-8000-000000000004 'passed with remarks\nr4\n'
 assert_eq "H-058: after 3 rounds without a clean pass the change goes to a human (76)" 76 "$(v_rc remarks "$lane")"
 assert_eq "H-058: the ticket is needs-review" "OPEN harness:needs-review" "$(istate "$t")"
-mkrun full
+mkrun custom "$FIXP"
 as_val val "$vsid" 'passed with remarks\nr1\n'
 verify remarks "$lane" >/dev/null
 refinalize
 as_val val5 22222222-0000-4000-8000-000000000005 'passed\nclean\n'
 assert_eq "H-058: a clean pass from a fresh validator on the new head is clean (0)" 0 "$(v_rc remarks "$lane")"
 assert_contains "H-058: reported as clean" "$(cat "$base/out")" "clean"
+
+# home#173 (owner 07.12: «Нотатки не блокують, блокує лише розбіжність з вимогою»): under full
+# (remarks: note) a pass with remarks is clean, and the remarks go to the ticket as notes.
+mkrun full
+t=$(issue "remarks note")
+ship push "$lane" --ticket "$t" --title "remarks note" >/dev/null
+as_val val "$vsid" 'passed with remarks\nRisk: safe\nrename a variable later\n'
+assert_eq "home#173: under full a pass with remarks is clean (0)" 0 "$(v_rc remarks "$lane")"
+assert_contains "home#173: it says the remarks are notes" "$(cat "$base/out")" "clean: the remarks"
+assert_contains "home#173: the notes go to the ticket" "$(comments "$t")" "rename a variable later"
+verify tests "$lane" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
+assert_exit "home#173: the verdict gate takes a pass with remarks under remarks: note (the PR opens)" 0 "$h" ship "$run" pr "$lane"
 
 # ---- H-061 to H-063, D37-VERIFICATION-5: external review --------------------------------------------
 printf '{"alice": "write"}\n' > "$HO_FAKE_GH_DIR/perms.json"

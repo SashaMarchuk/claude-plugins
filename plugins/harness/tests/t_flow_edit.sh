@@ -145,7 +145,7 @@ assert_contains "H-067: that stop says the lists are never merged" "$err" "never
 mkflow sys "$(sedit '.steps[1].runtime = "codex"')"
 assert_eq "H-067: a system step may still name its runner" "flow sys OK" "$("$h" flow check sys 2>&1)"
 assert_eq "H-067: the shipped gsd flow keeps its system steps in one block" "flow gsd OK" "$("$h" flow check gsd 2>&1)"
-assert_eq "H-067: gsd marks the steps its system owns" "grill plan execute code-review verify ui-check" \
+assert_eq "H-067: gsd marks the steps its system owns" "grill plan quick execute code-review verify ui-check" \
   "$(jq -r '.system.steps | join(" ")' "$HO_PLUGIN_ROOT/flows/gsd/flow.json")"
 for bad in '.system.install = "run \u202ehs.lave"' '.system.link = "x\u2028y"' '.steps[0].title = "A\u2029B"' \
   '.system.name = "A\u0085B"'; do
@@ -171,11 +171,11 @@ assert_eq "D37-FLOW-2: the copy keeps every step in order" "$(ids gsd)" "$(ids m
 assert_eq "H-073: the copy keeps the system's skills on the system's steps" "gsd-phase" \
   "$(jq -r '.steps[] | select(.id == "plan") | .skills[0]' "$c" 2>&1)"
 # Edit the copy: a test audit inside the former system block, and the UI check switched off.
-jq "$(printf '.steps |= .[0:4] + [%s] + .[4:] | (.steps[] | select(.id == "ui-check")) += {enabled: false}' \
+jq "$(printf '.steps |= .[0:5] + [%s] + .[5:] | (.steps[] | select(.id == "ui-check")) += {enabled: false}' \
   "$(step test-audit 'Test audit')")" "$c" > "$c.new" && mv "$c.new" "$c"
 printf 'Audit the tests of ticket @TICKET_ID@.\n' > "$fl/my-gsd/steps/test-audit.md"
 assert_eq "H-066: the copied flow takes a step between former system steps" \
-  "classify grill plan execute test-audit code-review verify ship" "$(ids my-gsd)"
+  "classify grill plan quick execute test-audit code-review verify ship" "$(ids my-gsd)"
 "$h" flow check my-gsd >/dev/null 2>&1 || true
 vrender my-gsd >/dev/null 2>&1 || true
 "$h" flow plan my-gsd >/dev/null 2>&1 || true

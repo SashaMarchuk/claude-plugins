@@ -117,7 +117,7 @@ ho_flow_plan_rows() {
       | if $mode == "noninteractive" and .kind == "review" and (($p.sandbox["read-only"] | type) != "array") then
           error("review step \(.id) runs without a terminal on runtime \($rt), so it must run read-only, and the profile has no sandbox.read-only")
         else {n: ($n | tonumber), id, when, title, runtime: $rt, file: $f, mode: $mode, owner, kind: (.kind // ""),
-              skills: (.skills // []), agents: (.agents // []),
+              skills: (.skills // []), agents: (.agents // []), model: (.model // ""),
               note: (if $mode == "noninteractive" and .kind != "review" then "experimental" else "-" end),
               launch: ($launch | join(" "))} end' 2>"$errf" || {
       printf 'harness: flow %s: cannot plan step %s: %s\n' "$HO_FLOW_NAME" "$(printf '%s' "$row" | jq -r .id)" \

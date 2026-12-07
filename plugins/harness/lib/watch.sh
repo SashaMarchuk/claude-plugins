@@ -279,11 +279,37 @@ ho_watch_limit_looks() {
 }
 
 # watch <run> cycle: one pass: the outage check when due, the back steps, a dead orchestrator.
+# ho_watch_permission_check: home#173. A launched session that waits on a permission prompt for
+# liveness.permission_alert_minutes (default 3) gets one owner-action line and one "blocked"
+# event per prompt (the eval of 06.12 lost 41 to 64 minutes three times, with no word to anyone).
+ho_watch_permission_check() {
+  local f n st since wait lim s key
+  lim=$(ho_cfg_int '.liveness.permission_alert_minutes' 3 2>/dev/null) || lim=3
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] || continue
+    [ "$(jq -r '.status // ""' "$f" 2>/dev/null)" != closed ] || continue
+    n=$(basename "$f" .json)
+    st=$(ho_watch_h session "$HO_RUN_DIR" status "$n" 2>/dev/null) || continue
+    since=$(printf '%s' "$st" | jq -r '.hooks.permission_since // empty' 2>/dev/null) || since=""
+    wait=$(printf '%s' "$st" | jq -r '.hooks.permission_wait_seconds // empty' 2>/dev/null) || wait=""
+    [ -n "$since" ] && [ -n "$wait" ] && [ "$wait" -ge $((lim * 60)) ] 2>/dev/null || continue
+    key="$n@$since"
+    s=$(ho_watch_state)
+    ! printf '%s' "$s" | jq -e --arg k "$key" '(.permission_alerts // []) | index($k) != null' >/dev/null 2>&1 || continue
+    ho_watch_save "$(printf '%s' "$s" | jq -c --arg k "$key" '.permission_alerts = (((.permission_alerts // []) + [$k])[-50:])')"
+    ho_ledger_append owner-action title "session $n waits on a permission prompt" \
+      why "the session asked for a permission $((wait / 60)) min ago and nothing answered it" \
+      command "open the session's terminal and answer the prompt" verify "the session works again"
+    ho_nt_event blocked - "session $n waits on a permission prompt for $((wait / 60)) min; open its terminal and answer it" >/dev/null 2>&1 || true
+  done
+}
+
 ho_watch_cycle() {
   ho_watch_outage_check "${1-}" >/dev/null
   ho_watch_outage_open && return 0
   ho_watch_back_check
   ho_watch_limit_looks
+  ho_watch_permission_check
   local rec live
   rec=$(ho_watch_orch) || return 0
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
@@ -430,6 +456,7 @@ usage: harness watch <run-dir> <verb>
   back-check            the "service is back" steps after an outage
   restart [--idle]      the one orchestrator restart command (3 per hour)
   pid-check             exit 0 when the watch script of this run runs
+  permission-check      one alert per session that waits on a permission prompt (home#173)
 USAGE
 }
 
@@ -447,6 +474,7 @@ ho_watch_main() {
     back-check) ho_watch_back_check || rc=$? ;;
     restart) ho_watch_restart "$@" || rc=$? ;;
     pid-check) ho_watch_pid_check || rc=$? ;;
+    permission-check) ho_watch_permission_check || rc=$? ;;
     *) ho_watch_usage; rc=64 ;;
   esac
   exit "$rc"

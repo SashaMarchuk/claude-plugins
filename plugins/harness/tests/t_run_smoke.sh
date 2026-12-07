@@ -98,7 +98,7 @@ for i in $(seq 1 20); do
   if [ -n "$v" ] && [ ! -f "$run/verdicts/t$t/$(rec "$t" .sha).json" ]; then
     vsid=$(sid_of "$v")
     HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" verify "$run" tests "t$t" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
-    printf 'passed\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" >/dev/null
+    printf 'passed\nRisk: safe\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" >/dev/null
   fi
   pf="$HO_FAKE_GH_DIR/prs/1.json"
   if [ -f "$pf" ] && [ "$(jq -r '.statusCheckRollup // [] | length' "$pf")" = 0 ]; then

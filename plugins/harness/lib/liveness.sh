@@ -299,20 +299,23 @@ ho_live_verdict() {
 #              call holds it off for liveness.tool_running_max_minutes (default 60), because a
 #              cancelled call fires no closing event and a tool can hang. Judged only for a
 #              working session whose records can be read; otherwise null.
-HO_LIVE_HOOK_EVENTS_ALL="SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd"
+#   permission a Notification of type permission_prompt with no later tool, stop or session-end
+#              event: the session waits on a person (home#173). permission_since is its time,
+#              permission_wait_seconds its age; null when nothing waits.
+HO_LIVE_HOOK_EVENTS_ALL="SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd Notification"
 HO_LIVE_QUIET_SECONDS=900
 
 ho_live_hook_log() { printf '%s/hooks.jsonl\n' "$HO_RUN_DIR"; }
 
 # ho_live_hook_events: the events the hooks record, from liveness.hook_events (default all
-# seven), in the fixed order. A name outside the seven is dropped; a value that is not a list
+# eight), in the fixed order. A name outside the eight is dropped; a value that is not a list
 # is reported and the default is used.
 ho_live_hook_events() {
   local v e out=""
   v=$(ho_cfg '.liveness.hook_events | if . == null then null elif type == "array" then map(select(type == "string" and test("^[A-Za-z]+$"))) | join(" ") else "!not-a-list" end' "$HO_LIVE_HOOK_EVENTS_ALL") || return 1
   case $v in
     *[!A-Za-z\ ]*)
-      printf 'harness: config .liveness.hook_events is not a list of event names; using all seven\n' >&2
+      printf 'harness: config .liveness.hook_events is not a list of event names; using all eight\n' >&2
       v=$HO_LIVE_HOOK_EVENTS_ALL
       ;;
   esac
@@ -320,7 +323,7 @@ ho_live_hook_events() {
     case " $v " in *" $e "*) out="$out${out:+ }$e" ;; esac
   done
   [ -n "$out" ] || [ -z "$(ho_cfg '.liveness.hook_events | if type == "array" and length > 0 then "set" else "" end' "")" ] \
-    || printf 'harness: config .liveness.hook_events names none of the seven hook events; the hooks record nothing\n' >&2
+    || printf 'harness: config .liveness.hook_events names none of the eight hook events; the hooks record nothing\n' >&2
   printf '%s\n' "$out"
 }
 
@@ -358,8 +361,10 @@ ho_live_hooks() {
       | select(.t <= $now + 60)] as $r
     # The reduce is parenthesized before "as": jq 1.7 (the macOS default) requires it. Open
     # calls live in one object keyed by call ID, so the pass stays linear with no Stop (#110).
-    | (reduce $r[] as $e ({open: {}, stop_error: null};
-        if $e.event == "PreToolUse" and (($e.tool_use_id // "") | type) == "string" and ($e.tool_use_id // "") != "" then
+    | (reduce $r[] as $e ({open: {}, stop_error: null, perm: null};
+        (if $e.event == "Notification" then (if $e.notice == "permission_prompt" then .perm = (.perm // $e.t) else . end)
+         elif $e.event != "SessionStart" then .perm = null else . end)
+        | if $e.event == "PreToolUse" and (($e.tool_use_id // "") | type) == "string" and ($e.tool_use_id // "") != "" then
           .open[$e.tool_use_id] = {tool: $e.tool, tool_use_id: $e.tool_use_id, t: $e.t}
         elif $e.event == "PostToolUse" or $e.event == "PostToolUseFailure" then
           (($e.tool_use_id // "") | tostring) as $id | del(.open[$id])
@@ -375,7 +380,9 @@ ho_live_hooks() {
     | (if $last == null then null else ([$now - $last.t, 0] | max) end) as $age
     | {hooks: {state: (if $last == null then "none" else "present" end), tools_tracked: $tr, events: ($r | length),
         last_event: $last.event, last_event_at: $last.ts, last_event_age_seconds: $age,
-        open_tools: $open, tool_running: ($v == "working" and $running), stop_error: $s.stop_error},
+        open_tools: $open, tool_running: ($v == "working" and $running), stop_error: $s.stop_error,
+        permission_since: (if $v == "working" then $s.perm else null end),
+        permission_wait_seconds: (if $v == "working" and $s.perm != null then ([$now - $s.perm, 0] | max) else null end)},
        quiet: (if $v != "working" or $last == null then null else ($age >= $quiet and ($running | not)) end)}
   ' 2>/dev/null || jq -cn --argjson tr "$tracked" '{hooks: {state: "unreadable", tools_tracked: $tr, events: 0, last_event: null,
       last_event_at: null, last_event_age_seconds: null, open_tools: [], tool_running: false, stop_error: null}, quiet: null}'

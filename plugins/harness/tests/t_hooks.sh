@@ -1,24 +1,24 @@
 # The liveness hooks (H-089; design S8-SESSIONS, D37-SESSIONS-2, D42l): one short script for
-# seven events, declared with a 2 s limit. It appends one short line per event to the run's
+# eight events, declared with a 2 s limit. It appends one short line per event to the run's
 # hook log, prints nothing, always exits 0 and stores no tool input, output or failure text.
 hooks_file="$HO_PLUGIN_ROOT/hooks/hooks.json"
 script="$HO_PLUGIN_ROOT/hooks/liveness-hook.sh"
-seven="SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd"
+seven="SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd Notification"
 base=$(cd -P "$PWD" && pwd)
 sid=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 secret=S3CRET-do-not-log
 
-# ---- the hooks file: seven events, one script, a 2 s limit each ----
+# ---- the hooks file: eight events (home#173 added Notification), one script, a 2 s limit each ----
 assert_eq "H-089 (D37-SESSIONS-2): the hooks file is valid JSON with a top-level hooks key" object \
   "$(jq -r '.hooks | type' "$hooks_file" 2>/dev/null)"
-assert_eq "H-089 (D37-SESSIONS-2): the hooks file declares exactly the seven events" \
-  "PostToolUse PostToolUseFailure PreToolUse SessionEnd SessionStart Stop StopFailure" \
+assert_eq "H-089 (D37-SESSIONS-2): the hooks file declares exactly the eight events" \
+  "Notification PostToolUse PostToolUseFailure PreToolUse SessionEnd SessionStart Stop StopFailure" \
   "$(jq -r '.hooks | keys | join(" ")' "$hooks_file" 2>/dev/null)"
-assert_eq "H-089 (D37-SESSIONS-2): every event has one command hook" "7" \
+assert_eq "H-089 (D37-SESSIONS-2): every event has one command hook" "8" \
   "$(jq '[.hooks[] | length == 1 and (.[0].hooks | length == 1) and .[0].hooks[0].type == "command"] | map(select(.)) | length' "$hooks_file" 2>/dev/null)"
 assert_eq "H-089 (D42l): every hook is declared with a time limit of 2 seconds" "2" \
   "$(jq -r '[.hooks[][].hooks[].timeout] | unique | map(tostring) | join(",")' "$hooks_file" 2>/dev/null)"
-assert_eq "H-089 (D37-SESSIONS-2): all seven call one script, passing their own event name" "7" \
+assert_eq "H-089 (D37-SESSIONS-2): all eight call one script, passing their own event name" "8" \
   "$(jq -r '.hooks | to_entries | map(.key as $k | select(.value[0].hooks[0].command | test("/hooks/liveness-hook\\.sh\"? " + $k + "$"))) | length' "$hooks_file" 2>/dev/null)"
 assert_eq "H-089: the hook script exists and is executable" yes "$([ -x "$script" ] && echo yes || echo no)"
 
@@ -36,6 +36,7 @@ input() {
        elif $e == "Stop" then {stop_hook_active: false, last_assistant_message: $s}
        elif $e == "StopFailure" then {error: "rate_limit", error_details: $s, last_assistant_message: $s}
        elif $e == "SessionStart" then {source: "startup", model: "m"}
+       elif $e == "Notification" then {message: ("Claude needs your permission to use Bash " + $s), notification_type: "permission_prompt"}
        else {reason: "other"} end)'
 }
 mkdir -p "$base/run"
@@ -51,9 +52,9 @@ for e in $seven; do
   rc_all="$rc_all$rc"
 done
 assert_eq "H-089 (S8-SESSIONS): the hooks print nothing, so nothing reaches the conversation" "" "$out_all"
-assert_eq "H-089 (D37-SESSIONS-2): every hook exits 0" "0000000" "$rc_all"
-assert_eq "H-089: one line per event" "7" "$(wc -l < "$log" | tr -d ' ')"
-assert_eq "H-089: the lines name the seven events in order" "$seven" "$(jq -r .event "$log" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "H-089 (D37-SESSIONS-2): every hook exits 0" "00000000" "$rc_all"
+assert_eq "H-089: one line per event" "8" "$(wc -l < "$log" | tr -d ' ')"
+assert_eq "H-089: the lines name the eight events in order" "$seven" "$(jq -r .event "$log" | tr '\n' ' ' | sed 's/ $//')"
 assert_eq "H-089 (S8-SESSIONS): the transcript and every other file are untouched" "$before" "$(snap | grep -v ' ./hooks.jsonl$' || true)"
 assert_eq "H-089: the hook log is the one new file" yes "$([ -f "$log" ] && echo yes || echo no)"
 assert_eq "H-089 (D37-SESSIONS-2): a line holds time, event, session ID, tool name and tool call ID" \
@@ -63,8 +64,14 @@ assert_eq "H-089 (D37-SESSIONS-2): a StopFailure line holds the error type" "rat
   "$(jq -r 'select(.event == "StopFailure") | .error' "$log")"
 assert_eq "H-089 (D37-SESSIONS-2): no line stores tool input, tool output or failure text" "0" \
   "$(grep -c "$secret" "$log" || true)"
-assert_eq "H-089 (D37-SESSIONS-2): a line holds only the named fields" "error event session_id t tool tool_use_id ts" \
+assert_eq "H-089 (D37-SESSIONS-2): a line holds only the named fields" "error event notice session_id t tool tool_use_id ts" \
   "$(jq -r 'keys[]' "$log" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "home#173: a Notification line holds only its type word, never the message" "permission_prompt" \
+  "$(jq -r 'select(.event == "Notification") | .notice' "$log")"
+n0=$(wc -l < "$log" | tr -d ' ')
+jq -cn --arg sid "$sid" '{session_id: $sid, hook_event_name: "Notification", message: "Claude is waiting for your input", notification_type: "idle_prompt"}' \
+  | HO_HOOK_LOG="$log" /bin/sh -c "$(hook_cmd Notification)"
+assert_eq "home#173: another notification (the idle notice after a turn) writes nothing" "$n0" "$(wc -l < "$log" | tr -d ' ')"
 assert_eq "H-089: a line is short (under 300 bytes)" "0" "$(awk 'length($0) >= 300' "$log" | wc -l | tr -d ' ')"
 
 # ---- H-142: a session with the plugin installed and the run settings hooks logs each event once ----
@@ -118,7 +125,7 @@ for e in PreToolUse Stop; do
 done
 assert_eq "H-089 (D37-SESSIONS-2): an event removed by liveness.hook_events writes no line" "Stop" "$(jq -r .event "$log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 o=$(input Stop | HO_HOOK_LOG="$log" bash "$script" UserPromptSubmit 2>&1) && rc=0 || rc=$?
-assert_eq "H-089 (D37-SESSIONS-2): an event outside the seven writes nothing" "0:1" "$rc:$o$(wc -l < "$log" | tr -d ' ')"
+assert_eq "H-089 (D37-SESSIONS-2): an event outside the eight writes nothing" "0:1" "$rc:$o$(wc -l < "$log" | tr -d ' ')"
 
 # ---- D42l: no terminal app call, and the run takes under 1 second ----
 export HO_FAKE_TERM_DIR="$base/term"

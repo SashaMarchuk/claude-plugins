@@ -139,6 +139,9 @@ ho_model_resolve() {
   while IFS= read -r m; do
     [ -n "$m" ] || continue
     if ho_model_is_role "$m"; then m=$(ho_model_role "$m" "$rt") || return 78; fi
+    # home#173: "default" passes no model flag, so the runtime uses its own configured model
+    # ("*" is the launcher's mark for that, ho_session_attempts).
+    [ "$m" != default ] || m='*'
     out="$out$m
 "
   done <<EOF_M
@@ -723,8 +726,10 @@ ho_session_launcher_text() {
     # D37-RUNTIME-2: a run with no terminal session ends by itself. The recorded process is this
     # wrapper, whose own command line carries the session ID (the runtime's has none); it waits
     # for the runtime, keeps its standard output as the step's output and its exit code as the
-    # proof (<name>.out, <name>.exit). A trailing command keeps the shell from replacing itself.
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x"; "$@" < /dev/null > "$o"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
+    # proof (<name>.out, <name>.exit), and its error output for the fail line (<name>.out.err,
+    # home#173: a refused model name was invisible). A trailing command keeps the shell from
+    # replacing itself.
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x"; "$@" < /dev/null > "$o" 2> "$o.err"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
     printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; shift 4; exec "$@"'"'"' ho-session %s %s %s %s "$@"\n' \
@@ -1112,8 +1117,14 @@ ho_session_launch_one() {
         printf 'harness: the hooks file %s cannot be turned into run settings; session %s starts without the run settings hooks\n' "$hooks_rel" "$name" >&2
       fi
     fi
-    jq --arg cmd "$(ho_q "$HO_ROOT/bin/harness") limits record" --argjson hooks "$hooks_json" \
-      '.status_line.settings | walk(if type == "string" then gsub("\\{record_command\\}"; $cmd) else . end)
+    # home#173: the advisor role's model (an alias) for every session of the run; "default" or no
+    # mapping drops the setting, so the runtime's own choice stays.
+    local adv
+    adv=$(ho_model_role advisor "$(basename "$profile" .json)" 2>/dev/null) || adv=""
+    [ "$adv" != default ] || adv=""
+    jq --arg cmd "$(ho_q "$HO_ROOT/bin/harness") limits record" --argjson hooks "$hooks_json" --arg adv "$adv" \
+      '.status_line.settings | walk(if type == "string" then gsub("\\{record_command\\}"; $cmd) | gsub("\\{advisor_model\\}"; $adv) else . end)
+      | if (.advisorModel? // null) == "" then del(.advisorModel) else . end
       | if $hooks == null then . else .hooks = (reduce ($hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))) end' "$profile" \
       | ho_atomic_write "$sl_file" || { rm -f "$rec"; return 1; }
   fi

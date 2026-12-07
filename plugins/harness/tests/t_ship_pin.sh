@@ -4,7 +4,7 @@
 # merged and never closes the ticket as done. A local bare remote and the fake gh; nothing reaches
 # GitHub.
 . "$HO_TESTS_DIR/ship-setup.sh"
-printf '{"validator": "passed", "tests": {"total": 1, "failed": 0}, "ci": "green", "open_questions": 0, "paths": ["f.txt"]}\n' > "$base/facts.json"
+printf '{"validator": "passed", "tests": {"total": 1, "failed": 0}, "ci": "green", "open_questions": 0, "paths": ["f.txt"], "risk": "safe"}\n' > "$base/facts.json"
 
 # late_commit <file> <text>: someone (a worker, a bot, a person) pushes one more commit to the PR
 # branch after the validator pass.
@@ -37,7 +37,7 @@ t2=$(issue "second")
 ship push "$lane" --ticket "$t2" --title second >/dev/null; pass_ok; ship pr "$lane" >/dev/null
 # the facts as the engine builds them: changed paths from the base to the verified commit
 paths=$(git -C "$wt" diff --name-only origin/main "$sha" | jq -Rsc 'split("\n") | map(select(length > 0))')
-printf '{"validator":"passed","tests":{"total":1,"failed":0},"ci":"green","open_questions":0,"paths":%s}\n' "$paths" > "$base/facts2.json"
+printf '{"validator":"passed","tests":{"total":1,"failed":0},"ci":"green","open_questions":0,"paths":%s,"risk":"safe"}\n' "$paths" > "$base/facts2.json"
 late_commit .github/deploy.yml 'on: push'
 rc=$(HO_FAKE_GH_REMOTE="$base/remote.git" ship_rc merge "$lane" --facts "$base/facts2.json")
 assert_eq "H-047: a late commit with an always-a-human path is not merged (72)" 72 "$rc"

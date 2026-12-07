@@ -107,11 +107,13 @@ assert_eq "H-041 full: marking the PR ready is allowed" 0 "$(check_rc pr-ready)"
 assert_eq "H-041 full: post-merge steps are allowed" 0 "$(check_rc post-merge)"
 assert_eq "H-048 full: production deploy is refused" 77 "$(check_rc deploy)"
 assert_eq "S8-08b full: a merge without facts is refused" 77 "$(check_rc merge)"
-good='{"validator":"passed","tests":{"total":12,"failed":0},"ci":"green","open_questions":0,"paths":["src/a.sh"]}'
+good='{"validator":"passed","tests":{"total":12,"failed":0},"ci":"green","open_questions":0,"paths":["src/a.sh"],"risk":"safe"}'
 facts() { printf '%s\n' "$good" | jq -c "$1" > "$PWD/facts.json"; }
 facts .
 assert_eq "H-041 S8-08b full: with every condition held the merge is allowed" 0 "$(check_rc merge --facts "$PWD/facts.json")"
-for c in '.validator = "passed with remarks"|validator' '.tests.failed = 1|failed test' '.tests.total = 0|zero tests' \
+facts '.validator = "passed with remarks"'
+assert_eq "home#173 full (remarks: note): a pass with remarks merges; the remarks are notes" 0 "$(check_rc merge --facts "$PWD/facts.json")"
+for c in '.validator = "failed"|validator' '.risk = "critical"|risk critical' 'del(.risk)|risk missing' '.tests.failed = 1|failed test' '.tests.total = 0|zero tests' \
     '.ci = "pending"|CI' '.open_questions = 1|open question' 'del(.paths)|changed paths' 'del(.tests)|test count' 'del(.ci)|CI missing'; do
   facts "${c%%|*}"
   assert_eq "S8-08b full: a merge is refused when one condition fails (${c#*|})" 77 "$(check_rc merge --facts "$PWD/facts.json")"

@@ -102,7 +102,7 @@ drive() {
   if [ -n "$v" ] && [ ! -f "$run/verdicts/t$t/$(rec "$t" .sha).json" ]; then
     vsid=$(sid_of "$v")
     HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" verify "$run" tests "t$t" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
-    printf 'passed\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" >/dev/null
+    printf 'passed\nRisk: safe\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" >/dev/null
   fi
   pr=$(jq -r '.pr // ""' "$run/ship/t$t.json" 2>/dev/null || true)
   pf="$HO_FAKE_GH_DIR/prs/$pr.json"
@@ -172,7 +172,7 @@ merge_objections() (
     . "$HO_ROOT/lib/$l.sh"
   done
   p=$(ho_orch_pr_paths s ts "$1") || p=null
-  jq -n --argjson p "$p" '{validator: "passed", tests: {total: 1, failed: 0}, ci: "green", open_questions: 0, paths: $p}' > "$unit/facts.json"
+  jq -n --argjson p "$p" '{validator: "passed", tests: {total: 1, failed: 0}, ci: "green", open_questions: 0, paths: $p, risk: "safe"}' > "$unit/facts.json"
   ho_au_merge_conditions '{"allow_zero_tests": false}' "$unit/facts.json"
 )
 assert_contains "H-047: a protected file with a non-ASCII name waits for a person" \

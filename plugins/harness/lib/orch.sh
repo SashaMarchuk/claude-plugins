@@ -1052,19 +1052,18 @@ ho_orch_risk() {
   r=$(ho_orch_own_risk "$t")
   [ "$r" = safe ] || { printf '%s\n' "$r"; return 0; }
   sha=$(ho_orch_get "$t" sha)
-  # Any other ticket of the run whose commit this one holds, unmerged, and whose own verdict is
-  # not safe (read from its saved verdict, so a ticket that never reached its PR counts too).
+  # Any other ticket of the run whose commit this one holds and whose own verdict is not safe
+  # (read from its saved verdict, so a ticket that never reached its PR counts too). Merged or
+  # not: a merge can be squashed or reverted later, so a ticket built on a critical change always
+  # waits for a person (Codex security review of PR #187).
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
     olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
     [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
-    # Merged counts only while it stands: a shipment whose smoke test failed (and may have been
-    # reverted) still holds the risk (Codex security review of PR #187).
-    [ -z "$(jq -r 'if (.smoke_failed // "") != "" then "" else .merged // "" end' "$HO_RUN_DIR/ship/$olane.json" 2>/dev/null)" ] || continue
     git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
     [ "$(ho_orch_own_risk "$o")" != safe ] || continue
-    echo "critical: it holds ticket $o, which waits for a person to merge it"; return 0
+    echo "critical: it holds ticket $o, whose change the validator judged critical"; return 0
   done
   echo safe
 }
@@ -1184,11 +1183,6 @@ ho_orch_ship() {
 ho_orch_wait_merge() {
   local t=$1 rc=0 lane
   lane=$(ho_orch_get "$t" lane)
-  # home#173: a ticket that waited only because it held another ticket's critical change merges by
-  # itself once a person merged that change and its own risk reads safe again.
-  if [ "$(ho_orch_get "$t" human_merge)" = true ] && [ "$(ho_orch_risk "$t")" = safe ]; then
-    ho_orch_set "$t" '.human_merge = false | .risk = "safe" | del(.why)'
-  fi
   if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ]; then

@@ -20,7 +20,7 @@
 #   comment <lane> [block options]   the same block as a ticket comment, so the two agree (H-053)
 #   remarks <lane>   the reaction to the lane's verdict (H-058, D15, D37-VERIFICATION-6):
 #        "passed with remarks" never merges, except under remarks: note (home#173), where the
-#        remarks go to the ticket as notes and the change merges (exit 0 "clean"); remarks: human sends the ticket to needs-review
+#        remarks stay in verify/<lane>.notes.md (the ticket gets a line naming it) and the change merges (exit 0 "clean"); remarks: human sends the ticket to needs-review
 #        (exit 76); remarks: fix allows up to remarks_max_fix_rounds (default 3) fix rounds,
 #        each judged by a fresh validator session (exit 0 "fix round N"); then needs-review.
 #        A clean "passed" from a validator not used in an earlier round: exit 0 "clean".

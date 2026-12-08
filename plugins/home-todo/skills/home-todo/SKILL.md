@@ -1,6 +1,6 @@
 ---
 name: home-todo
-description: Save a TODO for later as a GitHub issue in your home repo, in one step, and reply with the link. Use when the user says "add to home repo ...", "додай в home-repo ...", "додай в home ...", "add a TODO for later", "TODO на потім", "remind me on <date> to ...", or otherwise asks to keep something to do later in their home repo. Saves first and asks after: an unanswered question never loses the item.
+description: Save a TODO for later as a GitHub issue in your home repo, in one step, and reply with the link. Use when the user says "add to home repo ...", "додай в home-repo ...", "додай в home ...", "add a TODO for later", "TODO на потім", "remind me on <date> to ...", or otherwise asks to keep something to do later in their home repo. Saves first and asks after, so an unanswered question never loses the item.
 ---
 
 # home-todo

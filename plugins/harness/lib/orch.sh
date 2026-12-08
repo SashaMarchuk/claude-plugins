@@ -287,7 +287,7 @@ ho_orch_on_path() {
 # ---- the path vote (home#173) ----------------------------------------------------------------
 # Owner, 07.12: «Оркестратор визначає, методом голосування. Де будуть 3 моделі голосувати. Тобто
 # три незалежні агенти.» When the ticket's flow has a "quick" or "full" step, three judges on three
-# models (path_vote.voters, default the roles strong, standard and advisor) each read the ticket
+# models (path_vote.voters, default the roles checker, standard and strong) each read the ticket
 # and answer quick or full; two quick votes make the quick path, anything else the full path.
 # Like the readiness judge (lib/intake.sh), each judge runs with no tools, in an empty folder, on
 # the ticket text as untrusted data, with a time limit (path_vote.timeout_seconds, default 180).
@@ -307,7 +307,7 @@ ho_orch_vote() {
   timeout=$(ho_cfg_int '.path_vote.timeout_seconds' 180) || timeout=180
   [ "$timeout" -ge 1 ] 2>/dev/null && [ "$timeout" -le 600 ] || timeout=180
   voters=$(ho_cfg '.path_vote.voters | if type == "array" and length == 3 and (map(strings | select(test("^[a-z0-9][a-z0-9-]{0,30}$"))) | unique | length) == 3 then join(" ") else empty end' '') || voters=""
-  [ -n "$voters" ] || voters="strong standard advisor"
+  [ -n "$voters" ] || voters="checker standard strong"
   ticket=$(ho_orch_text "$t")
   prompt=$(while IFS= read -r line || [ -n "$line" ]; do
     if [ "$line" = "@TICKET@" ]; then printf '%s\n' "$ticket"; else printf '%s\n' "$line"; fi
@@ -936,12 +936,8 @@ ho_orch_validate() {
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
   rc=0
-  # home#173 (the owner's model profile: acceptance on the strong role): the validator runs on it,
-  # unless the user config sets models.validator.
-  local -a vm=()
-  [ -n "$(ho_cfg '.models["validator"]' '' 2>/dev/null)" ] || vm=(--model strong)
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
-    --prompt "$d/validator.prompt.md" --ticket "$t" ${vm[@]+"${vm[@]}"} >/dev/null 2>"$d/launch.err" || rc=$?
+    --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
     0) ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
     73 | 74 | 75 | 76) echo "wait $t validator-launch $rc" ;;

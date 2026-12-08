@@ -5,10 +5,8 @@ find its GSD phase.
    add one with `/gsd-phase` and name the ticket in it. Write the phase number in the step
    result; later steps use it. On the quick path (the Path section below says which), add no
    phase: the quick task step builds it.
-2. GSD models: when `.planning/config.json` has no `models` key, set it to
-   `{"planning": "opus", "discuss": "opus", "research": "opus", "execution": "sonnet",
-   "verification": "opus"}` (aliases only, never a pinned model version) and commit it.
-   An existing `models` key stays as it is.
+2. Leave GSD's own settings as they are: which models GSD uses is the project's and the user's
+   GSD setting (`.planning/config.json`, the GSD defaults), never this step's.
 3. Read the ticket, then the code and docs it touches.
 4. List every point the ticket leaves open. A point that the code or the docs answer is not
    open: write down the answer and its source.

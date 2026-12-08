@@ -245,6 +245,11 @@ names='gsd|get-shit-done|superpowers|claude|codex|anthropic|openai|chatgpt|gpt-[
 hits=$(cd "$HO_PLUGIN_ROOT" && grep -rniE "$names" bin lib prompts | grep -v '^lib/isolation.sh:[0-9]*:HO_OLD_SCRIPTS=' |
   sed -e 's#\.claude-plugin/##g' -e 's#\.claude/harness##g' | grep -iE "$names" || true)
 assert_eq "D37-FLOW-1: engine code names no flow system, vendor, runtime or model" "" "$hits"
+# home#183 (owner 09.12: the model choice is the user's and the flow system's, never forced): no
+# shipped flow, step prompt, role prompt or template names a model. Model names live only in
+# models.json (recommended defaults the user config overrides) and the runtime profiles.
+mhits=$(cd "$HO_PLUGIN_ROOT" && grep -rniE 'opus|sonnet|haiku|fable|gpt-[0-9]|luna|astra|\bsol\b' flows prompts templates || true)
+assert_eq "home#183: no flow, prompt or template names a model" "" "$mhits"
 assert_eq "D37-FLOW-1: no engine file is named after a flow system, vendor or runtime" "" \
   "$(cd "$HO_PLUGIN_ROOT" && find bin lib prompts | grep -iE "$names" || true)"
 # The search itself works: it finds a name planted in a copy of the engine code.

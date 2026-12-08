@@ -7,14 +7,14 @@ RUN_STEPS='["classify","plan","execute"]'
 RUN_FLOW_EDIT='.steps |= (map(if .id == "classify" then . + {model: "strong"} elif .id == "plan" or .id == "execute" then . + {when: "full"} else . end)
   | .[0:1] + [{id: "quick", title: "Quick task", when: "quick", prompt: "steps/execute.md", model: "standard"}] + .[1:])'
 # A voter list that is not three different roles is ignored (Codex security review of #187).
-RUN_CONFIG_EDIT='.path_vote.voters = ["strong", "strong", "standard", "advisor", "checker"]'
+RUN_CONFIG_EDIT='.path_vote.voters = ["strong", "strong", "standard", "strongest", "checker"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 
 # ---- the first ticket: the judges answer no path (the fake readiness answer), so it is full ----
 assert_eq "home#173: a vote with no readable answer gives the full path" full "$(rec "$t" .path)"
 assert_eq "home#173: the vote is in the ledger, one line per ticket" 1 "$(ledger_n path-vote)"
 assert_contains "home#173: the ledger names each voter and its model; a list of five is ignored, three judges run" \
-  "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl")" "strong (opus): none, standard (sonnet): none, advisor (fable): none"
+  "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl")" "checker (haiku): none, standard (sonnet): none, strong (opus): none"
 assert_contains "home#173: the first step runs" "$out" "launched $t classify w$t-classify"
 assert_contains "home#173: the step's model role reaches its session" "$(grep -v "^-p$(printf '\t')" "$base/claude.log" | tail -n 1)" "opus"
 assert_contains "home#173: the step prompt names the path the vote chose" "$(cat "$run/orch/$t/classify.prompt.md")" "chose the full path"
@@ -45,7 +45,7 @@ i=0
 while [ ! -f "$run/orch/$t2.json" ] && [ "$i" -lt 10 ]; do out=$(tick); i=$((i + 1)); done
 assert_eq "home#173: two quick votes of three give the quick path" quick "$(rec "$t2" .path)"
 assert_contains "home#173: the ledger keeps the minority vote too" \
-  "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl" | tail -n 1)" "advisor (fable): full"
+  "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl" | tail -n 1)" "checker (haiku): full"
 i=0
 while [ ! -s "$run/orch/$t2/classify.prompt.md" ] && [ "$i" -lt 10 ]; do out=$(tick); i=$((i + 1)); done
 printf 'pass\nclassify done\n' > "$run/orch/$t2/classify.result"

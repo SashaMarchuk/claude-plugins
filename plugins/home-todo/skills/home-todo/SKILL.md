@@ -34,7 +34,7 @@ The home repo's own tooling reads exactly this: the label `todo` and the `Due:` 
    - A GitHub connector or app (Claude, ChatGPT): its "create issue" action with the same title, body and labels. A connector that can only read cannot save: say so and name what is missing (a write-capable integration); do not pretend.
 3. Read it back (the issue URL, its labels, the first body line). Never say "saved" without the URL.
    - A clear refusal (an error before anything was created: no access, bad repo): say so plainly with the reason, fix what you can, create once more.
-   - An unknown outcome (a timeout, a lost response, a failed read-back): do **not** create again yet. First look for it: the open issues of the repo with label `todo` and exactly this title, newest first (`gh api 'repos/<owner>/<repo>/issues?labels=todo&state=open&sort=created&direction=desc&per_page=20'`). Found: that is the record; report it. Not found: create once more. Two issues for one capture is a bug.
+   - An unknown outcome (a timeout, a lost response, a failed read-back): do **not** create again yet. First look for it: the open issues of the repo with label `todo` and exactly this title, newest first (`gh api 'repos/<owner>/<repo>/issues?labels=todo&state=open&sort=created&direction=desc&per_page=20'`). It is the record only when its title **and** body equal what you sent and it was created in the last 15 minutes: report that one. Otherwise (none, or only an older or different one) create once more. Two issues for one capture is a bug.
 4. Reply in one short message, in the user's language:
    - where: the issue link;
    - when: the date, or "no date";

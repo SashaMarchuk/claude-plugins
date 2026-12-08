@@ -132,6 +132,14 @@ assert_eq "D37-RUNTIME-3: the start check installs nothing" "" \
   "$(cat "$base/claude.log" "$base/codex.log" | grep -vE '^(auth	status|login	status)$' || true)"
 for s in acme-plan acme-review; do skill_cc "$s"; skill_cx "$s"; done
 
+# Codex reads user skills from ~/.agents/skills too (GSD installs its Codex skills there).
+rm -rf "$base/cx/skills/acme-review"
+mkdir -p "$HOME/.agents/skills/acme-review" && printf 'x\n' > "$HOME/.agents/skills/acme-review/SKILL.md"
+rc=0; out=$("$h" flow preflight sys 2>&1) || rc=$?
+assert_eq "H-073: a Codex skill in ~/.agents/skills counts as installed" "0" "$rc"
+rm -rf "$HOME/.agents/skills/acme-review"
+skill_cx acme-review
+
 # A login check that answers "logged out" with exit 0 still fails (fail closed on the output).
 rc=0; out=$(HO_FAKE_CLAUDE_LOGGED_OUT=lie "$h" flow preflight sys 2>&1) || rc=$?
 assert_eq "D37-RUNTIME-3: a login check whose output says logged out stops (exit 69)" "69" "$rc"

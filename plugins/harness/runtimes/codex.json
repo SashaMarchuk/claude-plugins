@@ -71,6 +71,7 @@
   },
   "skill_paths": [
     "{config_dir}/skills/{skill}/SKILL.md",
+    "{home}/.agents/skills/{skill}/SKILL.md",
     "{config_dir}/prompts/{skill}.md"
   ],
   "agent_paths": [

@@ -14,7 +14,7 @@ Then name your home repo once (or the skill asks the first time):
 mkdir -p ~/.config/home-todo && echo "<owner>/<repo>" > ~/.config/home-todo/repo
 ```
 
-`HOME_TODO_REPO=<owner>/<repo>` in the environment wins over the file. It needs `gh` logged in to an account that can open issues there, or a GitHub connector.
+`HOME_TODO_REPO=<owner>/<repo>` in the environment wins over the file. It needs `gh` logged in to an account with write (push) access to that repo, or a GitHub connector with the same access: without it GitHub opens the issue but silently drops the labels, and the capture never reaches the queue.
 
 ## What it writes
 

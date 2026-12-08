@@ -45,6 +45,7 @@ for f in "$SKILL" "$CHAT"; do
 done
 check NO-DOUBLE-CREATE "SKILL.md must look for the issue before creating again on an unknown outcome" grep -q 'do \*\*not\*\* create again yet' "$SKILL"
 check RECOVER-MATCH "a recovered issue must match title and body and be recent" grep -q "title \*\*and\*\* body equal" "$SKILL"
+check LABELS-DROPPED "SKILL.md must handle labels dropped on read-back" grep -q "saved \*\*without labels\*\*" "$SKILL"
 check WRITE-ACCESS "chat-assistants.md must say read-only access cannot save" grep -q 'Reading is not enough' "$CHAT"
 # gh issue create --label fails on a missing label; the skill must use gh api.
 check GH-API "SKILL.md must create through gh api, not gh issue create" grep -q 'gh api repos/<owner>/<repo>/issues' "$SKILL"

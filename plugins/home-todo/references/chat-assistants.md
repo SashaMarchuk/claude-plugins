@@ -1,7 +1,7 @@
 # home-todo on a chat assistant (ChatGPT and others)
 
 A chat assistant cannot install a Claude Code plugin. It needs two things:
-1. GitHub access that can create issues in your home repo (in ChatGPT: the GitHub app, connected to the account that owns the repo).
+1. GitHub access that can **create issues** in your home repo. Reading is not enough. OpenAI's help calls ChatGPT's standard GitHub app read-only; on some plans it does create issues, so test it once (below). If it cannot, connect a write-capable integration instead (a custom MCP server or connector with an issue-create tool, where your plan allows one).
 2. The text below, pasted where the assistant keeps standing instructions (ChatGPT: a Project's instructions, custom instructions, or a skill if your plan offers skills; Claude apps: a Project's instructions, or upload `skills/home-todo/` as a skill).
 
 Replace `<owner>/<repo>` with your home repo before you paste it.
@@ -17,4 +17,4 @@ Then answer in one short message in my language: the issue link, the date or "no
 
 ---
 
-Check it once: ask the assistant to "add to home repo: test capture, due tomorrow". Open the link it gives and see the two labels and the `Due:` line, then close that issue.
+Check it once (this is also the write test): ask the assistant to "add to home repo: test capture, due tomorrow". Open the link it gives and see the two labels and the `Due:` line, then close that issue.

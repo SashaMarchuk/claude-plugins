@@ -31,8 +31,10 @@ The home repo's own tooling reads exactly this: the label `todo` and the `Due:` 
    - A shell with `gh`: write the body to a temporary file, then
      `gh api repos/<owner>/<repo>/issues -f title="<title>" -F body=@<file> -f 'labels[]=todo' -f 'labels[]=status:inbox' --jq .html_url`
      (`status:ready` instead of `status:inbox` when the date has come). `gh api` creates a missing label; `gh issue create --label` fails on one.
-   - A GitHub connector or app (Claude, ChatGPT): its "create issue" action with the same title, body and labels.
-3. Read it back (the issue URL, its labels, the first body line). A failed or unconfirmed create is not saved: say so plainly, give the reason, retry once. Never say "saved" without the URL.
+   - A GitHub connector or app (Claude, ChatGPT): its "create issue" action with the same title, body and labels. A connector that can only read cannot save: say so and name what is missing (a write-capable integration); do not pretend.
+3. Read it back (the issue URL, its labels, the first body line). Never say "saved" without the URL.
+   - A clear refusal (an error before anything was created: no access, bad repo): say so plainly with the reason, fix what you can, create once more.
+   - An unknown outcome (a timeout, a lost response, a failed read-back): do **not** create again yet. First look for it: the open issues of the repo with label `todo` and exactly this title, newest first (`gh api 'repos/<owner>/<repo>/issues?labels=todo&state=open&sort=created&direction=desc&per_page=20'`). Found: that is the record; report it. Not found: create once more. Two issues for one capture is a bug.
 4. Reply in one short message, in the user's language:
    - where: the issue link;
    - when: the date, or "no date";

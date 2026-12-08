@@ -27,7 +27,7 @@ A home repo built on home-base reads exactly this: `scripts/home-due` moves a TO
 
 ## Chat assistants
 
-ChatGPT and the Claude apps cannot install this plugin, but they can write the same record through their GitHub access. Paste the block in [`references/chat-assistants.md`](references/chat-assistants.md) into the assistant's standing instructions (or upload `skills/home-todo/` where skills are supported).
+ChatGPT and the Claude apps cannot install this plugin, but they can write the same record through GitHub access that can create issues (read-only access is not enough; OpenAI's help calls ChatGPT's standard GitHub app read-only, so test it once). Paste the block in [`references/chat-assistants.md`](references/chat-assistants.md) into the assistant's standing instructions (or upload `skills/home-todo/` where skills are supported).
 
 ## Tests
 

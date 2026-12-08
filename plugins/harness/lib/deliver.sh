@@ -182,7 +182,7 @@ ho_deliver_profile() {
 # made it: an absolute path with no line break, and a folder. The file found must be a regular,
 # readable file inside it. The path is kept in the record once found.
 ho_deliver_transcript() {
-  local rec=$1 profile=$2 sid cached glob root f fdir
+  local rec=$1 profile=$2 sid cached glob root f fdir fpat
   root=$(jq -r '.transcript_root // ""' "$rec")
   case $root in /*) ;; *) return 1 ;; esac
   case $root in *"
@@ -192,8 +192,13 @@ ho_deliver_transcript() {
   # be planted (validator, PR #95).
   ho_deliver_outside_project "$root" || return 1
   ho_deliver_not_above_project "$root" || return 1
-  sid=$(jq -r '.session_id // ""' "$rec")
+  # The runtime's own ID of the session (the session ID, unless the runtime chooses its own:
+  # lib/liveness.sh ho_live_runtime_sid). It is kept in the record once known.
+  sid=$(ho_live_runtime_sid "$rec" "$profile")
   ho_session_uuid_ok "$sid" 2>/dev/null || return 1
+  if [ "$sid" != "$(jq -r '.session_id // ""' "$rec")" ] && [ "$(jq -r '.runtime_session_id // ""' "$rec")" != "$sid" ]; then
+    ho_session_set "$rec" '.runtime_session_id = $r' --arg r "$sid" >/dev/null 2>&1 || return 1
+  fi
   # The cached path is resolved first (".." segments and links of its folders), then it counts
   # only inside the resolved root (or the checked data folder below) and only when its file name is <id>.jsonl or a folder on its
   # path is <id>, so it cannot point at another session's transcript (PR #95 review).
@@ -229,8 +234,13 @@ ho_deliver_transcript() {
   [ "$cbase" != "$root" ] || cbase=$rroot
   case $cached in
     "$cbase"/*)
-      # Whole name parts only: the file is <id>.jsonl, or a folder on the way is <id>.
-      if [ "$(basename "$cached")" = "$sid.jsonl" ] || case "/$(dirname "$cached")/" in */"$sid"/*) true ;; *) false ;; esac; then
+      # Whole name parts only: the file is <id>.jsonl, or a folder on the way is <id>. A glob
+      # whose file part is not exactly {session_id}.jsonl (Codex: rollout-*-{session_id}.jsonl)
+      # names the file by that part, with the ID filled in.
+      fpat=${glob##*/}
+      [ "$fpat" = '{session_id}.jsonl' ] || fpat=${fpat//\{session_id\}/$sid}
+      if [ "$(basename "$cached")" = "$sid.jsonl" ] || case "/$(dirname "$cached")/" in */"$sid"/*) true ;; *) false ;; esac \
+        || { [ "$fpat" != '{session_id}.jsonl' ] && case $(basename "$cached") in $fpat) true ;; *) false ;; esac; }; then
         [ -f "$cached" ] && [ ! -L "$cached" ] && [ -r "$cached" ] && { printf '%s\n' "$cached"; return 0; }
       fi
       ;;
@@ -289,8 +299,9 @@ ho_deliver_scan() {
   local profile=$1 tr=$2 off=$3 id=$4 out
   out=$(tail -c +"$((off + 1))" "$tr" 2>/dev/null | jq -R -r --arg id "$id" --slurpfile p "$profile" '
     ($p[0].transcript) as $t
+    | ($t.kind_path // ["type"]) as $kp | ($t.content_path // ["message", "content"]) as $cp | ($t.text_types // ["text"]) as $tt
     | def texts: if type == "string" then [.]
-        elif type == "array" then [.[] | select(type == "object" and .type == "text") | .text | strings]
+        elif type == "array" then [.[] | select(type == "object" and ((.type // "") as $x | $tt | index($x)) != null) | .text | strings]
         else [] end;
       def wordch: length > 0 and (test("[A-Za-z0-9_.-]") or (explode[0] >= 128));
       def word($s): ($s | split($id)) as $q | ($q | length) as $n
@@ -298,10 +309,10 @@ ho_deliver_scan() {
             | ($q[$i][-1:] | wordch | not) and ($q[$i + 1][0:1] | wordch | not)
             and ($i == 0 or $q[$i] != "") and ($i + 1 == $n - 1 or $q[$i + 1] != ""));
       def has_id: any(.[]; word(.));
-      def content: if (.message | type) == "object" then (.message.content // "") else "" end;
+      def content: if ($cp | length) == 0 then "" else (try (if (getpath($cp[0:-1]) | type) == "object" then (getpath($cp) // "") else "" end) catch "") end;
     fromjson? | select(type == "object") | select((.isSidechain // false) != true)
     | try (
-      (.type // "") as $ty
+      (try (getpath($kp) // "" | strings) catch "") as $ty
       | if ($t.user_types // [] | any(. == $ty)) and (.isMeta // false) != true and (.isCompactSummary // false) != true
           and (content | texts | has_id) then "delivered user-turn"
         elif $ty == "attachment" and (((.attachment.type // "") as $a | $t.delivered_attachments // [] | any(. == $a)))
@@ -410,9 +421,30 @@ EOF_P
   while IFS= read -r line; do R[i]=$line; i=$((i + 1)); done <<EOF_R
 $cap
 EOF_R
-  # The input line: a prompt-prefix line right below a rule line.
+  # A runtime with no frame around its input line (screen.input_frame "none", Codex): the input
+  # line is the LAST line that starts with a prompt prefix (the runtime shows the person's earlier
+  # prompts and its command menu with the same prefix, above it). The box is that line and the
+  # lines right under it up to the first blank line; everything under that must be the status
+  # area, as under a framed box.
+  local unframed=0
+  [ "$(jq -r '.screen.input_frame // "" | strings' "$profile")" != none ] || unframed=1
   k=-1
   i=1
+  [ "$unframed" -eq 0 ] || i=$n
+  if [ "$unframed" -eq 1 ]; then
+    i=$((n - 1))
+    while [ "$i" -ge 0 ] && [ "$k" -lt 0 ]; do
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        case ${P[i]} in "$p"* | "${p% }") k=$i; pfx=$p; cand=1; break ;; esac
+      done <<EOF_PFX0
+$prefixes
+EOF_PFX0
+      i=$((i - 1))
+    done
+    i=$n
+  fi
+  # The input line: a prompt-prefix line right below a rule line.
   while [ "$i" -lt "$n" ]; do
     line=${P[i]}
     while IFS= read -r p; do
@@ -446,6 +478,15 @@ EOF_PFX2
     return 0
   fi
   [ "$cand" -eq 1 ] || { echo "draft (more than one input line on the screen)"; return 0; }
+  if [ "$unframed" -eq 1 ]; then
+    top=""
+    kend=$n
+    i=$((k + 1))
+    while [ "$i" -lt "$n" ]; do
+      case ${P[i]} in *[![:space:]]*) ;; *) kend=$i; break ;; esac
+      i=$((i + 1))
+    done
+  else
   # The box ends at the last line below the input line that equals the opening frame line
   # (the rule line right above it) byte for byte. A rule line of another width or another
   # character, typed by the person, is no frame; with no equal line the box is not closed and
@@ -460,11 +501,18 @@ EOF_PFX2
     i=$((i + 1))
   done
   [ "$kend" -gt "$k" ] || { echo "draft (no closing frame equal to the opening frame)"; return 0; }
+  fi
   # Every line under the box must be the runtime's status area (PR #105 review, M1).
+  # With no frame, the blank lines between the box and the status area vary (Codex shows one more
+  # under a draft); the status area starts at the first line that is not blank.
+  local sfrom=$((kend + 1))
+  if [ "$unframed" -eq 1 ]; then
+    while [ "$sfrom" -lt "$n" ]; do case ${P[sfrom]} in *[![:space:]]*) break ;; esac; sfrom=$((sfrom + 1)); done
+  fi
   if [ "$kend" -lt $((n - 1)) ]; then
     local sdata src=0
     sdata=$(ho_screen_profile_data "$profile" 2>/dev/null) || { echo "unknown the runtime data holds no status area shapes"; return 0; }
-    (i=$((kend + 1)); while [ "$i" -lt "$n" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done) | ho_screen_status_area "$sdata" || src=$?
+    (i=$sfrom; while [ "$i" -lt "$n" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done) | ho_screen_status_area "$sdata" || src=$?
     case $src in
       0) ;;
       1)
@@ -479,7 +527,8 @@ EOF_PFX2
   # box that already holds typed text reads as later text in the whole capture, but not here.
   # The runtime's notification line glued to the top rule is not session text (round 2).
   local above=$((k - 1))
-  if [ "$above" -ge 1 ] && [ -n "${P[above - 1]}" ]; then
+  [ "$unframed" -eq 0 ] || above=$k
+  if [ "$unframed" -eq 0 ] && [ "$above" -ge 1 ] && [ -n "${P[above - 1]}" ]; then
     local ndata
     if ndata=$(ho_screen_profile_data "$profile" 2>/dev/null) && ho_screen_notification "$ndata" "${P[above - 1]}" "$top"; then
       above=$((above - 1))
@@ -549,6 +598,13 @@ EOF_BUSY2
   [ -z "$text" ] || { echo "draft $text"; return 0; }
   [ -z "$busy" ] || { echo "busy $busy"; return 0; }
   [ "$hookproof" != hookproof ] || { echo "empty"; return 0; }
+  # A runtime whose prompt looks the same idle and busy (screen.idle_proof "hooks", Codex): the
+  # screen never proves idle; the hook log decides (ho_deliver_gate), on every backend.
+  if [ "$(jq -r '.screen.idle_proof // "" | strings' "$profile")" = hooks ]; then
+    [ "$mode" != learn ] || { echo "unknown this runtime's status area cannot be learned"; return 0; }
+    echo "$HO_DELIVER_HOOKS_IDLE"
+    return 0
+  fi
   # Idle is proven by the idle prompt colour; anything else reads as unknown.
   case ${R[k]-} in
     *"$esc["*) ;;
@@ -569,6 +625,7 @@ EOF_BUSY2
 }
 
 HO_DELIVER_NO_COLOUR="unknown the screen shows no colour, so idle is not proven"
+HO_DELIVER_HOOKS_IDLE="unknown the runtime shows idle only in its hook log"
 
 # ho_deliver_hooks_idle <record>: what the session's hook log says (H-089, D37-SESSIONS-6):
 # "idle" when the log can be read, tool calls are tracked, the newest event is Stop and no tool
@@ -590,7 +647,7 @@ ho_deliver_hooks_idle() {
 ho_deliver_gate() {
   local screen
   screen=$(ho_deliver_screen "$1" "$2")
-  if [ "$screen" = "$HO_DELIVER_NO_COLOUR" ] && [ "$(jq -r '.backend // ""' "$1")" = iterm2 ]; then
+  if { [ "$screen" = "$HO_DELIVER_NO_COLOUR" ] && [ "$(jq -r '.backend // ""' "$1")" = iterm2 ]; } || [ "$screen" = "$HO_DELIVER_HOOKS_IDLE" ]; then
     case $(ho_deliver_hooks_idle "$1") in
       idle) screen=empty ;;
       busy) screen="busy the hook log shows a turn in progress" ;;
@@ -754,13 +811,23 @@ ho_deliver_wait() {
 # timeout plus the grace (PR #95 review, validator N4). Only that exact group is signalled, and
 # the shell's own notice of a stopped job is not printed.
 ho_deliver_message() {
-  local profile=$1 rec=$2 id=$3 file=$4 sid el pid deadline grace cmd rc=0
+  local profile=$1 rec=$2 id=$3 file=$4 sid rsid text renv rroot el pid deadline grace cmd rc=0
   local -a argv
   jq -e '.message.argv | type == "array" and length > 0 and all(type == "string")' "$profile" >/dev/null 2>&1 || return 2
   sid=$(jq -r '.session_id' "$rec")
+  # {runtime_session_id}: the runtime's own ID of the session (lib/liveness.sh); {text}: the
+  # instruction itself ("<id>: <text>"), for a command that takes the text as an argument.
+  if jq -e '.message.argv | any(contains("{runtime_session_id}"))' "$profile" >/dev/null 2>&1; then
+    rsid=$(ho_live_runtime_sid "$rec" "$profile")
+    [ -n "$rsid" ] || return 3
+  fi
+  text=""
+  if jq -e '.message.argv | index("{text}") != null' "$profile" >/dev/null 2>&1; then text=$(cat -- "$file" 2>/dev/null) || return 3; fi
   argv=()
   while IFS= read -r el; do
+    case $el in '{text}') argv+=("$text"); continue ;; esac
     el=${el//\{session_id\}/$sid}
+    el=${el//\{runtime_session_id\}/${rsid-}}
     el=${el//\{instruction_id\}/$id}
     el=${el//\{text_file\}/$file}
     argv+=("$el")
@@ -782,9 +849,23 @@ EOF_ARGV
       [ -f "$interp" ] && [ -x "$interp" ] || return 3
       ;;
   esac
+  # message.root_env: the variable that names the runtime's folder (Codex: CODEX_HOME) is set to
+  # the session's transcript folder from its record, so the command reaches the session's own
+  # account folder, never the caller's.
+  renv=$(jq -r '.message.root_env // "" | strings' "$profile" 2>/dev/null) || renv=""
+  case $renv in *[!A-Z0-9_]*) return 3 ;; esac
+  rroot=""
+  if [ -n "$renv" ]; then
+    rroot=$(jq -r '.transcript_root // ""' "$rec")
+    case $rroot in /*) ;; *) return 3 ;; esac
+  fi
   # set -m gives the background job a process group of its own (its ID is the job's PID).
   set -m
+  if [ -n "$renv" ]; then
+    env "$renv=$rroot" PATH="$(ho_deliver_exec_path "$cmd")" "$cmd" "${argv[@]:1}" < /dev/null > /dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" &
+  else
   PATH=$(ho_deliver_exec_path "$cmd") "$cmd" "${argv[@]:1}" < /dev/null > /dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" &
+  fi
   pid=$!
   set +m
   deadline=$(( $(date +%s) + ${HO_DELIVER_MSG_TIMEOUT:-30} ))

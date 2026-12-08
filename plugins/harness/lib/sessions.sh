@@ -1117,14 +1117,8 @@ ho_session_launch_one() {
         printf 'harness: the hooks file %s cannot be turned into run settings; session %s starts without the run settings hooks\n' "$hooks_rel" "$name" >&2
       fi
     fi
-    # home#173: the advisor role's model (an alias) for every session of the run; "default" or no
-    # mapping drops the setting, so the runtime's own choice stays.
-    local adv
-    adv=$(ho_model_role advisor "$(basename "$profile" .json)" 2>/dev/null) || adv=""
-    [ "$adv" != default ] || adv=""
-    jq --arg cmd "$(ho_q "$HO_ROOT/bin/harness") limits record" --argjson hooks "$hooks_json" --arg adv "$adv" \
-      '.status_line.settings | walk(if type == "string" then gsub("\\{record_command\\}"; $cmd) | gsub("\\{advisor_model\\}"; $adv) else . end)
-      | if (.advisorModel? // null) == "" then del(.advisorModel) else . end
+    jq --arg cmd "$(ho_q "$HO_ROOT/bin/harness") limits record" --argjson hooks "$hooks_json" \
+      '.status_line.settings | walk(if type == "string" then gsub("\\{record_command\\}"; $cmd) else . end)
       | if $hooks == null then . else .hooks = (reduce ($hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))) end' "$profile" \
       | ho_atomic_write "$sl_file" || { rm -f "$rec"; return 1; }
   fi

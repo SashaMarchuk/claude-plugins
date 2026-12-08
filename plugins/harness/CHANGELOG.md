@@ -1,5 +1,10 @@
 # Changelog — harness
 
+## 1.0.4 — the model choice is the user's
+- **No model is forced (home#183).** 1.0.3 shipped the owner's own model choice as plugin behaviour. This release takes it out. The `gsd` flow names no model per step: the session runs on the user's model chain, and GSD picks the models of its agents from its own settings. The classify step no longer writes a `models` map into the project's GSD config. There is no `advisor` role and no `advisorModel` in the run settings: the advisor is the user's own Claude Code setting. The validator runs on the user's normal model chain again. The path vote's default judges are `checker`, `standard` and `strong`.
+- `models.json` stays as recommended defaults for a user who sets nothing; `models.roles.<role>.<runtime>` in the user config replaces any entry. A new test fails when a flow, prompt or template names a model.
+- Migration: update with `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update harness`, with no reinstall. A project whose GSD config got a `models` map from 1.0.3 keeps it; remove it from `.planning/config.json` if it was not your choice. A `path_vote.voters` list that names `advisor` should name another role: a judge whose role has no model runs on the runtime's own default model.
+
 ## 1.0.3 — path vote, notes that do not block, merge by risk
 - **Quick or full path by vote.** At pickup, three judges on three model roles vote on the ticket's path; two quick votes make the quick path, anything else the full path. A failed judge has no vote. Flow steps can say `when: quick` or `when: full`; the `gsd` flow gains a `quick` step (`/gsd-quick`). New settings `path_vote.voters` and `path_vote.timeout_seconds`.
 - **Notes do not block.** New `remarks: note`, used by `full`: a `passed with remarks` verdict merges; its notes stay in the run folder and the ticket gets a line naming them. Only a difference from a requirement or acceptance criterion fails.

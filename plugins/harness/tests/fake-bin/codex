@@ -19,6 +19,95 @@ if [ -n "${HO_FAKE_CODEX_SLEEP:-}" ]; then
   end=$(( $(date +%s) + HO_FAKE_CODEX_SLEEP ))
   while [ "$(date +%s)" -lt "$end" ]; do sleep 0.2; done
 fi
+# ---- the terminal UI (an argument --no-alt-screen, as the harness launches it) ----
+# It keeps a rollout transcript like Codex: ${CODEX_HOME:-$HOME/.codex}/sessions/2026/01/01/
+# rollout-2026-01-01T00-00-00-<id>.jsonl, with each prompt as a response_item of role user. The
+# session ID is new (HO_FAKE_CODEX_TID, else made here), or the one after "resume". It runs the
+# hook commands given as -c hooks.<Event>=[...command="..."...] values with the event as JSON on
+# stdin, as Codex does: SessionStart and Stop once it has a prompt, Stop after each typed line,
+# SessionEnd on a whole typed "/quit" line, which ends it. Its screen is an idle Codex screen.
+# It ends by itself after HO_FAKE_CODEX_HOLD_MAX seconds (default 60). HO_FAKE_CODEX_NO_HOOKS=1
+# runs no hook.
+fc_has() { local a; for a in "$@"; do [ "$a" = --no-alt-screen ] && return 0; done; return 1; }
+if [ "${1:-}" = queue ]; then
+  thread="" msg=""
+  while [ $# -gt 0 ]; do
+    case $1 in --thread) thread=$2; shift 2 ;; --message) msg=$2; shift 2 ;; *) shift ;; esac
+  done
+  printf 'queue home=%s\n' "${CODEX_HOME:-}" >> "$log"
+  case ${HO_FAKE_CODEX_QUEUE:-deliver} in
+    fail) exit 1 ;;
+    silent) exit 0 ;;
+  esac
+  for f in "${CODEX_HOME:-$HOME/.codex}"/sessions/*/*/*/rollout-*-"$thread".jsonl; do
+    [ -f "$f" ] || exit 1
+    jq -cn --arg c "$msg" '{type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $c}]}}' >> "$f"
+    exit 0
+  done
+  exit 1
+fi
+if fc_has "$@"; then
+  tid=${HO_FAKE_CODEX_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}
+  [ "${1:-}" != resume ] || tid=$2
+  home=${CODEX_HOME:-$HOME/.codex}
+  tr="$home/sessions/2026/01/01/rollout-2026-01-01T00-00-00-$tid.jsonl"
+  mkdir -p "$(dirname "$tr")"
+  hooks=""
+  prev="" prompt=""
+  for a in "$@"; do
+    if [ "$prev" = -c ]; then
+      case $a in hooks.*=*) hooks="$hooks$a
+" ;; esac
+    fi
+    prev=$a
+  done
+  last=""
+  for a in "$@"; do last=$a; done
+  case $last in -* | "$tid" | resume | *=*) ;; *) [ "${1:-}" = resume ] || prompt=$last ;; esac
+  fc_hook() {
+    local ev=$1 line cmd
+    [ "${HO_FAKE_CODEX_NO_HOOKS:-}" != 1 ] || return 0
+    while IFS= read -r line; do
+      case $line in "hooks.$ev="*) ;; *) continue ;; esac
+      cmd=${line#*command=\"}
+      cmd=${cmd%%\",timeout*}
+      cmd=$(printf '%s' "$cmd" | sed 's/\\"/"/g; s/\\\\/\\/g')
+      jq -cn --arg s "$tid" --arg t "$tr" --arg e "$ev" --arg c "$PWD" \
+        '{session_id: $s, transcript_path: $t, cwd: $c, hook_event_name: $e, source: "startup", tool_name: "Bash", tool_use_id: "exec-1"}' | sh -c "$cmd" || true
+    done <<EOF_H
+$hooks
+EOF_H
+  }
+  rec() { jq -cn --arg c "$1" '{type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $c}]}}' >> "$tr"; }
+  if [ -n "$prompt" ]; then
+    : >> "$tr"
+    fc_hook SessionStart
+    rec "$prompt"
+    fc_hook Stop
+  fi
+  e=$(printf '\033')
+  printf '%s\n' "${e}[1m›${e}[0m ${e}[2mAsk Codex to do anything${e}[0m" "" "  fake-model · $PWD" "  ← for agents · ? for shortcuts"
+  in="${HO_FAKE_TERM_DIR:-$HOME/fake-term}/$(printf '%s' "${HO_FAKE_TERM_HANDLE:-none}" | tr -c 'A-Za-z0-9-' '_').in"
+  end=$((SECONDS + ${HO_FAKE_CODEX_HOLD_MAX:-60}))
+  done_lines=0
+  while [ "$SECONDS" -lt "$end" ]; do
+    if [ -f "$in" ]; then
+      n=0
+      while IFS= read -r l; do
+        n=$((n + 1))
+        [ "$n" -gt "$done_lines" ] || continue
+        done_lines=$n
+        l=$(printf '%s' "$l" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+        [ -n "$l" ] || continue
+        if [ "$l" = /quit ]; then fc_hook SessionEnd; exit 0; fi
+        rec "$l"
+        fc_hook Stop
+      done < "$in"
+    fi
+    sleep 0.1
+  done
+  exit 0
+fi
 if [ "${1:-}" = login ] && [ "${2:-}" = status ]; then
   if [ "${HO_FAKE_CODEX_LOGGED_OUT:-}" = 1 ]; then echo "Not logged in"; exit 1; fi
   echo "Logged in using a test account"

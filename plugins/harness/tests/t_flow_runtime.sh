@@ -49,14 +49,21 @@ assert_eq "H-102: a review step on codex is not experimental" "-" "$(col rev cod
 assert_eq "H-102: a review step on the main runtime stays interactive" "interactive" "$(col rev ui-check 6)"
 mkflow rev "$(redit '(.steps[] | select(.id == "execute" or .id == "ui-check")) += {runtime: "codex"}')"
 assert_eq "H-075: UI review can run on codex" "codex noninteractive" "$(col rev ui-check 5) $(col rev ui-check 6)"
-assert_eq "H-075 (D37-RUNTIME-2): execution on codex is marked experimental" "experimental" "$(col rev execute 8)"
+assert_eq "Codex terminal: execution on codex runs in a terminal" "codex interactive -" "$(col rev execute 5) $(col rev execute 6) $(col rev execute 8)"
+assert_contains "Codex terminal: its launch line is the terminal UI" "$(col rev execute 9)" "codex --no-alt-screen"
 assert_eq "H-075: execution on codex runs only where the config names it" "claude-code" "$(col rev plan 5)"
+# A runtime with no interactive mode (a user's own profile) runs execution without a terminal,
+# marked experimental (D37-RUNTIME-2).
+jq '.modes = ["noninteractive"] | del(.review_mode)' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/cx-exec.json"
+mkflow rev "$(redit '(.steps[] | select(.id == "execute" or .id == "ui-check")) += {runtime: "cx-exec"}')"
+assert_eq "H-075 (D37-RUNTIME-2): execution on a runtime with no terminal is marked experimental" "noninteractive experimental" "$(col rev execute 6) $(col rev execute 8)"
+assert_eq "D37-RUNTIME-2: a review step there runs without a terminal, not experimental" "noninteractive -" "$(col rev ui-check 6) $(col rev ui-check 8)"
 
 # A shipped flow's code review edits and commits, so it is no review-type step: on codex it runs
-# without the read-only sandbox and is marked experimental (D37-RUNTIME-2, decision of T39).
+# in the terminal UI, without the read-only sandbox (D37-RUNTIME-2, decision of T39).
 "$h" flow copy basic b2 >/dev/null 2>&1 || true
 jq '(.steps[] | select(.id == "code-review")) += {runtime: "codex"}' "$fl/b2/flow.json" > "$fl/b2/f" && mv "$fl/b2/f" "$fl/b2/flow.json"
-assert_eq "H-075: code review of the shipped basic flow runs on codex when the config names it" "codex noninteractive experimental" \
+assert_eq "H-075: code review of the shipped basic flow runs on codex when the config names it" "codex interactive -" \
   "$(col b2 code-review 5) $(col b2 code-review 6) $(col b2 code-review 8)"
 case $(col b2 code-review 9) in *read-only*) bad "D37-RUNTIME-2: a step that edits is not run read-only" "$(col b2 code-review 9)" ;;
   *) ok "D37-RUNTIME-2: a step that edits is not run read-only" ;; esac
@@ -187,8 +194,8 @@ rc=0; out=$("$h" flow preflight sys 2>&1) || rc=$?
 assert_eq "D31: skills are checked in the worker account's config folder (exit 69)" "69" "$rc"
 assert_contains "D31: the account's missing skill is named" "$out" "skill acme-plan for runtime claude-code"
 printf '{"schemaVersion": 2}\n' > "$user/config.json"
-# Execution on codex is reported as experimental at start.
-mkflow sys "$(printf '%s' "$sys" | jq -c '.steps[1].runtime = "codex"')"
+# Execution on a runtime with no terminal is reported as experimental at start.
+mkflow sys "$(printf '%s' "$sys" | jq -c '.steps[1].runtime = "cx-exec"')"
 rc=0; out=$("$h" flow preflight sys 2>&1) || rc=$?
 assert_eq "D37-RUNTIME-2: an experimental step does not stop the start (exit 0)" "0" "$rc"
 assert_contains "D37-RUNTIME-2: the start output marks it experimental and untested" "$out" "experimental, untested: step plan"

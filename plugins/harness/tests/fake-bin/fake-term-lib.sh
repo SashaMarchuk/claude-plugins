@@ -58,10 +58,12 @@ ft_screen() {
     { l[NR] = $0; s = $0; gsub(e "\\[[0-9;]*m", "", s) }
     s ~ /^>( |$)/ { k = NR }
     index(s, "\342\235\257") == 1 { k = NR }
+    index(s, "\342\200\272") == 1 { k = NR; cx[NR] = 1 }
     END {
       for (i = 1; i <= NR; i++) {
         if (i == k && ENVIRON["FT_P"] != "") {
-          if (index(l[i], e "[2m")) print "> " ENVIRON["FT_P"]
+          if (cx[i]) print e "[1m\342\200\272" e "[0m " ENVIRON["FT_P"]
+          else if (index(l[i], e "[2m")) print "> " ENVIRON["FT_P"]
           else if (l[i] == ">") print "> " ENVIRON["FT_P"]
           else print l[i] ENVIRON["FT_P"]
         } else print l[i]

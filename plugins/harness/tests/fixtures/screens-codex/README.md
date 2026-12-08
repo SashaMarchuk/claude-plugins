@@ -1,0 +1,10 @@
+# Codex screens
+
+Captures of a real Codex 0.171.0 terminal UI (`codex --no-alt-screen`) in tmux, taken with `tmux capture-pane -p -e` (colour codes kept), 2026-12-09, in a throwaway repository. `t_sessions_codex.sh` shows each one as a session's screen and checks what the delivery screen gate makes of it:
+
+- `idle.txt`: an idle session after three turns, with the earlier prompts above the input line and the startup warnings badge on the shortcuts line. Reads empty; the hook log then decides.
+- `busy.txt`: a turn in progress (`Working (... esc to interrupt)` above the input line). Reads busy.
+- `draft.txt`: text on the input line. Reads as a draft.
+- `quit-typed.txt`: `/quit` typed, with Codex's command menu above the input line. Reads as a draft that holds exactly `/quit`.
+- `trust.txt`, `hooks-review.txt`, `update.txt`: the folder trust, hook review and update dialogs. Read as no idle input line.
+- `draft-badge.txt`: a typed line that was not sent; while the input line holds text, Codex shows the warnings badge alone on the shortcuts line (captured from a harness session on Codex 0.171.0).

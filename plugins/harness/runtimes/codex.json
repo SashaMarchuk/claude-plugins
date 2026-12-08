@@ -1,11 +1,53 @@
 {
   "schemaVersion": 2,
-  "_comment": "Runtime profile for Codex (D30, D31, D37-RUNTIME-2). Interactive Codex sessions are not in the beta, so every step on Codex runs without a terminal through codex exec. A review step runs with the read-only sandbox and returns its verdict like any other runtime. Execution on Codex runs only where a flow names it, and stays experimental and untested until a comparison run gives the same result. Placeholders as in claude-code.json. Checked against codex exec --help: exec, resume, -m, --sandbox and the bypass flag. Not yet exercised by a real run: skill_call, session_log, limits and skill_paths. agent_paths follows where the GSD installer writes Codex agents (<CODEX_HOME>/agents/<name>.toml); not yet exercised by a real run.",
+  "_comment": "Runtime profile for Codex (D30, D31, D37-RUNTIME-2). Placeholders as in claude-code.json, plus {runtime_session_id} and {text}. Interactive sessions run the Codex terminal UI (argv); a step that can run without a terminal, such as the readiness check, uses codex exec (noninteractive). Codex chooses its own session ID when a session starts and has no flag to set it, so the engine passes its liveness hooks as -c config values (hooks_argv), each with the harness session ID as its last argument: that ID is on the command line (the process proof), and the SessionStart hook, which Codex runs when the session takes its first prompt, writes the Codex session ID next to it in the run's hook log. Transcript, resume and messages use that Codex ID (lib/liveness.sh ho_live_runtime_sid). Hooks passed this way need --dangerously-bypass-hook-trust, or Codex asks to review them. check_for_update_on_startup=false keeps the update dialog off the screen. Checked on a real Codex 0.171.0 terminal UI in tmux (2026-12-09): launch with a prompt, the hooks and their stdin, the rollout transcript, codex queue to an idle and to a busy session, /quit, Ctrl-U and resume. Not yet exercised by a real run: skill_call, session_log, limits and skill_paths. agent_paths follows where the GSD installer writes Codex agents (<CODEX_HOME>/agents/<name>.toml); not yet exercised by a real run.",
   "title": "Codex",
   "command": "codex",
   "modes": [
+    "interactive",
     "noninteractive"
   ],
+  "_comment_review_mode": "A review step (kind review) on Codex runs without a terminal, through codex exec with the read-only sandbox, as before Codex had a terminal mode (lib/runtime.sh).",
+  "review_mode": "noninteractive",
+  "argv": {
+    "new": [
+      "--no-alt-screen",
+      "-c",
+      "check_for_update_on_startup=false",
+      "--dangerously-bypass-hook-trust"
+    ],
+    "resume": [
+      "resume",
+      "{runtime_session_id}",
+      "--no-alt-screen",
+      "-c",
+      "check_for_update_on_startup=false",
+      "--dangerously-bypass-hook-trust"
+    ],
+    "model": [
+      "-m",
+      "{model}"
+    ],
+    "title": [],
+    "prompt": [
+      "{prompt}"
+    ]
+  },
+  "_comment_hooks_argv": "The liveness hooks as launch arguments (H-089, H-142): for each event in events that the run records (SessionStart always), each item of each is passed with {event} and {command} filled in; {command} is the plugin hook command from session_hooks with the harness session ID added, as a TOML string. Codex has no PostToolUseFailure, StopFailure or Notification event: a failed tool call ends with PostToolUse.",
+  "hooks_argv": {
+    "each": [
+      "-c",
+      "hooks.{event}=[{hooks=[{type=\"command\",command={command},timeout=2}]}]"
+    ],
+    "events": [
+      "SessionStart",
+      "PreToolUse",
+      "PostToolUse",
+      "Stop",
+      "SessionEnd"
+    ]
+  },
+  "session_hooks": "hooks/hooks.json",
   "noninteractive": {
     "argv": [
       "exec"
@@ -44,13 +86,16 @@
     "default": "{home}/.codex"
   },
   "_comment_credential_env": "Issue #119: the variables that hold a login credential. A launcher always removes them, and only the role's account command may set them again (its output is read at launch and never written to a file), so a stale key in a terminal never chooses the account and no secret is written to disk. The start check removes them too.",
-  "credential_env": ["OPENAI_API_KEY", "CODEX_API_KEY"],
+  "credential_env": [
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY"
+  ],
   "_comment_account_env": "Issue #119: the variables that choose the account folder. A launch sets each one to the caller's value, or removes it when the caller has none, so the terminal's inherited environment never picks the account; with an account command they are removed and the command sets them. Folder paths only, never secrets: the value is written into the launcher.",
   "account_env": [
     "CODEX_HOME"
   ],
   "session_log": "{config_dir}/sessions/<date>/rollout-<time>-<session id>.jsonl",
-  "limits": "The /status screen of an interactive Codex session shows the plan's usage limits; codex exec does not report them.",
+  "limits": "Each rollout file holds token_count events with rate_limits (primary and secondary: used_percent, window_minutes, resets_at); the engine does not read them yet, so Codex limits read unknown.",
   "capabilities": {
     "hooks": true,
     "session_messages": false
@@ -78,6 +123,74 @@
     "{config_dir}/agents/{agent}.toml"
   ],
   "install": "install Codex with: npm install -g @openai/codex, then log in with: codex login",
-  "install_command": ["npm", "install", "-g", "@openai/codex"],
+  "install_command": [
+    "npm",
+    "install",
+    "-g",
+    "@openai/codex"
+  ],
+  "_comment_delivery": "Instruction delivery (H-101): message.argv queues the instruction into the session with codex queue, which the running terminal UI takes as its next prompt, at once when idle or after the turn when busy. {runtime_session_id} is the Codex session ID, {text} the instruction itself; root_env is set to the session's own Codex folder from its record. While the instruction waits for a busy turn to end, the transcript shows nothing of it, so a wait that ends first reads as unknown (one owner action, nothing typed); the proof later reads delivered. The screen has no frame around the input line (input_frame none) and its prompt looks the same idle and busy, so idle is proven by the hook log only (idle_proof hooks).",
+  "message": {
+    "argv": [
+      "codex",
+      "queue",
+      "--thread",
+      "{runtime_session_id}",
+      "--message",
+      "{text}"
+    ],
+    "root_env": "CODEX_HOME"
+  },
+  "screen": {
+    "prompt_prefixes": [
+      "› "
+    ],
+    "busy_marks": [
+      "esc to interrupt"
+    ],
+    "suggestion_sgr": "2",
+    "input_frame": "none",
+    "idle_proof": "hooks",
+    "status_separator": " · ",
+    "cut_mark": "…",
+    "link_osc": "8"
+  },
+  "_comment_clear_input": "21 is Ctrl-U, which clears the input line. Checked on a real Codex 0.171.0 session: a typed /quit cleared to the empty prompt.",
+  "clear_input": {
+    "bytes": [
+      21
+    ]
+  },
+  "transcript": {
+    "_comment": "Codex writes one rollout file per session: <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl. A prompt is a response_item whose payload has role user and content items of type input_text; a reply has role assistant.",
+    "root_env": "CODEX_HOME",
+    "root_default": "{home}/.codex",
+    "glob": "sessions/*/*/*/rollout-*-{session_id}.jsonl",
+    "kind_path": [
+      "payload",
+      "role"
+    ],
+    "content_path": [
+      "payload",
+      "content"
+    ],
+    "text_types": [
+      "input_text",
+      "output_text",
+      "text"
+    ],
+    "user_types": [
+      "user"
+    ],
+    "reply_types": [
+      "assistant"
+    ]
+  },
+  "screen_file": "codex.screen.json",
+  "_comment_hooks_settings": "The hook files a Codex session loads, read (never written) by the start check of D42l. Hooks set inline in config.toml are not read.",
+  "hooks_settings": [
+    "{config_dir}/hooks.json",
+    "{project}/.codex/hooks.json"
+  ],
   "exit_command": "/quit"
 }

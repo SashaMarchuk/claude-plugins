@@ -175,7 +175,9 @@ ho_runtime_profile() {
     and (.permissions | type == "object")
     and (.exit_command | type == "string" and length > 0 and (test("\n") | not))
     and ((.account_env // []) | type == "array" and all(type == "string" and test("\\A[A-Z_][A-Z0-9_]*\\z")))
-    and ((.credential_env // []) | type == "array" and all(type == "string" and test("\\A[A-Z_][A-Z0-9_]*\\z")))' "$f" >/dev/null 2>&1 || {
+    and ((.credential_env // []) | type == "array" and all(type == "string" and test("\\A[A-Z_][A-Z0-9_]*\\z")))
+    and ((has("hooks_argv") | not) or ((.hooks_argv.each | type == "array" and length > 0 and all(type == "string" and (test("\n") | not)))
+      and (.hooks_argv.events | type == "array" and length > 0 and all(type == "string" and test("\\A[A-Za-z]+\\z")))))' "$f" >/dev/null 2>&1 || {
     printf 'harness: runtime file %s is not a valid schemaVersion 2 runtime\n' "$f" >&2
     return 78
   }
@@ -305,6 +307,29 @@ ho_session_resume_account() {
     }
   done
   return 0
+}
+
+# ho_session_resume_rsid <sid>: the runtime's own session ID of the earlier sessions of this run
+# with that session ID (ho_live_runtime_sid). Fails with a message when none knows it (the
+# runtime tells it only once the session has taken its first prompt) or when they differ.
+ho_session_resume_rsid() {
+  local sid=$1 f r found=""
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    [ "$(jq -r '.session_id // ""' "$f" 2>/dev/null)" = "$sid" ] || continue
+    r=$(ho_live_runtime_sid "$f")
+    [ -n "$r" ] || continue
+    if [ -n "$found" ] && [ "$r" != "$found" ]; then
+      printf 'harness: the sessions of session ID %s name different runtime session IDs; nothing was resumed\n' "$sid" >&2
+      return 65
+    fi
+    found=$r
+  done
+  [ -n "$found" ] || {
+    printf 'harness: the runtime session ID of session %s is not known (the runtime tells it with its SessionStart hook, at the first prompt); it cannot be resumed\n' "$sid" >&2
+    return 65
+  }
+  printf '%s\n' "$found"
 }
 
 # ho_account_env_parse: read an account command's output on stdin; print "KEY<tab>VALUE" lines.
@@ -772,13 +797,42 @@ ho_session_hooks_settings() {
         else error("unexpected hook command") end)))' "$1" 2>/dev/null
 }
 
+# ho_session_hooks_argv <profile> <hooks-json> <sid>: the hook arguments of a runtime that takes
+# its hooks as launch arguments (runtime data hooks_argv; Codex, whose hooks may come from a
+# -c config value). <hooks-json> is what ho_session_hooks_settings made of the plugin hooks
+# file. For each event of hooks_argv.events that the run records (liveness.hook_events; always
+# SessionStart, which tells the engine the runtime's own session ID) and the hooks file has,
+# each command gets the session ID as its last argument, becomes a TOML basic string, and
+# fills {command} and {event} in hooks_argv.each. Prints a JSON list; fails when no event
+# gives a command, because the session ID on the command line is what proves the process
+# (ho_session_identity).
+ho_session_hooks_argv() {
+  local profile=$1 hooks=$2 sid=$3 events
+  events=$(ho_live_hook_events 2>/dev/null) || events=$HO_LIVE_HOOK_EVENTS_ALL
+  jq -ce --argjson h "$hooks" --arg sid "$sid" --arg ev " $events SessionStart " '
+    def toml: "\"" + (gsub("\\\\"; "\\\\") | gsub("\""; "\\\"")) + "\"";
+    . as $p
+    | [ $p.hooks_argv.events[] as $e
+        | select($ev | contains(" " + $e + " "))
+        | ($h[$e] // [])[] | .hooks[]? | select(.type == "command") | .command
+        | (. + " " + $sid | toml) as $c
+        | $p.hooks_argv.each[] | gsub("\\{event\\}"; $e) | gsub("\\{command\\}"; $c) ]
+    | select(length > 0)' "$profile" 2>/dev/null
+}
+
 # ho_session_attempts <profile> <sid> <title> <perm-mode> <resume 0|1> <models>: one line per
 # attempt, each the quoted argv for the launcher. {prompt} becomes "$HO_PROMPT".
+# {runtime_session_id} becomes HO_SL_RSID (the runtime's own ID of a resumed session, for a
+# runtime that chooses it itself; else the session ID). HO_SL_HARGV, a JSON list, is the hook
+# arguments of a runtime that takes its hooks as arguments (hooks_argv), put after the launch
+# arguments.
 ho_session_attempts() {
   local profile=$1 sid=$2 title=$3 perm=$4 resume=$5 models=$6 m el line ro=${HO_SL_READONLY-} ni
   # A profile with no interactive mode (D37-RUNTIME-2): its non-interactive command, the model,
   # then the read-only sandbox for a review step or else the permission mode, then the prompt.
   ni=$(jq -r 'if ((.modes // ["interactive"]) | index("interactive")) == null then 1 else 0 end' "$profile")
+  # A read-only review on a runtime whose reviews run without a terminal (review_mode).
+  [ "${HO_SL_MODE-}" != noninteractive ] || ni=1
   # "*" stands for "no model argument" (it is not a valid model name).
   [ -n "$models" ] || models='*'
   printf '%s\n' "$models" | while IFS= read -r m; do
@@ -792,13 +846,15 @@ ho_session_attempts() {
         *) line="$line $(ho_q "$el")" ;;
       esac
     done <<EOF_ARGV
-$(jq -r --arg sid "$sid" --arg model "$m" --arg title "$title" --arg perm "$perm" --arg resume "$resume" --arg sl "${HO_SL_FILE-}" --arg ni "$ni" --arg ro "$ro" '
-    def fill: gsub("\\{session_id\\}"; $sid) | gsub("\\{model\\}"; $model) | gsub("\\{title\\}"; $title) | gsub("\\{status_settings\\}"; $sl);
+$(jq -r --arg sid "$sid" --arg model "$m" --arg title "$title" --arg perm "$perm" --arg resume "$resume" --arg sl "${HO_SL_FILE-}" --arg ni "$ni" --arg ro "$ro" \
+    --arg rsid "${HO_SL_RSID:-$sid}" --argjson hargv "${HO_SL_HARGV:-[]}" '
+    def fill: gsub("\\{session_id\\}"; $sid) | gsub("\\{runtime_session_id\\}"; $rsid) | gsub("\\{model\\}"; $model) | gsub("\\{title\\}"; $title) | gsub("\\{status_settings\\}"; $sl);
     if $ni == "1" then
       .noninteractive.argv + (if $model != "" then (.noninteractive.model // []) else [] end)
       + (if $ro == "1" then .sandbox["read-only"] else .permissions[$perm] end) + .noninteractive.prompt
     else
     (if $resume == "1" then .argv.resume else .argv.new end)
+    + $hargv
     + (if $model != "" then .argv.model else [] end)
     + .argv.title
     + (if $sl != "" then (.status_line.argv // []) else [] end)
@@ -913,6 +969,12 @@ ho_session_launch_one() {
     printf 'harness: runtime %s has no interactive mode, so a session on it cannot be resumed\n' "$(basename "$profile" .json)" >&2
     return 65
   fi
+  # A runtime whose review steps run without a terminal (review_mode "noninteractive", Codex)
+  # runs a --read-only launch that way (lib/runtime.sh, mode of a step).
+  if [ -n "$readonly" ] && [ "$mode" = interactive ] && [ -z "$resume" ] \
+    && jq -e '.review_mode == "noninteractive" and ((.modes // []) | index("noninteractive")) != null' "$profile" >/dev/null 2>&1; then
+    mode=noninteractive
+  fi
   if [ -n "$readonly" ]; then
     [ "$mode" = noninteractive ] && jq -e '.sandbox["read-only"] | type == "array"' "$profile" >/dev/null 2>&1 || {
       printf 'harness: --read-only needs a runtime with no interactive mode and a sandbox.read-only; %s has none\n' "$(basename "$profile" .json)" >&2
@@ -961,6 +1023,12 @@ ho_session_launch_one() {
   aenv=$(ho_session_account_env "$profile") || return 65
   case ${HOME-} in *$'\n'* | *$'\t'*) echo "harness: HOME has a line break or a tab; the session was not launched" >&2; return 65 ;; esac
   if [ -n "$resume" ]; then ho_session_resume_account "$resume" "$acct_name" "$aenv" || return 65; fi
+  # A runtime that chooses its own session ID (hooks_argv) is resumed by that ID, which an
+  # earlier session of this run with the same session ID learned from its SessionStart hook.
+  HO_SESSION_RESUME_RSID=""
+  if [ -n "$resume" ] && [ "$mode" = interactive ] && jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
+    HO_SESSION_RESUME_RSID=$(ho_session_resume_rsid "$resume") || return 65
+  fi
   cmd=$(jq -r .command "$profile")
   cmdpath=$(command -v "$cmd" 2>/dev/null || true)
   case $cmdpath in /*) ;; *) printf 'harness: the runtime command %s is not on PATH\n' "$cmd" >&2; return 65 ;; esac
@@ -1122,7 +1190,25 @@ ho_session_launch_one() {
       | if $hooks == null then . else .hooks = (reduce ($hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))) end' "$profile" \
       | ho_atomic_write "$sl_file" || { rm -f "$rec"; return 1; }
   fi
-  attempts=$(HO_SL_FILE=$sl_file HO_SL_READONLY=$readonly ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
+  # A runtime that chooses its own session ID when the session starts (Codex) takes the liveness
+  # hooks as launch arguments (runtime data hooks_argv), each with this launch's session ID, so
+  # the ID is on the command line (ho_session_identity) and the SessionStart hook tells the
+  # engine the runtime's own ID. Without the hooks there is no such proof: nothing is launched.
+  local hargv="" rsid=""
+  if [ "$mode" = interactive ] && jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
+    hooks_rel=$(jq -r '.session_hooks // "" | strings' "$profile" 2>/dev/null) || hooks_rel=""
+    if [ -z "$hooks_rel" ] || ! hooks_json=$(ho_session_hooks_settings "$HO_ROOT/$hooks_rel") \
+      || ! hargv=$(ho_session_hooks_argv "$profile" "$hooks_json" "$sid"); then
+      rm -f "$rec"
+      ho_ledger_append session-launch-failed name "$name" reason "the liveness hooks cannot be turned into launch arguments"
+      printf 'harness: runtime %s takes its hooks as launch arguments, and the hooks file %s cannot be turned into them; session %s was not launched\n' \
+        "$(basename "$profile" .json)" "${hooks_rel:-(none)}" "$name" >&2
+      return 78
+    fi
+    HO_SL_HOOKS=1
+    if [ -n "$resume" ]; then rsid=$HO_SESSION_RESUME_RSID; fi
+  fi
+  attempts=$(HO_SL_FILE=$sl_file HO_SL_READONLY=$readonly HO_SL_HARGV=$hargv HO_SL_RSID=$rsid HO_SL_MODE=$mode ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
 
   ho_session_launcher_text "$name" "$role" "$acct_name" "$acct_cmd" "$sid" "$cwd" "$prompt" "$pidfile" "$closing" \
     "$HO_RUN_DIR/logs/launcher.log" "$path" "$(ho_cfg_int '.session.boot_grace_seconds' 45)" \
@@ -1155,6 +1241,7 @@ ho_session_launch_one() {
       transcript_root: null, launch_pid: $lp, launch_start: $ls, pid_ns: $ns, ticket: (if $ticket == "" then null else $ticket end),
       user_dir: $udir, hook_events: $hev}' \
     | ho_atomic_write "$rec" || { rm -f "$rec"; return 1; }
+  [ -z "$rsid" ] || ho_session_set "$rec" '.runtime_session_id = $r' --arg r "$rsid" || { rm -f "$rec"; return 1; }
   ho_ledger_append session-launch name "$name" role "$role" session_id "$sid" account "$acct_name" ticket "$ticket"
 
   # A worker opens a terminal only while it holds its slot. Only a proven end frees a slot, and
@@ -1248,7 +1335,7 @@ ho_session_close_gate() {
   local screen again
   screen=$(ho_deliver_screen "$1" "$2")
   case $screen in
-    empty | "unknown the screen could not be read" | "$HO_DELIVER_NO_COLOUR" | draft* | hold* | busy*) ;;
+    empty | "unknown the screen could not be read" | "$HO_DELIVER_NO_COLOUR" | "$HO_DELIVER_HOOKS_IDLE" | draft* | hold* | busy*) ;;
     *)
       if ho_session_close_keeper_ended "$1" && [ "$(ho_deliver_hooks_idle "$1")" = idle ]; then
         again=$(ho_deliver_screen "$1" "$2" "" hookproof)
@@ -1265,6 +1352,9 @@ ho_session_close_gate() {
     "$HO_DELIVER_NO_COLOUR")
       [ "$(ho_deliver_hooks_idle "$1")" != idle ] || return 0
       echo "the screen shows no colour and the hook log does not prove the session idle" ;;
+    "$HO_DELIVER_HOOKS_IDLE")
+      [ "$(ho_deliver_hooks_idle "$1")" != idle ] || return 0
+      echo "the hook log does not prove the session idle" ;;
     draft*)
       if [ -n "${3-}" ] && ho_session_own_exit "${screen#draft }" "$3"; then
         # The busy mark is read again: a draft hides it in the first read.

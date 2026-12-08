@@ -209,8 +209,37 @@ ho_live_transcript_root_ok() {
   case $1 in *$'\n'* | *$'\t'*) return 1 ;; esac
 }
 
+# ho_live_runtime_sid <record> [<profile>]: the ID the runtime itself gives the session: its
+# transcript name, and what a resume or a message names. For most runtimes it is the session
+# ID the engine chose. A runtime that chooses its own (runtime data hooks_argv, Codex) tells it
+# through its SessionStart hook, which writes it as runtime_session_id next to the engine's
+# session ID (hooks/liveness-hook.sh): the record's runtime_session_id when set (a resume),
+# else the first SessionStart line of the session in the hook log. The first line is taken,
+# never a later one: the runtime runs that hook when it takes its first prompt, before the
+# model can act, so a line the session writes itself later never wins. Prints nothing when it
+# is not known yet; reads only.
+ho_live_runtime_sid() {
+  local rec=$1 profile=${2-} sid r log
+  sid=$(jq -r '.session_id // ""' "$rec" 2>/dev/null) || sid=""
+  [ -n "$profile" ] || profile=$(ho_rt_file "$(jq -r '.runtime // ""' "$rec" 2>/dev/null)" 2>/dev/null) || profile=""
+  if [ -z "$profile" ] || ! jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
+    [ -z "$sid" ] || printf '%s\n' "$sid"
+    return 0
+  fi
+  r=$(jq -r '.runtime_session_id // "" | strings' "$rec" 2>/dev/null) || r=""
+  if [ -z "$r" ] && [ -n "$sid" ] && [ "$(jq -r '.run // ""' "$rec" 2>/dev/null)" = "${HO_RUN_ID-}" ]; then
+    log=$(ho_live_hook_log)
+    r=$({ grep -F -- "\"$sid\"" "$log" 2>/dev/null || true; } | jq -R -r --arg sid "$sid" '
+      (try fromjson catch null) | select(type == "object" and .session_id == $sid and .event == "SessionStart")
+      | .runtime_session_id // "" | strings' 2>/dev/null | head -n 1) || r=""
+  fi
+  ho_session_uuid_ok "$r" 2>/dev/null || return 0
+  printf '%s\n' "$r"
+}
+
 # ho_live_transcript <record>: the transcript path of the session, or nothing. A file
-# must match the session ID (a UUID), so a match is that session's own transcript.
+# must match the session's runtime ID (a UUID, ho_live_runtime_sid), so a match is that
+# session's own transcript.
 ho_live_transcript() {
   local rec=$1 sid root profile glob f found="" n=0
   sid=$(jq -r '.session_id // ""' "$rec" 2>/dev/null)
@@ -234,6 +263,8 @@ ho_live_transcript() {
   rroot=$(cd -P "$root" 2>/dev/null && pwd -P) || return 0
   treal=$(jq -r '.transcript_prefix_real // ""' "$rec" 2>/dev/null) || treal=""
   case $treal in /*) ;; *) treal="" ;; esac
+  sid=$(ho_live_runtime_sid "$rec" "$profile")
+  [ -n "$sid" ] || return 0
   glob=${glob//\{session_id\}/$sid}
   # A session resumed in another folder has a file in each; the newest one is the live one.
   local t best=-1

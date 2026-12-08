@@ -26,7 +26,9 @@
 #
 # Mode (D30, H-102): a step runs interactively in a terminal when its runtime can. Otherwise
 # it runs without a terminal: a review step (kind "review") runs read-only; any other step is
-# the stated exception of D37-RUNTIME-2 and is marked experimental.
+# the stated exception of D37-RUNTIME-2 and is marked experimental. A profile with
+# "review_mode": "noninteractive" (Codex) runs its review steps without a terminal and
+# read-only even though it can run in one, as before it had a terminal mode.
 #
 # Requires lib/common.sh, lib/config.sh, lib/flow.sh and lib/sessions.sh (account and binary
 # guards). Exit codes: 78 config or profile error, 69 the start check found missing items.
@@ -109,7 +111,9 @@ ho_flow_plan_rows() {
     ho_rt_check "$f"
     printf '%s' "$row" | jq -c --arg n "$n" --arg rt "$rt" --arg f "$f" --slurpfile p "$f" '
       $p[0] as $p
-      | (if ($p.modes | index("interactive")) != null then "interactive" else "noninteractive" end) as $mode
+      | (if ($p.modes | index("interactive")) != null
+           and (.kind != "review" or $p.review_mode != "noninteractive" or ($p.modes | index("noninteractive")) == null)
+         then "interactive" else "noninteractive" end) as $mode
       | (if $mode == "interactive" then [$p.command] + $p.argv.new + $p.argv.prompt
          else [$p.command] + $p.noninteractive.argv
            + (if .kind == "review" then ($p.sandbox["read-only"] // null) else [] end)

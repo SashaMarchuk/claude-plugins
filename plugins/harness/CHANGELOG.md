@@ -1,5 +1,14 @@
 # Changelog — harness
 
+## Unreleased
+- **Codex in a terminal.** A person with only a Codex subscription can run the whole harness: `runtime.main: "codex"` runs every session, orchestrator included, in the Codex terminal UI (`codex --no-alt-screen`) in a real terminal. Checked on a real Codex 0.171.0 in tmux: launch with a prompt, the hooks, the transcript, `codex queue` to an idle and to a busy session, `/quit`, Ctrl-U and resume.
+- **The Codex session ID comes from a hook.** Codex picks its own session ID and has no flag to set it. The liveness hooks go in as `-c hooks.<Event>=...` launch arguments with the harness session ID added, so that ID is on the command line; the SessionStart hook writes Codex's own ID next to it in the hook log. Transcript, resume and messages use the Codex ID. This needs `--dangerously-bypass-hook-trust`, which also runs the person's own enabled Codex hooks without review in those sessions.
+- **Delivery through `codex queue`.** An instruction to a Codex session is queued with `codex queue` in the session's own Codex folder and proven in its rollout file. The typed fallback and the close read a screen with no frame around the input line, and only the hook log proves a Codex session idle.
+- **Review steps on Codex stay read-only.** A review step on Codex still runs through `codex exec` with the read-only sandbox. Every other step on Codex runs in the terminal UI and is no longer experimental.
+- **Codex skills in `~/.agents/skills`.** The start check and `harness doctor` find Codex skills there, where GSD installs them.
+- Not yet: Codex limits read unknown (the rollout files hold them; no reader yet), Codex's dialogs are not named as holds (nothing is typed into them), and there is no pre-trust for Codex.
+- Claude Code is unchanged: its launcher, launch arguments, records and flow plans are the same as before.
+
 ## 1.0.4 — the model choice is the user's
 - **No model is forced (home#183).** 1.0.3 shipped the owner's own model choice as plugin behaviour. This release takes it out. The `gsd` flow names no model per step: the session runs on the user's model chain, and GSD picks the models of its agents from its own settings. The classify step no longer writes a `models` map into the project's GSD config. There is no `advisor` role and no `advisorModel` in the run settings: the advisor is the user's own Claude Code setting. The validator runs on the user's normal model chain again. The path vote's default judges are `checker`, `standard` and `strong`.
 - `models.json` stays as recommended defaults for a user who sets nothing; `models.roles.<role>.<runtime>` in the user config replaces any entry. A new test fails when a flow, prompt or template names a model.

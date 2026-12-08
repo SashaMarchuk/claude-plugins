@@ -117,6 +117,16 @@
       "source": "./plugins/interview-handoff",
       "category": "productivity",
       "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/interview-handoff"
+    },
+    {
+      "name": "home-todo",
+      "description": "(beta) Say \"add to home repo ...\" and the TODO is saved at once as a GitHub issue in your home repo (label todo, optional Due: YYYY-MM-DD line), then you get the link. Questions only after the save. Chat assistants (ChatGPT, Claude apps) can write the same record from a paste-ready instruction block.",
+      "author": {
+        "name": "Sasha Marchuk"
+      },
+      "source": "./plugins/home-todo",
+      "category": "productivity",
+      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/home-todo"
     }
   ]
 }

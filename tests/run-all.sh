@@ -73,7 +73,7 @@ take_lock() {
 }
 take_lock
 
-PLUGINS=(clickup g-event ultra ultra-analyzer claude-migrate find-call log-time harness ig-dm-export-analyzer interview-handoff)
+PLUGINS=(clickup g-event ultra ultra-analyzer claude-migrate find-call log-time harness ig-dm-export-analyzer interview-handoff home-todo)
 
 # Per-plugin tally
 declare -a SUMMARIES

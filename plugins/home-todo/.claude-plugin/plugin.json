@@ -1,0 +1,11 @@
+{
+  "name": "home-todo",
+  "version": "0.1.0",
+  "description": "(beta) Say \"add to home repo ...\" and the TODO is saved at once as a GitHub issue in your home repo (label todo, optional Due: YYYY-MM-DD line), then you get the link. Questions come only after the save. The same record works from chat assistants (ChatGPT, Claude apps) with GitHub access; the paste-ready instructions are in references/chat-assistants.md.",
+  "author": {
+    "name": "Sasha Marchuk",
+    "url": "https://github.com/SashaMarchuk"
+  },
+  "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/home-todo",
+  "license": "MIT"
+}

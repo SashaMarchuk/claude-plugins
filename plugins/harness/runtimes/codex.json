@@ -95,7 +95,34 @@
     "CODEX_HOME"
   ],
   "session_log": "{config_dir}/sessions/<date>/rollout-<time>-<session id>.jsonl",
-  "limits": "Each rollout file holds token_count events with rate_limits (primary and secondary: used_percent, window_minutes, resets_at); the engine does not read them yet, so Codex limits read unknown.",
+  "limits": "Read from the account's rollout files (rate_limits below); a hit limit is read from the session's rollout or error output (limit_hit below).",
+  "_comment_rate_limits": "The limits reader (lib/limits.sh): Codex writes the account's usage into every rollout file, as token_count events whose payload.rate_limits has limit_id codex and a primary (and sometimes a secondary) window: used_percent, window_minutes, resets_at (epoch). Lines with another limit_id (premium) have a null primary and are skipped. The reader takes the newest newest_files rollout files changed in the last days days under the session's CODEX_HOME, the last reading of each, skips a window whose resets_at has passed, and keeps the highest used percent per window over those files (concurrent sessions write stale values). A window is named by its length in minutes (names); another length is named <n>m. Checked against the rollouts of a real Codex 0.171.0 run (2026-12-08): only the weekly window (10080) on that plan.",
+  "rate_limits": {
+    "dir": "sessions",
+    "name": "rollout-*.jsonl",
+    "days": 7,
+    "newest_files": 5,
+    "line_mark": "\"token_count\"",
+    "event_path": ["payload", "type"],
+    "event": "token_count",
+    "limits_path": ["payload", "rate_limits"],
+    "id_key": "limit_id",
+    "id": "codex",
+    "windows": ["primary", "secondary"],
+    "used": "used_percent",
+    "minutes": "window_minutes",
+    "resets": "resets_at",
+    "names": {"300": "five_hour", "10080": "seven_day"}
+  },
+  "_comment_limit_hit": "A hit limit (lib/limits.sh): the session's own rollout holds a task_complete event whose payload.error.codex_error_info is usage_limit_exceeded, with the notice text in payload.error.message; a codex exec session prints the same notice to its error output (<name>.out.err). The notice gives the reset time in local time, as in 'try again at Dec 10th, 2026 6:18 PM.'; reset_pattern reads it when no reading gives the reset. The apostrophe in the real text is a curly one, so the match text starts after it.",
+  "limit_hit": {
+    "line_marks": ["usage_limit_exceeded"],
+    "code_path": ["payload", "error", "codex_error_info"],
+    "codes": ["usage_limit_exceeded"],
+    "message_path": ["payload", "error", "message"],
+    "text": "hit your usage limit",
+    "reset_pattern": "try again at (?<mon>[A-Z][a-z]{2})[a-z]* (?<day>[0-9]{1,2})(st|nd|rd|th)?, (?<year>[0-9]{4}),? (?<time>[0-9]{1,2}:[0-9]{2}) ?(?<ampm>[AaPp][Mm])"
+  },
   "capabilities": {
     "hooks": true,
     "session_messages": false

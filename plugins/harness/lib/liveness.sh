@@ -549,6 +549,9 @@ ho_live_status_one() {
       && [ "$(jq -r '.status // ""' "$rec" 2>/dev/null)" = dead ]; then
       ho_ledger_append session-dead name "$(jq -r '.name // ""' "$rec")" session_id "$(jq -r '.session_id // ""' "$rec")" \
         pid "$(jq -r '.pid // ""' "$rec")" reason "process gone"
+      # A session that ended at a hit limit opens the account's wait here, before anything
+      # (recovery, the orchestrator restart) acts on the dead session (lib/limits.sh).
+      ! declare -F ho_limits_note_hit >/dev/null || ho_limits_note_hit "$(jq -r '.name // ""' "$rec")" >/dev/null 2>&1 || true
     fi
   fi
   tr=$(ho_live_transcript "$rec")

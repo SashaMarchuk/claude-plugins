@@ -368,7 +368,8 @@ ho_doctor_limits() {
   done < "$facts.roles"
   [ -n "$main" ] || return 0
   f=$( (ho_rt_file "$main") 2>/dev/null) || return 0
-  if ! jq -e '(.status_line.windows | type) == "string" and (.status_line.used | type) == "string" and (.status_line.resets | type) == "string"' "$f" >/dev/null 2>&1; then
+  if ! jq -e '((.status_line.windows | type) == "string" and (.status_line.used | type) == "string" and (.status_line.resets | type) == "string")
+      or (.rate_limits | type) == "object"' "$f" >/dev/null 2>&1; then
     note "limits: the limits of runtime $main sessions cannot be read, so limit thresholds do not apply to them (H-111)"
   fi
 }

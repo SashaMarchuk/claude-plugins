@@ -27,7 +27,7 @@
 # Mode (D30, H-102): a step runs interactively in a terminal when its runtime can. Otherwise
 # it runs without a terminal: a review step (kind "review") runs read-only; any other step is
 # the stated exception of D37-RUNTIME-2 and is marked experimental. A profile with
-# "review_mode": "noninteractive" (Codex) runs its review steps without a terminal and
+# "review_mode": "noninteractive" runs its review steps without a terminal and
 # read-only even though it can run in one, as before it had a terminal mode.
 #
 # Requires lib/common.sh, lib/config.sh, lib/flow.sh and lib/sessions.sh (account and binary

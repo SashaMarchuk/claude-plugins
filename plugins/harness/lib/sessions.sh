@@ -798,7 +798,7 @@ ho_session_hooks_settings() {
 }
 
 # ho_session_hooks_argv <profile> <hooks-json> <sid>: the hook arguments of a runtime that takes
-# its hooks as launch arguments (runtime data hooks_argv; Codex, whose hooks may come from a
+# its hooks as launch arguments (runtime data hooks_argv; a runtime whose hooks may come from a
 # -c config value). <hooks-json> is what ho_session_hooks_settings made of the plugin hooks
 # file. For each event of hooks_argv.events that the run records (liveness.hook_events; always
 # SessionStart, which tells the engine the runtime's own session ID) and the hooks file has,
@@ -969,7 +969,7 @@ ho_session_launch_one() {
     printf 'harness: runtime %s has no interactive mode, so a session on it cannot be resumed\n' "$(basename "$profile" .json)" >&2
     return 65
   fi
-  # A runtime whose review steps run without a terminal (review_mode "noninteractive", Codex)
+  # A runtime whose review steps run without a terminal (review_mode "noninteractive")
   # runs a --read-only launch that way (lib/runtime.sh, mode of a step).
   if [ -n "$readonly" ] && [ "$mode" = interactive ] && [ -z "$resume" ] \
     && jq -e '.review_mode == "noninteractive" and ((.modes // []) | index("noninteractive")) != null' "$profile" >/dev/null 2>&1; then
@@ -1190,7 +1190,7 @@ ho_session_launch_one() {
       | if $hooks == null then . else .hooks = (reduce ($hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))) end' "$profile" \
       | ho_atomic_write "$sl_file" || { rm -f "$rec"; return 1; }
   fi
-  # A runtime that chooses its own session ID when the session starts (Codex) takes the liveness
+  # A runtime that chooses its own session ID when the session starts takes the liveness
   # hooks as launch arguments (runtime data hooks_argv), each with this launch's session ID, so
   # the ID is on the command line (ho_session_identity) and the SessionStart hook tells the
   # engine the runtime's own ID. Without the hooks there is no such proof: nothing is launched.

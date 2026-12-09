@@ -211,7 +211,7 @@ ho_live_transcript_root_ok() {
 
 # ho_live_runtime_sid <record> [<profile>]: the ID the runtime itself gives the session: its
 # transcript name, and what a resume or a message names. For most runtimes it is the session
-# ID the engine chose. A runtime that chooses its own (runtime data hooks_argv, Codex) tells it
+# ID the engine chose. A runtime that chooses its own (runtime data hooks_argv) tells it
 # through its SessionStart hook, which writes it as runtime_session_id next to the engine's
 # session ID (hooks/liveness-hook.sh): the record's runtime_session_id when set (a resume),
 # else the first SessionStart line of the session in the hook log. The first line is taken,

@@ -235,7 +235,7 @@ ho_deliver_transcript() {
   case $cached in
     "$cbase"/*)
       # Whole name parts only: the file is <id>.jsonl, or a folder on the way is <id>. A glob
-      # whose file part is not exactly {session_id}.jsonl (Codex: rollout-*-{session_id}.jsonl)
+      # whose file part is not exactly {session_id}.jsonl (such as rollout-*-{session_id}.jsonl)
       # names the file by that part, with the ID filled in.
       fpat=${glob##*/}
       [ "$fpat" = '{session_id}.jsonl' ] || fpat=${fpat//\{session_id\}/$sid}
@@ -421,7 +421,7 @@ EOF_P
   while IFS= read -r line; do R[i]=$line; i=$((i + 1)); done <<EOF_R
 $cap
 EOF_R
-  # A runtime with no frame around its input line (screen.input_frame "none", Codex): the input
+  # A runtime with no frame around its input line (screen.input_frame "none"): the input
   # line is the LAST line that starts with a prompt prefix (the runtime shows the person's earlier
   # prompts and its command menu with the same prefix, above it). The box is that line and the
   # lines right under it up to the first blank line; everything under that must be the status
@@ -503,7 +503,7 @@ EOF_PFX2
   [ "$kend" -gt "$k" ] || { echo "draft (no closing frame equal to the opening frame)"; return 0; }
   fi
   # Every line under the box must be the runtime's status area (PR #105 review, M1).
-  # With no frame, the blank lines between the box and the status area vary (Codex shows one more
+  # With no frame, the blank lines between the box and the status area vary (one runtime shows one more
   # under a draft); the status area starts at the first line that is not blank.
   local sfrom=$((kend + 1))
   if [ "$unframed" -eq 1 ]; then
@@ -598,7 +598,7 @@ EOF_BUSY2
   [ -z "$text" ] || { echo "draft $text"; return 0; }
   [ -z "$busy" ] || { echo "busy $busy"; return 0; }
   [ "$hookproof" != hookproof ] || { echo "empty"; return 0; }
-  # A runtime whose prompt looks the same idle and busy (screen.idle_proof "hooks", Codex): the
+  # A runtime whose prompt looks the same idle and busy (screen.idle_proof "hooks"): the
   # screen never proves idle; the hook log decides (ho_deliver_gate), on every backend.
   if [ "$(jq -r '.screen.idle_proof // "" | strings' "$profile")" = hooks ]; then
     [ "$mode" != learn ] || { echo "unknown this runtime's status area cannot be learned"; return 0; }
@@ -849,7 +849,7 @@ EOF_ARGV
       [ -f "$interp" ] && [ -x "$interp" ] || return 3
       ;;
   esac
-  # message.root_env: the variable that names the runtime's folder (Codex: CODEX_HOME) is set to
+  # message.root_env: the variable that names the runtime's folder is set to
   # the session's transcript folder from its record, so the command reaches the session's own
   # account folder, never the caller's.
   renv=$(jq -r '.message.root_env // "" | strings' "$profile" 2>/dev/null) || renv=""

@@ -186,7 +186,7 @@ ho_model_role_effort() {
 # ho_model_role_tier <role> <runtime>: the role's service tier on that runtime (D86), or nothing.
 # Read from the user config only (models.roles.<role>.<runtime>.tier): the shipped models.json
 # sets none, so the runtime's own config decides unless the person chooses (home#183). A tier is
-# one lowercase word (for Codex "default" or "priority"); anything else is a config error (78),
+# one lowercase word; anything else is a config error (78),
 # because it goes into a launch argument.
 ho_model_role_tier() {
   local role=$1 rt=$2 t
@@ -1128,7 +1128,7 @@ ho_session_continue_prompt() {
 # terminal gives a launcher a fresh shell; a detached one inherits the caller's variables, and
 # the caller may itself run inside a runtime session (a run started from one). So the variables
 # whose names start with one of the profile's headless.scrub_env_prefixes are removed first
-# (for Codex, the marks of a Codex sandbox and session); the launcher sets the account
+# (for example the marks of the caller's own runtime sandbox and session); the launcher sets the account
 # variables itself.
 ho_session_detach() {
   local -a det=() un=()

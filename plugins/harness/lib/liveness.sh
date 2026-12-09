@@ -278,7 +278,7 @@ ho_live_runtime_sid() {
 
 # ho_live_banner_sid <record> <profile>: the runtime's own session ID from the banner of the
 # session's error output (<name>.out.err, written anew by each launch attempt, so it is the
-# attempt that runs). Runtime data headless: session_id_prefix starts the line (for Codex
+# attempt that runs). Runtime data headless: session_id_prefix starts the line (for example
 # "session id: "), header_mark is the line that opens and closes the banner. Only the banner
 # counts: the error output also echoes the prompt and the replies, which may hold any text, so
 # a line after the banner's closing mark (or after header_lines lines with no mark) is never

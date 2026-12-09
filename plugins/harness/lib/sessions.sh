@@ -1643,6 +1643,30 @@ ho_session_close_locked() {
     printf 'session %s: process already gone; marked closed\n' "$name"
     return 0
   fi
+  # home#186 E3: a session without a terminal (mode noninteractive) has no input line and ends
+  # by itself when its run ends. Its close never reads a screen and never types: it waits for
+  # that exact process to end, up to session.close_timeout_seconds, and is then marked closed.
+  # Still running then, it is left open as a busy close is (exit 1), with no owner action.
+  if [ "$(jq -r '.mode // "interactive"' "$rec")" = noninteractive ]; then
+    local ni_deadline
+    ni_deadline=$(( $(date +%s) + $(ho_cfg_int '.session.close_timeout_seconds' 90) ))
+    while [ "$(ho_live_sid_state "$pid" "$sid")" != gone ]; do
+      if [ "$(date +%s)" -ge "$ni_deadline" ]; then
+        rm -f "$closing"
+        ho_ledger_append session-close-timeout name "$name" session_id "$sid" pid "$pid" \
+          reason "a session without a terminal is still running its task; nothing typed"
+        printf 'harness: session %s (pid %s) runs without a terminal and has not ended yet; left open, nothing typed. Close it again later.\n' "$name" "$pid" >&2
+        return 1
+      fi
+      sleep 0.2
+    done
+    ho_session_set "$rec" '.status = "closed" | .closed = $ts | .closed_reason = "process-gone"' --arg ts "$(ho_now)" || return 1
+    ho_ledger_append session-close name "$name" session_id "$sid" result process-gone
+    ho_session_close_resolved "$name"
+    ho_slot_give_all "$name"
+    printf 'session %s: ended without a terminal; marked closed\n' "$name"
+    return 0
+  fi
   handle=$(jq -r '.handle // ""' "$rec")
   [ -n "$handle" ] || { rm -f "$closing"; printf 'harness: session %s has no terminal handle; left open\n' "$name" >&2; return 70; }
   # The terminal is reached only through this launch's own tag and the session ID together.

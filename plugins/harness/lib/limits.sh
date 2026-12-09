@@ -192,7 +192,9 @@ ho_limits_files_reading() {
   now=$(date +%s)
   # Both path lists are read one whole line at a time (review of PR #192): a runtime folder or
   # a user folder with a space in its name stays one path. A list's own exit status never counts
-  # (as before, in a for list): under pipefail it would drop the whole reading.
+  # (as before, in a for list): under pipefail it would drop the whole reading. The newest N
+  # are cut with sed, which reads the whole listing, so a long listing never ends its producer
+  # with SIGPIPE and loses the paths already read (review of PR #192).
   { ho_limits_file_profiles || true; } | while IFS= read -r p; do
     [ -n "$p" ] || continue
     spec=$(jq -c '.rate_limits' "$p") || continue
@@ -204,7 +206,7 @@ ho_limits_files_reading() {
         sub=$(jq -r '.dir // "" | select(test("\\A[A-Za-z0-9._-]+\\z"))' <<<"$spec")
         [ -n "$sub" ] && [ -d "$d/$sub" ] || continue
         find "$d/$sub" -type f -name "$(jq -r '.name // "*.jsonl"' <<<"$spec")" -mtime "-$days" -print0 2>/dev/null
-      done | xargs -0 -n 100000 sh -c '[ "$#" -gt 0 ] || exit 0; ls -t -- "$@"' _ 2>/dev/null | head -n "$n") || files=""
+      done | { xargs -0 -n 100000 sh -c '[ "$#" -gt 0 ] || exit 0; ls -t -- "$@"' _ 2>/dev/null || true; } | sed -n "1,${n}p") || files=""
     [ -n "$files" ] || continue
     while IFS= read -r f; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue

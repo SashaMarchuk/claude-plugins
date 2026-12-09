@@ -62,7 +62,7 @@ A person with only a Codex subscription can run the whole harness. Every session
 
 Without plugin support in your Codex, link the skills instead: clone the repository and run `ln -s <clone>/plugins/harness/codex/skills/harness-* ~/.agents/skills/`. A linked skill follows the link to find the engine.
 
-What differs from Claude Code: see "Codex in a terminal" in the [plugin README](../README.md). In short, harness Codex sessions run with `--dangerously-bypass-hook-trust` by default (turn it off with `"session": {"bypass_hook_trust": false}` in your user config), and Codex usage limits read `unknown` for now.
+What differs from Claude Code: see "Codex in a terminal" in the [plugin README](../README.md). In short, harness Codex sessions run with `--dangerously-bypass-hook-trust` by default (turn it off with `"session": {"bypass_hook_trust": false}` in your user config). For Codex usage limits, see "Subscription limits" in the plugin README.
 
 ## Several workers at once
 

@@ -5,6 +5,17 @@
 # ledger. The fake codex refuses a folder outside git as the real CLI does.
 . "$HO_TESTS_DIR/intake-setup.sh"
 export HO_FAKE_CODEX_LOG="$base/codex.log"
+
+# Claude Code passes no effort, so an effort in its role entry is data only, as before: even one
+# that is not a plain word changes nothing in a Claude Code tick.
+jq '.models.roles.checker["claude-code"] = {"model": "haiku", "effort": "NOT A WORD"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+t0=$(ticket "Claude judge with a bad effort")
+label alice "$t0" ready
+rc=0; out=$(tick 2>&1) || rc=$?
+assert_eq "home#186 D1: a Claude Code tick ignores the role's effort (exit 0)" 0 "$rc"
+assert_contains "home#186 D1: the Claude Code judge still runs and the ticket starts" "$out" "start $t0"
+jq 'del(.models.roles)' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+
 jq '.runtime.main = "codex"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 judge_args() { grep '^exec	' "$HO_FAKE_CODEX_LOG" | tail -n 1; }
 

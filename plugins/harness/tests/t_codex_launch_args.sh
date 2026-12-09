@@ -32,6 +32,8 @@ jq '.session.bypass_hook_trust = false' "$user/config.json" > "$base/u.json" && 
 rc=0; launch cxe4 >/dev/null 2>&1 || rc=$?
 assert_eq "hook trust: with the switch off the session still launches (exit 0)" 0 "$rc"
 assert_eq "hook trust: with the switch off the bypass flag is not passed" "" "$(lastui | grep -o -- --dangerously-bypass-hook-trust || true)"
+# With no --model and no models.<role> chain there is no role, so no effort: Codex uses its own.
+assert_eq "home#186 D1: a launch whose chain names no role passes no effort" "" "$(lastui | grep -o model_reasoning_effort || true)"
 jq '.session.bypass_hook_trust = "no"' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 rc=0; launch cxe5 >/dev/null 2>"$base/err5" || rc=$?
 assert_eq "hook trust: a value that is not true or false is refused (exit 65)" 65 "$rc"

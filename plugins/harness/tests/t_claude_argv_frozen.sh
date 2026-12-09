@@ -30,3 +30,10 @@ else
 fi
 assert_eq "home#186 D1: the Claude Code profile names no effort or hook trust arguments" "" \
   "$(jq -r '[.argv.effort, .argv.hook_trust, .noninteractive.effort] | map(select(. != null)) | length | select(. > 0)' "$HO_PLUGIN_ROOT/runtimes/claude-code.json")"
+
+# A launch on Claude Code with a role whose effort is not a plain word starts as before.
+. "$HO_TESTS_DIR/sessions-setup.sh"
+jq '.models.roles.strong["claude-code"] = {"model": "opus", "effort": "NOT A WORD"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+rc=0; launch ce1 --model strong >/dev/null 2>&1 || rc=$?
+assert_eq "home#186 D1: a Claude Code launch ignores the role's effort (exit 0)" 0 "$rc"
+assert_contains "home#186 D1: the Claude Code launch uses the role's model" "$(grep -F -- "--session-id	$(rec ce1 .session_id)" "$HO_FAKE_CLAUDE_LOG" | head -n 1)" "--model	opus"

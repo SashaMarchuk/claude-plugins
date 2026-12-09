@@ -167,9 +167,12 @@ ho_in_judge_model() {
   # "*" (a role mapped to "default"): no model flag, the runtime's own model.
   printf '%s\n' "$models" | head -n 1 | sed 's/^\*$//'
 }
-# ho_in_judge_effort: the reasoning effort of that first entry (home#186 D1), or nothing.
+# ho_in_judge_effort: the reasoning effort of that first entry (home#186 D1), or nothing. Only a
+# main runtime whose profile passes an effort (noninteractive.effort) reads it.
 ho_in_judge_effort() {
-  local chain efforts
+  local chain efforts prof
+  prof=$(ho_runtime_profile) || return 78
+  jq -e '.noninteractive.effort | type == "array"' "$prof" >/dev/null 2>&1 || return 0
   chain=$(ho_cfg '.models["checker"]' '') || return 78
   [ -n "$chain" ] || chain=checker
   efforts=$(ho_effort_resolve "$chain") || return 78

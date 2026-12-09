@@ -317,7 +317,10 @@ ho_orch_vote() {
     i=$((i + 1))
     m=$(ho_model_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || m=""
     [ "$m" != '*' ] || m=""
-    e=$(ho_effort_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || e=""
+    e=""
+    if jq -e '.noninteractive.effort | type == "array"' "$prof" >/dev/null 2>&1; then
+      e=$(ho_effort_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || e=""
+    fi
     [ "$e" != - ] || e=""
     printf '%s\n' "$v${m:+ ($m)}" > "$d/$i.who"
     local -a argv=()

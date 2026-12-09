@@ -1073,9 +1073,12 @@ ho_session_launch_one() {
   models=""
   if [ -n "$chain" ]; then
     models=$(ho_model_resolve "$chain" "$(basename "$profile" .json)") || return 65
-    # home#186 D1: each model of the chain with its role's reasoning effort.
-    efforts=$(ho_effort_resolve "$chain" "$(basename "$profile" .json)") || return 65
-    models=$(ho_model_effort_pairs "$models" "$efforts")
+    # home#186 D1: each model of the chain with its role's reasoning effort, only for a runtime
+    # whose profile says how to pass one; any other launch is the same as before.
+    if jq -e '(.argv.effort // .noninteractive.effort) | type == "array"' "$profile" >/dev/null 2>&1; then
+      efforts=$(ho_effort_resolve "$chain" "$(basename "$profile" .json)") || return 65
+      models=$(ho_model_effort_pairs "$models" "$efforts")
+    fi
   fi
   # A runtime that asks a person to review hooks passed as launch arguments (argv.hook_trust)
   # gets its bypass flag unless the user config turns it off (session.bypass_hook_trust, user
@@ -1645,11 +1648,15 @@ ho_session_close_locked() {
   fi
   # home#186 E3: a session without a terminal (mode noninteractive) has no input line and ends
   # by itself when its run ends. Its close never reads a screen and never types: it waits for
-  # that exact process to end, up to session.close_timeout_seconds, and is then marked closed.
-  # Still running then, it is left open as a busy close is (exit 1), with no owner action.
+  # that exact process to end, up to 10 s (or session.close_timeout_seconds when shorter: a close
+  # may run inside a tick, and nothing asked this process to stop), and is then marked closed.
+  # Still running then, it is left open as a busy close is (exit 1), with no owner action; a
+  # later close tries again.
   if [ "$(jq -r '.mode // "interactive"' "$rec")" = noninteractive ]; then
-    local ni_deadline
-    ni_deadline=$(( $(date +%s) + $(ho_cfg_int '.session.close_timeout_seconds' 90) ))
+    local ni_deadline ni_wait
+    ni_wait=$(ho_cfg_int '.session.close_timeout_seconds' 90)
+    [ "$ni_wait" -le 10 ] || ni_wait=10
+    ni_deadline=$(( $(date +%s) + ni_wait ))
     while [ "$(ho_live_sid_state "$pid" "$sid")" != gone ]; do
       if [ "$(date +%s)" -ge "$ni_deadline" ]; then
         rm -f "$closing"

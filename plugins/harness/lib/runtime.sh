@@ -149,7 +149,7 @@ ho_flow_plan_rows() {
       | (if ($p.modes | index("interactive")) != null
            and (.kind != "review" or $p.review_mode != "noninteractive" or ($p.modes | index("noninteractive")) == null)
          then "interactive" else "noninteractive" end) as $mode
-      | (if $mode == "interactive" then [$p.command] + $p.argv.new + $p.argv.prompt
+      | (if $mode == "interactive" then [$p.command] + $p.argv.new + ($p.argv.hook_trust // []) + $p.argv.prompt
          else [$p.command] + $p.noninteractive.argv
            + (if .kind == "review" then ($p.sandbox["read-only"] // null) else [] end)
            + $p.noninteractive.prompt end) as $launch

@@ -63,6 +63,8 @@ n_held=$(held)
 launch ph4 >/dev/null 2>&1 || true
 assert_eq "PR #192: approved project hooks get the bypass again" "yes" "$(bypass ph4)"
 assert_eq "PR #192: an approved launch writes no held line" "$n_held" "$(held)"
+assert_eq "PR #192: a launch with the bypass back resolves the owner action" "owner-action-resolved" \
+  "$(jq -rs '[.[] | select(.title == "project hooks need your review")] | last | .kind' "$ledger")"
 assert_eq "PR #192: hooks-check says hooks OK once the file is approved" "hooks OK" "$(chk)"
 
 # ---- a changed file needs a new approval --------------------------------------------------------
@@ -78,7 +80,7 @@ mkdir -p "$proj/src/.codex"
 printf 'model = "x"\n[profiles.a]\nmodel = "y"\n' > "$proj/src/.codex/config.toml"
 launch ph6 >/dev/null 2>&1 || true
 assert_eq "PR #192: a project config.toml without hooks keeps the bypass" "yes" "$(bypass ph6)"
-for form in '[hooks]' '[[hooks.SessionStart]]' 'hooks.SessionStart = []' 'x = { hooks = 1 }' '"hooks" = {}'; do
+for form in '[hooks]' '[[hooks.SessionStart]]' 'hooks.SessionStart = []' 'x = { hooks = 1 }' '"hooks" = {}' '"\u0068ooks" = {}'; do
   printf 'model = "x"\n%s\n' "$form" > "$proj/src/.codex/config.toml"
   launch "ph7-$(printf '%s' "$form" | cksum | cut -d' ' -f1)" >/dev/null 2>&1 || true
   assert_eq "PR #192: a config.toml in the session's folder with hooks ($form) gets no bypass" "no" \
@@ -87,6 +89,20 @@ done
 d2=$(digest "$proj/src/.codex/config.toml")
 assert_contains "PR #192: the held line names the session folder's config.toml" \
   "$(jq -rs '[.[] | select(.kind == "hook-trust-held")] | last | .files' "$ledger")" "$proj/src/.codex/config.toml"
+
+# ---- a folder between the session's folder and its worktree root, with and without git -----------
+mkdir -p "$proj/src/deep/er" "$proj/src/.codex"
+printf '{"hooks": {}}\n' > "$proj/src/.codex/hooks.json"
+rm -f "$proj/src/.codex/config.toml"
+"$h" session "$run" launch --role worker --name ph11 --cwd "$proj/src/deep/er" --prompt "$base/prompt.md" >/dev/null 2>&1 || true
+assert_eq "PR #192: with no git root, a hooks file above the session's folder up to the project counts" "no" "$(bypass ph11)"
+git -C "$proj" init -q 2>/dev/null
+"$h" session "$run" launch --role worker --name ph12 --cwd "$proj/src/deep/er" --prompt "$base/prompt.md" >/dev/null 2>&1 || true
+assert_eq "PR #192: a hooks file between the session's folder and its git worktree root counts" "no" "$(bypass ph12)"
+assert_contains "PR #192: the held line names that file" \
+  "$(jq -rs '[.[] | select(.kind == "hook-trust-held")] | last | .files' "$ledger")" "$proj/src/.codex/hooks.json"
+rm -rf "$proj/.git" "$proj/src/.codex/hooks.json"
+printf 'model = "x"\n[hooks]\n' > "$proj/src/.codex/config.toml"
 
 # ---- a resume follows the same rule --------------------------------------------------------------
 sid6=$(rec ph6 .session_id)

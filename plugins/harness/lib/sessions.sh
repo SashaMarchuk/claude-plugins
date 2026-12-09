@@ -811,10 +811,14 @@ ho_session_launcher_text() {
     printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x"; "$@" < /dev/null > "$o" 2> "$o.err"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
-    # HO_SESSION_PID is this attempt's PID, the one the PID file names: the liveness hook writes
-    # it, so the runtime's own session ID is bound to the attempt that runs (review of PR #192).
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; shift 4; HO_SESSION_PID=$$; export HO_SESSION_PID; exec "$@"'"'"' ho-session %s %s %s %s "$@"\n' \
-      "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")"
+    # A runtime that chooses its own session ID (hooks_argv) also gets HO_SESSION_PID, this
+    # attempt's PID, the one the PID file names: the liveness hook writes it, so the runtime's
+    # own session ID is bound to the attempt that runs (review of PR #192). Any other launcher
+    # stays as it was.
+    local spid=""
+    ! jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1 || spid=' HO_SESSION_PID=$$; export HO_SESSION_PID;'
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; shift 4;%s exec "$@"'"'"' ho-session %s %s %s %s "$@"\n' \
+      "$spid" "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")"
   fi
   printf '}\n'
   printf '%s\n' "$attempts" | while IFS= read -r line; do
@@ -881,7 +885,8 @@ ho_session_hooks_argv() {
 # project folder) that a session working in <folder> may load: in <folder>, in each folder above it up to the root of its git
 # worktree, and in the project (HO_PROJECT_DIR). One "path<TAB>sha256" line per file, each
 # once. A .toml file counts when any line names hooks (a [hooks] table, a hooks key, dotted or
-# inline; a comment may match too, which only asks for one review more); any other file counts
+# inline; a comment may match too, which only asks for one review more) or holds a \u, \U or
+# \x escape (a quoted key could spell hooks with one); any other file counts
 # when it is there. A file that cannot be read counts, with the digest "unreadable", which no
 # approval matches (review of PR #192: a collaborator could commit a hook command).
 ho_project_hooks() {
@@ -890,6 +895,8 @@ ho_project_hooks() {
   dir=$(cd -P "$dir" 2>/dev/null && pwd -P) || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=""
   [ -z "$top" ] || top=$(cd -P "$top" 2>/dev/null && pwd -P) || top=""
+  # With no git root (or a git error), the walk goes up to the project, so it fails closed.
+  if [ -z "$top" ] && [ -n "${HO_PROJECT_DIR-}" ]; then top=$(cd -P "$HO_PROJECT_DIR" 2>/dev/null && pwd -P) || top=""; fi
   d=$dir
   while :; do
     dirs="$dirs$d"$'\n'
@@ -907,7 +914,7 @@ ho_project_hooks() {
       seen="$seen$f"$'\n'
       if [ -f "$f" ] && [ -r "$f" ]; then
         case $f in
-          *.toml) grep -Eq '(^|[^A-Za-z0-9_-])["'"'"']?hooks["'"'"']?[[:space:]]*[]=.]' "$f" 2>/dev/null || continue ;;
+          *.toml) grep -Eq '(^|[^A-Za-z0-9_-])["'"'"']?hooks["'"'"']?[[:space:]]*[]=.]|\\[uUx]' "$f" 2>/dev/null || continue ;;
         esac
         dg=$(ho_sel_digest < "$f" 2>/dev/null) || dg=""
       else
@@ -1337,6 +1344,10 @@ ho_session_launch_one() {
         command "read $held_files; to approve it, add each digest ($held_digests) to session.project_hooks_approved in your user config; or answer the runtime's hook review in session $name" \
         verify "the next launch has no hook-trust-held line"
     fi
+  elif [ "$hook_trust" = 1 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
+      and .title == "project hooks need your review") | .kind' | tail -n 1)" = owner-action ]; then
+    # A launch that gets the bypass again (the files were approved or removed) resolves it.
+    ho_ledger_append owner-action-resolved title "project hooks need your review" name "$name"
   fi
   # D28: the status line of each session records its account's limits (lib/limits.sh). The
   # settings file comes from runtime data (status_line.settings); a runtime without it gets none.

@@ -90,6 +90,10 @@ assert_eq "Codex terminal: a closed Codex session resumes (exit 0)" "0" "$rc"
 assert_contains "Codex terminal: the resume names the Codex session ID" "$(grep -- '--no-alt-screen' "$base/codex.log" | tail -n 1)" "resume	$tid1	"
 assert_eq "Codex terminal: the resumed record keeps the harness session ID" "$sid1" "$(rec cx1r .session_id)"
 assert_eq "Codex terminal: the resumed record knows the Codex session ID" "$tid1" "$(rec cx1r '.runtime_session_id // ""')"
+# Before its first prompt a resumed session has no hook event of its own; the newest line of
+# its session ID is the earlier session's SessionEnd, which must not read as an ended session.
+assert_eq "Codex terminal: a resumed session before its first prompt reads alive, not ended" "working alive" \
+  "$("$h" session "$run" status cx1r 2>/dev/null | jq -r '.liveness + " " + .process')"
 rc=0; out=$("$h" session "$run" deliver cx1r --id cxqueue-3 --text "go on" 2>&1) || rc=$?
 assert_contains "Codex terminal: the resumed session takes a queued message" "$out" "DELIVERED id=cxqueue-3"
 

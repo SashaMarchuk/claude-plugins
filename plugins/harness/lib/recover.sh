@@ -96,9 +96,13 @@ ho_rec_human_exit() {
   profile=$(ho_runtime_profile 2>/dev/null) || return 1
   exitcmd=$(jq -r '.exit_command // ""' "$profile")
   [ -n "$exitcmd" ] || return 1
-  jq -e --arg x "$exitcmd" --argjson ut "$(jq -c '.transcript.user_types // ["user"]' "$profile")" '
-    select(type == "object" and (.type as $t | $ut | index($t)))
-    | (.message.content // .content // "") | if type == "array" then map(.text? // "") | join("") else tostring end
+  # The record shape comes from the runtime data (transcript.kind_path and content_path, as in
+  # lib/deliver.sh); without them it is the Claude Code shape.
+  jq -e --arg x "$exitcmd" --argjson tr "$(jq -c '.transcript // {}' "$profile")" '
+    ($tr.user_types // ["user"]) as $ut | ($tr.kind_path // ["type"]) as $kp
+    | select(type == "object" and (getpath($kp) as $t | $ut | index($t)))
+    | (if $tr.content_path then getpath($tr.content_path) else (.message.content // .content) end // "")
+    | if type == "array" then map(.text? // "") | join("") else tostring end
     | gsub("^\\s+|\\s+$"; "") == $x' "$tr" >/dev/null 2>&1
 }
 

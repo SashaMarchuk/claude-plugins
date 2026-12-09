@@ -9,7 +9,7 @@
   ],
   "_comment_review_mode": "A review step (kind review) on Codex runs without a terminal, through codex exec with the read-only sandbox, as before Codex had a terminal mode (lib/runtime.sh).",
   "review_mode": "noninteractive",
-  "_comment_argv": "Interactive launch. argv.hook_trust is added right after new or resume unless the user config sets session.bypass_hook_trust to false, or the session's folders hold project Codex hooks the person has not approved (project_hooks below): hooks passed as -c launch arguments need --dangerously-bypass-hook-trust, or Codex asks a person to review them on every launch. argv.effort and noninteractive.effort pass the role's reasoning effort (models.json, models.roles in the user config) as a TOML string; a role with no effort passes nothing (home#186 D1). Checked against codex --help 0.171.0, not yet by a real run.",
+  "_comment_argv": "Interactive launch. argv.hook_trust is added right after new or resume unless the user config sets session.bypass_hook_trust to false, or the session's folders hold project Codex hooks the person has not approved (project_hooks below): hooks passed as -c launch arguments need --dangerously-bypass-hook-trust, or Codex asks a person to review them on every launch. argv.effort and noninteractive.effort pass the role's reasoning effort (models.json, models.roles in the user config) as a TOML string; a role with no effort passes nothing (home#186 D1). argv.tier and noninteractive.tier pass the role's service tier (D86: models.roles.<role>.codex.tier in the user config only; default is normal speed, priority is fast, per model in models_cache.json service_tiers); with none set, Codex's own config decides. Checked against codex --help 0.171.0, not yet by a real run.",
   "argv": {
     "new": [
       "--no-alt-screen",
@@ -33,6 +33,10 @@
     "effort": [
       "-c",
       "model_reasoning_effort=\"{effort}\""
+    ],
+    "tier": [
+      "-c",
+      "service_tier=\"{tier}\""
     ],
     "title": [],
     "prompt": [
@@ -72,6 +76,10 @@
     "effort": [
       "-c",
       "model_reasoning_effort=\"{effort}\""
+    ],
+    "tier": [
+      "-c",
+      "service_tier=\"{tier}\""
     ],
     "prompt": [
       "{prompt}"

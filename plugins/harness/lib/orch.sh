@@ -304,7 +304,7 @@ ho_orch_vote_needed() {
   ho_orch_steps "$1" | awk -F '\t' '$2 == "quick" || $2 == "full" { f = 1 } END { exit !f }'
 }
 ho_orch_vote() {
-  local t=$1 prof voters v m e ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
+  local t=$1 prof voters v m e tr ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
   d="$(ho_orch_dir)/$t/vote"
   rm -rf "$d"; mkdir -p "$d" || return 1
   prof=$(ho_runtime_profile) || return 1
@@ -329,9 +329,15 @@ ho_orch_vote() {
       e=$(ho_effort_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || e=""
     fi
     [ "$e" != - ] || e=""
+    # D86: the voter role's service tier, only where the profile passes one.
+    tr=""
+    if jq -e '.noninteractive.tier | type == "array"' "$prof" >/dev/null 2>&1; then
+      tr=$(ho_tier_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || tr=""
+    fi
+    [ "$tr" != - ] || tr=""
     printf '%s\n' "$v${m:+ ($m)}" > "$d/$i.who"
     local -a argv=()
-    while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$(ho_session_new_id)" "$m" "$e" "$prompt" "$none")
+    while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$(ho_session_new_id)" "$m" "$e" "$prompt" "$none" "$tr")
     mkdir -p "$d/cwd$i"
     (cd "$d/cwd$i" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
       pid=$HO_GROUP_PID; k=0

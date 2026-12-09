@@ -17,6 +17,9 @@
 #                    banner of its error output), resume_target (the resumed ID, before the
 #                    prompt), resume_permissions and resume_sandbox (flags a resume takes
 #                    instead of permissions and sandbox). A runtime without it is refused there.
+#   "argv.tier", "noninteractive.tier" optional: how the role's service tier is passed ({tier},
+#                    models.roles.<role>.<runtime>.tier in the user config only, D86); a profile
+#                    without them passes none
 #   "argv.hook_trust" optional: flags after argv.new or argv.resume unless the user config sets
 #                    session.bypass_hook_trust to false, or the session's folders hold
 #                    project hook files (project_hooks) the person has not approved
@@ -76,8 +79,8 @@ ho_rt_check() {
       "an interactive runtime needs argv.new and argv.prompt"
     elif (.modes | index("noninteractive")) != null and ((.noninteractive.argv | strs | not) or (.noninteractive.prompt | strs | not)) then
       "a non-interactive runtime needs noninteractive.argv and noninteractive.prompt"
-    elif [.argv.effort, .argv.hook_trust, .noninteractive.effort] | any(. != null and (strs | not)) then
-      "argv.effort, argv.hook_trust and noninteractive.effort must be argument lists"
+    elif [.argv.effort, .argv.hook_trust, .noninteractive.effort, .argv.tier, .noninteractive.tier] | any(. != null and (strs | not)) then
+      "argv.effort, argv.hook_trust, noninteractive.effort, argv.tier and noninteractive.tier must be argument lists"
     elif has("sandbox") and ((.sandbox | type) != "object" or (.sandbox | to_entries | any(.value | strs | not))) then
       "sandbox must map names to argument lists"
     elif has("headless") and ((.headless | type) != "object"
@@ -114,11 +117,13 @@ ho_rt_check() {
 # the model (noninteractive.model, else argv.model; none for an empty model), the effort
 # (noninteractive.effort; none for an empty effort or a profile without the key, home#186 D1),
 # sandbox.no-tools unless <none> is 1, and the prompt. One builder for all three (home#186 D2).
+# [tier]: the role's service tier (noninteractive.tier, D86); none when empty or not in the profile.
 ho_rt_toolless_argv() {
-  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" '
+  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" --arg t "${7-}" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
     + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
     + (if $e == "" then [] else ((.noninteractive.effort // []) | map(gsub("\\{effort\\}"; $e))) end)
+    + (if $t == "" then [] else ((.noninteractive.tier // []) | map(gsub("\\{tier\\}"; $t))) end)
     + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$1"
 }

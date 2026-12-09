@@ -8,7 +8,7 @@ mkdir -p "$CODEX_HOME"
 printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "terminal": {"enter_delay_seconds": 0}}\n' > "$user/config.json"
 held() { jq -r --arg n "$1" 'select((.kind == "session-close-held" and .name == $n) or (.kind == "owner-action" and .title == ("close session " + $n))) | .kind' "$run/ledger.jsonl"; }
 
-rc=0; HO_FAKE_CODEX_SLEEP=2 launch ni1 --read-only >/dev/null 2>&1 || rc=$?
+rc=0; HO_FAKE_CODEX_SLEEP=6 launch ni1 --read-only >/dev/null 2>&1 || rc=$?
 assert_eq "home#186 E3: a review on Codex launches without a terminal (exit 0)" 0 "$rc"
 assert_eq "home#186 E3: its record says noninteractive" noninteractive "$(rec ni1 .mode)"
 rc=0; out=$("$h" session "$run" close ni1 2>&1) || rc=$?

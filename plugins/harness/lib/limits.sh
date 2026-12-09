@@ -463,6 +463,18 @@ ho_limits_wait_active() {
   printf '%s\n' "$u"
 }
 
+# ho_limits_any_wait_active: the until of an open limit wait of any account that still holds;
+# exit 1 when none holds. The orchestrator's tick takes no ticket while one holds, so the readiness
+# judge and the path vote, which call the model without "session launch", wait too (home#186).
+ho_limits_any_wait_active() {
+  local a u
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    u=$(ho_limits_wait_active "$a") && { printf '%s\n' "$u"; return 0; }
+  done < <(ho_ledger_events | jq -r 'select(.kind == "wait-begin" and .reason == "limit") | .account // empty' 2>/dev/null | sort -u)
+  return 1
+}
+
 # ho_limits_end_due: end every open limit wait whose time has passed (result reset), or every
 # open one while a STOP is in force (result stopped). The watch script calls it each look round,
 # so a wait ends per account even when no session of that account runs.

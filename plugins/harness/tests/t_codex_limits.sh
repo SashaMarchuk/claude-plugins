@@ -187,3 +187,10 @@ assert_contains "H-114: it went through codex queue into the session's rollout" 
 "$h" watch "$r4" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: the same hit in the rollout opens no second wait" 1 \
   "$(jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | length' "$r4/ledger.jsonl")"
+
+# home#186: while a limit wait holds, the tick takes no ticket, so the readiness judge and the
+# path vote (which call the model without "session launch") do not run either.
+r5=$("$h" run new)
+jq -cn --arg u "$(( $(date +%s) + 600 ))" '{ts: "2026-01-01T00:00:00Z", kind: "wait-begin", reason: "limit", account: "default", until: ($u | tonumber)}' >> "$r5/ledger.jsonl"
+out5=$("$h" run tick "$r5" 2>/dev/null || true)
+assert_contains "C2: while a limit wait holds, the tick takes no ticket" "$out5" "intake limit-wait"

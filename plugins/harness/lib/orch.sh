@@ -1316,9 +1316,12 @@ ho_orch_tick() {
   ho_orch_watcher
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 || ho_orch_watch_start
   ho_orch_h limits "$HO_RUN_DIR" check >/dev/null 2>&1 || true
-  # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012).
+  # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012). While a limit wait
+  # holds, no ticket is taken: the readiness judge and the path vote would call the model.
   rc=0
-  while IFS= read -r line; do
+  local lwait=""
+  if lwait=$(ho_limits_any_wait_active); then echo "intake limit-wait $lwait"; fi
+  [ -n "$lwait" ] || while IFS= read -r line; do
     case $line in
       "start "* | "resume "*) t=${line#* }; ho_orch_claim "$t" && echo "${line%% *} $t" || echo "error $t claim" ;;
       "") ;;

@@ -54,6 +54,9 @@ ft_screen() {
     fi
   fi
   [ -z "$p" ] || p="$p${HO_FAKE_TERM_ECHO_EXTRA:-}"
+  # HO_FAKE_TERM_TYPED_SCREEN=<file>: while typed text waits, show that file instead (a real
+  # capture of the runtime with that text typed, home#186); nothing else is drawn.
+  if [ -n "$p" ] && [ -n "${HO_FAKE_TERM_TYPED_SCREEN:-}" ]; then cat "$HO_FAKE_TERM_TYPED_SCREEN"; return 0; fi
   FT_P=$p awk -v e="$(printf '\033')" '
     { l[NR] = $0; s = $0; gsub(e "\\[[0-9;]*m", "", s) }
     s ~ /^>( |$)/ { k = NR }

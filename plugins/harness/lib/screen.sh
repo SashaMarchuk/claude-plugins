@@ -370,26 +370,33 @@ ho_screen_shape_match() {
 # status shapes. Delivery uses it: any other line under the box gets nothing typed. A line
 # that has the anchor of one of the data's hold shapes is never the status area, whatever a
 # status shape (a learned one too, issue #108) says.
+# status_first_line_wraps (a whole number, default 0; home#186): a narrow terminal wraps the
+# first status line onto at most that many more lines. Only lines right after it (blank lines
+# aside) that start with two spaces and then a character that is not a space count as its wrap,
+# and only before any other status line; a hold anchor still wins.
 ho_screen_status_area() {
   local rc=0
+  HO_SC_STATUS_WRAPS=$(printf '%s' "$1" | jq -r '.status_first_line_wraps // 0 | if type == "number" and . >= 0 and . <= 5 then floor else 0 end')
   HO_SC_STATUS_FIRST=$(printf '%s' "$1" | jq -r '.status_first_line // "" | strings')
   HO_SC_STATUS_LINES=$(printf '%s' "$1" | jq -r '[.status_lines // [] | .[] | strings | "(" + . + ")"] | join("|")')
   HO_SC_HOLDS=$(printf '%s' "$1" | jq -r '[.shapes // [] | .[] | .anchor? | strings | select(length > 0) | "(" + . + ")"] | join("|")')
-  export HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_HOLDS
+  export HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_HOLDS HO_SC_STATUS_WRAPS
   if [ -z "$HO_SC_STATUS_FIRST$HO_SC_STATUS_LINES" ]; then
-    unset HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_HOLDS
+    unset HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_HOLDS HO_SC_STATUS_WRAPS
     return 78
   fi
   LC_ALL=C awk '
-    BEGIN { first = ENVIRON["HO_SC_STATUS_FIRST"]; lines = ENVIRON["HO_SC_STATUS_LINES"]; holds = ENVIRON["HO_SC_HOLDS"] }
+    BEGIN { first = ENVIRON["HO_SC_STATUS_FIRST"]; lines = ENVIRON["HO_SC_STATUS_LINES"]; holds = ENVIRON["HO_SC_HOLDS"]
+            maxw = ENVIRON["HO_SC_STATUS_WRAPS"] + 0; wraps = 0 }
     { t = $0; sub(/\r$/, "", t); sub(/[ \t]+$/, "", t) }
     t == "" { next }
     holds != "" && tolower(t) ~ "^(" holds ")$" { bad = 1; exit }
-    NR == 1 && first != "" && t ~ first { next }
-    lines != "" && t ~ lines { next }
+    NR == 1 && first != "" && t ~ first { wraps = maxw; next }
+    lines != "" && t ~ lines { wraps = 0; next }
+    wraps > 0 && t ~ /^  [^ ]/ { wraps--; next }
     { bad = 1; exit }
     END { exit bad ? 1 : 0 }' 2>/dev/null || rc=$?
-  unset HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_HOLDS
+  unset HO_SC_STATUS_FIRST HO_SC_STATUS_LINES HO_SC_HOLDS HO_SC_STATUS_WRAPS
   case $rc in 0 | 1) return "$rc" ;; esac
   return 70
 }

@@ -24,6 +24,12 @@ unset HO_DOCTOR_PLAN HO_DOCTOR_PROJECT HO_SEL_READONLY HO_PREFLIGHT_FACTS HO_PRE
 . "$HO_ROOT/lib/files.sh"
 # shellcheck source=../lib/config.sh
 . "$HO_ROOT/lib/config.sh"
+# home#186 E4: the user folder is worked out once per call and exported, so every library and
+# child command of this call uses the same one (ho_user_dir_default).
+if [ -z "${HO_USER_DIR:-}" ]; then
+  HO_USER_DIR=$(ho_user_dir_default)
+  export HO_USER_DIR
+fi
 # shellcheck source=../lib/select.sh
 . "$HO_ROOT/lib/select.sh"
 # shellcheck source=../lib/run.sh

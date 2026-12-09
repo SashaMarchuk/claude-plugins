@@ -1197,7 +1197,7 @@ ho_session_launch_one() {
     fi
   fi
   ldir="$HO_RUN_DIR/launchers"
-  ho_term_safe "$ldir/$name.sh" 2>/dev/null || ldir="${HO_USER_DIR:-$HOME/.claude/harness}/launchers/$HO_RUN_ID"
+  ho_term_safe "$ldir/$name.sh" 2>/dev/null || ldir="${HO_USER_DIR:-$(ho_user_dir_default)}/launchers/$HO_RUN_ID"
   ho_term_safe "$ldir/$name.sh" || { rm -f "$rec"; return 65; }
   mkdir -p "$ldir"
   launcher="$ldir/$name.sh"

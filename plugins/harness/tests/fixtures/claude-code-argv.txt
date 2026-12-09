@@ -1,0 +1,44 @@
+## new
+'--session-id' 'SID' '--model' 'opus' '-n' 'TITLE' '--dangerously-skip-permissions' "$HO_PROMPT"
+'--session-id' 'SID' '--model' 'sonnet' '-n' 'TITLE' '--dangerously-skip-permissions' "$HO_PROMPT"
+## new, default model
+'--session-id' 'SID' '-n' 'TITLE' '--dangerously-skip-permissions' "$HO_PROMPT"
+## new, status settings
+'--session-id' 'SID' '--model' 'opus' '-n' 'TITLE' '--settings' '/run/sl.json' '--permission-mode' 'auto' "$HO_PROMPT"
+'--session-id' 'SID' '--model' 'sonnet' '-n' 'TITLE' '--settings' '/run/sl.json' '--permission-mode' 'auto' "$HO_PROMPT"
+## resume
+'--resume' 'SID' '--model' 'opus' '-n' 'TITLE' '--dangerously-skip-permissions'
+'--resume' 'SID' '--model' 'sonnet' '-n' 'TITLE' '--dangerously-skip-permissions'
+## review without a terminal
+'-p' '--session-id' 'SID' '--permission-mode' 'plan' "$HO_PROMPT"
+'-p' '--session-id' 'SID' '--permission-mode' 'plan' "$HO_PROMPT"
+## tool-less judge, model []
+claude
+-p
+--session-id
+SID
+--tools
+
+--strict-mcp-config
+--disable-slash-commands
+--setting-sources
+
+--permission-mode
+plan
+PROMPT
+## tool-less judge, model [haiku]
+claude
+-p
+--session-id
+SID
+--model
+haiku
+--tools
+
+--strict-mcp-config
+--disable-slash-commands
+--setting-sources
+
+--permission-mode
+plan
+PROMPT

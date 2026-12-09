@@ -10,6 +10,10 @@
 #   "modes"          ["interactive", "noninteractive"]: what the tool can run.
 #   "argv"           interactive launch: new, resume, model, title, prompt (lib/sessions.sh)
 #   "noninteractive" {"argv": [...], "prompt": [...], "resume": [...]}: launch without a terminal
+#   "argv.effort", "noninteractive.effort" optional: how the role's reasoning effort is passed
+#                    ({effort}); a profile without them passes none (home#186 D1)
+#   "argv.hook_trust" optional: flags after argv.new or argv.resume unless the user config sets
+#                    session.bypass_hook_trust to false
 #   "sandbox"        {"read-only": [...]}: flags for a review step that runs without a terminal;
 #                    "no-tools": [...] runs with no tool at all (the readiness judge, lib/intake.sh;
 #                    without it the judge runs without the tool limit and notes that, D65)
@@ -66,6 +70,8 @@ ho_rt_check() {
       "an interactive runtime needs argv.new and argv.prompt"
     elif (.modes | index("noninteractive")) != null and ((.noninteractive.argv | strs | not) or (.noninteractive.prompt | strs | not)) then
       "a non-interactive runtime needs noninteractive.argv and noninteractive.prompt"
+    elif [.argv.effort, .argv.hook_trust, .noninteractive.effort] | any(. != null and (strs | not)) then
+      "argv.effort, argv.hook_trust and noninteractive.effort must be argument lists"
     elif has("sandbox") and ((.sandbox | type) != "object" or (.sandbox | to_entries | any(.value | strs | not))) then
       "sandbox must map names to argument lists"
     elif ([.skill_call, .session_log, .limits, .install] | any(line | not)) then
@@ -88,6 +94,35 @@ ho_rt_check() {
     elif has("agent_paths") and ((.agent_paths | strs | not) or (.agent_paths | length) == 0) then "agent_paths must list at least one path pattern"
     else "" end end' "$f" 2>/dev/null) || why="not readable JSON"
   [ -z "$why" ] || { printf 'harness: runtime profile %s is not valid: %s\n' "$f" "$why" >&2; exit "$HO_EXIT_FLOW"; }
+}
+
+# ho_rt_toolless_argv <profile> <session-id> <model> <effort> <prompt> <none 0|1>: the command
+# line of a check that runs without a terminal and on untrusted text (the readiness judge, the
+# path vote, the permission-prompt analysis), NUL-separated: the command, noninteractive.argv,
+# the model (noninteractive.model, else argv.model; none for an empty model), the effort
+# (noninteractive.effort; none for an empty effort or a profile without the key, home#186 D1),
+# sandbox.no-tools unless <none> is 1, and the prompt. One builder for all three (home#186 D2).
+ho_rt_toolless_argv() {
+  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" '
+    [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
+    + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
+    + (if $e == "" then [] else ((.noninteractive.effort // []) | map(gsub("\\{effort\\}"; $e))) end)
+    + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
+    | .[] | ., "\u0000"' "$1"
+}
+
+# ho_rt_err_tail <file>: the last non-empty line of a check's error output, for the ledger
+# (home#186 A1): control characters removed, the home folder path written as ~, e-mail
+# addresses removed, cut to 200 characters. Only that one line is kept: the error output of a
+# run on untrusted text also echoes the prompt and the run's own work, and a failed start
+# (a refused folder, a login, a limit) says why on its last line.
+ho_rt_err_tail() {
+  [ -s "${1-}" ] || return 0
+  LC_ALL=C tr -d '\r' < "$1" | grep -v '^[[:space:]]*$' | tail -n 1 \
+    | jq -Rr --arg home "${HOME:-}" 'gsub("[[:cntrl:]]"; " ")
+        | (if ($home | length) > 1 then split($home) | join("~") else . end)
+        | gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]")
+        | .[:200]' 2>/dev/null || true
 }
 
 # ho_flow_plan_rows <flow>: after ho_flow_load, one JSON line per step that is on:
@@ -114,7 +149,7 @@ ho_flow_plan_rows() {
       | (if ($p.modes | index("interactive")) != null
            and (.kind != "review" or $p.review_mode != "noninteractive" or ($p.modes | index("noninteractive")) == null)
          then "interactive" else "noninteractive" end) as $mode
-      | (if $mode == "interactive" then [$p.command] + $p.argv.new + $p.argv.prompt
+      | (if $mode == "interactive" then [$p.command] + $p.argv.new + ($p.argv.hook_trust // []) + $p.argv.prompt
          else [$p.command] + $p.noninteractive.argv
            + (if .kind == "review" then ($p.sandbox["read-only"] // null) else [] end)
            + $p.noninteractive.prompt end) as $launch

@@ -4,7 +4,7 @@ Short guide for a new user. It takes about five minutes.
 
 ## 1. Requirements
 
-- Claude Code, logged in.
+- Claude Code, logged in. With only Codex, see [Codex only](#codex-only).
 - `bash`, `git` and `jq` on your PATH. jq must be 1.7 or newer (the macOS system jq is 1.7.1); an older jq is refused.
 - A terminal the harness can drive: iTerm2 on macOS, or `tmux`.
 - The GitHub CLI `gh`, logged in, if your tickets are GitHub issues.
@@ -42,6 +42,27 @@ bin/harness run new
 ```
 
 `/harness:add` asks until the ticket is clear, then files it. `bin/harness run new` checks your confirmed config and creates a run. `/harness:run` starts the whole unattended run in terminals; `/harness:status`, `/harness:stop` and `/harness:resume` control it. To stop a run, create the file `.harness/STOP` in the project. To report a problem with the harness, use `/harness:feedback`.
+
+## Codex only
+
+A person with only a Codex subscription can run the whole harness. Every session, the orchestrator included, then runs in the Codex terminal UI.
+
+1. **Requirements.** Codex, logged in (`codex login`; check with `codex login status`). Then the same tools as above: `bash`, `git`, `jq` 1.7 or newer, iTerm2 or `tmux`, and `gh` for GitHub tickets. Claude Code is not needed. For the `gsd` flow, install GSD for Codex; the harness finds Codex skills in `~/.codex/skills` and `~/.agents/skills`.
+2. **Install the plugin** in a terminal:
+
+   ```
+   codex plugin marketplace add SashaMarchuk/claude-plugins
+   codex plugin add harness@sashamarchuk-plugins
+   ```
+
+   Codex copies the plugin to `~/.codex/plugins/cache/sashamarchuk-plugins/harness/<version>/` and offers its skills in every new session: `harness-config`, `harness-run`, `harness-status`, `harness-stop`, `harness-resume` and `harness-doctor`. Each one calls the same engine as the Claude Code command of the same name (`plugins/harness/codex/README.md`). Checked on Codex 0.171.0: the install and the skill list. A whole run started from these skills is not checked yet.
+3. **The engine on your PATH (optional).** The skills find the engine themselves. To type `harness` in a terminal too, link it: `ln -s ~/.codex/plugins/cache/sashamarchuk-plugins/harness/<version>/bin/harness ~/.local/bin/harness` (any folder on your `PATH`).
+4. **Configure a project.** Open Codex in the project and ask it to configure the harness, or pick the `harness-config` skill. It asks its questions in plain text, one at a time, with the recommended answer first, and sets `runtime.main` to `codex`. Your harness user folder is `~/.config/harness` (or `~/.claude/harness` when that folder already exists; `harness config path` prints it).
+5. **Start a run** with the `harness-run` skill; `harness-status`, `harness-stop` and `harness-resume` control it.
+
+Without plugin support in your Codex, link the skills instead: clone the repository and run `ln -s <clone>/plugins/harness/codex/skills/harness-* ~/.agents/skills/`. A linked skill follows the link to find the engine.
+
+What differs from Claude Code: see "Codex in a terminal" in the [plugin README](../README.md). In short, harness Codex sessions run with `--dangerously-bypass-hook-trust` by default (turn it off with `"session": {"bypass_hook_trust": false}` in your user config). For Codex usage limits, see "Subscription limits" in the plugin README.
 
 ## Several workers at once
 

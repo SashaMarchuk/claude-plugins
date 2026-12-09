@@ -5,7 +5,8 @@
 # schemaVersion 2, or the engine refuses it (exit 78). It is never skipped silently.
 #
 #   project config  <project>/.harness/config.json
-#   user config     $HO_USER_DIR/config.json   (default $HOME/.claude/harness)
+#   user config     $HO_USER_DIR/config.json   (default ho_user_dir_default: $HOME/.claude/harness
+#                   when that folder exists, else $HOME/.config/harness)
 
 HO_CONFIG_SCHEMA=2
 HO_EXIT_CONFIG=78
@@ -47,14 +48,29 @@ ho_project_root() {
   return 1
 }
 
-ho_user_config() { printf '%s/config.json\n' "${HO_USER_DIR:-$HOME/.claude/harness}"; }
+# ho_user_dir_default: the user folder when HO_USER_DIR is not set (home#186 E4). A person whose
+# machine already has $HOME/.claude/harness keeps it; anyone else gets $HOME/.config/harness, so
+# a person who runs the harness on another runtime needs no folder of the plugin's first host.
+# bin/harness works it out once and exports HO_USER_DIR, so every library, every session
+# launcher (which writes HO_USER_DIR into the launcher) and every child command of one call
+# uses the same folder, and a run records it in run.json (userDir); a later command whose
+# folder differs is refused (ho_run_user_dir_check).
+ho_user_dir_default() {
+  if [ -d "$HOME/.claude/harness" ]; then
+    printf '%s\n' "$HOME/.claude/harness"
+  else
+    printf '%s\n' "$HOME/.config/harness"
+  fi
+}
+
+ho_user_config() { printf '%s/config.json\n' "${HO_USER_DIR:-$(ho_user_dir_default)}"; }
 
 # ho_user_dir: the user config folder this command runs with (HO_USER_DIR, else the default
 # under HOME), resolved once: one absolute path, no line break or tab, no trailing slash.
 # Issue #129: a run records it, every session it launches gets it, and a command of the run
 # that runs with another folder is refused (ho_run_user_dir_check).
 ho_user_dir() {
-  local d=${HO_USER_DIR:-$HOME/.claude/harness}
+  local d=${HO_USER_DIR:-$(ho_user_dir_default)}
   case $d in
     *$'\n'* | *$'\t'*) echo "harness: HO_USER_DIR has a line break or a tab" >&2; return 65 ;;
     /*) ;;

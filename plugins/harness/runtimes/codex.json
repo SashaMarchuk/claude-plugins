@@ -9,24 +9,30 @@
   ],
   "_comment_review_mode": "A review step (kind review) on Codex runs without a terminal, through codex exec with the read-only sandbox, as before Codex had a terminal mode (lib/runtime.sh).",
   "review_mode": "noninteractive",
+  "_comment_argv": "Interactive launch. argv.hook_trust is added right after new or resume unless the user config sets session.bypass_hook_trust to false: hooks passed as -c launch arguments need --dangerously-bypass-hook-trust, or Codex asks a person to review them on every launch. argv.effort and noninteractive.effort pass the role's reasoning effort (models.json, models.roles in the user config) as a TOML string; a role with no effort passes nothing (home#186 D1). Checked against codex --help 0.171.0, not yet by a real run.",
   "argv": {
     "new": [
       "--no-alt-screen",
       "-c",
-      "check_for_update_on_startup=false",
-      "--dangerously-bypass-hook-trust"
+      "check_for_update_on_startup=false"
     ],
     "resume": [
       "resume",
       "{runtime_session_id}",
       "--no-alt-screen",
       "-c",
-      "check_for_update_on_startup=false",
+      "check_for_update_on_startup=false"
+    ],
+    "hook_trust": [
       "--dangerously-bypass-hook-trust"
     ],
     "model": [
       "-m",
       "{model}"
+    ],
+    "effort": [
+      "-c",
+      "model_reasoning_effort=\"{effort}\""
     ],
     "title": [],
     "prompt": [
@@ -48,18 +54,25 @@
     ]
   },
   "session_hooks": "hooks/hooks.json",
+  "_comment_noninteractive": "codex exec refuses a folder outside a git repository unless --skip-git-repo-check is set; the readiness judge and the path vote run in an empty folder outside the project, so the flag is in argv and resume (home#186 A1; codex exec --help and codex exec resume --help, 0.171.0).",
   "noninteractive": {
     "argv": [
-      "exec"
+      "exec",
+      "--skip-git-repo-check"
     ],
     "resume": [
       "exec",
       "resume",
+      "--skip-git-repo-check",
       "{session_id}"
     ],
     "model": [
       "-m",
       "{model}"
+    ],
+    "effort": [
+      "-c",
+      "model_reasoning_effort=\"{effort}\""
     ],
     "prompt": [
       "{prompt}"
@@ -78,6 +91,12 @@
     "read-only": [
       "--sandbox",
       "read-only"
+    ],
+    "no-tools": [
+      "--sandbox",
+      "read-only",
+      "--ignore-user-config",
+      "--ignore-rules"
     ]
   },
   "skill_call": "${skill}",
@@ -219,5 +238,6 @@
     "{config_dir}/hooks.json",
     "{project}/.codex/hooks.json"
   ],
-  "exit_command": "/quit"
+  "exit_command": "/quit",
+  "_comment_sandbox": "no-tools is an approximation on Codex, which has no switch that removes every tool (home#186 D3): the read-only sandbox (no file writes, no network for commands), --ignore-user-config (no config.toml: no MCP servers, no own hooks, model or provider from it; the login still loads from CODEX_HOME, per codex exec --help 0.171.0, not yet seen in a real run) and --ignore-rules (no execpolicy rules). The model can still run read-only commands and read any file the person can read. Used by the readiness judge, the path vote and the permission-prompt analysis."
 }

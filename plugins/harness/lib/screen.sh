@@ -108,7 +108,7 @@ ho_screen_profile_data() {
 # they are learned again.
 
 # ho_screen_learned_file <profile>: where the learned shapes of that runtime are kept.
-ho_screen_learned_file() { printf '%s/screen/%s.learned.json\n' "${HO_USER_DIR:-$HOME/.claude/harness}" "$(basename "$1" .json)"; }
+ho_screen_learned_file() { printf '%s/screen/%s.learned.json\n' "${HO_USER_DIR:-$(ho_user_dir_default)}" "$(basename "$1" .json)"; }
 
 # ho_screen_sha <text>: the first 16 hex digits of its SHA-256.
 ho_screen_sha() {
@@ -774,7 +774,7 @@ ho_screen_trusted() {
 # A lock whose holder is gone is taken over; no lock after 30 s is a failure.
 ho_screen_trust_lock() {
   local dir n=0 pid
-  dir="${HO_USER_DIR:-$HOME/.claude/harness}/locks"
+  dir="${HO_USER_DIR:-$(ho_user_dir_default)}/locks"
   mkdir -p "$dir" || return 1
   HO_SCREEN_TRUST_LOCK="$dir/trust-$(printf '%s' "$1" | cksum | awk '{ print $1 }').lock"
   until mkdir "$HO_SCREEN_TRUST_LOCK" 2>/dev/null; do

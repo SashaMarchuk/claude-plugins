@@ -55,6 +55,19 @@ if [ "${1:-}" = queue ]; then
   case ${HO_FAKE_CODEX_QUEUE:-deliver} in
     fail) exit 1 ;;
     silent) exit 0 ;;
+    store)
+      # A busy session (home#186): as the real Codex, the message waits as a row of
+      # $CODEX_HOME/queue_1.sqlite and the rollout gets nothing until the turn ends. Only with
+      # CODEX_HOME set, so a test never writes into a real Codex folder.
+      [ -n "${CODEX_HOME:-}" ] || { echo "fake codex: queue store needs CODEX_HOME" >&2; exit 2; }
+      p=$(jq -cn --arg c "$msg" '{UserInput: {content: [{type: "text", text: $c, text_elements: []}]}}' | sed "s/'/''/g")
+      /usr/bin/sqlite3 "$CODEX_HOME/queue_1.sqlite" "create table if not exists queued_items (id text primary key not null,
+        thread_id text not null, payload_json text not null, queue_order integer not null,
+        created_at_ms integer not null, updated_at_ms integer not null);
+        insert into queued_items values ('q-$$-$RANDOM', '$thread', '$p',
+        (select count(*) from queued_items where thread_id = '$thread'), 0, 0);" || exit 1
+      echo "Queued message for thread $thread."
+      exit 0 ;;
   esac
   for f in "${CODEX_HOME:-$HOME/.codex}"/sessions/*/*/*/rollout-*-"$thread".jsonl; do
     [ -f "$f" ] || exit 1

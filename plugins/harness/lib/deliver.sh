@@ -18,7 +18,10 @@
 # Order of a delivery:
 #   1. The message route: the runtime data's message.argv, when it names one. Then the proof.
 #      A message whose outcome is unknown is never typed; a proven failure falls back to
-#      typing (H-101). See the route block in ho_session_deliver.
+#      typing (H-101). See the route block in ho_session_deliver. A runtime that keeps the
+#      message in a queue of its own until the running turn ends (message.queue_store, home#186)
+#      gets one more proof: a row of that store that holds the id proves it queued, and the
+#      delivery is accepted (QUEUED, exit 0, ledger deliver-queued). It is never sent again.
 #   2. The typed fallback, only when the session's screen shows the runtime's idle input line,
 #      empty, with no busy mark (D42g). The screen is read, never probed with a test key (H-099).
 #      Text of at most terminal.typed_max_bytes bytes (default 800, D42f) inside the safe
@@ -45,9 +48,10 @@
 # each route waits for the proof), delivery.message_timeout_seconds (30, for the message
 # command itself), delivery.message_kill_grace_seconds (2, between SIGTERM and SIGKILL of a
 # stopped message command), terminal.enter_delay_seconds (2, 0 to 10, user config only; anything else exits 78).
-# Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger;
-# its deliver-failed line carries "sent": "none" only when nothing reached the session, so the
-# instruction may be sent again; any other failure is uncertain and is not sent again),
+# Exit codes: 0 delivered (or proven queued in the runtime's own queue), 1 not delivered (the
+# reason is printed and written to the ledger; its deliver-failed line carries "sent": "none"
+# only when nothing reached the session, so the instruction may be sent again; any other
+# failure is uncertain and is not sent again),
 # 64 usage, 65 refused, 66 no such session of this run, 78 runtime data missing or a setting
 # out of range.
 #
@@ -287,6 +291,15 @@ ho_deliver_grew() {
   case $n in '' | *[!0-9]*) echo unreadable ;; *) [ "$n" -gt "$2" ] && echo yes || echo no ;; esac
 }
 
+# The whole-word match of an instruction id ($id) in a list of strings, shared by the transcript
+# scan and the queue store read.
+HO_DELIVER_JQ_WORD='def wordch: length > 0 and (test("[A-Za-z0-9_.-]") or (explode[0] >= 128));
+      def word($s): ($s | split($id)) as $q | ($q | length) as $n
+        | any(range(0; $n - 1); . as $i
+            | ($q[$i][-1:] | wordch | not) and ($q[$i + 1][0:1] | wordch | not)
+            and ($i == 0 or $q[$i] != "") and ($i + 1 == $n - 1 or $q[$i + 1] != ""));
+      def has_id: any(.[]; word(.));'
+
 # ho_deliver_scan <profile> <transcript> <offset> <id>: what the transcript recorded for the id
 # after byte <offset>: "delivered user-turn", "delivered queued-command", "delivered reply",
 # "queued", "dequeued" (it left the queue and was not taken), or "none".
@@ -307,12 +320,7 @@ ho_deliver_scan() {
     | def texts: if type == "string" then [.]
         elif type == "array" then [.[] | select(type == "object" and ((.type // "") as $x | $tt | index($x)) != null) | .text | strings]
         else [] end;
-      def wordch: length > 0 and (test("[A-Za-z0-9_.-]") or (explode[0] >= 128));
-      def word($s): ($s | split($id)) as $q | ($q | length) as $n
-        | any(range(0; $n - 1); . as $i
-            | ($q[$i][-1:] | wordch | not) and ($q[$i + 1][0:1] | wordch | not)
-            and ($i == 0 or $q[$i] != "") and ($i + 1 == $n - 1 or $q[$i + 1] != ""));
-      def has_id: any(.[]; word(.));
+      '"$HO_DELIVER_JQ_WORD"'
       def content: if ($cp | length) == 0 then "" else (try (if (getpath($cp[0:-1]) | type) == "object" then (getpath($cp) // "") else "" end) catch "") end;
     fromjson? | select(type == "object") | select((.isSidechain // false) != true)
     | try (
@@ -331,6 +339,47 @@ ho_deliver_scan() {
     *queued*) echo queued ;;
     *) echo none ;;
   esac
+}
+
+# ho_deliver_queue_store <profile> <record> <id>: the runtime's own message queue (home#186). A
+# runtime whose message command queues the instruction into a store of its own and writes
+# nothing to the transcript until the session takes it (Codex: codex queue keeps it in an SQLite
+# table until the running turn ends) names that store in message.queue_store: the file under the
+# session's config folder from its record (transcript_root, never the caller's), the table, the
+# thread column and the payload column. 0 when a row of this session's runtime ID holds the id as
+# a whole word in its payload text, 1 when the store was read and holds no such row, 2 when there
+# is nothing to read (no key, a bad name, no file, no sqlite3 in the system folders, or a read
+# that failed): then nothing is proven either way. The store is opened read-only and never
+# written; names from the runtime data are checked as plain identifiers, and the runtime ID is a
+# UUID (ho_live_runtime_sid), before they enter the query.
+ho_deliver_queue_store() {
+  local profile=$1 rec=$2 id=$3 qs file table tcol pcol root db rsid sq out v
+  qs=$(jq -c '.message.queue_store // empty | objects' "$profile" 2>/dev/null) || qs=""
+  [ -n "$qs" ] || return 2
+  file=$(printf '%s' "$qs" | jq -r '.sqlite // "" | strings')
+  table=$(printf '%s' "$qs" | jq -r '.table // "" | strings')
+  tcol=$(printf '%s' "$qs" | jq -r '.thread_column // "" | strings')
+  pcol=$(printf '%s' "$qs" | jq -r '.payload_column // "" | strings')
+  case $file in '' | .* | *[!A-Za-z0-9_.-]*) return 2 ;; esac
+  for v in "$table" "$tcol" "$pcol"; do
+    case $v in '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*) return 2 ;; esac
+  done
+  root=$(jq -r '.transcript_root // ""' "$rec")
+  case $root in /*) ;; *) return 2 ;; esac
+  db="$root/$file"
+  [ -f "$db" ] && [ -r "$db" ] || return 2
+  rsid=$(ho_live_runtime_sid "$rec" "$profile")
+  ho_session_uuid_ok "$rsid" 2>/dev/null || return 2
+  sq=$(PATH=/usr/bin:/bin:/usr/sbin:/sbin command -v sqlite3 2>/dev/null) || return 2
+  out=$("$sq" -readonly -bail -cmd '.timeout 2000' -json "$db" \
+    "select $pcol as p from $table where $tcol = '$rsid'" 2>/dev/null < /dev/null) || return 2
+  [ -n "$out" ] || return 1
+  case $(printf '%s' "$out" | jq -r --arg id "$id" "$HO_DELIVER_JQ_WORD"'
+    [.[] | .p | strings | fromjson? | [.. | strings] | has_id] | any' 2>/dev/null) in
+    true) return 0 ;;
+    false) return 1 ;;
+  esac
+  return 2
 }
 
 # ho_deliver_screen <record> <profile>: read the session's screen and print one word and a
@@ -360,7 +409,8 @@ ho_deliver_scan() {
 #     runtime's suggestion style aside) and every other line inside the box is blank. Any other
 #     text inside the box, a rule line included, is the person's text: a draft.
 #   - A backend that keeps no colours (iTerm2) cannot tell suggested text from typed text, so
-#     any text after the prompt there is a draft.
+#     any text after the prompt there is a draft, except an input line that is exactly one of
+#     the runtime's placeholder texts (screen.placeholders, home#186).
 #   - A busy mark counts above the box and in the runtime's status area under it (issue #104).
 #     On a narrow pane the status line is cut short with the profile's cut_mark: a cut part
 #     after the last status_separator that is the start of a busy mark counts as that mark.
@@ -590,6 +640,16 @@ EOF_BUSY2
   text=$(printf '%s\n' "$raw" | LC_ALL=C sed -E "s|$csi||g")
   case $text in "$pfx"*) text=${text#"$pfx"} ;; *) text=${text#"${pfx% }"} ;; esac
   text=$(printf '%s' "$text" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  # A capture with no colour (iTerm2) shows the runtime's dim placeholder as plain text: an input
+  # line that holds exactly one of the runtime's placeholder texts (screen.placeholders) and has
+  # no colour code is empty (home#186). Any other text is still a draft; a styled capture loses
+  # the placeholder by its suggestion style above.
+  if [ -n "$text" ]; then
+    case ${R[k]-} in
+      *"$esc["*) ;;
+      *) jq -e --arg t "$text" '.screen.placeholders // [] | any(. == $t)' "$profile" > /dev/null 2>&1 && text="" ;;
+    esac
+  fi
   # Every other line inside the box must be blank; a rule line there is the person's text.
   i=$((k + 1))
   while [ "$i" -lt "$kend" ]; do
@@ -780,13 +840,20 @@ ho_deliver_chord() {
   [ "$rc" -eq 0 ]
 }
 
-# ho_deliver_wait <record> <profile> <transcript> <offset> <id> <force>: wait for the proof.
+# ho_deliver_wait <record> <profile> <transcript> <offset> <id> <force> [store]: wait for the proof.
 # Prints the scan result, or "unreadable". With force, a queued instruction gets the chord, once
 # per id, whatever happened to the command that sent it (validator N3).
+# With "store" (the message route only), the runtime's own message queue is read too, before the
+# transcript (ho_deliver_queue_store): a row that holds the id reads "queued-store". The session
+# takes it off the queue a moment before its transcript shows the prompt, so a row seen earlier
+# and gone now, with no proof yet, reads "left-store", and the wait gets 3 s more once for the
+# transcript to catch up.
 ho_deliver_wait() {
-  local rec=$1 profile=$2 tr=$3 off=$4 id=$5 force=$6 st deadline chord=0
+  local rec=$1 profile=$2 tr=$3 off=$4 id=$5 force=$6 store=${7-} st deadline chord=0 q seen=0 more=0
   deadline=$(( $(date +%s) + ${HO_DELIVER_WAIT:-30} ))
   while :; do
+    q=2
+    [ "$store" != store ] || { q=0; ho_deliver_queue_store "$profile" "$rec" "$id" || q=$?; }
     # A transcript that cannot be read gives no answer at all, never "none" (validator N2).
     if head -c 1 "$tr" > /dev/null 2>&1; then
       st=$(ho_deliver_scan "$profile" "$tr" "$off" "$id")
@@ -794,6 +861,14 @@ ho_deliver_wait() {
       st=unreadable
     fi
     case $st in delivered*) break ;; esac
+    if [ "$q" -eq 0 ]; then
+      st=queued-store seen=1
+    elif [ "$seen" -eq 1 ] && [ "$st" = none ]; then
+      st=left-store
+    fi
+    if [ "$st" = left-store ] && [ "$more" -eq 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then
+      more=1 deadline=$((deadline + 3))
+    fi
     if [ "$st" = queued ] && [ "$force" = 1 ] && [ "$chord" -eq 0 ] && [ ! -e "$HO_RUN_DIR/messages/$id.chord" ]; then
       chord=1
       ho_deliver_chord "$rec" "$profile" "$id" || true
@@ -1015,13 +1090,22 @@ ho_session_deliver() {
       local how=sent
       case $rc in 1) how="failed (non-zero exit)" ;; 4) how="timed out and stopped" ;; 5) how="ended by a signal" ;; esac
       ho_ledger_append deliver-message id "$id" result "$how"
-      st=$(ho_deliver_wait "$rec" "$profile" "$tr" "$off" "$id" "$force")
+      st=$(ho_deliver_wait "$rec" "$profile" "$tr" "$off" "$id" "$force" store)
       case $st in
         delivered*)
           ho_ledger_append deliver-confirmed id "$id" name "$name" route message proof "${st#delivered }"
           printf 'DELIVERED id=%s session=%s route=message proof=%s\n' "$id" "$name" "${st#delivered }"
           return 0
           ;;
+        queued-store)
+          # home#186: the runtime's own queue holds the instruction for this session, which takes
+          # it as its next prompt when the running turn ends. It is accepted, never sent again;
+          # proof reads delivered once the transcript shows it.
+          ho_ledger_append deliver-queued id "$id" name "$name" route message proof queue-store
+          printf 'QUEUED id=%s session=%s route=message proof=queue-store: the session takes it when its turn ends; it is not sent again\n' "$id" "$name"
+          return 0
+          ;;
+        left-store) st=dequeued ;;
       esac
       ho_ledger_append deliver-message id "$id" result unconfirmed transcript_grew "$(ho_deliver_grew "$tr" "$off")" state "$st"
       ho_deliver_pending "$id" "$name" "$st" || return 1
@@ -1151,6 +1235,8 @@ ho_session_proof() {
   profile=$(ho_deliver_profile "$rec") || return $?
   tr=$(ho_deliver_transcript "$rec" "$profile") || { printf 'harness: no transcript of session %s\n' "$name" >&2; return 1; }
   st=$(ho_deliver_scan "$profile" "$tr" 0 "$id")
+  # home#186: an instruction still in the runtime's own queue reads "queued" (not delivered yet).
+  if [ "$st" = none ] && ho_deliver_queue_store "$profile" "$rec" "$id"; then st=queued; fi
   printf '%s id=%s session=%s\n' "$st" "$id" "$name"
   case $st in delivered*) return 0 ;; esac
   return 1

@@ -8,3 +8,4 @@ Captures of a real Codex 0.171.0 terminal UI (`codex --no-alt-screen`) in tmux, 
 - `quit-typed.txt`: `/quit` typed, with Codex's command menu above the input line. Reads as a draft that holds exactly `/quit`.
 - `trust.txt`, `hooks-review.txt`, `update.txt`: the folder trust, hook review and update dialogs. Read as no idle input line.
 - `draft-badge.txt`: a typed line that was not sent; while the input line holds text, Codex shows the warnings badge alone on the shortcuts line (captured from a harness session on Codex 0.171.0).
+- `t_codex_queue_busy.sh` strips the colour codes from `idle.txt` and `draft.txt` to stand for the same screens on iTerm2, which gives no colour: the dim placeholder `Ask Codex to do anything` then looks like typed text and must still read empty (home#186).

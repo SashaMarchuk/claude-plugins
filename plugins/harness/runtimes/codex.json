@@ -175,7 +175,7 @@
     "-g",
     "@openai/codex"
   ],
-  "_comment_delivery": "Instruction delivery (H-101): message.argv queues the instruction into the session with codex queue, which the running terminal UI takes as its next prompt, at once when idle or after the turn when busy. {runtime_session_id} is the Codex session ID, {text} the instruction itself; root_env is set to the session's own Codex folder from its record. While the instruction waits for a busy turn to end, the transcript shows nothing of it, so a wait that ends first reads as unknown (one owner action, nothing typed); the proof later reads delivered. The screen has no frame around the input line (input_frame none) and its prompt looks the same idle and busy, so idle is proven by the hook log only (idle_proof hooks).",
+  "_comment_delivery": "Instruction delivery (H-101, home#186): message.argv queues the instruction into the session with codex queue, which the running terminal UI takes as its next prompt, at once when idle or when the running turn ends (a rollout turn with turn_trigger queue). Checked on a real Codex 0.171.0 terminal UI in tmux (2026-12-09): while a turn runs, the instruction is a row of queue_1.sqlite under the session's Codex folder (table queued_items, its thread_id and payload_json), the screen shows nothing of it and the rollout holds nothing of it; the row is removed and the prompt appears in the rollout when the turn ends, also after an 18-minute turn of sub-agent waits. codex queue has no list or status command, so the engine reads that row read-only (queue_store): a row of the session that holds the id proves it queued, and the delivery is accepted and never sent again; proof later reads delivered. {runtime_session_id} is the Codex session ID, {text} the instruction itself; root_env is set to the session's own Codex folder from its record. The screen has no frame around the input line (input_frame none) and its prompt looks the same idle and busy, so idle is proven by the hook log only (idle_proof hooks)",
   "message": {
     "argv": [
       "codex",
@@ -185,8 +185,15 @@
       "--message",
       "{text}"
     ],
-    "root_env": "CODEX_HOME"
+    "root_env": "CODEX_HOME",
+    "queue_store": {
+      "sqlite": "queue_1.sqlite",
+      "table": "queued_items",
+      "thread_column": "thread_id",
+      "payload_column": "payload_json"
+    }
   },
+  "_comment_screen": "placeholders: the dim text Codex shows on an empty input line. A capture with no colour (iTerm2) shows it as plain text, so an input line that holds exactly that text reads as empty there, never as a person's draft (home#186; seen on every idle and busy Codex 0.171.0 screen, tmux and iTerm2).",
   "screen": {
     "prompt_prefixes": [
       "› "
@@ -195,6 +202,9 @@
       "esc to interrupt"
     ],
     "suggestion_sgr": "2",
+    "placeholders": [
+      "Ask Codex to do anything"
+    ],
     "input_frame": "none",
     "idle_proof": "hooks",
     "status_separator": " · ",

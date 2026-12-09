@@ -84,8 +84,26 @@ assert_contains "home#186: the typed instruction is proven" "$out" "route=typed"
 plain draft
 out=$(HO_FAKE_CODEX_QUEUE=fail "$h" session "$run" deliver cq1 --id cxplain-2 --text "x" 2>&1 || true)
 assert_contains "home#186: a plain screen with typed text is still a draft" "$out" "typed by the user"
-plain idle
+# Narrow terminals (captures at 45 and 35 columns): Codex cuts the folder with … and drops
+# "· ? for shortcuts"; the status area still reads as one, styled and plain.
+styled() { cp "$cxscreens/$1.txt" "$(fbase cq1).out"; }
+n=0
+for f in idle-45 idle-35; do
+  for how in styled plain; do
+    n=$((n + 1))
+    "$how" "$f"
+    rc=0; out=$(HO_FAKE_CODEX_QUEUE=fail "$h" session "$run" deliver cq1 --id "cxnarrow-$n" --text "x" 2>&1) || rc=$?
+    assert_eq "home#186: the $how idle screen at ${f#idle-} columns is empty, typing goes (exit 0)" "0" "$rc"
+  done
+done
+styled busy-queued-45
+out=$(HO_FAKE_CODEX_QUEUE=fail "$h" session "$run" deliver cq1 --id cxnarrow-9 --text "x" 2>&1 || true)
+assert_contains "home#186: a busy narrow screen with a queued message reads busy, not a draft" "$out" "busy"
+# The screen of a finished session in a narrow iTerm2 tab (M5 run): no colour, folder cut, no
+# "? for shortcuts". Synthetic copy of its four last lines.
+printf '%s\n' "  Worked for 20m 0s • 11:30 PM " "" "› Ask Codex to do anything " "" \
+  "  GPT-6.2-Astra high fast · ~/Work/harnes…" "  ← for agents  ⚠ 4 warnings · f2 to view " > "$(fbase cq1).out"
 pid=$(rec cq1 .pid)
 rc=0; out=$("$h" session "$run" close cq1 2>&1) || rc=$?
-assert_eq "home#186: close on a plain idle screen types /quit (exit 0)" "0" "$rc"
+assert_eq "home#186: close on the narrow plain idle screen types /quit (exit 0)" "0" "$rc"
 wait_gone "$pid" && ok "home#186: the Codex process has ended" || bad "home#186: the Codex process has ended" "pid $pid alive"

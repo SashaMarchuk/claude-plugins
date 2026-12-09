@@ -193,7 +193,7 @@
       "payload_column": "payload_json"
     }
   },
-  "_comment_screen": "placeholders: the dim text Codex shows on an empty input line. A capture with no colour (iTerm2) shows it as plain text, so an input line that holds exactly that text reads as empty there, never as a person's draft (home#186; seen on every idle and busy Codex 0.171.0 screen, tmux and iTerm2).",
+  "_comment_screen": "placeholders: the dim text Codex shows on an empty input line. A capture with no colour (iTerm2) shows it as plain text, so an input line that holds exactly that text reads as empty there, never as a person's draft (home#186; the first is seen on every idle and busy Codex 0.171.0 screen, tmux and iTerm2, at every width down to about 27 columns; the second is the only other placeholder text in the 0.171.0 binary, not seen on a screen. 0.171.0 has no rotating example placeholders).",
   "screen": {
     "prompt_prefixes": [
       "› "
@@ -203,7 +203,8 @@
     ],
     "suggestion_sgr": "2",
     "placeholders": [
-      "Ask Codex to do anything"
+      "Ask Codex to do anything",
+      "Ask a follow-up question"
     ],
     "input_frame": "none",
     "idle_proof": "hooks",

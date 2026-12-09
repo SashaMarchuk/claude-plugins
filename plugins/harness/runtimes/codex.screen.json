@@ -4,10 +4,11 @@
   "frame_end": "(│)$",
   "frame_only": "^[╭╮╰╯│─ ]*$",
   "input_box": "^›( .*)?$",
-  "status_first_line": "^  [^ ].* · [~/].*$",
+  "status_first_line": "^  [^ ].* · ([~/].*|…)$",
+  "_comment_status": "home#186: in a narrow terminal Codex shortens its status area. Captured on Codex 0.171.0 at 120, 100, 80, 60, 55, 50, 45, 40, 35, 28 and 24 columns: the model line's folder (or the whole part after the model) is cut with …; the shortcuts line drops · ? for shortcuts and keeps ← for agents and the warnings badge, which itself shrinks to ⚠ N · f2. Below about 27 columns Codex cuts the placeholder itself, which then reads as a draft (fail closed).",
   "status_lines": [
-    "^  ← for agents · \\? for shortcuts( +⚠ [0-9]+ warnings? · f2 to view)?$",
-    "^ +⚠ [0-9]+ warnings? · f2 to view$"
+    "^  ← for agents( · \\? for shortcuts)?( +⚠ [0-9]+( warnings?)? · f2( to view)?)?$",
+    "^ +⚠ [0-9]+( warnings?)? · f2( to view)?$"
   ],
   "shapes": [
     {

@@ -1309,6 +1309,28 @@ ho_orch_free() {
   [ "$cap" -gt "$n" ] 2>/dev/null && echo $((cap - n)) || echo 0
 }
 
+# ho_orch_close_ended: a close of a session whose task ended (H-081) that was held (a busy turn,
+# a screen that did not read idle) is tried again, at most once a minute per session (the test
+# knob HO_ORCH_CLOSE_RETRY_SECONDS sets the gap), while the
+# run works (home#186: held closes of finished worker sessions stayed open until the run ended).
+# Only worker and validator sessions of this run whose task-ended line is in the ledger and whose
+# record is not closed; such a session is never handed work again. The close itself reads the
+# screen as always and types nothing unless the session is proven idle with an empty input line.
+ho_orch_close_ended() {
+  local names n f
+  names=$(ho_ledger_events | jq -rs --argjson now "$(date +%s)" '
+    (map(select(.kind == "session-task-ended") | .name) | unique) as $ended
+    | [.[] | select(.kind == "session-close-held") | {(.name): (.ts | try fromdateiso8601 catch 0)}] | add // {} | . as $held
+    | $ended[] | select(($held[.] // 0) <= $now - $gap)' --argjson gap "${HO_ORCH_CLOSE_RETRY_SECONDS:-60}" 2>/dev/null) || names=""
+  for n in $names; do
+    ho_session_name_ok "$n" 2>/dev/null || continue
+    f="$HO_RUN_DIR/sessions/$n.json"
+    jq -e --arg r "$HO_RUN_ID" '.run == $r and .status != "closed" and (.role == "worker" or .role == "validator")' "$f" >/dev/null 2>&1 || continue
+    if ho_orch_h session "$HO_RUN_DIR" close "$n" >/dev/null 2>&1; then echo "closed-ended $n"; fi
+  done
+  return 0
+}
+
 ho_orch_tick() {
   local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
@@ -1349,6 +1371,7 @@ ho_orch_tick() {
     done
   done
   rm -f "$mf"
+  ho_orch_close_ended
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true
   lout=$(ho_orch_h lifecycle "$HO_RUN_DIR" check) || true

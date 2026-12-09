@@ -190,12 +190,17 @@ ho_limits_file_dirs() {
 ho_limits_files_reading() {
   local a=$1 p spec d sub files="" f now n days mark
   now=$(date +%s)
-  for p in $(ho_limits_file_profiles); do
+  # Both path lists are read one whole line at a time (review of PR #192): a CODEX_HOME or a
+  # user folder with a space in its name stays one path. A list's own exit status never counts
+  # (as before, in a for list): under pipefail it would drop the whole reading.
+  { ho_limits_file_profiles || true; } | while IFS= read -r p; do
+    [ -n "$p" ] || continue
     spec=$(jq -c '.rate_limits' "$p") || continue
     n=$(jq -r '.newest_files // 5 | if type == "number" and . >= 1 and . <= 50 then floor else 5 end' <<<"$spec")
     days=$(jq -r '.days // 7 | if type == "number" and . >= 1 and . <= 31 then floor else 7 end' <<<"$spec")
     mark=$(jq -r '.line_mark // ""' <<<"$spec")
-    files=$(for d in $(ho_limits_file_dirs "$p" "$a"); do
+    files=$({ ho_limits_file_dirs "$p" "$a" || true; } | while IFS= read -r d; do
+        [ -n "$d" ] || continue
         sub=$(jq -r '.dir // "" | select(test("\\A[A-Za-z0-9._-]+\\z"))' <<<"$spec")
         [ -n "$sub" ] && [ -d "$d/$sub" ] || continue
         find "$d/$sub" -type f -name "$(jq -r '.name // "*.jsonl"' <<<"$spec")" -mtime "-$days" -print0 2>/dev/null

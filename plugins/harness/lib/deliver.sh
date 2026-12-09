@@ -343,8 +343,8 @@ ho_deliver_scan() {
 
 # ho_deliver_queue_store <profile> <record> <id>: the runtime's own message queue (home#186). A
 # runtime whose message command queues the instruction into a store of its own and writes
-# nothing to the transcript until the session takes it (Codex: codex queue keeps it in an SQLite
-# table until the running turn ends) names that store in message.queue_store: the file under the
+# nothing to the transcript until the session takes it (an SQLite table that holds it until the
+# running turn ends) names that store in message.queue_store: the file under the
 # session's config folder from its record (transcript_root, never the caller's), the table, the
 # thread column and the payload column. 0 when a row of this session's runtime ID holds the id as
 # a whole word in its payload text, 1 when the store was read and holds no such row, 2 when there

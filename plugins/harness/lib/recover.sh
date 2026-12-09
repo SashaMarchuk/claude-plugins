@@ -97,7 +97,7 @@ ho_rec_human_exit() {
   exitcmd=$(jq -r '.exit_command // ""' "$profile")
   [ -n "$exitcmd" ] || return 1
   # The record shape comes from the runtime data (transcript.kind_path and content_path, as in
-  # lib/deliver.sh); without them it is the Claude Code shape.
+  # lib/deliver.sh); without them the default shape (type, message.content).
   jq -e --arg x "$exitcmd" --argjson tr "$(jq -c '.transcript // {}' "$profile")" '
     ($tr.user_types // ["user"]) as $ut | ($tr.kind_path // ["type"]) as $kp
     | select(type == "object" and (getpath($kp) as $t | $ut | index($t)))

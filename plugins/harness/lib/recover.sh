@@ -208,6 +208,20 @@ ho_rec_block() {
   ho_ledger_append recover-blocked ticket "$t" reason "$why"
 }
 
+# ho_rec_finished <ticket> <record>: 0 when the session ran without a terminal, its exit code
+# is 0 and a step result of the ticket (<run>/orch/<ticket>/*.result) is newer than its launcher
+# (written at launch), so a result left by an earlier session never counts.
+ho_rec_finished() {
+  local rec=$2 base launcher
+  [ "$(jq -r '.mode // ""' "$rec" 2>/dev/null)" = noninteractive ] || return 1
+  base=${rec%.json}
+  [ "$(head -n 1 "$base.exit" 2>/dev/null | tr -d ' \r')" = 0 ] || return 1
+  launcher=$(jq -r '.launcher // ""' "$rec" 2>/dev/null) || launcher=""
+  [ -n "$launcher" ] && [ -f "$launcher" ] || return 1
+  [ -d "$HO_RUN_DIR/orch/$1" ] || return 1
+  [ -n "$(find "$HO_RUN_DIR/orch/$1" -maxdepth 1 -type f -name '*.result' -newer "$launcher" 2>/dev/null | head -n 1)" ]
+}
+
 # ho_rec_tick_one <ticket>: one pass of the order for one ticket. Prints what it did.
 ho_rec_tick_one() {
   local t=$1 s rec live now delta sig n wait how rc
@@ -250,6 +264,18 @@ ho_rec_tick_one() {
   # A record that recovery itself closed for a resume that was refused for now still needs it.
   if [ "$live" = closed ] && [ "$(jq -r '.pending_from // ""' <<<"$s")" = "$(jq -r .name "$rec")" ]; then live=dead; fi
   [ "$live" = dead ] || { ho_rec_save "$t" "$s"; return 0; }
+  # E2 of the 1.0.4 evaluation: a session without a terminal ends by itself when its step is done.
+  # One that exited 0 and left a step result newer than its launch finished; it is not relaunched
+  # (the tick reads the result). One ledger line per session.
+  if ho_rec_finished "$t" "$rec"; then
+    if [ "$(jq -r '.finished_ok // ""' <<<"$s")" != "$(jq -r .name "$rec")" ]; then
+      s=$(jq -c --arg n "$(jq -r .name "$rec")" '.finished_ok = $n' <<<"$s")
+      ho_ledger_append recover-skipped ticket "$t" name "$(jq -r .name "$rec")" reason "the session ended with exit 0 and a step result"
+    fi
+    ho_rec_save "$t" "$s"
+    echo "ticket $t: session $(jq -r .name "$rec") ended with its result; not relaunched"
+    return 0
+  fi
   # A dead session: the fixed order (D20).
   if sig=$(ho_rec_human_stop "$t" "$rec"); then
     if [ "$sig" = stop ]; then

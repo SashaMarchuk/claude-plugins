@@ -128,8 +128,15 @@ ho_orch_prompt() {
 ho_orch_watch_start() {
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 && return 0
   mkdir -p "$HO_RUN_DIR/logs"
-  # Detached from this shell: the watch script lives until the run ends (D32).
-  ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop \
+  # Detached from this shell: the watch script lives until the run ends (D32). It runs in a
+  # session of its own (setsid, or perl's POSIX::setsid where the system has no setsid command,
+  # as on macOS), so it outlives the process group of the session that started it, also when
+  # that session ends at a hit limit (C2 of the 1.0.4 evaluation).
+  local -a det=()
+  if command -v setsid >/dev/null 2>&1; then det=(setsid)
+  elif command -v perl >/dev/null 2>&1; then det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 126')
+  fi
+  ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop \
       >> "$HO_RUN_DIR/logs/watch.log" 2>&1 < /dev/null & )
   echo "watch started"
 }
@@ -1104,7 +1111,9 @@ ho_orch_facts() {
         | if $c != null then {total: ($c.t | tonumber), failed: ($c.f | tonumber)}
           elif .result == "passed" then {total: 0, failed: 0} else null end end' "$HO_RUN_DIR/verify/$lane.jsonl" 2>/dev/null) || tests=null
   ci=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null \
-    | jq -r '(.statusCheckRollup // []) as $c | if ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
+    | jq -r '(.statusCheckRollup // []) as $c
+        | if any($c[]; (.conclusion // .state // "") | ascii_upcase | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) then "failed"
+          elif ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
   paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
   local risk
   risk=$(ho_orch_risk "$t")
@@ -1112,6 +1121,24 @@ ho_orch_facts() {
     --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" \
     '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why}' > "$out"
   printf '%s\n' "$out"
+}
+
+# ho_orch_ci_failed <ticket>: 0 when the newest merge facts say a check of the PR failed (E5 of
+# the 1.0.4 evaluation). A failed check is not "unknown": one owner action per PR head, and the
+# merge is still tried each tick, so a re-run that turns green merges. Pending stays a retry.
+ho_orch_ci_failed() {
+  local t=$1 lane pr sha
+  [ "$(jq -r '.ci // ""' "$(ho_orch_dir)/$t/facts.json" 2>/dev/null)" = failed ] || return 1
+  lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)
+  if ! ho_ledger_events | jq -e --arg t "$t" --arg pr "$pr" --arg sha "$sha" \
+      'select(.kind == "ci-failed" and .ticket == $t and .pr == $pr and .sha == $sha)' >/dev/null 2>&1; then
+    ho_ledger_append ci-failed ticket "$t" pr "$pr" sha "$sha"
+    ho_ledger_append owner-action title "a check failed on PR #$pr of ticket $t" \
+      why "the PR's CI has a failed check, so the harness does not merge it" \
+      command "fix the PR or re-run the check; the harness merges once every check is green" verify "the ticket is done after the merge"
+  fi
+  return 0
 }
 
 # ho_orch_ship_held <ticket> <lane>: 0 (and the ticket left to a person) when ship refused for
@@ -1179,7 +1206,9 @@ ho_orch_ship() {
   case $rc in
     0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
     75) echo "wait $t stopped ship-merge" ;;
-    *) ho_orch_set "$t" '.phase = "wait-merge"'; echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" ;;
+    *) ho_orch_set "$t" '.phase = "wait-merge"'
+       if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+       else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
   esac
 }
 
@@ -1195,7 +1224,8 @@ ho_orch_wait_merge() {
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in
       0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
-      *) echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" ;;
+      *) if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+         else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
     esac
     return 0
   fi

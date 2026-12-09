@@ -203,6 +203,7 @@ ho_orch_start() {
   ho_orch_gate_check || return $?
   # H-150 (task 20a.4): a role with no model for the main runtime stops the run at start.
   ho_in_judge_model >/dev/null || return 78
+  ho_in_judge_effort >/dev/null || return 78
   local hints
   hints=$(ho_orch_h flow hints "$flow") || return $?
   run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?
@@ -296,7 +297,7 @@ ho_orch_vote_needed() {
   ho_orch_steps "$1" | awk -F '\t' '$2 == "quick" || $2 == "full" { f = 1 } END { exit !f }'
 }
 ho_orch_vote() {
-  local t=$1 prof voters v m ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
+  local t=$1 prof voters v m e ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
   d="$(ho_orch_dir)/$t/vote"
   rm -rf "$d"; mkdir -p "$d" || return 1
   prof=$(ho_runtime_profile) || return 1
@@ -316,13 +317,11 @@ ho_orch_vote() {
     i=$((i + 1))
     m=$(ho_model_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || m=""
     [ "$m" != '*' ] || m=""
+    e=$(ho_effort_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || e=""
+    [ "$e" != - ] || e=""
     printf '%s\n' "$v${m:+ ($m)}" > "$d/$i.who"
     local -a argv=()
-    while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$(ho_session_new_id)" --arg p "$prompt" --arg none "$none" --arg m "$m" '
-      [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
-      + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
-      + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
-      | .[] | ., "\u0000"' "$prof")
+    while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$(ho_session_new_id)" "$m" "$e" "$prompt" "$none")
     mkdir -p "$d/cwd$i"
     (cd "$d/cwd$i" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
       pid=$HO_GROUP_PID; k=0

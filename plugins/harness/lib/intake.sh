@@ -167,6 +167,14 @@ ho_in_judge_model() {
   # "*" (a role mapped to "default"): no model flag, the runtime's own model.
   printf '%s\n' "$models" | head -n 1 | sed 's/^\*$//'
 }
+# ho_in_judge_effort: the reasoning effort of that first entry (home#186 D1), or nothing.
+ho_in_judge_effort() {
+  local chain efforts
+  chain=$(ho_cfg '.models["checker"]' '') || return 78
+  [ -n "$chain" ] || chain=checker
+  efforts=$(ho_effort_resolve "$chain") || return 78
+  printf '%s\n' "$efforts" | head -n 1 | sed 's/^-$//'
+}
 
 # ---- readiness judge -------------------------------------------------------------------------
 # ho_in_judge <id> <out-questions-file>: sets HO_IN_VERDICT to ready, not-ready or unknown.
@@ -185,10 +193,11 @@ HO_IN_MAX_BRIEF=6000
 # judge returns is replaced by a fixed mark before anything is posted; the text itself stays.
 HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]"); '
 ho_in_judge() {
-  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model
+  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model effort etail
   local -a argv
   HO_IN_VERDICT=unknown
   HO_IN_NO_TOOL_LIMIT=0
+  HO_IN_JUDGE_ERR=""
   : > "$qf"
   : > "$qf.assumptions"
   : > "$qf.brief"
@@ -201,6 +210,7 @@ ho_in_judge() {
   jq -e '.sandbox["no-tools"] | type == "array" and length > 0 and all(type == "string")' "$prof" >/dev/null 2>&1 || none=1
   timeout=$(ho_in_seconds readiness_timeout_seconds 300 10 1800) || return 0
   model=$(ho_in_judge_model) || return 0
+  effort=$(ho_in_judge_effort) || return 0
   sid=$(ho_session_new_id)
   tmpl="$HO_ROOT/templates/readiness-prompt.md"
   # On GitHub the judge reads the revision bound at pickup, never the live text.
@@ -232,11 +242,7 @@ ho_in_judge() {
     done < "$tmpl"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" --arg none "$none" --arg m "$model" '
-    [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
-    + (if $m == "" then [] else (.argv.model // [] | map(if . == "{model}" then $m else . end)) end)
-    + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
-    | .[] | ., "\u0000"' "$prof")
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$sid" "$model" "$effort" "$prompt" "$none")
   [ "${#argv[@]}" -gt 1 ] || { ho_in_err "runtime profile $prof gives no command line"; return 0; }
   out=$(mktemp "${TMPDIR:-/tmp}/ho-judge.XXXXXX") || return 0
   err=$(mktemp "${TMPDIR:-/tmp}/ho-judge-err.XXXXXX") || { rm -f "$out"; return 0; }
@@ -280,7 +286,13 @@ ho_in_judge() {
       fi
     fi
   else
-    ho_in_err "the readiness check for ticket $id ended with exit $rc"
+    # home#186 A1: the last line of the judge's error output says why a run failed (for
+    # example a runtime that refuses the folder), cleaned (ho_rt_err_tail). A run stopped at the
+    # time limit was still working, so its output is not kept.
+    etail=""
+    [ "$rc" -eq 124 ] || etail=$(ho_rt_err_tail "$err")
+    HO_IN_JUDGE_ERR="exit $rc${etail:+: $etail}"
+    ho_in_err "the readiness check for ticket $id ended with $HO_IN_JUDGE_ERR"
   fi
   rm -f "$out" "$err"
   rm -rf "$cwd"
@@ -550,7 +562,7 @@ EOF_REPOS
     # claimed like a not-ready one and goes to blocked below; only a ready verdict is kept as
     # judged, so an unknown one is never taken for a finished check.
     if [ "$HO_IN_VERDICT" = unknown ]; then
-      ho_ledger_append readiness-retry ticket "$id"
+      ho_ledger_append readiness-retry ticket "$id" ${HO_IN_JUDGE_ERR:+error "$HO_IN_JUDGE_ERR"}
       ho_in_judge "$id" "$qf"
       retried=1
     fi
@@ -599,11 +611,12 @@ EOF_REPOS
   # Item G (build lead decision under D37): a judge with no verdict (a timeout, an exit or
   # unreadable output) gets one more run; its result counts as usual.
   if [ "$HO_IN_VERDICT" = unknown ] && [ -z "$retried" ]; then
-    ho_ledger_append readiness-retry ticket "$id"
+    ho_ledger_append readiness-retry ticket "$id" ${HO_IN_JUDGE_ERR:+error "$HO_IN_JUDGE_ERR"}
     ho_in_judge "$id" "$qf"
   fi
   ho_ledger_append readiness ticket "$id" verdict "$HO_IN_VERDICT" mode "$HO_IN_MODE" \
-    questions "$(grep -c . "$qf" || true)" assumptions "$(grep -c . "$qf.assumptions" || true)"
+    questions "$(grep -c . "$qf" || true)" assumptions "$(grep -c . "$qf.assumptions" || true)" \
+    ${HO_IN_JUDGE_ERR:+error "$HO_IN_JUDGE_ERR"}
   if [ "$HO_IN_NO_TOOL_LIMIT" = 1 ]; then
     # D65: one note per check that ran without the tool limit; the verdict still counts.
     HO_IN_STEP=readiness-note
@@ -1119,6 +1132,7 @@ ho_in_tick() {
   ho_in_targets >/dev/null || return
   ho_in_seconds readiness_timeout_seconds 300 10 1800 >/dev/null || return
   ho_in_judge_model >/dev/null || return
+  ho_in_judge_effort >/dev/null || return
   HO_IN_NORM=$(ho_in_normalize) || return
   HO_IN_MODE=$(ho_in_mode) || return
   HO_IN_CHANGES=$(ho_in_changes_mode) || return

@@ -150,6 +150,60 @@ EOF_M
   printf '%s' "$out"
 }
 
+# ho_model_role_effort <role> <runtime>: the role's reasoning effort on that runtime, or nothing.
+# A user entry models.roles.<role>.<runtime> replaces the shipped one whole, so a user entry with
+# no effort gives none. An effort is one lowercase word (low, medium, high, ...): anything else is
+# a config error (78), because it goes into a launch argument.
+ho_model_role_effort() {
+  local role=$1 rt=$2 e
+  if [ "$(ho_cfg_user '.models.roles' | jq -r --arg r "$role" --arg t "$rt" \
+      'if type == "object" and (.[$r][$t] | type) == "object" then "user" else "" end' 2>/dev/null)" = user ]; then
+    e=$(ho_cfg_user '.models.roles' | jq -r --arg r "$role" --arg t "$rt" '.[$r][$t].effort // empty | strings' 2>/dev/null) || e=""
+  else
+    e=$(jq -r --arg r "$role" --arg t "$rt" '.roles[$r][$t].effort // empty | strings' "$HO_ROOT/models.json" 2>/dev/null) || e=""
+  fi
+  [ -n "$e" ] || return 0
+  case $e in
+    *[!a-z]*) printf 'harness: the effort of role %s on runtime %s is not one lowercase word: %s\n' "$role" "$rt" "$e" >&2; return 78 ;;
+  esac
+  [ "${#e}" -le 20 ] || { printf 'harness: the effort of role %s on runtime %s is too long\n' "$role" "$rt" >&2; return 78; }
+  printf '%s\n' "$e"
+}
+
+# ho_effort_resolve <chain> [runtime]: one line per chain entry, in the order of
+# ho_model_resolve: the role's effort for a role entry, "-" for a model name or a role with no
+# effort (home#186 D1). The runtime passes it only when its profile names where (argv.effort,
+# noninteractive.effort), so a runtime without those keys launches exactly as before.
+ho_effort_resolve() {
+  local models rt=${2-} m e out=""
+  models=$(ho_model_chain "$1") || return 65
+  [ -n "$rt" ] || rt=$(ho_cfg '.runtime.main' '') || return 78
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    e=""
+    if ho_model_is_role "$m"; then e=$(ho_model_role_effort "$m" "$rt") || return 78; fi
+    out="$out${e:--}
+"
+  done <<EOF_E
+$models
+EOF_E
+  printf '%s' "$out"
+}
+
+# ho_model_effort_pairs <models> <efforts>: the two lists side by side, "model<TAB>effort" per
+# line, for ho_session_attempts.
+ho_model_effort_pairs() {
+  local m e
+  while IFS= read -r m && IFS= read -r e <&3; do
+    [ -n "$m" ] || continue
+    printf '%s\t%s\n' "$m" "$e"
+  done <<EOF_M 3<<EOF_F
+$1
+EOF_M
+$2
+EOF_F
+}
+
 # ho_runtime_profile [name]: print the runtime data file named by config runtime.main, or the
 # named one (a step's runtime, H-075). No fallback. A profile with no interactive mode passes
 # the runtime profile check (lib/runtime.sh) and must give its permission modes.
@@ -825,9 +879,12 @@ ho_session_hooks_argv() {
 # {runtime_session_id} becomes HO_SL_RSID (the runtime's own ID of a resumed session, for a
 # runtime that chooses it itself; else the session ID). HO_SL_HARGV, a JSON list, is the hook
 # arguments of a runtime that takes its hooks as arguments (hooks_argv), put after the launch
-# arguments.
+# arguments. A line of <models> may be "model<TAB>effort" (ho_model_effort_pairs; "-" is no
+# effort): the effort goes in through the profile's argv.effort or noninteractive.effort, and a
+# profile without them gets none (home#186 D1). HO_SL_HOOK_TRUST=1 adds the profile's
+# argv.hook_trust after the launch arguments (session.bypass_hook_trust).
 ho_session_attempts() {
-  local profile=$1 sid=$2 title=$3 perm=$4 resume=$5 models=$6 m el line ro=${HO_SL_READONLY-} ni
+  local profile=$1 sid=$2 title=$3 perm=$4 resume=$5 models=$6 m e el line ro=${HO_SL_READONLY-} ni
   # A profile with no interactive mode (D37-RUNTIME-2): its non-interactive command, the model,
   # then the read-only sandbox for a review step or else the permission mode, then the prompt.
   ni=$(jq -r 'if ((.modes // ["interactive"]) | index("interactive")) == null then 1 else 0 end' "$profile")
@@ -837,6 +894,10 @@ ho_session_attempts() {
   [ -n "$models" ] || models='*'
   printf '%s\n' "$models" | while IFS= read -r m; do
     [ -n "$m" ] || continue
+    e=""
+    case $m in *"$(printf '\t')"*) e=${m#*"$(printf '\t')"}; m=${m%%"$(printf '\t')"*} ;; esac
+    [ "$e" != - ] || e=""
+    case $e in *[!a-z]*) echo "harness: a reasoning effort must be one lowercase word" >&2; exit 78 ;; esac
     [ "$m" = '*' ] && m=""
     line=""
     while IFS= read -r el; do
@@ -847,15 +908,18 @@ ho_session_attempts() {
       esac
     done <<EOF_ARGV
 $(jq -r --arg sid "$sid" --arg model "$m" --arg title "$title" --arg perm "$perm" --arg resume "$resume" --arg sl "${HO_SL_FILE-}" --arg ni "$ni" --arg ro "$ro" \
-    --arg rsid "${HO_SL_RSID:-$sid}" --argjson hargv "${HO_SL_HARGV:-[]}" '
-    def fill: gsub("\\{session_id\\}"; $sid) | gsub("\\{runtime_session_id\\}"; $rsid) | gsub("\\{model\\}"; $model) | gsub("\\{title\\}"; $title) | gsub("\\{status_settings\\}"; $sl);
+    --arg rsid "${HO_SL_RSID:-$sid}" --argjson hargv "${HO_SL_HARGV:-[]}" --arg effort "$e" --arg ht "${HO_SL_HOOK_TRUST-}" '
+    def fill: gsub("\\{session_id\\}"; $sid) | gsub("\\{runtime_session_id\\}"; $rsid) | gsub("\\{model\\}"; $model) | gsub("\\{title\\}"; $title) | gsub("\\{status_settings\\}"; $sl) | gsub("\\{effort\\}"; $effort);
     if $ni == "1" then
       .noninteractive.argv + (if $model != "" then (.noninteractive.model // []) else [] end)
+      + (if $effort != "" then (.noninteractive.effort // []) else [] end)
       + (if $ro == "1" then .sandbox["read-only"] else .permissions[$perm] end) + .noninteractive.prompt
     else
     (if $resume == "1" then .argv.resume else .argv.new end)
+    + (if $ht == "1" then (.argv.hook_trust // []) else [] end)
     + $hargv
     + (if $model != "" then .argv.model else [] end)
+    + (if $effort != "" then (.argv.effort // []) else [] end)
     + .argv.title
     + (if $sl != "" then (.status_line.argv // []) else [] end)
     + .permissions[$perm]
@@ -953,7 +1017,7 @@ ho_session_launch_one() {
     # flag (#89). Refused, with no runtime-specific "--".
     [ "$(LC_ALL=C head -c 1 "$prompt")" != - ] || { printf 'harness: the prompt in %s starts with "-"; it would reach the runtime as a flag\n' "$prompt" >&2; return 65; }
   fi
-  local profile perm cmd cmdpath models acct acct_name="" acct_cmd="" udir
+  local profile perm cmd cmdpath models efforts acct acct_name="" acct_cmd="" udir
   # Issue #129: a session gets the run's user config folder, never another one.
   ho_run_user_dir_check || return 65
   udir=$(ho_user_dir) || return 65
@@ -1007,7 +1071,24 @@ ho_session_launch_one() {
   }
   [ -n "$chain" ] || chain=$(ho_cfg ".models[\"$role\"]" '')
   models=""
-  if [ -n "$chain" ]; then models=$(ho_model_resolve "$chain" "$(basename "$profile" .json)") || return 65; fi
+  if [ -n "$chain" ]; then
+    models=$(ho_model_resolve "$chain" "$(basename "$profile" .json)") || return 65
+    # home#186 D1: each model of the chain with its role's reasoning effort.
+    efforts=$(ho_effort_resolve "$chain" "$(basename "$profile" .json)") || return 65
+    models=$(ho_model_effort_pairs "$models" "$efforts")
+  fi
+  # A runtime that asks a person to review hooks passed as launch arguments (argv.hook_trust)
+  # gets its bypass flag unless the user config turns it off (session.bypass_hook_trust, user
+  # config only, default true). Off, the runtime shows its hook review on every launch, because
+  # each launch's hook commands carry that launch's session ID.
+  local hook_trust=""
+  if jq -e '.argv.hook_trust | type == "array" and length > 0' "$profile" >/dev/null 2>&1; then
+    hook_trust=$(ho_cfg_user '.session.bypass_hook_trust' | jq -r 'if . == null or . == true then "1" elif . == false then "" else "bad" end') || return 78
+    if [ "$hook_trust" = bad ]; then
+      printf 'harness: session.bypass_hook_trust in the user config %s must be true or false\n' "$(ho_user_config)" >&2
+      return 65
+    fi
+  fi
   acct=$(ho_session_account "$role" "$account" "$profile") || return 65
   if [ -n "$acct" ]; then
     acct_name=${acct%%"$(printf '\t')"*}
@@ -1208,7 +1289,7 @@ ho_session_launch_one() {
     HO_SL_HOOKS=1
     if [ -n "$resume" ]; then rsid=$HO_SESSION_RESUME_RSID; fi
   fi
-  attempts=$(HO_SL_FILE=$sl_file HO_SL_READONLY=$readonly HO_SL_HARGV=$hargv HO_SL_RSID=$rsid HO_SL_MODE=$mode ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
+  attempts=$(HO_SL_FILE=$sl_file HO_SL_READONLY=$readonly HO_SL_HARGV=$hargv HO_SL_RSID=$rsid HO_SL_MODE=$mode HO_SL_HOOK_TRUST=$hook_trust ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
 
   ho_session_launcher_text "$name" "$role" "$acct_name" "$acct_cmd" "$sid" "$cwd" "$prompt" "$pidfile" "$closing" \
     "$HO_RUN_DIR/logs/launcher.log" "$path" "$(ho_cfg_int '.session.boot_grace_seconds' 45)" \

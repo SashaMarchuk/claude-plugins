@@ -19,6 +19,21 @@ if [ -n "${HO_FAKE_CODEX_SLEEP:-}" ]; then
   end=$(( $(date +%s) + HO_FAKE_CODEX_SLEEP ))
   while [ "$(date +%s)" -lt "$end" ]; do sleep 0.2; done
 fi
+# ---- codex exec ----
+# As the real CLI, it refuses a folder outside a git repository unless --skip-git-repo-check is
+# given (home#186 A1). HO_FAKE_CODEX_STDOUT is printed, HO_FAKE_CODEX_STDERR goes to stderr,
+# and it exits HO_FAKE_CODEX_EXIT (default 0).
+if [ "${1:-}" = exec ]; then
+  skip=0
+  for a in "$@"; do [ "$a" != --skip-git-repo-check ] || skip=1; done
+  if [ "$skip" = 0 ] && ! git rev-parse --git-dir >/dev/null 2>&1; then
+    echo "Not inside a trusted directory and --skip-git-repo-check was not specified." >&2
+    exit 1
+  fi
+  [ -z "${HO_FAKE_CODEX_STDERR:-}" ] || printf '%s\n' "$HO_FAKE_CODEX_STDERR" >&2
+  [ -z "${HO_FAKE_CODEX_STDOUT:-}" ] || printf '%s\n' "$HO_FAKE_CODEX_STDOUT"
+  exit "${HO_FAKE_CODEX_EXIT:-0}"
+fi
 # ---- the terminal UI (an argument --no-alt-screen, as the harness launches it) ----
 # It keeps a rollout transcript like Codex: ${CODEX_HOME:-$HOME/.codex}/sessions/2026/01/01/
 # rollout-2026-01-01T00-00-00-<id>.jsonl, with each prompt as a response_item of role user. The

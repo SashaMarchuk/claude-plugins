@@ -1,0 +1,70 @@
+# home#186 A1, D1, D2, D3: the readiness judge on Codex. It runs codex exec from an empty folder
+# outside git, so the shipped profile passes --skip-git-repo-check; it runs with the Codex
+# no-tools approximation (read-only sandbox, no user config, no rules), on the checker role's
+# model and effort; and when a judge run fails, the last line of its error output is kept in the
+# ledger. The fake codex refuses a folder outside git as the real CLI does.
+. "$HO_TESTS_DIR/intake-setup.sh"
+export HO_FAKE_CODEX_LOG="$base/codex.log"
+jq '.runtime.main = "codex"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+judge_args() { grep '^exec	' "$HO_FAKE_CODEX_LOG" | tail -n 1; }
+
+t1=$(ticket "Codex judge")
+label alice "$t1" ready
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "home#186 A1: the Codex judge runs outside git and gives a verdict" "$out" "start $t1"
+args=$(judge_args)
+assert_contains "home#186 A1: codex exec gets --skip-git-repo-check" "$args" "exec	--skip-git-repo-check	"
+assert_contains "home#186 D3: the judge runs in the read-only sandbox without the user config and rules" "$args" "--sandbox	read-only	--ignore-user-config	--ignore-rules	"
+assert_contains "home#186 D1: the judge runs at the checker role's effort" "$args" "-c	model_reasoning_effort=\"$(jq -r '.roles.checker.codex.effort' "$HO_PLUGIN_ROOT/models.json")\""
+assert_eq "home#186 D1: the checker role maps to default on Codex, so no model flag" "" "$(printf '%s' "$args" | tr '\t' '\n' | grep -x -- -m || true)"
+assert_eq "home#186 D3: with the no-tools flags no note about the tool limit is posted" "0" \
+  "$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t1.json")"
+
+# D2: the judge takes the model flag from noninteractive.model, as the path vote does.
+mkdir -p "$user/runtimes"
+jq '.noninteractive.model = ["--model", "{model}"]' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/codex.json"
+jq '.models.roles.checker.codex = {"model": "small-one", "effort": "minimal"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+t2=$(ticket "Codex judge model")
+label alice "$t2" ready
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+args=$(judge_args)
+assert_contains "home#186 D2: the judge's model flag comes from noninteractive.model" "$args" "--model	small-one	"
+assert_contains "home#186 D1: an effort set in the user config's role reaches the judge" "$args" "model_reasoning_effort=\"minimal\""
+
+# A user entry with no effort passes none; one that is not a plain word stops the tick (78).
+jq '.models.roles.checker.codex = {"model": "small-one"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+t3=$(ticket "Codex judge no effort")
+label alice "$t3" ready
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_eq "home#186 D1: a user role entry without an effort passes no effort" "" "$(judge_args | grep -o model_reasoning_effort || true)"
+jq '.models.roles.checker.codex = {"model": "small-one", "effort": "high\" -c x=1"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+t4=$(ticket "Codex judge bad effort")
+label alice "$t4" ready
+rc=0; tick >/dev/null 2>"$base/err4" || rc=$?
+assert_eq "home#186 D1: an effort that is not one lowercase word stops the tick (exit 78)" 78 "$rc"
+assert_contains "home#186 D1: the stop names the role" "$(cat "$base/err4")" "effort of role checker"
+jq 'del(.models.roles)' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+
+# A1: a profile without --skip-git-repo-check fails outside git; the cause is in the ledger.
+jq '.noninteractive.argv = ["exec"]' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/codex.json"
+t5=$(ticket "Codex judge refused")
+label alice "$t5" ready
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "home#186 A1: a refused judge does not start the ticket" "$out" "blocked $t5"
+err=$(jq -r --arg t "$t5" 'select(.kind == "readiness-retry" and .ticket == $t) | .error' "$run/ledger.jsonl")
+assert_contains "home#186 A1: the retry line names the exit" "$err" "exit 1"
+assert_contains "home#186 A1: the retry line keeps the last line of the judge's error output" "$err" "Not inside a trusted directory"
+assert_contains "home#186 A1: the readiness line keeps it too" \
+  "$(jq -r --arg t "$t5" 'select(.kind == "readiness" and .ticket == $t) | .error' "$run/ledger.jsonl")" "--skip-git-repo-check was not specified"
+rm -f "$user/runtimes/codex.json"
+
+# A1: only the last line is kept, cleaned: no home path, no address, at most 200 characters.
+t6=$(ticket "Codex judge noisy")
+label alice "$t6" ready
+long=$(printf 'y%.0s' $(seq 1 300))
+out=$(HO_FAKE_CODEX_EXIT=1 HO_FAKE_CODEX_STDERR="ticket text that must not be kept
+ERROR: failed for someone@example.com in $HOME/secret $long" tick 2>&1)
+err=$(jq -r --arg t "$t6" 'select(.kind == "readiness-retry" and .ticket == $t) | .error' "$run/ledger.jsonl")
+assert_eq "home#186 A1: an earlier line of the error output is not kept" "" "$(printf '%s' "$err" | grep -o 'ticket text' || true)"
+assert_contains "home#186 A1: an e-mail address is removed" "$err" "ERROR: failed for [address removed] in ~/secret"
+assert_eq "home#186 A1: the kept line is at most 200 characters" yes "$([ "${#err}" -le 208 ] && echo yes || echo no)"

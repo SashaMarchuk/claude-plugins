@@ -23,6 +23,11 @@
 #                                  the close lock: the PID and start time of the one close
 #                                  that runs (ho_session_close)
 #   <run>/sessions/<name>.failed   written by the launcher when the session could not start
+#   <run>/sessions/<name>.out, .out.err, .exit
+#                                  a session without a terminal: its output, error output and
+#                                  exit code (session.mode headless, a review step)
+#   <run>/logs/<name>.console      a headless launcher's own output (no terminal)
+#   <run>/queue/<session-id>       a headless session's queued instruction ids (lib/deliver.sh)
 #   <run>/launchers/<name>.sh      the generated launcher
 #   <run>/logs/launcher.log        what the launchers report
 #
@@ -52,6 +57,10 @@ usage: harness session <run-dir> <verb> [args]
                                  permission mode (non-interactive runtimes only)
          [--result FILE]         the step's result file (absolute): removed before each model
                                  attempt, so only the final attempt's result counts
+                                 session.mode headless (config): no terminal at all; every
+                                 session runs the runtime's non-interactive command, detached;
+                                 --resume with --prompt is its next turn (without --prompt, the
+                                 continue prompt)
   close <name>        ask the session to exit, wait for its exact process to end; never forced
   list                one line per session: name role status pid session-id handle
   deliver <name> (--text T | --file F) [--id ID] [--force-send]
@@ -59,9 +68,13 @@ usage: harness session <run-dir> <verb> [args]
   proof <name> <id>   whether the session's transcript proves that instruction delivered
   status [name]       liveness facts, one JSON line per session (working, starting, dead,
                       closed, unknown); a silent session with a live process reads as working
-  read <name> transcript|screen [--lines N]
-                      the tail of the session's transcript or screen, fenced as untrusted;
-                      reads only, never types
+  read <name> transcript|screen|output [--lines N]
+                      the tail of the session's transcript, screen, or output files (a session
+                      without a terminal: <name>.out.err and <name>.out; its screen reads as
+                      them), fenced as untrusted; reads only, never types
+  turns               headless sessions (session.mode headless): start the next turn of each
+                      session whose turn has ended and whose queue holds instructions (the
+                      watch script does this every cycle)
   hooks-check         the start check: name hooks in the settings sessions load that have no
                       time limit or one above the maximum; never edits them (D42l)
 USAGE
@@ -806,10 +819,15 @@ ho_session_launcher_text() {
     # wrapper, whose own command line carries the session ID (the runtime's has none); it waits
     # for the runtime, keeps its standard output as the step's output and its exit code as the
     # proof (<name>.out, <name>.exit), and its error output for the fail line (<name>.out.err,
-    # home#173: a refused model name was invisible). A trailing command keeps the shell from
-    # replacing itself.
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x"; "$@" < /dev/null > "$o" 2> "$o.err"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
-      "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
+    # home#173: a refused model name was invisible). The runtime runs as a child that a TERM or
+    # HUP to the wrapper (the recorded process, which a hard stop signals by its exact PID) is
+    # passed on to, so no runtime outlives its wrapper. A headless session (session.mode
+    # headless) also exports HO_SESSION_PID, the wrapper's PID, which the liveness hook writes
+    # next to the runtime's own session ID, as a terminal session does.
+    local nspid=""
+    [ "${HO_SL_HEADLESS-}" != 1 ] || nspid=' HO_SESSION_PID=$$; export HO_SESSION_PID;'
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; trap "kill -TERM $c 2>/dev/null" TERM HUP; wait "$c"; rc=$?; if kill -0 "$c" 2>/dev/null; then wait "$c"; rc=$?; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
+      "$nspid" "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
     # A runtime that chooses its own session ID (hooks_argv) also gets HO_SESSION_PID, this
     # attempt's PID, the one the PID file names: the liveness hook writes it, so the runtime's
@@ -957,6 +975,9 @@ ho_project_hooks_unapproved() {
 # effort): the effort goes in through the profile's argv.effort or noninteractive.effort, and a
 # profile without them gets none (home#186 D1). HO_SL_HOOK_TRUST=1 adds the profile's
 # argv.hook_trust after the launch arguments (session.bypass_hook_trust).
+# HO_SL_HEADLESS=1 (session.mode headless): the non-interactive command also gets the hook trust
+# flags and the hook arguments, and a resume is noninteractive.resume with the profile's
+# headless.resume_permissions or resume_sandbox and headless.resume_target before the prompt.
 ho_session_attempts() {
   local profile=$1 sid=$2 title=$3 perm=$4 resume=$5 models=$6 m e el line ro=${HO_SL_READONLY-} ni
   # A profile with no interactive mode (D37-RUNTIME-2): its non-interactive command, the model,
@@ -982,12 +1003,19 @@ ho_session_attempts() {
       esac
     done <<EOF_ARGV
 $(jq -r --arg sid "$sid" --arg model "$m" --arg title "$title" --arg perm "$perm" --arg resume "$resume" --arg sl "${HO_SL_FILE-}" --arg ni "$ni" --arg ro "$ro" \
-    --arg rsid "${HO_SL_RSID:-$sid}" --argjson hargv "${HO_SL_HARGV:-[]}" --arg effort "$e" --arg ht "${HO_SL_HOOK_TRUST-}" '
+    --arg rsid "${HO_SL_RSID:-$sid}" --argjson hargv "${HO_SL_HARGV:-[]}" --arg effort "$e" --arg ht "${HO_SL_HOOK_TRUST-}" --arg hl "${HO_SL_HEADLESS-}" '
     def fill: gsub("\\{session_id\\}"; $sid) | gsub("\\{runtime_session_id\\}"; $rsid) | gsub("\\{model\\}"; $model) | gsub("\\{title\\}"; $title) | gsub("\\{status_settings\\}"; $sl) | gsub("\\{effort\\}"; $effort);
     if $ni == "1" then
-      .noninteractive.argv + (if $model != "" then (.noninteractive.model // []) else [] end)
+      (if $resume == "1" then .noninteractive.resume else .noninteractive.argv end)
+      + (if $hl == "1" and $ht == "1" then (.argv.hook_trust // []) else [] end)
+      + (if $hl == "1" then $hargv else [] end)
+      + (if $model != "" then (.noninteractive.model // []) else [] end)
       + (if $effort != "" then (.noninteractive.effort // []) else [] end)
-      + (if $ro == "1" then .sandbox["read-only"] else .permissions[$perm] end) + .noninteractive.prompt
+      + (if $resume == "1" then
+           (if $ro == "1" then (.headless.resume_sandbox["read-only"] // .sandbox["read-only"]) else (.headless.resume_permissions[$perm] // .permissions[$perm]) end)
+         else (if $ro == "1" then .sandbox["read-only"] else .permissions[$perm] end) end)
+      + (if $resume == "1" then (.headless.resume_target // []) else [] end)
+      + .noninteractive.prompt
     else
     (if $resume == "1" then .argv.resume else .argv.new end)
     + (if $ht == "1" then (.argv.hook_trust // []) else [] end)
@@ -1010,6 +1038,60 @@ EOF_ARGV
 # boot timeout, or after a terminal open that failed late, and while its process runs it holds
 # the slot. A failed open and a boot time-out write the close flag before they return, so the
 # launcher starts no session after this check (see ho_attempt in the launcher).
+# ho_session_mode_setting: session.mode, "terminal" (the default: every session runs in a
+# terminal tab or pane) or "headless" (no terminal at all); any other value is a config error.
+ho_session_mode_setting() {
+  local m
+  m=$(ho_cfg '.session.mode' terminal) || return 78
+  case $m in
+    terminal | headless) printf '%s\n' "$m" ;;
+    *) printf 'harness: session.mode must be "terminal" or "headless", not %s\n' "$m" >&2; return 78 ;;
+  esac
+}
+
+# ho_session_headless_ok <profile>: 0 when the runtime can run headless: its profile has a
+# non-interactive mode with a resume command and headless data (runtime data headless). Else a
+# config error that names the runtime.
+ho_session_headless_ok() {
+  jq -e '((.modes // []) | index("noninteractive")) != null and (.noninteractive.resume | type == "array")
+      and (.headless | type == "object")' "$1" >/dev/null 2>&1 && return 0
+  printf 'harness: session.mode is headless, and runtime %s has no headless mode (runtime data headless); set session.mode to "terminal", or run its steps on a runtime that has one\n' \
+    "$(basename "$1" .json)" >&2
+  return 78
+}
+
+# ho_session_continue_prompt: the prompt file of a headless turn that resumes a session with no
+# instruction of its own (the orchestrator after its turn ended, a recovery resume).
+HO_SESSION_CONTINUE_TEXT="Continue from where you stopped. Your first prompt in this session still holds your task and its rules; follow it until the task is done (the orchestrator: until the run ends)."
+ho_session_continue_prompt() {
+  local f="$HO_RUN_DIR/continue.md"
+  [ -s "$f" ] || printf '%s\n' "$HO_SESSION_CONTINUE_TEXT" | ho_atomic_write "$f" || return 1
+  printf '%s\n' "$f"
+}
+
+# ho_session_detach <launcher> <log> <profile>: start the launcher with no terminal, in a session
+# of its own (setsid, or perl's POSIX::setsid where the system has none, as on macOS), so it
+# outlives the caller, with its own output in <log>. The launcher records its PID itself. A
+# terminal gives a launcher a fresh shell; a detached one inherits the caller's variables, and
+# the caller may itself run inside a runtime session (a run started from one). So the variables
+# whose names start with one of the profile's headless.scrub_env_prefixes are removed first
+# (for Codex, the marks of a Codex sandbox and session); the launcher sets the account
+# variables itself.
+ho_session_detach() {
+  local -a det=() un=()
+  local v p
+  if command -v setsid >/dev/null 2>&1; then det=(setsid)
+  elif command -v perl >/dev/null 2>&1; then det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 126')
+  fi
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    for v in $(compgen -e); do case $v in "$p"*) un+=(-u "$v") ;; esac; done
+  done <<EOF_P
+$(jq -r '.headless.scrub_env_prefixes // [] | .[] | strings | select(test("^[A-Z_][A-Z0-9_]*$"))' "$3" 2>/dev/null)
+EOF_P
+  ( nohup env ${un[@]+"${un[@]}"} ${det[@]+"${det[@]}"} /bin/bash "$1" >> "$2" 2>&1 < /dev/null & ) || return 70
+}
+
 ho_session_launch() {
   local rc=0 rec v
   HO_SLOT_TAKEN=""
@@ -1081,10 +1163,17 @@ ho_session_launch_one() {
   ho_assert_safe_cwd "$cwd" "$HO_PROJECT_DIR" || return 65
   cwd=$(cd "$cwd" && pwd -P) || return 65
   case $cwd in *$'\n'*) echo "harness: working folder name has a line break" >&2; return 65 ;; esac
+  # A headless resume (session.mode headless) is a new turn, so it takes a prompt: the one
+  # given, else the continue prompt (ho_session_continue_prompt, below). A resume in a terminal
+  # takes none.
+  local rprompt=""
   if [ -n "$resume" ]; then
     ho_session_uuid_ok "$resume" || return 65
+    rprompt=$prompt
     prompt=""
-  else
+  fi
+  if [ -z "$resume" ] || [ -n "$rprompt" ]; then
+    [ -z "$rprompt" ] || prompt=$rprompt
     ho_assert_abs "$prompt" "prompt file" || return 65
     [ -f "$prompt" ] && [ -s "$prompt" ] && [ -r "$prompt" ] || { printf 'harness: prompt file missing or empty: %s\n' "$prompt" >&2; return 65; }
     # The prompt is the runtime's last argument: text that starts with "-" would be read as a
@@ -1101,11 +1190,23 @@ ho_session_launch_one() {
   # H-075 (D37-RUNTIME-2): the step's runtime, or the main one. A profile with no interactive mode
   # runs without a terminal session of its own (mode noninteractive): no resume, no pre-trust.
   profile=$(ho_runtime_profile "$runtime") || return $?
-  local mode=interactive
+  local mode=interactive headless=""
   jq -e '(.modes // ["interactive"]) | index("interactive") != null' "$profile" >/dev/null 2>&1 || mode=noninteractive
-  if [ "$mode" = noninteractive ] && [ -n "$resume" ]; then
+  # session.mode headless: every session runs without a terminal, through the runtime's
+  # non-interactive command, and a runtime whose profile has no headless data is refused (78).
+  local smode
+  smode=$(ho_session_mode_setting) || return 78
+  if [ "$smode" = headless ]; then
+    ho_session_headless_ok "$profile" || return 78
+    headless=1 mode=noninteractive
+  fi
+  if [ -z "$headless" ] && [ -n "$rprompt" ]; then prompt=""; fi
+  if [ "$mode" = noninteractive ] && [ -n "$resume" ] && [ -z "$headless" ]; then
     printf 'harness: runtime %s has no interactive mode, so a session on it cannot be resumed\n' "$(basename "$profile" .json)" >&2
     return 65
+  fi
+  if [ -n "$headless" ] && [ -n "$resume" ] && [ -z "$prompt" ]; then
+    prompt=$(ho_session_continue_prompt) || return 1
   fi
   # A runtime whose review steps run without a terminal (review_mode "noninteractive")
   # runs a --read-only launch that way (lib/runtime.sh, mode of a step).
@@ -1172,7 +1273,7 @@ ho_session_launch_one() {
   # never answers (an owner action, written once the launch is under way). Only a session with a
   # terminal gets the bypass, so only such a launch is checked.
   local hooks_held=""
-  if [ "$hook_trust" = 1 ] && [ "$mode" = interactive ]; then
+  if [ "$hook_trust" = 1 ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; }; then
     hooks_held=$(ho_project_hooks_unapproved "$profile" "$cwd") || return 65
     [ -z "$hooks_held" ] || hook_trust=""
   fi
@@ -1194,7 +1295,8 @@ ho_session_launch_one() {
   # A runtime that chooses its own session ID (hooks_argv) is resumed by that ID, which an
   # earlier session of this run with the same session ID learned from its SessionStart hook.
   HO_SESSION_RESUME_RSID=""
-  if [ -n "$resume" ] && [ "$mode" = interactive ] && jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
+  if [ -n "$resume" ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; } \
+    && jq -e '(.hooks_argv | type == "object") or (.headless.session_id_prefix | type == "string")' "$profile" >/dev/null 2>&1; then
     HO_SESSION_RESUME_RSID=$(ho_session_resume_rsid "$resume") || return 65
   fi
   cmd=$(jq -r .command "$profile")
@@ -1345,7 +1447,7 @@ ho_session_launch_one() {
         command "read $held_files; to approve it, add each digest ($held_digests) to session.project_hooks_approved in your user config; or answer the runtime's hook review in session $name" \
         verify "the next launch has no hook-trust-held line"
     fi
-  elif [ "$hook_trust" = 1 ] && [ "$mode" = interactive ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
+  elif [ "$hook_trust" = 1 ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; } && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
       and .title == "project hooks need your review") | .kind' | tail -n 1)" = owner-action ]; then
     # A launch that gets the bypass again (the files were approved or removed) resolves it.
     ho_ledger_append owner-action-resolved title "project hooks need your review" name "$name"
@@ -1382,7 +1484,7 @@ ho_session_launch_one() {
   # the ID is on the command line (ho_session_identity) and the SessionStart hook tells the
   # engine the runtime's own ID. Without the hooks there is no such proof: nothing is launched.
   local hargv="" rsid=""
-  if [ "$mode" = interactive ] && jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
+  if { [ "$mode" = interactive ] || [ -n "$headless" ]; } && jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
     hooks_rel=$(jq -r '.session_hooks // "" | strings' "$profile" 2>/dev/null) || hooks_rel=""
     if [ -z "$hooks_rel" ] || ! hooks_json=$(ho_session_hooks_settings "$HO_ROOT/$hooks_rel") \
       || ! hargv=$(ho_session_hooks_argv "$profile" "$hooks_json" "$sid"); then
@@ -1393,11 +1495,11 @@ ho_session_launch_one() {
       return 78
     fi
     HO_SL_HOOKS=1
-    if [ -n "$resume" ]; then rsid=$HO_SESSION_RESUME_RSID; fi
   fi
-  attempts=$(HO_SL_FILE=$sl_file HO_SL_READONLY=$readonly HO_SL_HARGV=$hargv HO_SL_RSID=$rsid HO_SL_MODE=$mode HO_SL_HOOK_TRUST=$hook_trust ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
+  if [ -n "$resume" ]; then rsid=$HO_SESSION_RESUME_RSID; fi
+  attempts=$(HO_SL_FILE=$sl_file HO_SL_READONLY=$readonly HO_SL_HARGV=$hargv HO_SL_RSID=$rsid HO_SL_MODE=$mode HO_SL_HOOK_TRUST=$hook_trust HO_SL_HEADLESS=$headless ho_session_attempts "$profile" "$sid" "$title" "$perm" "$([ -n "$resume" ] && echo 1 || echo 0)" "$models") || { rm -f "$rec"; return 78; }
 
-  ho_session_launcher_text "$name" "$role" "$acct_name" "$acct_cmd" "$sid" "$cwd" "$prompt" "$pidfile" "$closing" \
+  HO_SL_HEADLESS=$headless ho_session_launcher_text "$name" "$role" "$acct_name" "$acct_cmd" "$sid" "$cwd" "$prompt" "$pidfile" "$closing" \
     "$HO_RUN_DIR/logs/launcher.log" "$path" "$(ho_cfg_int '.session.boot_grace_seconds' 45)" \
     "$(ho_cfg_int '.session.fatal_hold_seconds' 30)" "$cmdpath" "$attempts" "$profile" "$aenv" "$mode" "$result" > "$launcher.tmp" || { rm -f "$rec" "$launcher.tmp"; return 1; }
   # The launcher must say exactly what was asked for, or it is not used.
@@ -1411,19 +1513,19 @@ ho_session_launch_one() {
   fi
   chmod 700 "$launcher.tmp" && mv -f "$launcher.tmp" "$launcher" || { rm -f "$rec" "$launcher.tmp"; return 1; }
 
-  local backend
-  backend=$(ho_term_backend) || { local rc=$?; rm -f "$rec"; return "$rc"; }
+  local backend=none
+  [ -n "$headless" ] || backend=$(ho_term_backend) || { local rc=$?; rm -f "$rec"; return "$rc"; }
   # H-090: the transcript folder is worked out by the launcher in the session's own folder and
   # environment (<name>.transcript_root), and copied into the record once the session runs.
   jq -n --arg run "$HO_RUN_ID" --arg name "$name" --arg role "$role" --arg account "$acct_name" \
     --arg runtime "$(basename "$profile" .json)" --arg sid "$sid" --arg cwd "$cwd" --arg launcher "$launcher" \
     --arg pidfile "$pidfile" --arg chain "$chain" --arg backend "$backend" --arg ts "$(ho_now)" --arg tag "$tag" \
     --arg rpath "$cmdpath" --argjson lp "$launch_pid" --arg ls "$launch_start" --arg ns "$pid_ns" --arg aenv "$aenv" \
-    --arg ticket "$ticket" --arg udir "$udir" --arg acmd "$acct_cmd" --arg mode "$mode" --arg ro "$readonly" \
+    --arg ticket "$ticket" --arg udir "$udir" --arg acmd "$acct_cmd" --arg mode "$mode" --arg ro "$readonly" --arg hl "$headless" \
     --arg hev "$(ho_live_hook_events 2>/dev/null || printf '%s' "$HO_LIVE_HOOK_EVENTS_ALL")" \
     '{schemaVersion: 2, run: $run, name: $name, role: $role, account: (if $account == "" then null else $account end),
       account_env: (if $acmd != "" then null else ($aenv | split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries) end),
-      runtime: $runtime, mode: $mode, read_only: ($ro == "1"), runtime_path: $rpath, session_id: $sid, pid: null, backend: $backend, handle: null, term_tag: $tag, cwd: $cwd,
+      runtime: $runtime, mode: $mode, headless: ($hl == "1"), read_only: ($ro == "1"), runtime_path: $rpath, session_id: $sid, pid: null, backend: $backend, handle: null, term_tag: $tag, cwd: $cwd,
       launcher: $launcher, pid_file: $pidfile, model_chain: $chain, status: "launching", created: $ts,
       transcript_root: null, launch_pid: $lp, launch_start: $ls, pid_ns: $ns, ticket: (if $ticket == "" then null else $ticket end),
       user_dir: $udir, hook_events: $hev}' \
@@ -1439,15 +1541,23 @@ ho_session_launch_one() {
     printf 'harness: %s no longer holds a worker slot; nothing was opened\n' "$name" >&2
     return "$HO_SLOT_NOSLOT"
   fi
-  local handle rc=0
-  handle=$(ho_term_open "$group" "$title" "$launcher" "$tag" "$sid") || rc=$?
+  local handle="" rc=0
+  if [ -n "$headless" ]; then
+    # No terminal at all: the launcher runs detached in a session of its own, its own lines in
+    # <run>/logs/<name>.console; the session's output is in <name>.out and <name>.out.err.
+    ho_session_detach "$launcher" "$HO_RUN_DIR/logs/$name.console" "$profile" || rc=$?
+  else
+    handle=$(ho_term_open "$group" "$title" "$launcher" "$tag" "$sid") || rc=$?
+  fi
   if [ "$rc" -ne 0 ]; then
     : > "$closing" 2>/dev/null || true
     ho_session_set "$rec" '.status = "launch-failed"' || rm -f "$rec"
-    ho_ledger_append session-launch-failed name "$name" reason "terminal did not open"
+    ho_ledger_append session-launch-failed name "$name" reason "$([ -n "$headless" ] && echo "the detached launcher did not start" || echo "terminal did not open")"
     return "$rc"
   fi
-  ho_session_set "$rec" '.handle = $h' --arg h "$handle" || { printf 'harness: session %s opened as %s but its record could not be written\n' "$name" "$handle" >&2; return 1; }
+  if [ -z "$headless" ]; then
+    ho_session_set "$rec" '.handle = $h' --arg h "$handle" || { printf 'harness: session %s opened as %s but its record could not be written\n' "$name" "$handle" >&2; return 1; }
+  fi
 
   # ---- boot check: the launcher reports the PID; it must be alive with this session ID ----
   local deadline pid="" last="" stable=0
@@ -1498,7 +1608,7 @@ ho_session_launch_one() {
     return 1
   }
   ho_ledger_append session-started name "$name" session_id "$sid" pid "$pid" handle "$handle"
-  printf 'OK name=%s pid=%s session=%s handle=%s\n' "$name" "$pid" "$sid" "$handle"
+  printf 'OK name=%s pid=%s session=%s handle=%s\n' "$name" "$pid" "$sid" "${handle:-none}"
 }
 
 # ho_session_close_gate <record> <profile>: prints nothing when the exit command may be typed,
@@ -2055,6 +2165,7 @@ ho_session_main() {
     status) ho_live_status "$@" || rc=$? ;;
     read) ho_live_read "$@" || rc=$? ;;
     hooks-check) ho_live_hooks_check "$@" || rc=$? ;;
+    turns) [ $# -eq 0 ] || { ho_session_usage; exit 64; }; ho_deliver_queue_drain || rc=$? ;;
     *) ho_session_usage; rc=64 ;;
   esac
   exit "$rc"

@@ -63,8 +63,7 @@
     "resume": [
       "exec",
       "resume",
-      "--skip-git-repo-check",
-      "{session_id}"
+      "--skip-git-repo-check"
     ],
     "model": [
       "-m",
@@ -77,6 +76,33 @@
     "prompt": [
       "{prompt}"
     ]
+  },
+  "_comment_headless": "session.mode headless (no terminal at all): every session runs through codex exec, the orchestrator and the context watcher included. A session ends when its turn ends; the engine resumes it with codex exec resume <thread id> <prompt> (resume_target goes right before the prompt, so every flag comes before the two positional arguments). codex exec resume has no --sandbox flag, so its permission and read-only flags come from resume_permissions and resume_sandbox. The thread ID comes from the SessionStart hook (codex exec runs -c hooks.* values when --dangerously-bypass-hook-trust is given; without it, it runs none and says nothing), else from the banner Codex prints to its error output when it starts: the line that starts with session_id_prefix between the two header_mark lines. A detached launcher inherits its caller's variables (a terminal gives a fresh shell), so the variables that start with scrub_env_prefixes are removed first: a run started from inside a Codex session must not hand that session's CODEX_ marks to its sessions; CODEX_HOME, the account folder, is set by the launcher itself. Checked on a real Codex 0.171.0 (2026-12-09): the banner, hooks in exec, exec resume keeps the thread ID and appends to the same rollout file.",
+  "headless": {
+    "session_id_prefix": "session id: ",
+    "header_mark": "--------",
+    "header_lines": 40,
+    "scrub_env_prefixes": [
+      "CODEX_"
+    ],
+    "resume_target": [
+      "{runtime_session_id}"
+    ],
+    "resume_permissions": {
+      "bypass": [
+        "--dangerously-bypass-approvals-and-sandbox"
+      ],
+      "auto": [
+        "-c",
+        "sandbox_mode=\"workspace-write\""
+      ]
+    },
+    "resume_sandbox": {
+      "read-only": [
+        "-c",
+        "sandbox_mode=\"read-only\""
+      ]
+    }
   },
   "permissions": {
     "bypass": [

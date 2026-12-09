@@ -238,11 +238,23 @@ ho_live_attempt_pid() {
 # from before this rule) count as before: the first one.
 # The record's runtime_session_id counts first when the launch set it (a resume, with no
 # runtime_session_pid) or when delivery kept it for this same attempt (runtime_session_pid).
+# A headless session (record headless, session.mode headless) has one more source, used when
+# the hooks give none (hooks off, or held for a review no one can answer without a terminal):
+# the banner the runtime prints to its error output when it starts (ho_live_banner_sid).
 # Prints nothing when it is not known yet; reads only.
 ho_live_runtime_sid() {
-  local rec=$1 profile=${2-} sid r="" rpid apid log
+  local rec=$1 profile=${2-} sid r="" rpid apid log hl
   sid=$(jq -r '.session_id // ""' "$rec" 2>/dev/null) || sid=""
   [ -n "$profile" ] || profile=$(ho_rt_file "$(jq -r '.runtime // ""' "$rec" 2>/dev/null)" 2>/dev/null) || profile=""
+  hl=$(jq -r '.headless // false' "$rec" 2>/dev/null) || hl=false
+  if [ "$hl" = true ] && [ -n "$profile" ] && ! jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1 \
+    && jq -e '.headless.session_id_prefix | type == "string"' "$profile" >/dev/null 2>&1; then
+    r=$(jq -r '.runtime_session_id // "" | strings' "$rec" 2>/dev/null) || r=""
+    [ -n "$r" ] || r=$(ho_live_banner_sid "$rec" "$profile")
+    ho_session_uuid_ok "$r" 2>/dev/null || return 0
+    printf '%s\n' "$r"
+    return 0
+  fi
   if [ -z "$profile" ] || ! jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
     [ -z "$sid" ] || printf '%s\n' "$sid"
     return 0
@@ -259,8 +271,29 @@ ho_live_runtime_sid() {
       | (if ($l | any(.pid != null)) then [$l[] | select($pid != "" and (.pid | tostring) == $pid)] else $l end)
       | first(.[] | .runtime_session_id // "" | strings) // ""' 2>/dev/null) || r=""
   fi
+  if [ -z "$r" ] && [ "$hl" = true ]; then r=$(ho_live_banner_sid "$rec" "$profile"); fi
   ho_session_uuid_ok "$r" 2>/dev/null || return 0
   printf '%s\n' "$r"
+}
+
+# ho_live_banner_sid <record> <profile>: the runtime's own session ID from the banner of the
+# session's error output (<name>.out.err, written anew by each launch attempt, so it is the
+# attempt that runs). Runtime data headless: session_id_prefix starts the line (for Codex
+# "session id: "), header_mark is the line that opens and closes the banner. Only the banner
+# counts: the error output also echoes the prompt and the replies, which may hold any text, so
+# a line after the banner's closing mark (or after header_lines lines with no mark) is never
+# read. Prints a lowercase UUID or nothing.
+ho_live_banner_sid() {
+  local err="${1%.json}.out.err" pre mark max
+  [ -f "$err" ] && [ ! -L "$err" ] || return 0
+  pre=$(jq -r '.headless.session_id_prefix // "" | strings' "$2" 2>/dev/null) || pre=""
+  [ -n "$pre" ] || return 0
+  mark=$(jq -r '.headless.header_mark // "" | strings' "$2" 2>/dev/null) || mark=""
+  max=$(jq -r '.headless.header_lines // 40 | numbers' "$2" 2>/dev/null) || max=40
+  head -n "$max" "$err" 2>/dev/null | awk -v pre="$pre" -v mark="$mark" '
+    mark != "" && $0 == mark { m++; if (m >= 2) exit; next }
+    mark != "" && m < 1 { next }
+    index($0, pre) == 1 { v = substr($0, length(pre) + 1); sub(/[ \r]+$/, "", v); print tolower(v); exit }'
 }
 
 # ho_live_transcript <record>: the transcript path of the session, or nothing. A file
@@ -614,12 +647,13 @@ ho_live_status_one() {
     fi
   fi
   hooks=$(ho_live_hooks "$rec" "$verdict")
-  jq -c --arg v "$verdict" --arg pid "$pid" --arg tr "$tr" --arg ts "$tstate" --argjson age "$tage" \
+  jq -c --arg out "${rec%.json}.out.err" --arg v "$verdict" --arg pid "$pid" --arg tr "$tr" --arg ts "$tstate" --argjson age "$tage" \
     --argjson bytes "${tbytes:-null}" --arg now "$(ho_now)" --argjson hk "$hooks" '{
       name, role, session_id, record_status: .status, liveness: $v,
       pid: (if $pid != "" then ($pid | tonumber) else .pid end),
       process: (if $v == "working" then "alive" elif $v == "dead" or $v == "closed" then "gone" else "unknown" end),
-      account, cwd, handle, backend,
+      account, cwd, handle, backend, mode: (.mode // "interactive"), headless: (.headless // false),
+      output: (if (.mode // "") == "noninteractive" then $out else null end),
       transcript: (if $tr != "" then $tr else null end), transcript_state: $ts,
       transcript_age_seconds: $age, transcript_bytes: $bytes,
       hooks: $hk.hooks, quiet: $hk.quiet, checked: $now}' "$rec" 2>/dev/null \
@@ -637,6 +671,21 @@ ho_live_record() {
   owner=$(jq -r 'if type == "object" then (.run // "") else "" end' "$rec" 2>/dev/null || echo "")
   [ "$owner" = "$HO_RUN_ID" ] || { printf 'harness: session %s is recorded under run %s, not %s\n' "$name" "${owner:-unreadable}" "$HO_RUN_ID" >&2; return 66; }
   printf '%s\n' "$rec"
+}
+
+# ho_live_output <record> <lines>: the tail of the output files of a session without a terminal:
+# its error output (<name>.out.err: the runtime's banner, progress and the echo of the turn) and
+# its output (<name>.out: the turn's last message). Fails when neither exists.
+ho_live_output() {
+  local base=${1%.json} n=$2 f any=1
+  for f in "$base.out.err" "$base.out"; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    any=0
+    printf '== %s ==\n' "$(basename "$f")"
+    tail -n "$n" "$f" 2>/dev/null || true
+  done
+  [ ! -f "$base.exit" ] || printf '== exit %s ==\n' "$(head -n 1 "$base.exit" 2>/dev/null)"
+  return "$any"
 }
 
 # harness session <run> status [name]: facts as JSON lines, one per session.
@@ -692,14 +741,22 @@ ho_live_read() {
       [ -r "$out" ] || { printf 'harness: the transcript of session %s cannot be read\n' "$name" >&2; return 66; }
       out=$(tail -n "$lines" "$out") || { printf 'harness: the transcript of session %s cannot be read\n' "$name" >&2; return 66; }
       ;;
+    output) out=$(ho_live_output "$rec" "$lines") || { printf 'harness: session %s has no output files (it runs in a terminal; read its screen)\n' "$name" >&2; return 66; } ;;
     screen)
       handle=$(jq -r '.handle // ""' "$rec")
       tag=$(jq -r '.term_tag // ""' "$rec")
       sid=$(jq -r '.session_id // ""' "$rec")
+      # A session without a terminal (headless, or a review step through the runtime's
+      # non-interactive command) has no screen: its output files stand for it.
+      if [ -z "$handle" ] && [ "$(jq -r '.mode // "interactive"' "$rec")" = noninteractive ]; then
+        what=output
+        out=$(ho_live_output "$rec" "$lines") || { printf 'harness: session %s has no terminal and no output files yet\n' "$name" >&2; return 66; }
+      else
       [ -n "$handle" ] && ho_session_uuid_ok "$tag" 2>/dev/null || { printf 'harness: session %s has no tagged terminal to read\n' "$name" >&2; return 66; }
       HO_TERM_BACKEND=$(jq -r '.backend // ""' "$rec")
       out=$(ho_term_capture "$handle" "$tag" "$sid" "$lines") || rc=$?
       [ "$rc" -eq 0 ] || { printf 'harness: the screen of session %s cannot be read (exit %s)\n' "$name" "$rc" >&2; return "$rc"; }
+      fi
       ;;
     *) ho_session_usage; return 64 ;;
   esac

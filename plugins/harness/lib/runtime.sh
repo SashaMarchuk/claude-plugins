@@ -12,6 +12,11 @@
 #   "noninteractive" {"argv": [...], "prompt": [...], "resume": [...]}: launch without a terminal
 #   "argv.effort", "noninteractive.effort" optional: how the role's reasoning effort is passed
 #                    ({effort}); a profile without them passes none (home#186 D1)
+#   "headless"       optional: the runtime can run with no terminal at all (session.mode
+#                    headless): session_id_prefix and header_mark (its own session ID in the
+#                    banner of its error output), resume_target (the resumed ID, before the
+#                    prompt), resume_permissions and resume_sandbox (flags a resume takes
+#                    instead of permissions and sandbox). A runtime without it is refused there.
 #   "argv.hook_trust" optional: flags after argv.new or argv.resume unless the user config sets
 #                    session.bypass_hook_trust to false, or the session's folders hold
 #                    project hook files (project_hooks) the person has not approved
@@ -75,6 +80,12 @@ ho_rt_check() {
       "argv.effort, argv.hook_trust and noninteractive.effort must be argument lists"
     elif has("sandbox") and ((.sandbox | type) != "object" or (.sandbox | to_entries | any(.value | strs | not))) then
       "sandbox must map names to argument lists"
+    elif has("headless") and ((.headless | type) != "object"
+      or ([.headless.session_id_prefix, .headless.header_mark] | any(. != null and (line | not)))
+      or (.headless.resume_target != null and (.headless.resume_target | strs | not))
+      or ([.headless.resume_permissions, .headless.resume_sandbox] | any(. != null and ((type != "object") or (to_entries | any(.value | strs | not)))))
+      or ((.modes | index("noninteractive")) == null) or (.noninteractive.resume | strs | not)) then
+      "headless must be an object (session_id_prefix and header_mark one line each, resume_target an argument list, resume_permissions and resume_sandbox maps of argument lists) on a runtime with noninteractive.resume"
     elif ([.skill_call, .session_log, .limits, .install] | any(line | not)) then
       "skill_call, session_log, limits and install must be one line of text each"
     elif has("install_command") and ((.install_command | strs | not) or (.install_command | length) == 0 or (.install_command[0] == "")) then
@@ -131,6 +142,8 @@ ho_rt_err_tail() {
 ho_flow_plan_rows() {
   local main row rt f n=0 errf
   main=$(ho_cfg '.runtime.main' '') || exit $?
+  local smode
+  smode=$(ho_session_mode_setting) || exit 78
   errf=$(mktemp "${TMPDIR:-/tmp}/ho-plan-err.XXXXXX") || ho_die "mktemp failed"
   # shellcheck disable=SC2064
   trap "rm -f '$errf'" EXIT
@@ -145,9 +158,11 @@ ho_flow_plan_rows() {
     fi
     f=$(ho_rt_file "$rt") || exit $?
     ho_rt_check "$f"
-    printf '%s' "$row" | jq -c --arg n "$n" --arg rt "$rt" --arg f "$f" --slurpfile p "$f" '
+    # session.mode headless: every step runs without a terminal, on a runtime that can (78).
+    if [ "$smode" = headless ]; then ho_session_headless_ok "$f" || exit 78; fi
+    printf '%s' "$row" | jq -c --arg n "$n" --arg rt "$rt" --arg f "$f" --arg hl "$smode" --slurpfile p "$f" '
       $p[0] as $p
-      | (if ($p.modes | index("interactive")) != null
+      | (if $hl != "headless" and ($p.modes | index("interactive")) != null
            and (.kind != "review" or $p.review_mode != "noninteractive" or ($p.modes | index("noninteractive")) == null)
          then "interactive" else "noninteractive" end) as $mode
       | (if $mode == "interactive" then [$p.command] + $p.argv.new + ($p.argv.hook_trust // []) + $p.argv.prompt
@@ -158,7 +173,7 @@ ho_flow_plan_rows() {
           error("review step \(.id) runs without a terminal on runtime \($rt), so it must run read-only, and the profile has no sandbox.read-only")
         else {n: ($n | tonumber), id, when, title, runtime: $rt, file: $f, mode: $mode, owner, kind: (.kind // ""),
               skills: (.skills // []), agents: (.agents // []), model: (.model // ""),
-              note: (if $mode == "noninteractive" and .kind != "review" then "experimental" else "-" end),
+              note: (if $hl == "headless" then "headless" elif $mode == "noninteractive" and .kind != "review" then "experimental" else "-" end),
               launch: ($launch | join(" "))} end' 2>"$errf" || {
       printf 'harness: flow %s: cannot plan step %s: %s\n' "$HO_FLOW_NAME" "$(printf '%s' "$row" | jq -r .id)" \
         "$(sed -e 's/^jq: error (at <stdin>:[0-9]*): //' "$errf")" >&2

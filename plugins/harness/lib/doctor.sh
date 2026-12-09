@@ -316,6 +316,9 @@ ho_doctor_last_versions() {
 # ho_doctor_terminal: the backend terminal.app names (or auto finds) is present.
 ho_doctor_terminal() {
   local b rc=0 why="" step="Install step: install tmux, or install iTerm2, or set terminal.app to the one you have"
+  # session.mode headless opens no terminal, so none is needed (a bad value is named here).
+  b=$( (ho_session_mode_setting) 2>"$facts.term.err") || { miss "session.mode: $(one "$(cat "$facts.term.err")")"; return; }
+  [ "$b" != headless ] || { echo "terminal: none (session.mode headless)"; return; }
   b=$( (ho_term_backend) 2>"$facts.term.err") || rc=$?
   if [ "$rc" -ne 0 ]; then miss "terminal: $(one "$(cat "$facts.term.err")"). $step"; return; fi
   why=$(ho_term_missing "$b")

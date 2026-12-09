@@ -1169,9 +1169,10 @@ ho_session_launch_one() {
   # Review of PR #192: the bypass would also run the project's own hooks unreviewed (a file a
   # collaborator can commit). A session whose folder has project hooks the person has not
   # approved by digest gets no bypass: the runtime shows its hook review, a dialog the harness
-  # never answers (an owner action, written once the launch is under way).
+  # never answers (an owner action, written once the launch is under way). Only a session with a
+  # terminal gets the bypass, so only such a launch is checked.
   local hooks_held=""
-  if [ "$hook_trust" = 1 ]; then
+  if [ "$hook_trust" = 1 ] && [ "$mode" = interactive ]; then
     hooks_held=$(ho_project_hooks_unapproved "$profile" "$cwd") || return 65
     [ -z "$hooks_held" ] || hook_trust=""
   fi
@@ -1344,7 +1345,7 @@ ho_session_launch_one() {
         command "read $held_files; to approve it, add each digest ($held_digests) to session.project_hooks_approved in your user config; or answer the runtime's hook review in session $name" \
         verify "the next launch has no hook-trust-held line"
     fi
-  elif [ "$hook_trust" = 1 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
+  elif [ "$hook_trust" = 1 ] && [ "$mode" = interactive ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
       and .title == "project hooks need your review") | .kind' | tail -n 1)" = owner-action ]; then
     # A launch that gets the bypass again (the files were approved or removed) resolves it.
     ho_ledger_append owner-action-resolved title "project hooks need your review" name "$name"

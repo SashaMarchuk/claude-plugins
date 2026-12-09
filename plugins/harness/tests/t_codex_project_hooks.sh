@@ -115,6 +115,13 @@ assert_contains "PR #192: the resume line is a resume" "$(argv_of ph6r)" "resume
 assert_eq "PR #192: a resume with unapproved project hooks gets no bypass" "no" "$(bypass ph6r)"
 rm -rf "$proj/src/.codex"
 
+# ---- a review step without a terminal gets no bypass anyway: nothing is held ----------------------
+mkdir -p "$proj/.codex"; printf '{"hooks": {"Stop": []}}\n' > "$proj/.codex/hooks.json"
+n_held=$(held)
+launch ph13 --read-only >/dev/null 2>&1 || true
+assert_eq "PR #192: a launch without a terminal writes no held line" "noninteractive $n_held" "$(rec ph13 .mode) $(held)"
+rm -f "$proj/.codex/hooks.json"
+
 # ---- a bad approval value stops the launch ------------------------------------------------------
 approve '"yes"'
 assert_exit "PR #192: session.project_hooks_approved that is not a digest list stops the launch (exit 65)" 65 launch ph8

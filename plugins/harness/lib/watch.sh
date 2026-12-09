@@ -187,12 +187,22 @@ ho_watch_restarts_last_hour() {
     '[.[] | select(.kind == "orchestrator-restart" and (.after // "") != "limit") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
 }
 
+# ho_watch_limit_files <record>: 0 when the session's runtime says a hit limit in its own files
+# (runtime data limit_hit). Only then does the restart hold back during a limit wait and restart
+# once after it (C2); for any other runtime the restart works as before.
+ho_watch_limit_files() {
+  local p
+  p=$(ho_rt_file "$(jq -r '.runtime // ""' "$1" 2>/dev/null)" 2>/dev/null) || return 1
+  jq -e '.limit_hit | type == "object"' "$p" >/dev/null 2>&1
+}
+
 # ho_watch_limit_restart_due <orchestrator record>: 0 when the orchestrator died before the newest
 # limit wait of its account ended with the reset, and no restart after that reset was made yet
 # (C2 of the 1.0.4 evaluation): that one restart does not count against the hourly cap. A wait a
 # STOP ended gives none.
 ho_watch_limit_restart_due() {
   local rec=$1 a dead
+  ho_watch_limit_files "$rec" || return 1
   a=$(ho_limits_session_account "$(jq -r .name "$rec")")
   dead=$(jq -r '.dead_at // ""' "$rec" 2>/dev/null) || dead=""
   ho_ledger_events | jq -se --arg a "$a" --arg dead "$dead" '
@@ -201,8 +211,8 @@ ho_watch_limit_restart_due() {
 }
 
 # watch <run> restart [--idle] [--after-limit]: the one restart command (D23, D37-SESSIONS-4).
-# While a limit wait of the orchestrator's account holds, nothing is restarted and nothing is
-# written (the launch would be refused anyway, C2). --after-limit is the one restart after the
+# For an orchestrator whose runtime says a hit limit in its files (ho_watch_limit_files): while a
+# limit wait of its account holds, nothing is restarted and nothing is written (C2). --after-limit is the one restart after the
 # reset: it skips the hourly cap and is recorded with after "limit".
 ho_watch_restart() {
   local idle=0 after="" lock rec name live sid cwd cap n rc=0 how=resume new u
@@ -222,7 +232,7 @@ ho_watch_restart() {
   trap "rm -rf '$lock'" RETURN
   rec=$(ho_watch_orch) || { echo "harness: the run has no orchestrator record" >&2; return 65; }
   name=$(jq -r .name "$rec"); sid=$(jq -r '.session_id // ""' "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
-  if u=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
+  if ho_watch_limit_files "$rec" && u=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
     echo "orchestrator $name waits for the limit reset at $(jq -rn --argjson u "$u" '$u | todate'); not restarted"
     return 0
   fi

@@ -61,6 +61,8 @@ touch -t 202612080001 "$day/rollout-a.jsonl"
 tc "$day/rollout-b.jsonl" 95 "$((now + 3600))"
 tc "$day/rollout-b.jsonl" null 0 premium
 tc "$day/rollout-c.jsonl" 100 "$((now - 60))"
+# A newest file with no usage line yet (a session that just started) costs nothing.
+printf '{"type":"session_meta","payload":{}}\n' > "$day/rollout-f.jsonl"
 assert_eq "C1: Codex limits are read from the newest rollout files (highest use, premium lines skipped, a passed reset ignored)" "95%" "$(status_row)"
 assert_eq "C1: the window is named by its length (10080 minutes: seven_day) with its reset time" "$((now + 3600))" \
   "$("$h" limits "$run" status | awk -F '\t' '$2 == "seven_day" { print $4 }' | xargs -I{} jq -rn --arg d {} '$d | fromdateiso8601')"
@@ -118,6 +120,8 @@ assert_eq "C2: the dead orchestrator is restarted once after the reset, though t
 assert_contains "C2: it is resumed by its Codex session ID" "$(grep -- '--no-alt-screen' "$HO_FAKE_CODEX_LOG" | tail -n 1)" "resume	$tid"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "C2: a later cycle makes no second restart" 1 "$(jq -s '[.[] | select(.kind == "orchestrator-restart")] | length' "$ledger")"
+assert_eq "C1: the resumed orchestrator reads the same rollout; its old hit opens no new wait" "1 1" \
+  "$(n wait-begin limit) $(n limit-hit)"
 assert_eq "C2: no owner action was needed" 0 "$(n owner-action)"
 
 # ---- C1: a session without a terminal that ends at the limit (its error output) ---------------

@@ -13,7 +13,8 @@
 #   "argv.effort", "noninteractive.effort" optional: how the role's reasoning effort is passed
 #                    ({effort}); a profile without them passes none (home#186 D1)
 #   "argv.hook_trust" optional: flags after argv.new or argv.resume unless the user config sets
-#                    session.bypass_hook_trust to false
+#                    session.bypass_hook_trust to false, or the session's folders hold
+#                    project hook files (project_hooks) the person has not approved
 #   "sandbox"        {"read-only": [...]}: flags for a review step that runs without a terminal;
 #                    "no-tools": [...] runs with no tool at all (the readiness judge, lib/intake.sh;
 #                    without it the judge runs without the tool limit and notes that, D65)

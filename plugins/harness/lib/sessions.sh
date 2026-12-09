@@ -876,6 +876,71 @@ ho_session_hooks_argv() {
     | select(length > 0)' "$profile" 2>/dev/null
 }
 
+# ho_project_hooks <profile> <folder>: the project-level hook files of a runtime (runtime data
+# project_hooks: paths relative to a project folder, such as .codex/hooks.json) that a session
+# working in <folder> may load: in <folder>, in each folder above it up to the root of its git
+# worktree, and in the project (HO_PROJECT_DIR). One "path<TAB>sha256" line per file, each
+# once. A .toml file counts when any line names hooks (a [hooks] table, a hooks key, dotted or
+# inline; a comment may match too, which only asks for one review more); any other file counts
+# when it is there. A file that cannot be read counts, with the digest "unreadable", which no
+# approval matches (review of PR #192: a collaborator could commit a hook command).
+ho_project_hooks() {
+  local profile=$1 dir=$2 top d rel f seen="" dirs="" dg
+  jq -e '.project_hooks | type == "array" and length > 0' "$profile" >/dev/null 2>&1 || return 0
+  dir=$(cd -P "$dir" 2>/dev/null && pwd -P) || return 0
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=""
+  [ -z "$top" ] || top=$(cd -P "$top" 2>/dev/null && pwd -P) || top=""
+  d=$dir
+  while :; do
+    dirs="$dirs$d"$'\n'
+    [ -n "$top" ] && [ "$d" != "$top" ] && [ "$d" != / ] || break
+    case $d/ in "$top"/*) d=$(dirname "$d") ;; *) break ;; esac
+  done
+  [ -z "${HO_PROJECT_DIR-}" ] || dirs="$dirs$(cd -P "$HO_PROJECT_DIR" 2>/dev/null && pwd -P)"$'\n'
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    while IFS= read -r rel; do
+      case $rel in '' | /* | *..*) continue ;; esac
+      f="$d/$rel"
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      case $'\n'"$seen" in *$'\n'"$f"$'\n'*) continue ;; esac
+      seen="$seen$f"$'\n'
+      if [ -f "$f" ] && [ -r "$f" ]; then
+        case $f in
+          *.toml) grep -Eq '(^|[^A-Za-z0-9_-])["'"'"']?hooks["'"'"']?[[:space:]]*[]=.]' "$f" 2>/dev/null || continue ;;
+        esac
+        dg=$(ho_sel_digest < "$f" 2>/dev/null) || dg=""
+      else
+        dg=""
+      fi
+      case $dg in *[!0-9a-f]* | '') dg=unreadable ;; esac
+      printf '%s\t%s\n' "$f" "$dg"
+    done <<EOF_REL
+$(jq -r '.project_hooks[] | strings' "$profile" 2>/dev/null)
+EOF_REL
+  done <<EOF_DIRS
+$dirs
+EOF_DIRS
+}
+
+# ho_project_hooks_unapproved <profile> <folder>: the lines of ho_project_hooks whose digest the
+# person has not approved in the user config (session.project_hooks_approved: a list of sha256
+# digests of approved file contents; user config only, so a project cannot approve its own
+# hooks). Exit 65 when that setting is not such a list.
+ho_project_hooks_unapproved() {
+  local ok
+  ok=$(ho_cfg_user '.session.project_hooks_approved' | jq -c 'if . == null then []
+      elif type == "array" and all(.[]; type == "string" and test("^[0-9a-f]{64}$")) then . else "bad" end' 2>/dev/null) || ok='"bad"'
+  if [ "$ok" = '"bad"' ]; then
+    printf 'harness: session.project_hooks_approved in the user config %s must be a list of sha256 digests (64 lowercase hex characters)\n' "$(ho_user_config)" >&2
+    return 65
+  fi
+  ho_project_hooks "$1" "$2" | while IFS=$'\t' read -r f dg; do
+    [ -n "$f" ] || continue
+    printf '%s' "$ok" | jq -e --arg d "$dg" 'index([$d]) != null' >/dev/null 2>&1 || printf '%s\t%s\n' "$f" "$dg"
+  done
+}
+
 # ho_session_attempts <profile> <sid> <title> <perm-mode> <resume 0|1> <models>: one line per
 # attempt, each the quoted argv for the launcher. {prompt} becomes "$HO_PROMPT".
 # {runtime_session_id} becomes HO_SL_RSID (the runtime's own ID of a resumed session, for a
@@ -1094,6 +1159,15 @@ ho_session_launch_one() {
       return 65
     fi
   fi
+  # Review of PR #192: the bypass would also run the project's own hooks unreviewed (a file a
+  # collaborator can commit). A session whose folder has project hooks the person has not
+  # approved by digest gets no bypass: the runtime shows its hook review, a dialog the harness
+  # never answers (an owner action, written once the launch is under way).
+  local hooks_held=""
+  if [ "$hook_trust" = 1 ]; then
+    hooks_held=$(ho_project_hooks_unapproved "$profile" "$cwd") || return 65
+    [ -z "$hooks_held" ] || hook_trust=""
+  fi
   acct=$(ho_session_account "$role" "$account" "$profile") || return 65
   if [ -n "$acct" ]; then
     acct_name=${acct%%"$(printf '\t')"*}
@@ -1248,6 +1322,21 @@ ho_session_launch_one() {
   if [ "$trust_rc" -eq 0 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
       and .title == "project not trusted in the runtime") | .kind' | tail -n 1)" = owner-action ]; then
     ho_ledger_append owner-action-resolved title "project not trusted in the runtime" name "$name"
+  fi
+  # Project hooks not approved (above): one ledger line per launch, naming the files and their
+  # digests (never their commands), and one owner action until those same files are approved.
+  if [ -n "$hooks_held" ]; then
+    local held_files held_digests
+    held_files=$(printf '%s\n' "$hooks_held" | cut -f1 | paste -sd ' ' -)
+    held_digests=$(printf '%s\n' "$hooks_held" | cut -f2 | paste -sd ' ' -)
+    ho_ledger_append hook-trust-held name "$name" files "$held_files" digests "$held_digests" \
+      reason "project hooks not approved; the runtime asks for its hook review"
+    if [ "$(ho_ledger_events | jq -r --arg d "$held_digests" 'select(.kind == "owner-action" and .title == "project hooks need your review" and .digests == $d) | .kind' | tail -n 1)" != owner-action ]; then
+      ho_ledger_append owner-action title "project hooks need your review" files "$held_files" digests "$held_digests" \
+        why "the project has its own runtime hooks, which a collaborator can commit; the harness runs them without a review only after you approve that exact content" \
+        command "read $held_files; to approve it, add each digest ($held_digests) to session.project_hooks_approved in your user config; or answer the runtime's hook review in session $name" \
+        verify "the next launch has no hook-trust-held line"
+    fi
   fi
   # D28: the status line of each session records its account's limits (lib/limits.sh). The
   # settings file comes from runtime data (status_line.settings); a runtime without it gets none.

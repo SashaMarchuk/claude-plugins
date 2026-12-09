@@ -190,8 +190,8 @@ ho_limits_file_dirs() {
 ho_limits_files_reading() {
   local a=$1 p spec d sub files="" f now n days mark
   now=$(date +%s)
-  # Both path lists are read one whole line at a time (review of PR #192): a CODEX_HOME or a
-  # user folder with a space in its name stays one path. A list's own exit status never counts
+  # Both path lists are read one whole line at a time (review of PR #192): a runtime folder or
+  # a user folder with a space in its name stays one path. A list's own exit status never counts
   # (as before, in a for list): under pipefail it would drop the whole reading.
   { ho_limits_file_profiles || true; } | while IFS= read -r p; do
     [ -n "$p" ] || continue

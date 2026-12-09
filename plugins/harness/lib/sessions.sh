@@ -877,8 +877,8 @@ ho_session_hooks_argv() {
 }
 
 # ho_project_hooks <profile> <folder>: the project-level hook files of a runtime (runtime data
-# project_hooks: paths relative to a project folder, such as .codex/hooks.json) that a session
-# working in <folder> may load: in <folder>, in each folder above it up to the root of its git
+# project_hooks: paths relative to a project folder, such as a hooks file in the runtime's
+# project folder) that a session working in <folder> may load: in <folder>, in each folder above it up to the root of its git
 # worktree, and in the project (HO_PROJECT_DIR). One "path<TAB>sha256" line per file, each
 # once. A .toml file counts when any line names hooks (a [hooks] table, a hooks key, dotted or
 # inline; a comment may match too, which only asks for one review more); any other file counts

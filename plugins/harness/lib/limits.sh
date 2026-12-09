@@ -198,17 +198,17 @@ ho_limits_files_reading() {
     files=$(for d in $(ho_limits_file_dirs "$p" "$a"); do
         sub=$(jq -r '.dir // "" | select(test("\\A[A-Za-z0-9._-]+\\z"))' <<<"$spec")
         [ -n "$sub" ] && [ -d "$d/$sub" ] || continue
-        find "$d/$sub" -type f -name "$(jq -r '.name // "*.jsonl"' <<<"$spec")" -mtime "-$days" 2>/dev/null
-      done | while IFS= read -r f; do printf '%s\t%s\n' "$(ho_live_mtime "$f")" "$f"; done | sort -rn | head -n "$n" | cut -f2-)
+        find "$d/$sub" -type f -name "$(jq -r '.name // "*.jsonl"' <<<"$spec")" -mtime "-$days" -print0 2>/dev/null
+      done | xargs -0 -n 100000 sh -c '[ "$#" -gt 0 ] || exit 0; ls -t -- "$@"' _ 2>/dev/null | head -n "$n") || files=""
     [ -n "$files" ] || continue
     while IFS= read -r f; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue
-      { if [ -n "$mark" ]; then grep -F -- "$mark" "$f" 2>/dev/null; else cat "$f"; fi; } | tail -n 400 \
+      { if [ -n "$mark" ]; then grep -F -- "$mark" "$f" 2>/dev/null || true; else cat "$f"; fi; } | tail -n 400 \
         | jq -R -c --argjson s "$spec" '(try fromjson catch null) | select(type == "object")
             | select(getpath($s.event_path // []) == ($s.event // null))
             | getpath($s.limits_path) | select(type == "object" and .[$s.id_key] == $s.id)
             | [$s.windows[] as $w | .[$w] | select(type == "object")] | select(length > 0)' 2>/dev/null \
-        | tail -n 1 | jq -c --argjson s "$spec" '{s: $s, w: .}'
+        | tail -n 1 | jq -c --argjson s "$spec" '{s: $s, w: .}' || true
     done <<EOF_FILES
 $files
 EOF_FILES
@@ -542,7 +542,7 @@ ho_limits_notice_reset() {
   [ -n "$pat" ] || return 0
   parts=$(jq -rn --arg t "$2" --arg p "$pat" '$t | capture($p) | "\(.mon) \(.day) \(.year) \(.time):00 \(.ampm | ascii_upcase)"' 2>/dev/null) || return 0
   [ -n "$parts" ] || return 0
-  e=$(date -j -f '%b %d %Y %I:%M:%S %p' "$parts" +%s 2>/dev/null) || e=$(date -d "$parts" +%s 2>/dev/null) || e=""
+  e=$(LC_ALL=C date -j -f '%b %d %Y %I:%M:%S %p' "$parts" +%s 2>/dev/null) || e=$(LC_ALL=C date -d "$parts" +%s 2>/dev/null) || e=""
   case $e in '' | *[!0-9]*) return 0 ;; esac
   printf '%s\n' "$e"
 }
@@ -562,13 +562,15 @@ ho_limits_hit_until() {
 
 # ho_limits_note_hit <session>: record a hit read from the session's files, once per hit: one
 # limit-hit line, and the account's wait unless one is open. Exit 0 when the files show a hit
-# (new or recorded before), 1 when they show none.
+# (new or recorded before), 1 when they show none. A transcript event is one hit in the whole
+# run: a session resumed by its ID reads the same transcript as the session it replaces.
 ho_limits_note_hit() {
   local name=$1 hit dg msg a
   hit=$(ho_limits_session_hit "$name") || return 1
   dg=${hit%%	*}; msg=${hit#*	}
   a=$(ho_limits_session_account "$name")
-  if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$dg" 'select(.kind == "limit-hit" and .session == $n and .digest == $d)' >/dev/null 2>&1; then
+  if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$dg" \
+      'select(.kind == "limit-hit" and .digest == $d and (.session == $n or ($d | startswith("file:"))))' >/dev/null 2>&1; then
     ho_ledger_append limit-hit session "$name" account "$a" digest "$dg" source files
     ho_limits_wait_active "$a" >/dev/null || ho_limits_end_due
     ho_limits_open_until "$a" >/dev/null || ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_hit_until "$a" "$name" "$msg")"

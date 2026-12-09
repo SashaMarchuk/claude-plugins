@@ -64,15 +64,24 @@ assert_contains "D86: the effort is still passed next to the tier" "$(lastui)" "
 rc=0; launch cxt2 --model 'checker|strong' >/dev/null 2>&1 || rc=$?
 assert_eq "D86: in a chain only the role with a tier gets one (one line of two)" 1 "$(grep -c 'service_tier' "$(rec cxt2 .launcher)" || true)"
 jq '.session.mode = "headless"' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
-rc=0; HO_FAKE_CODEX_EXEC_SESSION=1 launch cxt3 --model strong >/dev/null 2>&1 || rc=$?
-jq 'del(.session)' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+export HO_FAKE_CODEX_EXEC_SESSION=1
+rc=0; launch cxt3 --model strong >/dev/null 2>&1 || rc=$?
 assert_contains "D86: a headless (codex exec) launch passes the tier too" "$(grep 'service_tier' "$(rec cxt3 .launcher)" || true)" 'service_tier="default"'
+# The next headless turn is a resume launched from the record's chain (the role name), so it keeps
+# the role's tier and effort.
+k=0; while [ ! -e "$run/sessions/cxt3.ended" ] && [ ! -e "$run/sessions/cxt3.failed" ] && [ "$k" -lt 300 ]; do sleep 0.1; k=$((k + 1)); done
+"$h" session "$run" deliver cxt3 --id tier-turn --text "say done" >/dev/null 2>&1 || true
+rargv=$(grep "^exec	resume" "$HO_FAKE_CODEX_LOG" | tail -n 1)
+assert_contains "D86: the headless resume turn passes the tier" "$rargv" 'service_tier="default"'
+assert_contains "D86: and the role's effort" "$rargv" "model_reasoning_effort=\"$(effort_of strong)\""
+unset HO_FAKE_CODEX_EXEC_SESSION
+jq 'del(.session)' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 assert_contains "D86: a voter on a role with a tier runs with it" "$(bash -c 'R=$1; HO_ROOT=$R; export HO_ROOT HO_USER_DIR=$2
     . "$R/lib/common.sh"; . "$R/lib/config.sh"; . "$R/lib/sessions.sh" 2>/dev/null; . "$R/lib/runtime.sh"
     t=$(ho_tier_resolve strong codex | head -n 1); [ "$t" != - ] || t=""
     ho_rt_toolless_argv "$R/runtimes/codex.json" SID "" "" PROMPT 0 "$t" | tr "\0" " "' _ "$HO_PLUGIN_ROOT" "$user")" '-c service_tier="default" --sandbox'
 jq '.models.roles.strong.codex.tier = "Fast!"' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 rc=0; launch cxt4 --model strong >/dev/null 2>"$base/errt" || rc=$?
-assert_eq "D86: a tier that is not one lowercase word is refused" 1 "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
+assert_eq "D86: a tier that is not one lowercase word is refused (exit 65)" 65 "$rc"
 assert_contains "D86: the refusal names the tier" "$(cat "$base/errt")" "tier of role strong"
 jq 'del(.models)' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"

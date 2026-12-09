@@ -24,7 +24,9 @@
 #     lib/sessions.sh): the line then carries that ID as session_id and the runtime's own ID as
 #     runtime_session_id, and SessionStart is always written, because the engine learns the
 #     runtime's ID from it (transcript, resume, messages). The argument must equal the
-#     launcher's HO_SESSION_ID. Without the third argument nothing changes.
+#     launcher's HO_SESSION_ID. Without the third argument nothing changes. Such a line also
+#     carries pid, the launch attempt's process ID (the launcher's HO_SESSION_PID), because each
+#     attempt of a model chain is a new runtime process with its own ID (review of PR #192).
 exec >/dev/null 2>&1
 # ho_hook_drain: read the rest of stdin, so a hook that returns early never makes the
 # sender's write fail on a closed pipe.
@@ -58,16 +60,20 @@ ho_hook_main() {
   local pick='(now | floor) as $t
     | def s: if type == "string" then .[0:200] else null end;
     {t: $t, ts: ($t | todate), event: $ev, session_id: (.session_id | s)}
-    + (if $own != "" then {session_id: $own, runtime_session_id: (.session_id | s)} else {} end)
+    + (if $own != "" then {session_id: $own, runtime_session_id: (.session_id | s)}
+        + (if $apid != "" then {pid: ($apid | tonumber)} else {} end) else {} end)
     + (if .tool_use_id != null then {tool: (.tool_name | s), tool_use_id: (.tool_use_id | s)} else {} end)
     + (if $ev == "StopFailure" then {error: (if (.error | type) == "string" and (.error | test("^[a-z_]{1,40}$")) then .error else "unknown" end)} else {} end)
     + (if $ev == "Notification" then {notice: (if (.notification_type | type) == "string" and (.notification_type | test("^[a-z_]{1,40}$")) then .notification_type
         elif (.message | type) == "string" and (.message | test("permission"; "i")) then "permission_prompt" else "other" end)} else {} end)
     | select(.event != "Notification" or .notice == "permission_prompt")'
+  local apid=${HO_SESSION_PID-}
+  case $apid in '' | *[!0-9]* | 0*) apid="" ;; esac
+  [ "${#apid}" -le 10 ] || apid=""
   if [ "$mode" = whole ]; then
-    line=$(printf '%s' "$body" | jq -c --arg ev "$ev" --arg own "$own" "select(type == \"object\") | $pick" 2>/dev/null) || return 0
+    line=$(printf '%s' "$body" | jq -c --arg ev "$ev" --arg own "$own" --arg apid "$apid" "select(type == \"object\") | $pick" 2>/dev/null) || return 0
   else
-    line=$(printf '%s' "$body" | jq -c -n --stream --arg ev "$ev" --arg own "$own" 'reduce (try inputs catch empty) as $e ({ok: null, v: {}};
+    line=$(printf '%s' "$body" | jq -c -n --stream --arg ev "$ev" --arg own "$own" --arg apid "$apid" 'reduce (try inputs catch empty) as $e ({ok: null, v: {}};
         if .ok == null then .ok = (($e[0][0] | type) == "string") else . end
         | if ($e | length) == 2 and ($e[0] | length) == 1 then .v[$e[0][0] | tostring] = $e[1] else . end)
       | select(.ok == true) | .v | '"$pick" 2>/dev/null) || return 0

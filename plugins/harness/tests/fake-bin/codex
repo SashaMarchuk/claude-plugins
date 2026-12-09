@@ -42,7 +42,9 @@ fi
 # stdin, as Codex does: SessionStart and Stop once it has a prompt, Stop after each typed line,
 # SessionEnd on a whole typed "/quit" line, which ends it. Its screen is an idle Codex screen.
 # It ends by itself after HO_FAKE_CODEX_HOLD_MAX seconds (default 60). HO_FAKE_CODEX_NO_HOOKS=1
-# runs no hook.
+# runs no hook. HO_FAKE_CODEX_FAIL_MODEL=<m>: started with "-m <m>", it takes its prompt as
+# session HO_FAKE_CODEX_FAIL_TID (SessionStart runs), then exits 1 at once (a model that fails
+# to start, so the launcher tries the next model).
 fc_has() { local a; for a in "$@"; do [ "$a" = --no-alt-screen ] && return 0; done; return 1; }
 if [ "${1:-}" = queue ]; then
   thread="" msg=""
@@ -64,6 +66,15 @@ fi
 if fc_has "$@"; then
   tid=${HO_FAKE_CODEX_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}
   [ "${1:-}" != resume ] || tid=$2
+  failing=0
+  if [ -n "${HO_FAKE_CODEX_FAIL_MODEL:-}" ]; then
+    prev=""
+    for a in "$@"; do
+      [ "$prev" != -m ] || [ "$a" != "$HO_FAKE_CODEX_FAIL_MODEL" ] || failing=1
+      prev=$a
+    done
+    [ "$failing" = 0 ] || tid=${HO_FAKE_CODEX_FAIL_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}
+  fi
   home=${CODEX_HOME:-$HOME/.codex}
   tr="$home/sessions/2026/01/01/rollout-2026-01-01T00-00-00-$tid.jsonl"
   mkdir -p "$(dirname "$tr")"
@@ -100,6 +111,7 @@ EOF_H
     rec "$prompt"
     fc_hook Stop
   fi
+  [ "$failing" = 0 ] || exit 1
   e=$(printf '\033')
   printf '%s\n' "${e}[1m›${e}[0m ${e}[2mAsk Codex to do anything${e}[0m" "" "  fake-model · $PWD" "  ← for agents · ? for shortcuts"
   in="${HO_FAKE_TERM_DIR:-$HOME/fake-term}/$(printf '%s' "${HO_FAKE_TERM_HANDLE:-none}" | tr -c 'A-Za-z0-9-' '_').in"

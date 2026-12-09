@@ -193,11 +193,15 @@ ho_deliver_transcript() {
   ho_deliver_outside_project "$root" || return 1
   ho_deliver_not_above_project "$root" || return 1
   # The runtime's own ID of the session (the session ID, unless the runtime chooses its own:
-  # lib/liveness.sh ho_live_runtime_sid). It is kept in the record once known.
+  # lib/liveness.sh ho_live_runtime_sid). It is kept in the record once known, with the PID of
+  # the launch attempt it belongs to (runtime_session_pid), so a later attempt never reads it.
+  local apid
   sid=$(ho_live_runtime_sid "$rec" "$profile")
   ho_session_uuid_ok "$sid" 2>/dev/null || return 1
   if [ "$sid" != "$(jq -r '.session_id // ""' "$rec")" ] && [ "$(jq -r '.runtime_session_id // ""' "$rec")" != "$sid" ]; then
-    ho_session_set "$rec" '.runtime_session_id = $r' --arg r "$sid" >/dev/null 2>&1 || return 1
+    apid=$(ho_live_attempt_pid "$rec")
+    ho_session_set "$rec" '.runtime_session_id = $r | .runtime_session_pid = (if $p == "" then null else ($p | tonumber) end)' \
+      --arg r "$sid" --arg p "$apid" >/dev/null 2>&1 || return 1
   fi
   # The cached path is resolved first (".." segments and links of its folders), then it counts
   # only inside the resolved root (or the checked data folder below) and only when its file name is <id>.jsonl or a folder on its

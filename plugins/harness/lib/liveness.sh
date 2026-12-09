@@ -209,29 +209,55 @@ ho_live_transcript_root_ok() {
   case $1 in *$'\n'* | *$'\t'*) return 1 ;; esac
 }
 
+# ho_live_attempt_pid <record>: the PID of the session's newest launch attempt: the one the
+# launcher's PID file names for this run and session, else the record's. Reads only; prints
+# nothing when neither is known. The process may have ended (a closed session keeps its last).
+ho_live_attempt_pid() {
+  local rec=$1 sid p
+  sid=$(jq -r '.session_id // ""' "$rec" 2>/dev/null) || sid=""
+  [ -n "$sid" ] || return 0
+  p=$(ho_session_pidfile_pid "$(jq -r '.pid_file // ""' "$rec" 2>/dev/null)" "$sid")
+  [ -n "$p" ] || p=$(jq -r '.pid // "" | tostring' "$rec" 2>/dev/null) || p=""
+  case $p in '' | *[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$p"
+}
+
 # ho_live_runtime_sid <record> [<profile>]: the ID the runtime itself gives the session: its
 # transcript name, and what a resume or a message names. For most runtimes it is the session
 # ID the engine chose. A runtime that chooses its own (runtime data hooks_argv) tells it
 # through its SessionStart hook, which writes it as runtime_session_id next to the engine's
-# session ID (hooks/liveness-hook.sh): the record's runtime_session_id when set (a resume),
-# else the first SessionStart line of the session in the hook log. The first line is taken,
-# never a later one: the runtime runs that hook when it takes its first prompt, before the
-# model can act, so a line the session writes itself later never wins. Prints nothing when it
-# is not known yet; reads only.
+# session ID (hooks/liveness-hook.sh). Each launch attempt is its own runtime process with its
+# own ID (a model that fails within the boot grace hands over to the next model under the same
+# session ID; review of PR #192), so the ID is bound to the attempt that runs: the hook line
+# carries the process ID of its attempt (pid, the launcher's HO_SESSION_PID), and the line that
+# counts is the first SessionStart line of the session whose pid is the attempt's PID
+# (ho_live_attempt_pid). The first one is taken, never a later one: the runtime runs that hook
+# when the attempt takes its first prompt, before the model can act, so a line the session
+# writes itself later never wins. When the lines carry a pid and none is the attempt's,
+# nothing is printed: an earlier attempt's ID is never given. Lines with no pid (a launcher
+# from before this rule) count as before: the first one.
+# The record's runtime_session_id counts first when the launch set it (a resume, with no
+# runtime_session_pid) or when delivery kept it for this same attempt (runtime_session_pid).
+# Prints nothing when it is not known yet; reads only.
 ho_live_runtime_sid() {
-  local rec=$1 profile=${2-} sid r log
+  local rec=$1 profile=${2-} sid r="" rpid apid log
   sid=$(jq -r '.session_id // ""' "$rec" 2>/dev/null) || sid=""
   [ -n "$profile" ] || profile=$(ho_rt_file "$(jq -r '.runtime // ""' "$rec" 2>/dev/null)" 2>/dev/null) || profile=""
   if [ -z "$profile" ] || ! jq -e '.hooks_argv | type == "object"' "$profile" >/dev/null 2>&1; then
     [ -z "$sid" ] || printf '%s\n' "$sid"
     return 0
   fi
+  apid=$(ho_live_attempt_pid "$rec")
   r=$(jq -r '.runtime_session_id // "" | strings' "$rec" 2>/dev/null) || r=""
+  rpid=$(jq -r '.runtime_session_pid // "" | tostring' "$rec" 2>/dev/null) || rpid=""
+  if [ -n "$r" ] && [ -n "$rpid" ] && [ "$rpid" != "$apid" ]; then r=""; fi
   if [ -z "$r" ] && [ -n "$sid" ] && [ "$(jq -r '.run // ""' "$rec" 2>/dev/null)" = "${HO_RUN_ID-}" ]; then
     log=$(ho_live_hook_log)
-    r=$({ grep -F -- "\"$sid\"" "$log" 2>/dev/null || true; } | jq -R -r --arg sid "$sid" '
-      (try fromjson catch null) | select(type == "object" and .session_id == $sid and .event == "SessionStart")
-      | .runtime_session_id // "" | strings' 2>/dev/null | head -n 1) || r=""
+    r=$({ grep -F -- "\"$sid\"" "$log" 2>/dev/null || true; } | jq -R -s -r --arg sid "$sid" --arg pid "$apid" '
+      [split("\n")[] | select(length > 0) | (try fromjson catch null)
+        | select(type == "object" and .session_id == $sid and .event == "SessionStart")] as $l
+      | (if ($l | any(.pid != null)) then [$l[] | select($pid != "" and (.pid | tostring) == $pid)] else $l end)
+      | first(.[] | .runtime_session_id // "" | strings) // ""' 2>/dev/null) || r=""
   fi
   ho_session_uuid_ok "$r" 2>/dev/null || return 0
   printf '%s\n' "$r"

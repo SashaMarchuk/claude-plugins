@@ -811,7 +811,9 @@ ho_session_launcher_text() {
     printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x"; "$@" < /dev/null > "$o" 2> "$o.err"; rc=$?; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; shift 4; exec "$@"'"'"' ho-session %s %s %s %s "$@"\n' \
+    # HO_SESSION_PID is this attempt's PID, the one the PID file names: the liveness hook writes
+    # it, so the runtime's own session ID is bound to the attempt that runs (review of PR #192).
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; shift 4; HO_SESSION_PID=$$; export HO_SESSION_PID; exec "$@"'"'"' ho-session %s %s %s %s "$@"\n' \
       "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")"
   fi
   printf '}\n'

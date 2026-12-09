@@ -74,7 +74,9 @@ ho_test_cleanup() {
     case $f in *.json) p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true) ;; *) p=$(awk '{print $1}' "$f") ;; esac
     case $p in '' | *[!0-9]*) continue ;; esac
     kill "$p" 2>/dev/null || true
+    stopped="${stopped-} $p"
   done
+  wait_pids_gone ${stopped-}
 }
 trap ho_test_cleanup EXIT
 

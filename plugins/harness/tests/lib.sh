@@ -66,3 +66,13 @@ wait_mark() {
 select_config() {
   HO_PROJECT_DIR="$1" "$HO_PLUGIN_ROOT/bin/harness" config select "${2:-config}" >/dev/null
 }
+
+# wait_pids_gone <pid>...: after a cleanup has stopped those processes, wait (at most 5 s in all)
+# until they are gone, so a process that ends a moment later (the detached watch script, C2)
+# writes nothing into the test folder while the runner removes it.
+wait_pids_gone() {
+  local p i=0
+  for p in "$@"; do
+    while kill -0 "$p" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  done
+}

@@ -180,16 +180,36 @@ ho_watch_back_check() {
   echo "service is back: message $sent to $name (rc $rc)"
 }
 
-# ho_watch_restarts_last_hour: restarts recorded in the last hour.
+# ho_watch_restarts_last_hour: restarts recorded in the last hour. The one restart after a limit
+# reset is not counted.
 ho_watch_restarts_last_hour() {
   ho_ledger_events | jq -s --argjson now "$(date +%s)" \
-    '[.[] | select(.kind == "orchestrator-restart") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
+    '[.[] | select(.kind == "orchestrator-restart" and (.after // "") != "limit") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
 }
 
-# watch <run> restart [--idle]: the one restart command (D23, D37-SESSIONS-4).
+# ho_watch_limit_restart_due <orchestrator record>: 0 when the orchestrator died before the newest
+# limit wait of its account ended with the reset, and no restart after that reset was made yet
+# (C2 of the 1.0.4 evaluation): that one restart does not count against the hourly cap. A wait a
+# STOP ended gives none.
+ho_watch_limit_restart_due() {
+  local rec=$1 a dead
+  a=$(ho_limits_session_account "$(jq -r .name "$rec")")
+  dead=$(jq -r '.dead_at // ""' "$rec" 2>/dev/null) || dead=""
+  ho_ledger_events | jq -se --arg a "$a" --arg dead "$dead" '
+    [.[] | select((.kind == "wait-end" and .reason == "limit" and .account == $a) or (.kind == "orchestrator-restart" and .after == "limit"))]
+    | last | . != null and .kind == "wait-end" and .result == "reset" and ($dead == "" or $dead <= .ts)' >/dev/null 2>&1
+}
+
+# watch <run> restart [--idle] [--after-limit]: the one restart command (D23, D37-SESSIONS-4).
+# While a limit wait of the orchestrator's account holds, nothing is restarted and nothing is
+# written (the launch would be refused anyway, C2). --after-limit is the one restart after the
+# reset: it skips the hourly cap and is recorded with after "limit".
 ho_watch_restart() {
-  local idle=0 lock rec name live sid cwd cap n rc=0 how=resume new
-  [ "${1-}" = --idle ] && idle=1
+  local idle=0 after="" lock rec name live sid cwd cap n rc=0 how=resume new u
+  while [ $# -gt 0 ]; do
+    case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; esac
+    shift
+  done
   ho_run_ended && { echo "harness: the run has ended; the orchestrator is not restarted" >&2; return 75; }
   ho_watch_outage_open && { echo "the service is down; no restart during an outage"; return 0; }
   mkdir -p "$(ho_watch_dir)"
@@ -202,6 +222,10 @@ ho_watch_restart() {
   trap "rm -rf '$lock'" RETURN
   rec=$(ho_watch_orch) || { echo "harness: the run has no orchestrator record" >&2; return 65; }
   name=$(jq -r .name "$rec"); sid=$(jq -r '.session_id // ""' "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
+  if u=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
+    echo "orchestrator $name waits for the limit reset at $(jq -rn --argjson u "$u" '$u | todate'); not restarted"
+    return 0
+  fi
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
   case $live in
     working | starting) [ "$idle" -eq 1 ] || { echo "orchestrator $name is alive; nothing to do"; return 0; } ;;
@@ -210,7 +234,7 @@ ho_watch_restart() {
   esac
   cap=$(ho_cfg_int '.watch.restarts_per_hour' 3)
   n=$(ho_watch_restarts_last_hour)
-  if [ "$n" -ge "$cap" ]; then
+  if [ -z "$after" ] && [ "$n" -ge "$cap" ]; then
     if [ "$(ho_ledger_events | jq -s --argjson now "$(date +%s)" '[.[] | select(.kind == "orchestrator-down") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length')" -eq 0 ]; then
       ho_ledger_append orchestrator-down name "$name" restarts "$n"
       ho_ledger_append owner-action title "orchestrator is down" \
@@ -244,8 +268,12 @@ ho_watch_restart() {
     echo "orchestrator restart deferred (rc $rc)"
     return 0 ;;
   esac
-  ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc"
-  echo "orchestrator restarted as $new ($how, rc $rc)"
+  if [ -n "$after" ]; then
+    ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc" after "$after"
+  else
+    ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc"
+  fi
+  echo "orchestrator restarted as $new ($how, rc $rc${after:+, after the limit reset})"
 }
 
 # watch <run> pid-check: 0 when the watch loop of this run runs.
@@ -315,7 +343,9 @@ ho_watch_cycle() {
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
   # A record closed by a deferred restart still needs one.
   if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$(jq -r .name "$rec")" 'select(.kind == "orchestrator-restart-deferred" and .from == $n)' >/dev/null 2>&1; then live=dead; fi
-  [ "$live" != dead ] || ho_watch_restart || true
+  if [ "$live" = dead ]; then
+    if ho_watch_limit_restart_due "$rec"; then ho_watch_restart --after-limit || true; else ho_watch_restart || true; fi
+  fi
   # H-108: a usage reading every watch.sample_seconds (300) while the run is active.
   local s now every
   s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.sample_seconds' 300)
@@ -454,7 +484,9 @@ usage: harness watch <run-dir> <verb>
   cycle [--now]         one pass of the loop
   outage-check [--now]  one outage check when due; prints up or down
   back-check            the "service is back" steps after an outage
-  restart [--idle]      the one orchestrator restart command (3 per hour)
+  restart [--idle] [--after-limit]
+                        the one orchestrator restart command (3 per hour; the one restart
+                        after a limit reset is not counted)
   pid-check             exit 0 when the watch script of this run runs
   permission-check      one alert per session that waits on a permission prompt (home#173)
 USAGE

@@ -133,6 +133,12 @@ assert_eq "#110: the orchestrator session is launched with the handoff prompt" o
 assert_eq "#110: the run has its integration branch" yes "$([ -f "$run/integration.json" ] && echo yes || echo no)"
 i=0; while ! "$h" watch "$run" pid-check >/dev/null 2>&1 && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 assert_exit "D32: the watch script runs for the run" 0 "$h" watch "$run" pid-check
+# C2 of the 1.0.4 evaluation: the watch script leads a process group (and session) of its own, so
+# the end of the session that started it (its process group) does not end it.
+wpid=$(cut -d' ' -f1 "$run/watch/watch.pid")
+assert_eq "C2: the watch script runs in a process group of its own" "$wpid" "$(ps -o pgid= -p "$wpid" | tr -d ' ')"
+assert_eq "C2: not in the process group of the shell that started the run" yes \
+  "$([ "$(ps -o pgid= -p "$wpid" | tr -d ' ')" != "$(ps -o pgid= -p $$ | tr -d ' ')" ] && echo yes || echo no)"
 if [ "$(uname -s)" = Darwin ]; then
   assert_eq "H-138, D42j: the attended controlling session gets one wake assertion bound to its exact process" 1 \
     "$(grep -c -- " -i -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" || true)"
@@ -225,6 +231,20 @@ assert_eq "#129 H-046: it is recorded once, and no second merge or refusal is" "
   "$(ledger_n merge-already-confirmed) $(ledger_n merge-confirmed) $(ledger_n merge-refused)"
 assert_eq "#129 H-046: the ticket is not blocked; it moves on to the remote merge" wait-merge "$(rec "$t" .phase)"
 pf="$HO_FAKE_GH_DIR/prs/1.json"
+# E5 of the 1.0.4 evaluation: a failed check reads as failed, with one owner action, not as
+# "unknown" forever; a pending check stays a retry with none.
+jq '.statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
+oa=$(ledger_n owner-action)
+out=$(tick)
+assert_contains "E5: a pending check keeps the merge waiting" "$out" "CI is not green"
+assert_eq "E5: a pending check raises no owner action" "$oa" "$(ledger_n owner-action)"
+jq '.statusCheckRollup = [{name: "ci", conclusion: "FAILURE"}, {name: "lint", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
+out=$(tick)
+assert_contains "E5: a failed check reads as failed" "$out" "wait $t merge CI failed"
+assert_eq "E5: the merge facts say failed" failed "$(jq -r .ci "$run/orch/$t/facts.json")"
+assert_eq "E5: one owner action for the failed check" "$((oa + 1)) 1" "$(ledger_n owner-action) $(ledger_n ci-failed)"
+out=$(tick)
+assert_eq "E5: a second tick on the same PR head adds none" "$((oa + 1))" "$(ledger_n owner-action)"
 jq '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
 out=$(tick)
 assert_contains "H-045: with green CI the full profile merges and the ticket is done" "$out" "end $t done"

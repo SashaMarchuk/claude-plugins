@@ -306,7 +306,8 @@ ho_watch_restart() {
   # home#186 (M6): a session resumed by its ID gets no new instruction, and one that was told to
   # park before the stop waited 17 minutes after "run resume". It gets one continue instruction
   # (ho_watch_continue_pending, in this and the next cycles).
-  if [ "$rc" -eq 0 ] && [ "$how" = resume ]; then
+  # A headless session resumes with the engine's continue prompt already (lib/sessions.sh).
+  if [ "$rc" -eq 0 ] && [ "$how" = resume ] && [ "$(jq -r '.headless // false' "$HO_RUN_DIR/sessions/$new.json" 2>/dev/null)" != true ]; then
     ho_watch_save "$(ho_watch_state | jq -c --arg n "$new" '.continue_pending = $n | .continue_tries = 0')"
   fi
   if [ -n "$after" ]; then

@@ -46,6 +46,9 @@ fi
 # usage reading at 100% with that reset to the rollout). HO_FAKE_CODEX_EXEC_BANNER_ID=<id>: a line
 # "session id: <id>" in the prompt echo, after the banner (a planted one).
 if [ "${1:-}" = exec ] && [ "${HO_FAKE_CODEX_EXEC_SESSION:-}" = 1 ]; then
+  # HO_FAKE_CODEX_EXEC_ON_START_RESUME=<shell command>: run once, when an exec resume starts
+  # (a test's stand-in for another delivery that queues an instruction while a turn starts).
+  if [ "${2:-}" = resume ] && [ -n "${HO_FAKE_CODEX_EXEC_ON_START_RESUME:-}" ]; then sh -c "$HO_FAKE_CODEX_EXEC_ON_START_RESUME" || true; fi
   resume=0; [ "${2:-}" != resume ] || resume=1
   last="" prev2="" bypass=0 hooks="" pv=""
   for a in "$@"; do

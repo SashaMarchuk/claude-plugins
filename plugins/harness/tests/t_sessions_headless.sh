@@ -162,3 +162,33 @@ wait_for ended hw10 || true
 "$h" session "$run" turns >/dev/null 2>&1 || true
 assert_eq "Headless: a close of the held record ends the hold; the queue is dropped as task end" "1" \
   "$(jq -s '[.[] | select(.kind == "deliver-dropped" and .name == "hw10")] | length' "$ledger")"
+
+# ---- PR #192 review 4871565626: an instruction queued while the next turn starts is kept --------
+tid12=22222222-aaaa-4bbb-8ccc-000000000012
+HO_FAKE_CODEX_TID=$tid12 HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end12" launch hw12 >/dev/null 2>&1 || true
+sid12=$(rec hw12 .session_id)
+"$h" session "$run" deliver hw12 --id hlq-12a --text "first" >/dev/null 2>&1 || true
+touch "$base/end12"
+wait_for ended hw12 || true
+HO_FAKE_CODEX_EXEC_ON_START_RESUME="printf 'hlq-12late\n' >> '$run/queue/$sid12'" "$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "PR #192: the turn took its own instruction out of the queue and kept the one queued while it started" "hlq-12late" \
+  "$(paste -sd ' ' - < "$run/queue/$sid12" 2>/dev/null)"
+
+# ---- PR #192 review 4878917634: two turns created in the same second; the closed one is not the newest
+tid11=22222222-aaaa-4bbb-8ccc-000000000011
+HO_FAKE_CODEX_TID=$tid11 HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end11" launch hw11-r1 >/dev/null 2>&1 || true
+sid11=$(rec hw11-r1 .session_id)
+"$h" session "$run" deliver hw11-r1 --id hlq-11a --text "first" >/dev/null 2>&1 || true
+touch "$base/end11"
+wait_for ended hw11-r1 || true
+rm -f "$base/end11"
+HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end11" "$h" session "$run" turns >/dev/null 2>&1 || true
+new11=$(jq -r 'select(.kind == "deliver-turn" and .name == "hw11-r1") | .new' "$ledger" | tail -n 1)
+assert_eq "setup: the next turn runs under a later name" "yes" "$([ -n "$new11" ] && [ -f "$run/sessions/$new11.json" ] && echo yes || echo no)"
+"$h" session "$run" deliver "$new11" --id hlq-11b --text "second" >/dev/null 2>&1 || true
+c=$(jq -r .created "$run/sessions/$new11.json")
+jq --arg c "$c" '.created = $c' "$run/sessions/hw11-r1.json" > "$base/r1.json" && mv "$base/r1.json" "$run/sessions/hw11-r1.json"
+"$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "PR #192: with equal .created the drain takes the running turn; its queue is kept" "hlq-11b 0" \
+  "$(paste -sd ' ' - < "$run/queue/$sid11" 2>/dev/null) $(jq -s '[.[] | select(.kind == "deliver-dropped" and .session_id == "'"$sid11"'")] | length' "$ledger")"
+touch "$base/end11"

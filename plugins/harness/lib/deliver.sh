@@ -1244,6 +1244,30 @@ ho_deliver_turn_name() {
   printf '%s-r%s\n' "$base" "$k"
 }
 
+# ho_deliver_q_locked <queue-file> <command...>: run the command while holding the queue's lock
+# (a folder next to it), so taking ids out of a queue never loses an id another delivery adds at
+# the same time (review of PR #192). A lock older than a minute is from a process that died and is
+# taken over. Exit 75 when the lock cannot be had within 10 s.
+ho_deliver_q_locked() {
+  local q=$1 l="$1.lock" i=0 rc=0
+  shift
+  until mkdir "$l" 2>/dev/null; do
+    if [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rmdir "$l" 2>/dev/null || true; continue; fi
+    i=$((i + 1)); [ "$i" -lt 100 ] || return 75
+    sleep 0.1
+  done
+  "$@" || rc=$?
+  rmdir "$l" 2>/dev/null || true
+  return "$rc"
+}
+ho_deliver_q_add() { printf '%s\n' "$2" >> "$1"; } # <queue-file> <id>
+# ho_deliver_q_take <queue-file> <ids>: remove exactly those ids (newline-separated) from the
+# queue and keep every other line, an id added after they were read included.
+ho_deliver_q_take() {
+  [ -f "$1" ] || return 0
+  printf '%s\n' "$2" | awk 'NR == FNR { if (NF) t[$0] = 1; next } !($0 in t)' - "$1" > "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
 ho_deliver_headless() {
   local name=$1 rec=$2 profile=$3 id=$4 text=$5 sid msg tmp live
   case $(jq -r '.status // ""' "$rec") in
@@ -1267,7 +1291,8 @@ ho_deliver_headless() {
   live=$(ho_live_verdict "$rec")
   case $live in
     working | starting)
-      printf '%s\n' "$id" >> "$HO_RUN_DIR/queue/$sid"
+      ho_deliver_q_locked "$HO_RUN_DIR/queue/$sid" ho_deliver_q_add "$HO_RUN_DIR/queue/$sid" "$id" || {
+        ho_deliver_not "$id" "$name" "the session's queue is locked; nothing was queued" "" sent none; return 1; }
       ho_ledger_append deliver-queued id "$id" name "$name" session_id "$sid" \
         reason "a headless turn takes no input while it runs; the instruction goes in as the next turn"
       ho_deliver_not "$id" "$name" "the session runs a headless turn; the instruction is queued and goes in as its next turn when this one ends; check with proof, do not send it again" "" state queued
@@ -1276,7 +1301,8 @@ ho_deliver_headless() {
     dead) ;;
     *) ho_deliver_not "$id" "$name" "the session's process reads $live; nothing was sent" "" sent none; return 1 ;;
   esac
-  printf '%s\n' "$id" >> "$HO_RUN_DIR/queue/$sid"
+  ho_deliver_q_locked "$HO_RUN_DIR/queue/$sid" ho_deliver_q_add "$HO_RUN_DIR/queue/$sid" "$id" || {
+    ho_deliver_not "$id" "$name" "the session's queue is locked; nothing was queued" "" sent none; return 1; }
   ho_deliver_turn "$rec" "$profile" "$id"
 }
 
@@ -1293,7 +1319,7 @@ ho_deliver_turn() {
   HO_DELIVER_WAIT=${HO_DELIVER_WAIT:-$(ho_deliver_setting .delivery.wait_seconds 30 2 3600 2>/dev/null || echo 30)}
   # The wanted instruction is not kept when the turn does not start (sent none); queued ones are.
   ho_deliver_turn_fail() {
-    [ -z "$want" ] || { grep -vxF -- "$want" "$q" > "$q.tmp" 2>/dev/null; mv -f "$q.tmp" "$q"; }
+    [ -z "$want" ] || ho_deliver_q_locked "$q" ho_deliver_q_take "$q" "$want" || true
     if [ -n "$want" ]; then ho_deliver_not "$want" "$name" "$1" "" sent none; else
       ho_ledger_append deliver-turn-held name "$name" session_id "$sid" reason "$1"; printf 'held %s: %s\n' "$name" "$1"; fi
     return 1
@@ -1323,20 +1349,25 @@ ho_deliver_turn() {
   # record of the same session ID.
   HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
   new=$(ho_deliver_turn_name "$name")
+  # The closed record names its next turn before that turn's record exists, so the drain never
+  # takes the closed one for the newest (two turns started in one second have the same .created;
+  # review of PR #192).
+  ho_session_set "$rec" '.turn_next = $n' --arg n "$new" || true
   HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" launch --name "$new" "${args[@]}" >/dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" || rc=$?
   if [ "$rc" -ne 0 ]; then
     # The old record is closed but its task goes on: turn_held keeps the queue for the next
     # drain, which tries the turn again (a launch refused for now, such as exit 74 at a limit
     # threshold, works later). A close of the record ends the hold.
-    ho_session_set "$rec" '.turn_held = true' || true
+    ho_session_set "$rec" '.turn_held = true | del(.turn_next)' || true
     ho_ledger_append deliver-turn-failed name "$name" new "$new" rc "$rc"
     ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
     return 1
   fi
   ho_ledger_append deliver-turn name "$name" new "$new" session_id "$sid" ids "$(printf '%s' "$ids" | paste -sd ' ' -)"
   # The turn has the instructions: they leave the queue now, whatever the proof says, so none
-  # is sent twice.
-  : > "$q"
+  # is sent twice. Only those ids leave: one queued while the turn started stays for the next
+  # turn (review of PR #192).
+  ho_deliver_q_locked "$q" ho_deliver_q_take "$q" "$ids" || true
   for i in $ids; do
     st=$(ho_deliver_wait "$HO_RUN_DIR/sessions/$new.json" "$profile" "$tr" "$off" "$i" 0)
     case $st in
@@ -1358,23 +1389,31 @@ ho_deliver_turn() {
   return "$rc"
 }
 
+# ho_deliver_newest_turn <session-id>: the record of that session's newest turn. A record whose
+# turn_next names another record of the session is older than it, whatever .created says; among
+# the rest the latest .created wins, and on a tie (one second) an open record beats a closed one.
+ho_deliver_newest_turn() {
+  local f
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    jq -c --arg sid "$1" --arg f "$f" 'select(type == "object" and .session_id == $sid)
+      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
+  done | jq -rs '(map(.name)) as $names
+    | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
+    | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
+}
+
 # ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's
 # newest record has ended (its turn is over, not closed) gets its next turn (ho_deliver_turn).
 # A queue whose newest record is closed is dropped, with one line: the session's task ended;
 # a record closed by a next-turn launch that was refused (turn_held) gets the turn again instead.
 ho_deliver_queue_drain() {
-  local q sid f rec best bt c live profile
+  local q sid rec best live profile ids
   for q in "$HO_RUN_DIR"/queue/*; do
     [ -s "$q" ] && [ ! -L "$q" ] || continue
     sid=$(basename "$q")
     ho_session_uuid_ok "$sid" 2>/dev/null || continue
-    best="" bt=""
-    for f in "$HO_RUN_DIR"/sessions/*.json; do
-      [ -f "$f" ] || continue
-      [ "$(jq -r 'if type == "object" then .session_id // "" else "" end' "$f" 2>/dev/null)" = "$sid" ] || continue
-      c=$(jq -r '.created // ""' "$f")
-      if [ -z "$best" ] || [[ "$c" > "$bt" ]]; then best=$f; bt=$c; fi
-    done
+    best=$(ho_deliver_newest_turn "$sid")
     [ -n "$best" ] || continue
     rec=$best
     if [ "$(jq -r '.status // ""' "$rec")" = closed ] && [ "$(jq -r '.turn_held // false' "$rec")" = true ]; then
@@ -1383,9 +1422,10 @@ ho_deliver_queue_drain() {
       continue
     fi
     if [ "$(jq -r '.status // ""' "$rec")" = closed ]; then
+      ids=$(awk 'NF' "$q")
       ho_ledger_append deliver-dropped session_id "$sid" name "$(jq -r .name "$rec")" ids "$(paste -sd ' ' - < "$q")" \
         reason "the session was closed before its next turn"
-      : > "$q"
+      ho_deliver_q_locked "$q" ho_deliver_q_take "$q" "$ids" || true
       continue
     fi
     # The status read marks an ended record dead and notes a limit hit from its files first.

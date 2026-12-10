@@ -264,6 +264,13 @@ ho_rec_tick_one() {
   # A record that recovery itself closed for a resume that was refused for now still needs it.
   if [ "$live" = closed ] && [ "$(jq -r '.pending_from // ""' <<<"$s")" = "$(jq -r .name "$rec")" ]; then live=dead; fi
   [ "$live" = dead ] || { ho_rec_save "$t" "$s"; return 0; }
+  # A headless session whose turn ended with instructions in its queue gets its next turn from
+  # the watch script (lib/deliver.sh ho_deliver_queue_drain); recovery leaves it alone.
+  if [ "$(jq -r '.headless // false' "$rec")" = true ] && ho_deliver_queued "$(jq -r '.session_id // ""' "$rec")"; then
+    ho_rec_save "$t" "$s"
+    echo "ticket $t: session $(jq -r .name "$rec") has queued instructions; its next turn comes from the watch script"
+    return 0
+  fi
   # E2 of the 1.0.4 evaluation: a session without a terminal ends by itself when its step is done.
   # One that exited 0 and left a step result newer than its launch finished; it is not relaunched
   # (the tick reads the result). One ledger line per session.

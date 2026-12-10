@@ -23,6 +23,87 @@ fi
 # As the real CLI, it refuses a folder outside a git repository unless --skip-git-repo-check is
 # given (home#186 A1). HO_FAKE_CODEX_STDOUT is printed, HO_FAKE_CODEX_STDERR goes to stderr,
 # and it exits HO_FAKE_CODEX_EXIT (default 0).
+# HO_FAKE_CODEX_EXEC_SESSION=1 makes codex exec act as a whole headless session, as the real
+# Codex 0.171.0 does (session.mode headless): its error output opens with the banner (between
+# two "--------" lines, with "session id: <thread id>"), then echoes the prompt; it keeps a
+# rollout like the terminal UI (the prompt as a user record, then a reply); with
+# --dangerously-bypass-hook-trust it runs the -c hooks.* commands (SessionStart, then Stop),
+# without it none. "exec resume ... <thread id> <prompt>" resumes that thread: the same ID and
+# rollout file. The thread ID is HO_FAKE_CODEX_TID, else new. HO_FAKE_CODEX_EXEC_HOLD=<s>: the
+# turn runs that long (between SessionStart and Stop); HO_FAKE_CODEX_EXEC_UNTIL=<file>: it ends
+# early once that file exists. HO_FAKE_CODEX_EXEC_LIMIT=1: the turn ends at a hit usage limit
+# (the real notice on the error output, exit 1; HO_FAKE_CODEX_EXEC_RESET=<epoch> adds the
+# usage reading at 100% with that reset to the rollout). HO_FAKE_CODEX_EXEC_BANNER_ID=<id>: a line
+# "session id: <id>" in the prompt echo, after the banner (a planted one).
+if [ "${1:-}" = exec ] && [ "${HO_FAKE_CODEX_EXEC_SESSION:-}" = 1 ]; then
+  resume=0; [ "${2:-}" != resume ] || resume=1
+  last="" prev2="" bypass=0 hooks="" pv=""
+  for a in "$@"; do
+    [ "$a" != --dangerously-bypass-hook-trust ] || bypass=1
+    if [ "$pv" = -c ]; then case $a in hooks.*=*) hooks="$hooks$a
+" ;; esac; fi
+    pv=$a; prev2=$last; last=$a
+  done
+  prompt=$last
+  if [ "$resume" = 1 ]; then tid=$prev2; else tid=${HO_FAKE_CODEX_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}; fi
+  home=${CODEX_HOME:-$HOME/.codex}
+  tr=""
+  for f in "$home"/sessions/*/*/*/rollout-*-"$tid".jsonl; do [ -f "$f" ] && tr=$f; done
+  if [ -z "$tr" ]; then
+    [ "$resume" = 0 ] || { echo "Error: thread $tid not found" >&2; exit 1; }
+    tr="$home/sessions/2026/01/01/rollout-2026-01-01T00-00-00-$tid.jsonl"
+    mkdir -p "$(dirname "$tr")"
+  fi
+  {
+    echo "Reading additional input from stdin..."
+    echo "OpenAI Codex v0.0.0 (fake)"
+    echo "--------"
+    echo "workdir: $PWD"
+    echo "session id: $tid"
+    echo "--------"
+    echo "user"
+    printf '%s\n' "$prompt"
+    [ -z "${HO_FAKE_CODEX_EXEC_BANNER_ID:-}" ] || echo "session id: $HO_FAKE_CODEX_EXEC_BANNER_ID"
+  } >&2
+  fx_hook() {
+    local ev=$1 line cmd
+    [ "$bypass" = 1 ] || return 0
+    while IFS= read -r line; do
+      case $line in "hooks.$ev="*) ;; *) continue ;; esac
+      cmd=${line#*command=\"}
+      cmd=${cmd%%\",timeout*}
+      cmd=$(printf '%s' "$cmd" | sed 's/\\"/"/g; s/\\\\/\\/g')
+      jq -cn --arg s "$tid" --arg t "$tr" --arg e "$ev" --arg c "$PWD" --arg src "$([ "$resume" = 1 ] && echo resume || echo startup)" \
+        '{session_id: $s, transcript_path: $t, cwd: $c, hook_event_name: $e, source: $src}' | sh -c "$cmd" || true
+    done <<EOF_H
+$hooks
+EOF_H
+  }
+  : >> "$tr"
+  fx_hook SessionStart
+  jq -cn --arg c "$prompt" '{type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $c}]}}' >> "$tr"
+  if [ -n "${HO_FAKE_CODEX_EXEC_HOLD:-}" ]; then
+    end=$(( $(date +%s) + HO_FAKE_CODEX_EXEC_HOLD ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+      [ -z "${HO_FAKE_CODEX_EXEC_UNTIL:-}" ] || [ ! -e "$HO_FAKE_CODEX_EXEC_UNTIL" ] || break
+      sleep 0.1
+    done
+  fi
+  if [ "${HO_FAKE_CODEX_EXEC_LIMIT:-}" = 1 ]; then
+    # HO_FAKE_CODEX_EXEC_RESET=<epoch>: the usage reading at 100% with that reset, as Codex
+    # writes it into the rollout.
+    [ -z "${HO_FAKE_CODEX_EXEC_RESET:-}" ] || jq -cn --argjson r "$HO_FAKE_CODEX_EXEC_RESET" '{type: "event_msg",
+      payload: {type: "token_count", rate_limits: {limit_id: "codex", primary: {used_percent: 100, window_minutes: 10080, resets_at: $r}, secondary: null}}}' >> "$tr"
+    printf 'ERROR: You\xe2\x80\x99ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2099 6:18 PM.\n' >&2
+    fx_hook Stop
+    exit 1
+  fi
+  jq -cn '{type: "response_item", payload: {type: "message", role: "assistant", content: [{type: "output_text", text: "done"}]}}' >> "$tr"
+  printf 'codex\n%s\n' "${HO_FAKE_CODEX_STDOUT:-done}" >&2
+  printf '%s\n' "${HO_FAKE_CODEX_STDOUT:-done}"
+  fx_hook Stop
+  exit "${HO_FAKE_CODEX_EXIT:-0}"
+fi
 if [ "${1:-}" = exec ]; then
   skip=0
   for a in "$@"; do [ "$a" != --skip-git-repo-check ] || skip=1; done

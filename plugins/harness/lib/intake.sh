@@ -179,6 +179,18 @@ ho_in_judge_effort() {
   printf '%s\n' "$efforts" | head -n 1 | sed 's/^-$//'
 }
 
+# ho_in_judge_tier: the service tier of that first entry (D86), or nothing. Only a main runtime
+# whose profile passes a tier (noninteractive.tier) reads it.
+ho_in_judge_tier() {
+  local chain tiers prof
+  prof=$(ho_runtime_profile) || return 78
+  jq -e '.noninteractive.tier | type == "array"' "$prof" >/dev/null 2>&1 || return 0
+  chain=$(ho_cfg '.models["checker"]' '') || return 78
+  [ -n "$chain" ] || chain=checker
+  tiers=$(ho_tier_resolve "$chain") || return 78
+  printf '%s\n' "$tiers" | head -n 1 | sed 's/^-$//'
+}
+
 # ---- readiness judge -------------------------------------------------------------------------
 # ho_in_judge <id> <out-questions-file>: sets HO_IN_VERDICT to ready, not-ready or unknown.
 # The ticket text is untrusted, and the judge's questions are posted to the ticket. So the judge
@@ -196,7 +208,7 @@ HO_IN_MAX_BRIEF=6000
 # judge returns is replaced by a fixed mark before anything is posted; the text itself stays.
 HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]"); '
 ho_in_judge() {
-  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model effort etail
+  local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model effort tier etail
   local -a argv
   HO_IN_VERDICT=unknown
   HO_IN_NO_TOOL_LIMIT=0
@@ -214,6 +226,7 @@ ho_in_judge() {
   timeout=$(ho_in_seconds readiness_timeout_seconds 300 10 1800) || return 0
   model=$(ho_in_judge_model) || return 0
   effort=$(ho_in_judge_effort) || return 0
+  tier=$(ho_in_judge_tier) || return 0
   sid=$(ho_session_new_id)
   tmpl="$HO_ROOT/templates/readiness-prompt.md"
   # On GitHub the judge reads the revision bound at pickup, never the live text.
@@ -245,7 +258,7 @@ ho_in_judge() {
     done < "$tmpl"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$sid" "$model" "$effort" "$prompt" "$none")
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$sid" "$model" "$effort" "$prompt" "$none" "$tier")
   [ "${#argv[@]}" -gt 1 ] || { ho_in_err "runtime profile $prof gives no command line"; return 0; }
   out=$(mktemp "${TMPDIR:-/tmp}/ho-judge.XXXXXX") || return 0
   err=$(mktemp "${TMPDIR:-/tmp}/ho-judge-err.XXXXXX") || { rm -f "$out"; return 0; }

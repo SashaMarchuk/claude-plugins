@@ -9,7 +9,7 @@
   ],
   "_comment_review_mode": "A review step (kind review) on Codex runs without a terminal, through codex exec with the read-only sandbox, as before Codex had a terminal mode (lib/runtime.sh).",
   "review_mode": "noninteractive",
-  "_comment_argv": "Interactive launch. argv.hook_trust is added right after new or resume unless the user config sets session.bypass_hook_trust to false, or the session's folders hold project Codex hooks the person has not approved (project_hooks below): hooks passed as -c launch arguments need --dangerously-bypass-hook-trust, or Codex asks a person to review them on every launch. argv.effort and noninteractive.effort pass the role's reasoning effort (models.json, models.roles in the user config) as a TOML string; a role with no effort passes nothing (home#186 D1). Checked against codex --help 0.171.0, not yet by a real run.",
+  "_comment_argv": "Interactive launch. argv.hook_trust is added right after new or resume unless the user config sets session.bypass_hook_trust to false, or the session's folders hold project Codex hooks the person has not approved (project_hooks below): hooks passed as -c launch arguments need --dangerously-bypass-hook-trust, or Codex asks a person to review them on every launch. argv.effort and noninteractive.effort pass the role's reasoning effort (models.json, models.roles in the user config) as a TOML string; a role with no effort passes nothing (home#186 D1). argv.tier and noninteractive.tier pass the role's service tier (D86: models.roles.<role>.codex.tier in the user config only; default is normal speed, priority is fast, per model in models_cache.json service_tiers); with none set, Codex's own config decides. Checked against codex --help 0.171.0, not yet by a real run.",
   "argv": {
     "new": [
       "--no-alt-screen",
@@ -33,6 +33,10 @@
     "effort": [
       "-c",
       "model_reasoning_effort=\"{effort}\""
+    ],
+    "tier": [
+      "-c",
+      "service_tier=\"{tier}\""
     ],
     "title": [],
     "prompt": [
@@ -63,8 +67,7 @@
     "resume": [
       "exec",
       "resume",
-      "--skip-git-repo-check",
-      "{session_id}"
+      "--skip-git-repo-check"
     ],
     "model": [
       "-m",
@@ -74,9 +77,40 @@
       "-c",
       "model_reasoning_effort=\"{effort}\""
     ],
+    "tier": [
+      "-c",
+      "service_tier=\"{tier}\""
+    ],
     "prompt": [
       "{prompt}"
     ]
+  },
+  "_comment_headless": "session.mode headless (no terminal at all): every session runs through codex exec, the orchestrator and the context watcher included. A session ends when its turn ends; the engine resumes it with codex exec resume <thread id> <prompt> (resume_target goes right before the prompt, so every flag comes before the two positional arguments). codex exec resume has no --sandbox flag, so its permission and read-only flags come from resume_permissions and resume_sandbox. The thread ID comes from the SessionStart hook (codex exec runs -c hooks.* values when --dangerously-bypass-hook-trust is given; without it, it runs none and says nothing), else from the banner Codex prints to its error output when it starts: the line that starts with session_id_prefix between the two header_mark lines. A detached launcher inherits its caller's variables (a terminal gives a fresh shell), so the variables that start with scrub_env_prefixes are removed first: a run started from inside a Codex session must not hand that session's CODEX_ marks to its sessions; CODEX_HOME, the account folder, is set by the launcher itself. Checked on a real Codex 0.171.0 (2026-12-09): the banner, hooks in exec, exec resume keeps the thread ID and appends to the same rollout file.",
+  "headless": {
+    "session_id_prefix": "session id: ",
+    "header_mark": "--------",
+    "header_lines": 40,
+    "scrub_env_prefixes": [
+      "CODEX_"
+    ],
+    "resume_target": [
+      "{runtime_session_id}"
+    ],
+    "resume_permissions": {
+      "bypass": [
+        "--dangerously-bypass-approvals-and-sandbox"
+      ],
+      "auto": [
+        "-c",
+        "sandbox_mode=\"workspace-write\""
+      ]
+    },
+    "resume_sandbox": {
+      "read-only": [
+        "-c",
+        "sandbox_mode=\"read-only\""
+      ]
+    }
   },
   "permissions": {
     "bypass": [

@@ -43,6 +43,10 @@ p=$(cat "$run/orch/$t/reconcile.prompt.md")
 assert_contains "finding 5: the worker merges the pinned tip" "$p" "git merge --no-ff $tip"
 assert_contains "finding 5: the prompt names the conflicting file" "$p" "- greeting.txt"
 assert_contains "finding 5: the prompt says how to give up cleanly" "$p" "git merge --abort"
+assert_contains "finding 5: the step section is the reconcile step" "$p" "## Your step: reconcile with the integration branch (reconcile)"
+assert_eq "finding 5: the execution step's own task is not in the prompt" "" "$(printf '%s\n' "$p" | grep -F '(execute)' | grep -F '## Your step' || true)"
+assert_contains "finding 5: the worker rules and the report are kept" "$p" "## Rules"
+assert_contains "finding 5: the title names the reconcile step" "$(printf '%s\n' "$p" | head -n 1)" "step reconcile"
 
 resolve "hello, and hi from the other lane"
 out=$(tick)

@@ -737,7 +737,7 @@ EOF
       printf 'The independent validator judged commit %s and did not pass it. Its verdict is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; a fresh validator then judges the new commit.\n\n' "$(ho_orch_get "$t" stale_sha)"
       printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
-  [ "$s" != reconcile ] || ho_orch_reconcile_text "$t" "$res" >> "$prompt"
+  [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
   local plan rt=""
@@ -1082,18 +1082,36 @@ ho_orch_reconcile() {
   echo "reconcile $t $lane"
 }
 
-# ho_orch_reconcile_text <ticket> <result file>: the reconcile step's instructions, added after
-# the execution step's prompt.
+# ho_orch_reconcile_prompt <ticket> <result file> <prompt>: the execution step's rendered prompt
+# becomes the reconcile step's: its step section (from "## Your step:" to "## Rules") is replaced
+# by the reconcile instructions, so the worker never reads the execution step's task. A prompt
+# without those two headings gets the instructions first, with a line that they replace the step.
+ho_orch_reconcile_prompt() {
+  local t=$1 res=$2 p=$3 txt
+  txt="$p.reconcile"
+  ho_orch_reconcile_text "$t" "$res" > "$txt" || return 1
+  if grep -q '^## Your step: ' "$p" && grep -q '^## Rules' "$p"; then
+    awk -v f="$txt" 'NR == 1 { sub(/ - step [^ ]+ - /, " - step reconcile - ") }
+      /^## Your step: / && !done { while ((getline l < f) > 0) print l; print ""; skip = 1; done = 1; next }
+      skip && /^## Rules/ { skip = 0 }
+      !skip { print }' "$p" > "$p.tmp" || { rm -f "$txt" "$p.tmp"; return 1; }
+  else
+    { cat "$txt"; printf '\nThe instructions above replace the step described below; do not do that step.\n\n'; cat "$p"; } > "$p.tmp" || { rm -f "$txt" "$p.tmp"; return 1; }
+  fi
+  rm -f "$txt"
+  mv -f "$p.tmp" "$p"
+}
+
+# ho_orch_reconcile_text <ticket> <result file>: the reconcile step's instructions.
 ho_orch_reconcile_text() {
   local t=$1 sha tip br files
   sha=$(ho_orch_get "$t" stale_sha); tip=$(ho_orch_get "$t" reconcile_base)
   br=$(jq -r '.branch' "$HO_RUN_DIR/integration.json")
   files=$(sed -n 's/^CONFLICT ([^)]*): Merge conflict in \(.*\)$/- \1/p' "$HO_RUN_DIR/gates/$(ho_orch_get "$t" lane)-$sha.merge.log" 2>/dev/null | head -n 50)
   cat <<EOF_RECONCILE
+## Your step: reconcile with the integration branch (reconcile)
 
-## This session runs the engine's reconcile step, not the step above
-
-Every step of this ticket passed and the validator passed commit $sha. The engine's merge of that commit into the run's integration branch $br stopped on conflicts and was rolled back. Other tickets merged into that branch since this lane began. Do only this:
+This is the engine's reconcile step, not a step of the flow. Every step of this ticket passed and the validator passed commit $sha. The engine's merge of that commit into the run's integration branch $br stopped on conflicts and was rolled back. Other tickets merged into that branch since this lane began. Do only this:
 
 1. In $(ho_orch_get "$t" worktree), on $(ho_orch_get "$t" branch), merge the integration branch at the pinned commit $tip: \`git merge --no-ff $tip\`. Do not rebase or reset, and do not change the integration branch or any other worktree.
 2. Resolve each conflict so both sides keep working: this ticket's change and the work already on the integration branch. Keep the tests of both sides.

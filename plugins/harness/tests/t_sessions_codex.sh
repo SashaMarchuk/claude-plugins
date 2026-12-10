@@ -19,6 +19,9 @@ has_start() { [ -n "$(hookline "$1" SessionStart)" ]; }
 # ---- launch ----------------------------------------------------------------------------------
 tid1=11111111-aaaa-4bbb-8ccc-000000000001
 rc=0; out=$(HO_FAKE_CODEX_TID=$tid1 launch cx1 2>&1) || rc=$?
+assert_eq "home#186 item I: Codex has no pre-trust, and the ledger says why, not a bare exit code" \
+  "the runtime profile has no pre-trust data; this runtime takes the project's trust" \
+  "$(jq -r 'select(.kind == "pretrust-skipped" and .name == "cx1") | .reason' "$run/ledger.jsonl")"
 assert_eq "Codex terminal: a worker launches on codex (exit 0)" "0" "$rc"
 sid1=$(rec cx1 .session_id)
 assert_eq "Codex terminal: the record says interactive" "codex interactive" "$(rec cx1 '.runtime + " " + .mode')"

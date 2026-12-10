@@ -1357,7 +1357,14 @@ ho_session_launch_one() {
     hooks_held=$(ho_project_hooks_unapproved "$profile" "$cwd") || return 65
     [ -z "$hooks_held" ] || hook_trust=""
   fi
-  acct=$(ho_session_account "$role" "$account" "$profile") || return 65
+  # Not in a command substitution: ho_session_account keeps what the account command printed in
+  # HO_SESSION_ACCOUNT_ENV, and the pre-trust below reads the account's folder from it, so the
+  # command runs once here (home#186, item I).
+  local acctf
+  HO_SESSION_ACCOUNT_ENV=""
+  acctf=$(mktemp "${TMPDIR:-/tmp}/ho-acct.XXXXXX") || return 1
+  ho_session_account "$role" "$account" "$profile" > "$acctf" || { rm -f "$acctf"; return 65; }
+  acct=$(cat "$acctf"); rm -f "$acctf"
   if [ -n "$acct" ]; then
     acct_name=${acct%%"$(printf '\t')"*}
     acct_cmd=${acct#*"$(printf '\t')"}
@@ -1486,15 +1493,35 @@ ho_session_launch_one() {
     trust_rc=78
     trust_why="the runtime runs without a terminal session"
   elif [ -n "$acct_cmd" ]; then
-    # The account command may move the runtime config folder for this session only, and the
-    # engine cannot read that folder without running the command a second time. So nothing
-    # is written, and the runtime's own trust hold applies.
-    trust_rc=78
-    trust_why="the account command may move the runtime config folder"
+    # home#186 (item I): the account command may move the runtime's folder for this session. The
+    # launch check above ran it once and kept what it printed, so the state file is the one the
+    # session gets: the account's folder variable when it sets one, else none (the launcher
+    # removes it), under the account's HOME or the caller's. Consent and scope are as below.
+    local tpairs tvar
+    tpairs=$(printf '%s\n' "$HO_SESSION_ACCOUNT_ENV" | ho_account_env_parse 2>/dev/null) || tpairs=""
+    tvar=$(ho_screen_trust_data 2>/dev/null | jq -r '.config_dir_env // ""') || tvar=""
+    if [ -z "$HO_SESSION_ACCOUNT_ENV" ] || [ -z "$tpairs" ]; then
+      trust_rc=78
+      trust_why="the account command's output could not be read again"
+    else
+      trust_rc=0
+      (
+        HOME=$(ho_rt_home "$tpairs"); export HOME
+        if [ -n "$tvar" ]; then
+          tval=$(printf '%s\n' "$tpairs" | awk -F '\t' -v k="$tvar" '$1 == k { v = $2 } END { print v }')
+          if [ -n "$tval" ]; then export "$tvar=$tval"; else unset "$tvar"; fi
+        fi
+        ho_screen_pretrust "$cwd" >/dev/null 2>&1
+      ) || trust_rc=$?
+      trust_why="exit $trust_rc"
+    fi
   else
     ho_screen_pretrust "$cwd" >/dev/null 2>&1 || trust_rc=$?
     trust_why="exit $trust_rc"
   fi
+  # home#186 (item I): a runtime profile with no trust data (Codex) has no pre-trust, and the
+  # README says it needs none; the line says so instead of a bare exit code.
+  [ "$trust_why" != "exit 78" ] || trust_why="the runtime profile has no pre-trust data; this runtime takes the project's trust"
   if [ "$trust_rc" -eq 77 ]; then
     rm -f "$rec"
     ho_ledger_append pretrust-refused name "$name" cwd "$cwd" reason "the project is not trusted in the runtime"

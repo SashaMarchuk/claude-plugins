@@ -1559,6 +1559,10 @@ ho_session_launch_one() {
   # (never their commands), and one owner action per set of file contents.
   if [ -n "$hooks_held" ]; then
     local held_files held_digests held_cmd held_verify
+    # The file names first: both texts below name them (review of PR #192: under set -u an unset
+    # name stopped the launch on bash 5, and on bash 3.2 the owner action named no file).
+    held_files=$(printf '%s\n' "$hooks_held" | cut -f1 | paste -sd ' ' -)
+    held_digests=$(printf '%s\n' "$hooks_held" | cut -f2 | paste -sd ' ' -)
     # A headless session shows no hook review: without the bypass it runs no hook
     # at all, so the person's step is to remove or move the project hooks.
     if [ -n "$headless" ]; then
@@ -1568,8 +1572,6 @@ ho_session_launch_one() {
       held_cmd="read $held_files and every script its hooks call, then answer the runtime's hook review in session $name; or remove the project hooks"
       held_verify="session $name runs past the hook review"
     fi
-    held_files=$(printf '%s\n' "$hooks_held" | cut -f1 | paste -sd ' ' -)
-    held_digests=$(printf '%s\n' "$hooks_held" | cut -f2 | paste -sd ' ' -)
     ho_ledger_append hook-trust-held name "$name" files "$held_files" digests "$held_digests" \
       reason "project hooks found; the runtime asks for its hook review"
     if [ "$(ho_ledger_events | jq -r --arg d "$held_digests" 'select(.kind == "owner-action" and .title == "project hooks need your review" and .digests == $d) | .kind' | tail -n 1)" != owner-action ]; then

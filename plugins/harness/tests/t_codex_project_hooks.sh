@@ -38,6 +38,8 @@ assert_eq "PR #192: the launch writes one hook-trust-held line" "1" "$(held)"
 assert_eq "PR #192: the held line names the file and its digest" "$proj/.codex/hooks.json $d1" \
   "$(jq -rs '[.[] | select(.kind == "hook-trust-held")][0] | .files + " " + .digests' "$ledger")"
 assert_eq "PR #192: one owner action names the project hooks" "1" "$(owner_actions)"
+assert_contains "PR #192: the owner action's step names the hook file (it was empty before)" \
+  "$(jq -rs '[.[] | select(.kind == "owner-action" and .title == "project hooks need your review")] | last | .command' "$ledger")" "read $proj/.codex/hooks.json and every script"
 launch ph2 >/dev/null 2>&1 || true
 assert_eq "PR #192: a second launch writes its own held line" "2" "$(held)"
 assert_eq "PR #192: the same files raise no second owner action" "1" "$(owner_actions)"
@@ -156,3 +158,5 @@ assert_eq "PR #192: a headless launch with project hooks gets no bypass" "0" \
   "$(grep -F -- "$(rec phh .session_id)" "$base/codex.log" | grep -c -- --dangerously-bypass-hook-trust || true)"
 assert_contains "PR #192 (second review): the headless owner action says there is no hook review to answer" \
   "$(jq -rs '[.[] | select(.kind == "owner-action" and .title == "project hooks need your review")] | last | .command' "$ledger")" "remove the project hooks, or run this project in terminals"
+assert_contains "PR #192: the headless owner action names the hook file" \
+  "$(jq -rs '[.[] | select(.kind == "owner-action" and .title == "project hooks need your review")] | last | .command' "$ledger")" "read $proj/.codex/hooks.json;"

@@ -431,6 +431,8 @@ ho_orch_rearm() {
   case $phase in blocked | done) ;; *) return 0 ;; esac
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+  # home#186: a person's ready label starts a new pass, with its own reconcile step.
+  ho_orch_set "$t" 'del(.reconciled, .reconcile_base)'
   q=$(ho_orch_get "$t" questions)
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
@@ -679,7 +681,11 @@ ho_orch_launch_step1() {
   # keeps the base name, and the newest open session of that base is the step's session.
   [ ! -e "$HO_RUN_DIR/sessions/$name.json" ] || name="$sbase-r$(date +%s)"
   # H-037, H-036: the profile's gate on this step first; a human gate waits, a refusal blocks.
-  rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check step --step "$s" --for "$t" >/dev/null 2>&1 || rc=$?
+  # home#186 (finding 5): the engine's reconcile step is not a flow step. It runs as the
+  # execution step does: that step's gate, template, runtime and model.
+  local fs=$s
+  [ "$s" != reconcile ] || fs=$(ho_orch_exec_step "$t")
+  rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check step --step "$fs" --for "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
     0) ;;
     76) echo "wait $t human-gate $s"; return 0 ;;
@@ -701,7 +707,7 @@ ho_orch_launch_step1() {
   prompt="$d/$s.prompt.md"
   rc=0
   ho_orch_text "$t" > "$d/ticket.txt"
-  ho_orch_h flow render "$(ho_orch_get "$t" flow)" worker --step "$s" \
+  ho_orch_h flow render "$(ho_orch_get "$t" flow)" worker --step "$fs" \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
     --set WORKDIR "$wt" --set STEP_RESULT_FILE "$res" > "$prompt" || rc=$?
@@ -731,11 +737,12 @@ EOF
       printf 'The independent validator judged commit %s and did not pass it. Its verdict is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; a fresh validator then judges the new commit.\n\n' "$(ho_orch_get "$t" stale_sha)"
       printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
+  [ "$s" != reconcile ] || ho_orch_reconcile_text "$t" "$res" >> "$prompt"
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
   local plan rt=""
   local -a rtargs=()
-  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$s" 'select(.id == $s)') || rc=$?
+  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$fs" 'select(.id == $s)') || rc=$?
   [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
   rt=$(printf '%s' "$plan" | jq -r '.runtime')
   rtargs=(--runtime "$rt")
@@ -1028,8 +1035,77 @@ ho_orch_merge() {
   case $rc in
     0) ho_orch_set "$t" '.phase = "ship"'; echo "merged $t $lane" ;;
     75) echo "wait $t stopped merge" ;;
+    70) if ho_orch_merge_conflict "$t" "$lane"; then
+          if [ "$(ho_orch_get "$t" reconciled)" != true ]; then ho_orch_reconcile "$t" "$lane"; return 0; fi
+          ho_orch_block "$t" blocked "the engine-checked merge refused the lane again after its reconcile step (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
+        else
+          ho_orch_block "$t" blocked "the engine-checked merge refused the lane (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
+        fi ;;
     *) ho_orch_block "$t" blocked "the engine-checked merge refused the lane (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))" ;;
   esac
+}
+
+# ho_orch_merge_conflict <ticket> <lane>: 0 only on proof that the refused merge was a content
+# conflict and was undone: the merge's own refusal says "git merge failed" and "rolled back to"
+# the recorded tip, its git log has CONFLICT lines, and the integration worktree is at that tip
+# and clean. A git error, a signal, a failed roll back or a branch left for a person is not this.
+ho_orch_merge_conflict() {
+  local sha err tip iwt branch
+  sha=$(jq -r '.sha // ""' "$HO_RUN_DIR/lanes/$2.json" 2>/dev/null) || return 1
+  [ -n "$sha" ] || return 1
+  err=$(tail -n 1 "$(ho_orch_dir)/$1/merge.err" 2>/dev/null) || return 1
+  tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  iwt=$(jq -r '.worktree // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  branch=$(jq -r '.branch // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  [ -n "$tip" ] && [ -n "$iwt" ] && [ -n "$branch" ] || return 1
+  case $err in *"git merge failed (conflict"*"; rolled back to $tip") ;; *) return 1 ;; esac
+  grep -q '^CONFLICT (' "$HO_RUN_DIR/gates/$2-$sha.merge.log" 2>/dev/null || return 1
+  [ "$(git -C "$iwt" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" = "$tip" ] || return 1
+  [ "$(git -C "$iwt" rev-parse HEAD 2>/dev/null)" = "$tip" ] || return 1
+  [ -z "$(git -C "$iwt" status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
+  ! git -C "$iwt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1
+}
+
+# ho_orch_reconcile <ticket> <lane>: home#186 (finding 5). A merge refused by a conflict with
+# the integration branch gets one reconcile step per pass of the ticket (from its pickup or a
+# person's ready label to the time it leaves the run, .reconciled): a new worker session merges
+# the integration branch, pinned at the tip the merge was refused on, into the lane, resolves the
+# conflicts and runs the checks. The judged commit is stale (H-055): a new finalize commit, a
+# fresh validator and the engine-checked merge with its gate follow. A second conflict blocks.
+ho_orch_reconcile() {
+  local t=$1 lane=$2 sha tip
+  sha=$(ho_orch_get "$t" sha)
+  tip=$(jq -r '.tip' "$HO_RUN_DIR/integration.json")
+  ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .reconciled = true
+    | .reconcile_base = $b | .stale_sha = .sha | .validator_base = (.validator_runs // 0)' --arg b "$tip" || return 1
+  ho_ledger_append orch-reconcile ticket "$t" lane "$lane" sha "$sha" base "$tip"
+  echo "reconcile $t $lane"
+}
+
+# ho_orch_reconcile_text <ticket> <result file>: the reconcile step's instructions, added after
+# the execution step's prompt.
+ho_orch_reconcile_text() {
+  local t=$1 sha tip br files
+  sha=$(ho_orch_get "$t" stale_sha); tip=$(ho_orch_get "$t" reconcile_base)
+  br=$(jq -r '.branch' "$HO_RUN_DIR/integration.json")
+  files=$(sed -n 's/^CONFLICT ([^)]*): Merge conflict in \(.*\)$/- \1/p' "$HO_RUN_DIR/gates/$(ho_orch_get "$t" lane)-$sha.merge.log" 2>/dev/null | head -n 50)
+  cat <<EOF_RECONCILE
+
+## This session runs the engine's reconcile step, not the step above
+
+Every step of this ticket passed and the validator passed commit $sha. The engine's merge of that commit into the run's integration branch $br stopped on conflicts and was rolled back. Other tickets merged into that branch since this lane began. Do only this:
+
+1. In $(ho_orch_get "$t" worktree), on $(ho_orch_get "$t" branch), merge the integration branch at the pinned commit $tip: \`git merge --no-ff $tip\`. Do not rebase or reset, and do not change the integration branch or any other worktree.
+2. Resolve each conflict so both sides keep working: this ticket's change and the work already on the integration branch. Keep the tests of both sides.
+3. Run the project's tests and checks, as the earlier steps did, and fix what the merge broke.
+4. Commit the merge. $sha and $tip must both be ancestors of HEAD, and the worktree must be clean.
+5. If you cannot resolve the conflicts safely, run \`git merge --abort\` so the worktree is back at $sha, and write \`fail: <reason>\` as the result.
+
+Conflicting files, from the refused merge:
+${files:-- (see the merge log)}
+
+The result goes to $2 as described under Report: \`pass\`, then the merge commit, the files you resolved and the test counts. A fresh validator then judges the new commit, and the engine merges it with its gate. There is no second reconcile step: another conflict blocks the ticket for a person.
+EOF_RECONCILE
 }
 
 # ho_orch_merge_confirmed <ticket> <lane>: the ledger has a merge-confirmed line for the lane's
@@ -1416,7 +1492,7 @@ ho_orch_tick() {
       cat "$mf"
       mv=$(tail -n 1 "$mf")
       n=$((n + 1))
-      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "*) ;; *) break ;; esac
+      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "*) ;; *) break ;; esac
     done
   done
   rm -f "$mf"

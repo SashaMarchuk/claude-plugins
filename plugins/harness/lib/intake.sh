@@ -364,10 +364,15 @@ ho_in_judge() {
   # On GitHub the judge reads the revision bound at pickup, never the live text.
   local bt="$HO_RUN_DIR/intake/watch/$id"
   if ho_tk_gh && [ -f "$bt.body" ] && [ -f "$bt.title" ]; then
-    ticket=$(HO_TK_SHOW_BODY_FILE=$bt.body HO_TK_SHOW_TITLE_FILE=$bt.title ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
+    ticket=$(HO_TK_SHOW_BRIEFS=none HO_TK_SHOW_BODY_FILE=$bt.body HO_TK_SHOW_TITLE_FILE=$bt.title ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
   else
-    ticket=$(ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
+    ticket=$(HO_TK_SHOW_BRIEFS=none ho_tickets show "$id") || { ho_in_err "cannot read ticket $id for the readiness check"; return 0; }
   fi
+  # home#186 (M6, #75): every pickup rebuilds the brief from the description and the comments of
+  # people, never from an earlier brief; the newest comment of a person is the latest input.
+  ticket="$ticket
+
+The comments above are in order; where a later comment of a person changes the description or an earlier comment, the later one holds. Build the brief from the description changed by those comments."
   # The project text the ticket names, read by the harness (ho_in_context).
   local ctx
   ctx=$(printf '%s\n' "$ticket" | ho_in_context) || ctx=""
@@ -859,7 +864,8 @@ ho_in_brief() {
 #     (H-021, D37-INTAKE-2); the running work does not change;
 #   - a writer: the first line harness:apply or harness:new-ticket chooses, else
 #     tickets.changes.mode (apply by default, new-ticket, ignore; H-022, D37-INTAKE-6). apply
-#     after the ticket's lane merged becomes a new linked ticket. An applied change that names a
+#     after the ticket's lane merged in its current round (after its newest pickup) becomes a
+#     new linked ticket; a merge of an earlier round does not (home#186). An applied change that names a
 #     configured target repository needs its author's write access there (D37-FLOW-8 c), else
 #     the ticket moves to needs-review. Otherwise it is queued as a note: "state begin" hands
 #     it to the worker at the next step boundary (H-023, D37-INTAKE-3), and the orchestrator
@@ -905,16 +911,23 @@ ho_in_watch_skip() {
   n=$(gh issue view "$1" --repo "$HO_TK_REPO" --json comments 2>/dev/null | jq '.comments | length') || return 1
   jq -c --argjson n "$n" '.seen = $n' "$wf" | ho_atomic_write "$wf"
 }
-# ho_in_merged <id>: the ticket's lane has a merge-confirmed line in this run.
+# ho_in_merged <id>: the ticket's lane has a merge-confirmed line in this run after the ticket's
+# newest pickup, so the work the comment is about is already merged. A merge before the newest
+# pickup belongs to an earlier round: the ticket was set ready again (a repair) and its running
+# work takes the change (home#186, M6: three comments on #75 became duplicate tickets #85 to #87
+# because its first round had merged).
 ho_in_merged() {
-  local lj lane
+  local lj lanes=""
   for lj in "$HO_RUN_DIR"/lanes/*.json; do
     [ -f "$lj" ] || continue
     [ "$(jq -r '.ticket // ""' "$lj" 2>/dev/null)" = "$1" ] || continue
-    lane=$(jq -r '.lane // ""' "$lj" 2>/dev/null)
-    ho_ledger_events | jq -e --arg l "$lane" 'select(.kind == "merge-confirmed" and .lane == $l)' >/dev/null 2>&1 && return 0
+    lanes="$lanes$(jq -r '.lane // ""' "$lj" 2>/dev/null) "
   done
-  return 1
+  [ -n "$lanes" ] || return 1
+  ho_ledger_events | jq -se --arg t "$1" --arg l "$lanes" '
+    ($l | split(" ") | map(select(. != ""))) as $ls
+    | (to_entries | map(select(.value.kind == "pickup" and (.value.ticket | tostring) == $t)) | last | .key // -1) as $p
+    | any(to_entries[]; .key > $p and .value.kind == "merge-confirmed" and ((.value.lane // "") as $x | $ls | index($x)) != null)' >/dev/null 2>&1
 }
 # ho_in_change_ticket <id> <n> <login> <text-file> <state>: a new ticket linked to the comment.
 ho_in_change_ticket() {
@@ -1503,8 +1516,9 @@ ho_intake_main() {
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
-      else HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
+      # Only the newest working brief: an older one may send work to a ticket closed since.
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
     context) ho_in_context || rc=$? ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

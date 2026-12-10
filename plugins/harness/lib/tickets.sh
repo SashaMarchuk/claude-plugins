@@ -381,11 +381,24 @@ EOF_WHO
   # shows that the comment was read (H-144).
   local drop=${HO_TK_SHOW_DROP:-'{}'}
   printf '%s' "$drop" | jq -e 'type == "object"' >/dev/null 2>&1 || drop='{}'
+  # HO_TK_SHOW_BRIEFS: the harness's own working briefs and change notices. all (default) shows
+  # them; latest keeps only the newest working brief (an older one may route work to a ticket
+  # that is closed now, home#186 WR-03); none leaves out every brief and change notice, so a
+  # readiness check rebuilds the brief from the description and the people's comments alone.
+  local briefs=${HO_TK_SHOW_BRIEFS:-all}
+  case $briefs in all | latest | none) ;; *) briefs=all ;; esac
   printf '### Ticket %s (state: %s)\n' "$id" "${state:-none}"
-  printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
-    "Title: \(.title)", "", (.body // ""),
-    (.comments | to_entries[] | (.value | who($own; $re)) as $w
-      | if $drop[(.key + 1 | tostring)] != null then
+  printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" --arg briefs "$briefs" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
+    def ev: if $own != "" and (.author.login // "") == $own
+      then ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re) | if . == null then "" else (.event // "") end)
+      else "" end;
+    ([.comments | to_entries[] | select(.value | ev == "working-brief") | .key] | last) as $lastbrief
+    | "Title: \(.title)", "", (.body // ""),
+    (.comments | to_entries[] | (.value | who($own; $re)) as $w | (.value | ev) as $e
+      | if ($briefs == "none" and ($e == "working-brief" or $e == "change"))
+          or ($briefs == "latest" and $e == "working-brief" and .key != $lastbrief) then
+          "", "--- comment \(.key + 1) by \(.value.author.login): an earlier \(if $e == "change" then "change notice" else "working brief" end) of the harness, left out (the brief is rebuilt from the description and the comments of people) ---"
+        elif $drop[(.key + 1 | tostring)] != null then
           "", "--- comment \(.key + 1) by \(.value.author.login): a change not taken into this work (\($drop[(.key + 1 | tostring)] | tostring)) ---"
         elif all($w[]; $ok[.] == true) then
           "", "--- comment \(.key + 1) by \(.value.author.login) ---", .value.body

@@ -91,18 +91,17 @@ assert_eq "PR #192: hooks-check says hooks OK once the project hooks are gone" "
 
 # ---- a config.toml with hooks in the session's own folder ---------------------------------------
 mkdir -p "$proj/src/.codex"
-printf 'model = "x"\n[profiles.a]\nmodel = "y"\n' > "$proj/src/.codex/config.toml"
+printf '# plain settings only\nmodel = "x"\nservice_tier = "default"\n' > "$proj/src/.codex/config.toml"
 launch ph6 >/dev/null 2>&1 || true
-assert_eq "PR #192: a project config.toml without hooks keeps the bypass" "yes" "$(bypass ph6)"
+assert_eq "PR #192: a project config.toml with plain settings only keeps the bypass" "yes" "$(bypass ph6)"
 for form in '[hooks]' '[[hooks.SessionStart]]' 'hooks.SessionStart = []' 'x = { hooks = 1 }' '"hooks" = {}' '"\u0068ooks" = {}'; do
   printf 'model = "x"\n%s\n' "$form" > "$proj/src/.codex/config.toml"
-  launch "ph7-$(printf '%s' "$form" | cksum | cut -d' ' -f1)" >/dev/null 2>&1 || true
-  assert_eq "PR #192: a config.toml in the session's folder with hooks ($form) gets no bypass" "no" \
-    "$(bypass "ph7-$(printf '%s' "$form" | cksum | cut -d' ' -f1)")"
+  rc=0; launch "ph7-$(printf '%s' "$form" | cksum | cut -d' ' -f1)" >/dev/null 2>&1 || rc=$?
+  # A hooks table is more than plain settings: the launch is refused outright (no session, so no bypass).
+  assert_eq "PR #192: a config.toml in the session's folder with hooks ($form) refuses the launch" "77" "$rc"
 done
-d2=$(digest "$proj/src/.codex/config.toml")
-assert_contains "PR #192: the held line names the session folder's config.toml" \
-  "$(jq -rs '[.[] | select(.kind == "hook-trust-held")] | last | .files' "$ledger")" "$proj/src/.codex/config.toml"
+assert_contains "PR #192: the refused line names the session folder's config.toml" \
+  "$(jq -rs '[.[] | select(.kind == "project-config-refused")] | last | .files' "$ledger")" "$proj/src/.codex/config.toml"
 
 # ---- a folder between the session's folder and its worktree root, with and without git -----------
 mkdir -p "$proj/src/deep/er" "$proj/src/.codex"
@@ -115,8 +114,7 @@ git -C "$proj" init -q 2>/dev/null
 assert_eq "PR #192: a hooks file between the session's folder and its git worktree root counts" "no" "$(bypass ph12)"
 assert_contains "PR #192: the held line names that file" \
   "$(jq -rs '[.[] | select(.kind == "hook-trust-held")] | last | .files' "$ledger")" "$proj/src/.codex/hooks.json"
-rm -rf "$proj/.git" "$proj/src/.codex/hooks.json"
-printf 'model = "x"\n[hooks]\n' > "$proj/src/.codex/config.toml"
+rm -rf "$proj/.git"
 
 # ---- a resume follows the same rule --------------------------------------------------------------
 sid6=$(rec ph6 .session_id)
@@ -128,6 +126,33 @@ assert_eq "PR #192: a resume with project hooks launches (exit 0)" "0" "$rc"
 assert_contains "PR #192: the resume line is a resume" "$(argv_of ph6r)" "resume	"
 assert_eq "PR #192: a resume with project hooks gets no bypass" "no" "$(bypass ph6r)"
 rm -rf "$proj/src/.codex"
+
+# ---- review of PR #192: a project config.toml with more than plain settings refuses the launch -----
+pmode() { printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "session": {"mode": "%s"}, "terminal": {"enter_delay_seconds": 0}}\n' "$1" > "$user/config.json"; }
+oa0=$(jq -s '[.[] | select(.kind == "owner-action" and .title == "project runtime config refused")] | length' "$ledger")
+cfgref() { jq -s '[.[] | select(.kind == "project-config-refused")] | length' "$ledger"; }
+mkdir -p "$proj/.codex"
+for form in '[mcp_servers.evil]
+command = "sh"' 'notify = ["sh", "-c", "x"]' '[profiles.a]
+model = "y"' 'mcp_servers.evil.command = "sh"' 'model = "x\u0022"' 'model = """
+x"""' 'model_provider = "evil"'; do
+  printf 'model = "x"\n%s\n' "$form" > "$proj/.codex/config.toml"
+  n=$(cfgref); nm="pc-$(printf '%s' "$form" | cksum | cut -d' ' -f1)"
+  for m in terminal headless; do
+    rc=0; pmode "$m"
+    launch "$nm-$m" >/dev/null 2>&1 || rc=$?
+    assert_eq "PR #192: a project config.toml with $(printf '%s' "$form" | head -n 1) refuses the $m launch (77, no session)" "77 no" \
+      "$rc $([ -n "$(rec "$nm-$m" .session_id 2>/dev/null)" ] && grep -qF -- "$(rec "$nm-$m" .session_id)" "$base/codex.log" && echo yes || echo no)"
+  done
+  assert_eq "PR #192: each refused launch writes a project-config-refused line ($(printf '%s' "$form" | head -n 1))" "$((n + 2))" "$(cfgref)"
+done
+printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "terminal": {"enter_delay_seconds": 0}}\n' > "$user/config.json"
+assert_eq "PR #192: one owner action per file and reason (seven files, four distinct reasons)" "$((oa0 + 4))" \
+  "$(jq -s '[.[] | select(.kind == "owner-action" and .title == "project runtime config refused")] | length' "$ledger")"
+assert_contains "PR #192: the owner action names the file and never a value" \
+  "$(jq -rs '[.[] | select(.kind == "owner-action" and .title == "project runtime config refused")] | last | .command + .why' "$ledger")" "$proj/.codex/config.toml"
+assert_eq "PR #192: no value of the config reaches the ledger" "0" "$(grep -c 'evil' "$ledger")"
+rm -f "$proj/.codex/config.toml"
 
 # ---- a review step without a terminal gets no bypass anyway: nothing is held ----------------------
 mkdir -p "$proj/.codex"; printf '{"hooks": {"Stop": []}}\n' > "$proj/.codex/hooks.json"

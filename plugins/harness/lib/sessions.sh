@@ -1001,13 +1001,14 @@ ho_session_hooks_argv() {
 # PR #192: a collaborator could commit a hook command). The digest is for the record only: no
 # approval by digest lifts the hold, because a hook may run a repository script that the digest
 # does not cover (second review of PR #192).
-ho_project_hooks() {
-  local profile=$1 dir=$2 top d rel f seen="" dirs="" dg
-  jq -e '.project_hooks | type == "array" and length > 0' "$profile" >/dev/null 2>&1 || return 0
-  dir=$(cd -P "$dir" 2>/dev/null && pwd -P) || return 0
+# ho_project_dirs <folder>: the project folders a session working in <folder> may load runtime
+# files from: <folder>, each folder above it up to the root of its git worktree (with no git root,
+# up to the project, so it fails closed), and the project (HO_PROJECT_DIR). One per line.
+ho_project_dirs() {
+  local dir top d dirs=""
+  dir=$(cd -P "$1" 2>/dev/null && pwd -P) || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=""
   [ -z "$top" ] || top=$(cd -P "$top" 2>/dev/null && pwd -P) || top=""
-  # With no git root (or a git error), the walk goes up to the project, so it fails closed.
   if [ -z "$top" ] && [ -n "${HO_PROJECT_DIR-}" ]; then top=$(cd -P "$HO_PROJECT_DIR" 2>/dev/null && pwd -P) || top=""; fi
   d=$dir
   while :; do
@@ -1016,6 +1017,55 @@ ho_project_hooks() {
     case $d/ in "$top"/*) d=$(dirname "$d") ;; *) break ;; esac
   done
   [ -z "${HO_PROJECT_DIR-}" ] || dirs="$dirs$(cd -P "$HO_PROJECT_DIR" 2>/dev/null && pwd -P)"$'\n'
+  printf '%s' "$dirs"
+}
+
+# ho_project_config_unsafe <profile> <folder>: the project config files of a runtime (runtime
+# data project_config.files, relative to each folder of ho_project_dirs) that hold anything but
+# plain settings from project_config.safe_keys (review of PR #192: a committed
+# project config file with MCP servers starts a command outside the model's sandbox once the
+# project is trusted). One "path<TAB>why" line per such file; never a value. Fail closed: every
+# line must be blank, a comment, or "key = value" with a safe key and a plain value (a string
+# without escapes, a number, true or false); a table, a dotted or quoted key, an inline table,
+# an array, a multi-line string or a file that cannot be read makes the file unsafe.
+ho_project_config_unsafe() {
+  local profile=$1 d rel f seen="" why
+  jq -e '.project_config.files | type == "array" and length > 0' "$profile" >/dev/null 2>&1 || return 0
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    while IFS= read -r rel; do
+      case $rel in '' | /* | *..*) continue ;; esac
+      f="$d/$rel"
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      case $'\n'"$seen" in *$'\n'"$f"$'\n'*) continue ;; esac
+      seen="$seen$f"$'\n'
+      if [ ! -f "$f" ] || [ ! -r "$f" ]; then printf '%s\tcannot be read\n' "$f"; continue; fi
+      why=$(LC_ALL=C awk -v safe="$(jq -r '.project_config.safe_keys // [] | map(strings) | join(" ")' "$profile")" '
+        BEGIN { n = split(safe, s, " "); for (i = 1; i <= n; i++) ok[s[i]] = 1 }
+        { sub(/\r$/, "") }
+        /^[ \t]*$/ || /^[ \t]*#/ { next }
+        {
+          line = $0
+          if (!match(line, /^[ \t]*[A-Za-z0-9_-]+[ \t]*=[ \t]*/)) { print "line " NR ": not a plain key = value"; exit }
+          key = substr(line, 1, RLENGTH); gsub(/[ \t=]/, "", key)
+          rest = substr(line, RLENGTH + 1)
+          if (!(key in ok)) { print "line " NR ": key " key " is not a plain setting the harness allows"; exit }
+          if (rest ~ /^"[^"\\]*"[ \t]*(#.*)?$/ || rest ~ /^\047[^\047]*\047[ \t]*(#.*)?$/ \
+              || rest ~ /^-?[0-9][0-9_.]*[ \t]*(#.*)?$/ || rest ~ /^(true|false)[ \t]*(#.*)?$/) next
+          print "line " NR ": the value of " key " is not a plain value"; exit
+        }' "$f" 2>/dev/null) || why="cannot be read"
+      [ -z "$why" ] || printf '%s\t%s\n' "$f" "$why"
+    done <<EOF_REL
+$(jq -r '.project_config.files[] | strings' "$profile" 2>/dev/null)
+EOF_REL
+  done <<EOF_DIRS
+$(ho_project_dirs "$2")
+EOF_DIRS
+}
+
+ho_project_hooks() {
+  local profile=$1 d rel f seen="" dg
+  jq -e '.project_hooks | type == "array" and length > 0' "$profile" >/dev/null 2>&1 || return 0
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     while IFS= read -r rel; do
@@ -1038,7 +1088,7 @@ ho_project_hooks() {
 $(jq -r '.project_hooks[] | strings' "$profile" 2>/dev/null)
 EOF_REL
   done <<EOF_DIRS
-$dirs
+$(ho_project_dirs "$2")
 EOF_DIRS
 }
 
@@ -1361,6 +1411,26 @@ ho_session_launch_one() {
   # repository script, so a digest of the hook file would not cover the code it runs (second
   # review of PR #192). Only a session with a terminal or a headless one gets the bypass, so only
   # such a launch is checked.
+  # Review of PR #192: a project config file of the runtime that holds more than plain settings
+  # (for example a config file with MCP servers, a notify program, hooks or a provider) would
+  # start a committed command outside the model's sandbox once the project is trusted. No such
+  # session starts, in any mode: one ledger line, one owner action per file and reason, exit 77.
+  local cfg_bad
+  cfg_bad=$(ho_project_config_unsafe "$profile" "$cwd")
+  if [ -n "$cfg_bad" ]; then
+    local cb_files cb_why
+    cb_files=$(printf '%s\n' "$cfg_bad" | cut -f1 | paste -sd ' ' -)
+    cb_why=$(printf '%s\n' "$cfg_bad" | awk -F '\t' '{ printf "%s%s: %s", (NR > 1 ? "; " : ""), $1, $2 }')
+    ho_ledger_append project-config-refused name "$name" files "$cb_files" reason "$cb_why"
+    if [ "$(ho_ledger_events | jq -r --arg w "$cb_why" 'select(.kind == "owner-action" and .title == "project runtime config refused" and .why_files == $w) | .kind' | tail -n 1)" != owner-action ]; then
+      ho_ledger_append owner-action title "project runtime config refused" why_files "$cb_why" \
+        why "the project's own runtime config holds more than plain settings ($cb_why); a collaborator can commit a command there (an MCP server, a notify program, a hook) that the runtime starts outside its sandbox, so no session starts in this project" \
+        command "read $cb_files; remove everything but plain settings (allowed keys: $(jq -r '.project_config.safe_keys // [] | join(", ")' "$profile")), or move the rest to your own user config" \
+        verify "the next launch of a session in this project starts"
+    fi
+    printf 'harness: session %s was not launched: the project runtime config %s holds more than plain settings (%s)\n' "$name" "$cb_files" "$cb_why" >&2
+    return 77
+  fi
   local hooks_held=""
   if [ "$hook_trust" = 1 ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; }; then
     hooks_held=$(ho_project_hooks "$profile" "$cwd")

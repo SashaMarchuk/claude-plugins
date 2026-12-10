@@ -325,6 +325,11 @@
     "{project}/.codex/hooks.json"
   ],
   "_comment_project_hooks": "Review of PR #192: the project's own Codex hook files, relative to each project folder a session may load them from (its working folder, each folder above it up to its git worktree root, and the project). --dangerously-bypass-hook-trust would run them unreviewed, and a collaborator can commit them, so a session whose folders have one never gets the bypass (argv.hook_trust). There is no approval by digest: a hook may call a repository script that no digest of the hook file covers. A .toml file counts when it names hooks. Codex then shows its hook review, which the harness never answers (an owner action).",
+  "_comment_project_config": "Review of PR #192: Codex loads the project's own .codex/config.toml once the project is trusted, and its mcp_servers (and notify, hooks, model providers and the like) start commands outside the model's sandbox, which a collaborator can commit. No session starts in a folder whose chain holds such a file with anything but plain settings: every line must be blank, a comment or key = plain value with a key from safe_keys (lib/sessions.sh ho_project_config_unsafe; exit 77, one owner action). Fail closed: a table, a dotted or quoted key, an array or an inline table refuses the launch.",
+  "project_config": {
+    "files": [".codex/config.toml"],
+    "safe_keys": ["service_tier", "model", "model_reasoning_effort", "model_reasoning_summary", "model_verbosity"]
+  },
   "project_hooks": [
     ".codex/hooks.json",
     ".codex/config.toml"

@@ -25,18 +25,21 @@ HO_TEST_WORK=$(cd -P "$PWD" && pwd)
 # test of another suite run at the same time (home#186: t_codex_limits ended by SIGTERM in the
 # middle of a check). Always returns 0.
 ho_test_kill() {
-  local p=${1-} cmd w=$HO_TEST_WORK sid cwd
+  local p=${1-} cmd w=$HO_TEST_WORK sid cwd f
   case $p in '' | *[!0-9]*) return 0 ;; esac
   cmd=$(ps -ww -o command= -p "$p" 2>/dev/null) || return 0
   case $cmd in
     *"$w"* | *"${w#/private}"*) kill "$p" 2>/dev/null || true; return 0 ;;
   esac
-  for sid in $(cat "$w"/proj/.harness/runs/*/sessions/*.json 2>/dev/null | jq -r '.session_id // empty' 2>/dev/null); do
+  # One file at a time: a test may write a broken record on purpose, and one bad file must not
+  # hide the IDs of the others. Every read here may fail under "set -e -o pipefail" (this runs in
+  # the EXIT trap too), so each one ends in "|| true".
+  for sid in $(for f in "$w"/proj/.harness/runs/*/sessions/*.json; do jq -r 'objects | .session_id // empty' "$f" 2>/dev/null || true; done); do
     case $cmd in *"$sid"*) kill "$p" 2>/dev/null || true; return 0 ;; esac
   done
   # A runtime whose command line names neither (a new Codex session) runs in a folder of the test.
   [ -x /usr/sbin/lsof ] || return 0
-  cwd=$(/usr/sbin/lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+  cwd=$( { /usr/sbin/lsof -a -p "$p" -d cwd -Fn 2>/dev/null || true; } | sed -n 's/^n//p' | head -n 1) || cwd=""
   case $cwd in
     "$w" | "$w"/* | "${w#/private}" | "${w#/private}"/*) kill "$p" 2>/dev/null || true ;;
   esac

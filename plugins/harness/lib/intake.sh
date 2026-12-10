@@ -232,11 +232,33 @@ ho_in_ctx_fence_filter() {
     l ~ /(begin|end)[^a-z]*(ticket[^a-z]*data|project[^a-z]*files)/ { print "[file-text] " $0; next } { print }'
 }
 
-# ho_in_context: the ticket text on stdin; prints the fenced project files, or nothing.
+# ho_in_ctx_bound: 0 when the people whose text reaches the judge may select project files
+# (review of PR #192). The judge sees the title and description a writer's ready label approved
+# and only the comments of writers, but writers of the tracker: so the tracker must be the
+# project's own repository (its origin on the code host), or the local tracker of the project.
+# A separate tracker, or an adapter whose tracker is no code host, gets no project files: a
+# tracker writer without access to the project could name any tracked file, and the judge's
+# questions and brief go back to the tracker.
+ho_in_ctx_bound() {
+  local url r
+  [ -n "${HO_TK_SOURCE-}" ] || ho_tk_settings >/dev/null 2>&1 || return 1
+  case ${HO_TK_SOURCE-} in
+    local) return 0 ;;
+    github)
+      url=$(git -C "$HO_PROJECT_DIR" remote get-url origin 2>/dev/null) || return 1
+      r=$(ho_tk_remote_repo "$url") || return 1
+      [ "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "${HO_TK_REPO-}" | tr '[:upper:]' '[:lower:]')" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# ho_in_context: the ticket text on stdin; prints the fenced project files, or nothing (also
+# when the tracker is not the project's own, ho_in_ctx_bound).
 ho_in_context() {
   local text commit tracked changes ids paths ch id f specs blk out="" total=0 left="" piece label n seen=""
   text=$(cat)
   [ -n "${HO_PROJECT_DIR-}" ] || return 0
+  ho_in_ctx_bound || return 0
   commit=$(ho_in_ctx_commit)
   [ -n "$commit" ] || return 0
   # Regular files tracked at that commit (mode 100644 or 100755; a link is 120000).
@@ -374,8 +396,15 @@ ho_in_judge() {
 
 The comments above are in order; where a later comment of a person changes the description or an earlier comment, the later one holds. Build the brief from the description changed by those comments."
   # The project text the ticket names, read by the harness (ho_in_context).
-  local ctx
-  ctx=$(printf '%s\n' "$ticket" | ho_in_context) || ctx=""
+  local ctx=""
+  if ! ho_in_ctx_bound; then
+    # Once per ticket: the judge got no project files, and why.
+    jq -e --arg t "$id" 'select(.kind == "readiness-context-off" and .ticket == $t)' "$HO_RUN_DIR/ledger.jsonl" >/dev/null 2>&1 \
+      || ho_ledger_append readiness-context-off ticket "$id" reason "the tracker is not the project's own repository, so no ticket text selects project files"
+  elif ! ho_tk_gh || { [ -f "$bt.body" ] && [ -f "$bt.title" ]; }; then
+    # On GitHub only the bound revision (a writer's ready label approved it) selects files.
+    ctx=$(printf '%s\n' "$ticket" | ho_in_context) || ctx=""
+  fi
   prompt=$(
     while IFS= read -r line || [ -n "$line" ]; do
       case $line in

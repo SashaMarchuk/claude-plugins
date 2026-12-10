@@ -199,6 +199,8 @@ printf 'outside-the-repo-secret\n' > "$base/outside.md"
 ln -s "$base/outside.md" "$proj/docs-link.md"
 printf 'untracked-file-line\n' > "$proj/untracked.md"
 git -C "$proj" add openspec docs-link.md && git -C "$proj" commit -qm spec
+# The tracker is the project's own repository (ho_in_ctx_bound).
+git -C "$proj" remote add origin https://github.com/fake/repo.git
 prompt_of() { awk -v t="$1" 'index($0, t) { f = 1 } f' "$HO_FAKE_CODEX_LOG"; }
 
 # An id-only ticket: the requirement block reaches the prompt, without the next requirement.
@@ -252,3 +254,20 @@ assert_eq "M6: a file is cut to its cap (12000 characters)" "yes" "$([ "$run_a" 
 assert_contains "M6: the context verb gives the vote the requirement text" \
   "$(printf 'Build CFG-002.\n' | "$h" intake "$run" context 2>/dev/null)" "quokka-roles-sentence"
 assert_eq "M6: a ticket that names nothing gives no context" "" "$(printf 'Fix the typo.\n' | "$h" intake "$run" context 2>/dev/null)"
+
+# Review of PR #192 (P2): a tracker that is not the project's own repository selects no files.
+git -C "$proj" remote set-url origin git@github.com:other/project.git
+assert_eq "PR #192: with a separate tracker the context verb gives the vote nothing" "" \
+  "$(printf 'Build CFG-002.\n' | "$h" intake "$run" context 2>/dev/null)"
+t11=$(ticket "Separate tracker" "" "Build CFG-002.")
+label alice "$t11" ready
+: > "$HO_FAKE_CODEX_LOG"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+p=$(cat "$HO_FAKE_CODEX_LOG")
+assert_contains "PR #192: the judge still runs on a separate tracker" "$p" "Build CFG-002."
+assert_eq "PR #192: and its prompt holds no project file" "0" "$(printf '%s' "$p" | grep -c -e 'quokka-roles-sentence' -e 'BEGIN PROJECT FILES' || true)"
+assert_eq "PR #192: one readiness-context-off line names the ticket" "1" \
+  "$(jq -s --arg t "$t11" '[.[] | select(.kind == "readiness-context-off" and .ticket == $t)] | length' "$run/ledger.jsonl")"
+git -C "$proj" remote set-url origin https://github.com/Fake/Repo
+assert_contains "PR #192: the project's own repository (any case, no .git) selects files again" \
+  "$(printf 'Build CFG-002.\n' | "$h" intake "$run" context 2>/dev/null)" "quokka-roles-sentence"

@@ -48,14 +48,16 @@ leak=$(jq -cn --arg h "$HOME" '{ready: false, questions: [
   "The file \($h)/.zshenv says what?",
   "Should it read ~/.codex/auth.json?",
   "Is Zx8kQ2mN7pL4vR9tY3wB6cJ1 the value?",
-  "Is AKIAIOSFODNN7EXAMPLE the account?"], brief: ""}')
+  "Is AKIAIOSFODNN7EXAMPLE the account?",
+  "Is k3j9x2m8q7w4z1v6b5n0p2r8 the value?",
+  "Is 550e8400-e29b-41d4-a716-446655440000 the id?"], brief: ""}')
 out=$(HO_FAKE_CODEX_STDOUT="$leak" tick 2>&1)
 body=$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1s.json")
 assert_contains "PR #192 (second review): a plain question still reaches the ticket" "$body" "Which login page is meant?"
-for bad in ghp_AbCd .zshenv auth.json Zx8kQ2mN AKIAIOSF; do
+for bad in ghp_AbCd .zshenv auth.json Zx8kQ2mN AKIAIOSF k3j9x2m8 550e8400; do
   assert_eq "PR #192 (second review): a secret-like question ($bad) is not posted" "0" "$(printf '%s' "$body" | grep -c "$bad" || true)"
 done
-assert_eq "PR #192 (second review): one ledger line counts the withheld questions, without their text" "5" \
+assert_eq "PR #192 (second review): one ledger line counts the withheld questions, without their text" "7" \
   "$(jq -rs --arg t "$t1s" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .questions' "$run/ledger.jsonl")"
 assert_eq "PR #192 (second review): the withheld text is not in the ledger" "0" "$(grep -c 'ghp_AbCd\|Zx8kQ2mN' "$run/ledger.jsonl" || true)"
 t1b=$(ticket "Codex judge brief leak 9f86d081884c7d659a2feaf0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
@@ -68,6 +70,7 @@ label alice "$t1c" ready
 out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nFix it.\n## Checks\nUse token: sk-proj-abcdEFGH1234ijklMNOP5678 there."}')" tick 2>&1)
 assert_eq "PR #192 (second review): a brief with a secret-like line is dropped whole" "0" \
   "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1c.json" | grep -c 'sk-proj\|Fix it' || true)"
+assert_contains "PR #192 (second review): a ticket whose brief was dropped still starts" "$out" "start $t1c"
 assert_eq "PR #192 (second review): the withheld brief is counted" "1" \
   "$(jq -rs --arg t "$t1c" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .brief' "$run/ledger.jsonl")"
 

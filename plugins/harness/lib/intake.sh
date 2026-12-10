@@ -217,8 +217,8 @@ HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9
 # github_pat_, xox?-, AKIA/ASIA, AIza, glpat-, npm_, a JWT, "token: <value>" and the like), a
 # path under the home folder (the home path itself, ~/, /Users/<name>, /home/<name>, /root/) or
 # a credential file name (.ssh/, id_rsa, .aws/credentials, .netrc, auth.json, .git-credentials),
-# or a high-entropy word: 20 or more of [A-Za-z0-9+=_-] with upper case, lower case and digits
-# and at least 3.5 bits per character, or 32 or more hex digits. A high-entropy word that is in
+# or a high-entropy word: 20 or more of [A-Za-z0-9+=_-] with letters and digits and at least
+# 3.5 bits per character, 32 or more hex digits, or a UUID. A high-entropy word that is in
 # the ticket text itself ($ticket) is allowed, so a commit hash the ticket names stays.
 HO_IN_JQ_SECRET='def entropy: explode as $c | ($c | length) as $n | [$c | group_by(.)[] | (length / $n) | . * (log / (2 | log))] | (add // 0) | -.;
 def secretish($ticket; $home):
@@ -231,7 +231,8 @@ def secretish($ticket; $home):
   or test("\\.ssh/|id_(rsa|dsa|ecdsa|ed25519)\\b|\\.aws/credentials|\\.netrc\\b|auth\\.json|\\.git-credentials")
   or ([scan("[A-Za-z0-9+=_-]{20,}")
       | select(. as $w | $ticket | contains($w) | not)
-      | select(test("^[0-9a-fA-F]{32,}$") or (test("[A-Z]") and test("[a-z]") and test("[0-9]") and entropy >= 3.5))]
+      | select(test("^[0-9a-fA-F]{32,}$") or test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          or (test("[A-Za-z]") and test("[0-9]") and entropy >= 3.5))]
       | length > 0);
 '
 ho_in_judge() {

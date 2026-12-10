@@ -145,3 +145,14 @@ mkdir -p "$proj/.codex"; printf '{"hooks": {}}\n' > "$proj/.codex/hooks.json"
 n_held=$(held)
 launch ph10 >/dev/null 2>&1 || true
 assert_eq "PR #192: with the bypass off there is no bypass and no held line" "no $n_held" "$(bypass ph10) $(held)"
+
+# ---- headless: no hook review exists, so the owner action says to remove the hooks -------------
+printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "session": {"mode": "headless"}, "terminal": {"enter_delay_seconds": 0}}\n' > "$user/config.json"
+printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "timeout": 2}]}]}}\n' > "$proj/.codex/hooks.json"
+n_held=$(held)
+HO_FAKE_CODEX_EXEC_SESSION=1 launch phh >/dev/null 2>&1 || true
+assert_eq "PR #192: a headless launch with project hooks writes a held line" "$((n_held + 1))" "$(held)"
+assert_eq "PR #192: a headless launch with project hooks gets no bypass" "0" \
+  "$(grep -F -- "$(rec phh .session_id)" "$base/codex.log" | grep -c -- --dangerously-bypass-hook-trust || true)"
+assert_contains "PR #192 (second review): the headless owner action says there is no hook review to answer" \
+  "$(jq -rs '[.[] | select(.kind == "owner-action" and .title == "project hooks need your review")] | last | .command' "$ledger")" "remove the project hooks, or run this project in terminals"

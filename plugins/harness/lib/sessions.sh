@@ -1481,7 +1481,16 @@ ho_session_launch_one() {
   # Project hooks found (above): one ledger line per launch, naming the files and their digests
   # (never their commands), and one owner action per set of file contents.
   if [ -n "$hooks_held" ]; then
-    local held_files held_digests
+    local held_files held_digests held_cmd held_verify
+    # A headless session (codex exec) shows no hook review: without the bypass it runs no hook
+    # at all, so the person's step is to remove or move the project hooks.
+    if [ -n "$headless" ]; then
+      held_cmd="read $held_files; a headless session runs no project hook without the bypass, and its liveness hooks do not run either; remove the project hooks, or run this project in terminals to answer the runtime's hook review"
+      held_verify="the next launch has no hook-trust-held line"
+    else
+      held_cmd="read $held_files and every script its hooks call, then answer the runtime's hook review in session $name; or remove the project hooks"
+      held_verify="session $name runs past the hook review"
+    fi
     held_files=$(printf '%s\n' "$hooks_held" | cut -f1 | paste -sd ' ' -)
     held_digests=$(printf '%s\n' "$hooks_held" | cut -f2 | paste -sd ' ' -)
     ho_ledger_append hook-trust-held name "$name" files "$held_files" digests "$held_digests" \
@@ -1489,8 +1498,7 @@ ho_session_launch_one() {
     if [ "$(ho_ledger_events | jq -r --arg d "$held_digests" 'select(.kind == "owner-action" and .title == "project hooks need your review" and .digests == $d) | .kind' | tail -n 1)" != owner-action ]; then
       ho_ledger_append owner-action title "project hooks need your review" files "$held_files" digests "$held_digests" \
         why "the project has its own runtime hooks, which a collaborator can commit, and a hook may call any script in the repository; the harness never runs them without the runtime's own hook review" \
-        command "read $held_files and every script its hooks call, then answer the runtime's hook review in session $name; or remove the project hooks" \
-        verify "session $name runs past the hook review"
+        command "$held_cmd" verify "$held_verify"
     fi
   elif [ "$hook_trust" = 1 ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; } && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
       and .title == "project hooks need your review") | .kind' | tail -n 1)" = owner-action ]; then

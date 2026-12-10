@@ -86,6 +86,10 @@ ho_rt_check() {
       "argv.effort, argv.hook_trust, noninteractive.effort, argv.tier and noninteractive.tier must be argument lists"
     elif has("sandbox") and ((.sandbox | type) != "object" or (.sandbox | to_entries | any(.value | strs | not))) then
       "sandbox must map names to argument lists"
+    elif has("sandbox_features") and ((.sandbox_features | type) != "object"
+      or ([.sandbox_features.list, .sandbox_features.flag, .sandbox_features.off] | any(strs | not))
+      or (.sandbox_features.required != null and (.sandbox_features.required | strs | not))) then
+      "sandbox_features needs list, flag and off as argument lists, and required as a list of names"
     elif has("headless") and ((.headless | type) != "object"
       or ([.headless.session_id_prefix, .headless.header_mark] | any(. != null and (line | not)))
       or (.headless.resume_target != null and (.headless.resume_target | strs | not))
@@ -114,6 +118,46 @@ ho_rt_check() {
   [ -z "$why" ] || { printf 'harness: runtime profile %s is not valid: %s\n' "$f" "$why" >&2; exit "$HO_EXIT_FLOW"; }
 }
 
+# ho_rt_feature_flags <profile>: the feature switches of sandbox.reduced-tools as a JSON list of
+# arguments (second review of PR #192). A profile without sandbox_features gives []. The
+# runtime's own feature list (the command, then sandbox_features.list; the first word of each
+# line) is read once per run, with a 30 s limit, and kept in <run>/runtime-features/<label>.txt;
+# an empty or failed read is not kept, so the next call reads again. Each name of
+# sandbox_features.off that the runtime lists becomes sandbox_features.flag with {feature}; an
+# unknown name is left out, because the runtime refuses one. Exit 3, with HO_RT_FEAT_MISSING
+# (space-separated names), when a name of sandbox_features.required is not listed: then nothing
+# that needs those switches may run (fail closed).
+ho_rt_feature_flags() {
+  local prof=$1 label cache="" known="" tmp i=0 f miss=""
+  HO_RT_FEAT_MISSING=""
+  jq -e '.sandbox_features | type == "object"' "$prof" >/dev/null 2>&1 || { echo '[]'; return 0; }
+  label=$(basename "$prof" .json)
+  [ -z "${HO_RUN_DIR-}" ] || cache="$HO_RUN_DIR/runtime-features/$label.txt"
+  if [ -n "$cache" ] && [ -s "$cache" ]; then
+    known=$(cat "$cache")
+  else
+    tmp=$(mktemp "${TMPDIR:-/tmp}/ho-features.XXXXXX") || return 3
+    local -a cmd=()
+    while IFS= read -r -d '' f; do cmd+=("$f"); done < <(jq -j '[.command] + .sandbox_features.list | .[] | ., "\u0000"' "$prof")
+    ( ho_group_start "${cmd[@]}" < /dev/null > "$tmp" 2>/dev/null
+      pid=$HO_GROUP_PID
+      while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done
+      if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; exit 124; fi
+      wait "$pid" ) && known=$(LC_ALL=C sed -n 's/^\([a-z0-9_][a-z0-9_.]*\)[[:space:]].*/\1/p' "$tmp")
+    rm -f "$tmp"
+    if [ -n "$known" ] && [ -n "$cache" ]; then
+      { mkdir -p "$(dirname "$cache")" && printf '%s\n' "$known" | ho_atomic_write "$cache"; } || true
+    fi
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    printf '%s\n' "$known" | grep -qxF -- "$f" || miss="$miss $f"
+  done < <(jq -r '.sandbox_features.required // [] | .[] | strings' "$prof")
+  if [ -n "$miss" ]; then HO_RT_FEAT_MISSING=${miss# }; return 3; fi
+  jq -c --arg k "$known" '($k | split("\n")) as $ks | .sandbox_features.flag as $fl
+    | [.sandbox_features.off[] | strings | . as $f | select($ks | index([$f]) != null) | $fl[] | gsub("\\{feature\\}"; $f)]' "$prof"
+}
+
 # ho_rt_toolless_argv <profile> <session-id> <model> <effort> <prompt> <none 0|1>: the command
 # line of a check that runs without a terminal and on untrusted text (the readiness judge, the
 # path vote, the permission-prompt analysis), NUL-separated: the command, noninteractive.argv,
@@ -122,13 +166,20 @@ ho_rt_check() {
 # sandbox.no-tools (with <none> 1 or none in the profile: sandbox.reduced-tools, else nothing),
 # and the prompt. One builder for all three (home#186 D2).
 # [tier]: the role's service tier (noninteractive.tier, D86); none when empty or not in the profile.
+# With the reduced tools of a profile that has sandbox_features, the feature switches the
+# installed runtime knows (ho_rt_feature_flags) follow them; a required one it does not know
+# gives no command line at all (exit 3, fail closed).
 ho_rt_toolless_argv() {
-  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" --arg t "${7-}" '
+  local feat='[]'
+  if [ "$6" = 1 ] || ! jq -e '.sandbox["no-tools"] | type == "array"' "$1" >/dev/null 2>&1; then
+    feat=$(ho_rt_feature_flags "$1") || return 3
+  fi
+  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" --arg t "${7-}" --argjson feat "$feat" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
     + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
     + (if $e == "" then [] else ((.noninteractive.effort // []) | map(gsub("\\{effort\\}"; $e))) end)
     + (if $t == "" then [] else ((.noninteractive.tier // []) | map(gsub("\\{tier\\}"; $t))) end)
-    + (if $none == "1" or (.sandbox["no-tools"] | type) != "array" then (.sandbox["reduced-tools"] // []) else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
+    + (if $none == "1" or (.sandbox["no-tools"] | type) != "array" then (.sandbox["reduced-tools"] // []) + $feat else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$1"
 }
 

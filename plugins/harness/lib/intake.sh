@@ -1175,6 +1175,30 @@ ho_in_free_workers() {
 }
 
 # ---- tick and poll ---------------------------------------------------------------------------
+# ho_in_features_gate: 0 when the readiness judge can run with its tool switches; else 1, after
+# printing "features-missing <names>" and writing the owner action (once per set of names).
+ho_in_features_gate() {
+  local prof last title="runtime tool switches missing"
+  prof=$(ho_runtime_profile 2>/dev/null) || return 0
+  jq -e '.sandbox["no-tools"] | type == "array"' "$prof" >/dev/null 2>&1 && return 0
+  last=$(ho_ledger_events | jq -c --arg t "$title" 'select((.kind == "owner-action" or .kind == "owner-action-resolved") and .title == $t)' | tail -n 1)
+  if ho_rt_feature_flags "$prof" >/dev/null; then
+    if [ "$(printf '%s' "$last" | jq -r '.kind // ""' 2>/dev/null)" = owner-action ]; then
+      ho_ledger_append owner-action-resolved title "$title"
+    fi
+    return 0
+  fi
+  [ -n "$HO_RT_FEAT_MISSING" ] || HO_RT_FEAT_MISSING=unknown
+  if [ "$(printf '%s' "$last" | jq -r 'if .kind == "owner-action" then .missing else "" end' 2>/dev/null)" != "$HO_RT_FEAT_MISSING" ]; then
+    ho_ledger_append owner-action title "$title" missing "$HO_RT_FEAT_MISSING" \
+      why "the installed $(basename "$prof" .json) does not list the feature(s) $HO_RT_FEAT_MISSING, which the readiness judge must switch off to read untrusted ticket text; no ticket is taken until then" \
+      command "check the feature names with the runtime's feature list (sandbox_features in runtimes/$(basename "$prof" .json).json), update the harness or the runtime, then start a new run" \
+      verify "the next intake tick takes tickets again"
+  fi
+  echo "features-missing $HO_RT_FEAT_MISSING"
+  return 1
+}
+
 ho_in_tick() {
   local max="" interval wait age mtime ids id free started=0 rc=0
   while [ $# -gt 0 ]; do
@@ -1216,6 +1240,11 @@ ho_in_tick() {
     return 69
   fi
   ho_in_record 0 || return 1
+  # Second review of PR #192: on a runtime with no no-tools mode, the judge needs its tool
+  # switches (ho_rt_feature_flags). When the installed runtime lacks a required one, no ticket
+  # is taken: the tickets stay ready, and one owner action names the missing switch (fail
+  # closed, never a block of every ticket). It is resolved once the switches are there again.
+  if [ -n "$ids" ]; then ho_in_features_gate || return 0; fi
   free=$(ho_in_free_workers)
   [ -n "$max" ] && [ "$max" -lt "$free" ] && free=$max
   # Urgent tickets first (H-083, H-084, D3).

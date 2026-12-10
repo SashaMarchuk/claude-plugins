@@ -74,6 +74,47 @@ assert_contains "PR #192 (second review): a ticket whose brief was dropped still
 assert_eq "PR #192 (second review): the withheld brief is counted" "1" \
   "$(jq -rs --arg t "$t1c" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .brief' "$run/ledger.jsonl")"
 
+# Second review of PR #192: only the feature switches the installed Codex lists are passed (an
+# unknown --disable name stops codex exec). The list is read once per run and kept in the run
+# folder. A missing required switch (the shell, the exec tool) takes no ticket: the ticket stays
+# ready, and one owner action names the switch.
+feats_calls() { grep -c '^features	list$' "$HO_FAKE_CODEX_LOG" || true; }
+assert_eq "PR #192 (second review): the feature list was read once in this run" "1" "$(feats_calls)"
+assert_contains "PR #192 (second review): the feature list is kept in the run folder" "$(cat "$run/runtime-features/codex.txt")" "shell_tool"
+rm -f "$run/runtime-features/codex.txt"
+t1f=$(ticket "Codex judge, a Codex without apps")
+label alice "$t1f" ready
+out=$(HO_FAKE_CODEX_FEATURES="shell_tool unified_exec code_mode_host plugins multi_agent hooks" HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "PR #192 (second review): a Codex that lacks an optional feature name still judges" "$out" "start $t1f"
+args=$(judge_args)
+assert_eq "PR #192 (second review): a feature name the installed Codex lacks is not passed" "" "$(printf '%s' "$args" | grep -o 'disable	apps	' || true)"
+assert_contains "PR #192 (second review): a listed feature is still switched off" "$args" "--disable	shell_tool	"
+rm -f "$run/runtime-features/codex.txt"
+t1m=$(ticket "Codex judge, a Codex without the shell switch")
+label alice "$t1m" ready
+n_exec=$(grep -c '^exec	' "$HO_FAKE_CODEX_LOG" || true)
+out=$(HO_FAKE_CODEX_FEATURES="unified_exec code_mode_host apps" tick 2>&1)
+assert_contains "PR #192 (second review): a missing required switch takes no ticket and says which" "$out" "features-missing shell_tool"
+assert_eq "PR #192 (second review): no judge runs without the required switch" "$n_exec" "$(grep -c '^exec	' "$HO_FAKE_CODEX_LOG" || true)"
+assert_eq "PR #192 (second review): the ticket stays ready" '["harness:ready"]' "$(labels "$t1m")"
+oa() { jq -s '[.[] | select(.kind == "owner-action" and .title == "runtime tool switches missing")]' "$run/ledger.jsonl"; }
+assert_eq "PR #192 (second review): one owner action names the missing switch" "1 shell_tool" "$(oa | jq -r 'length as $n | "\($n) \(.[0].missing)"')"
+out=$(HO_FAKE_CODEX_FEATURES="unified_exec code_mode_host apps" tick 2>&1)
+assert_eq "PR #192 (second review): a second tick writes no second owner action" "1" "$(oa | jq length)"
+rm -f "$run/runtime-features/codex.txt"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "PR #192 (second review): with the switch back the ticket is taken" "$out" "start $t1m"
+assert_eq "PR #192 (second review): and the owner action is resolved" "owner-action-resolved" \
+  "$(jq -rs '[.[] | select(.title == "runtime tool switches missing")] | last | .kind' "$run/ledger.jsonl")"
+rm -f "$run/runtime-features/codex.txt"
+t1u=$(ticket "Codex judge, a feature list that fails")
+label alice "$t1u" ready
+out=$(HO_FAKE_CODEX_FEATURES_EXIT=1 tick 2>&1 || true)
+assert_contains "PR #192 (second review): a feature list that cannot be read takes no ticket" "$out" "features-missing shell_tool unified_exec code_mode_host"
+assert_eq "PR #192 (second review): a failed read is not kept" "no" "$([ -e "$run/runtime-features/codex.txt" ] && echo yes || echo no)"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "PR #192 (second review): the next good read takes the ticket" "$out" "start $t1u"
+
 # D2: the judge takes the model flag from noninteractive.model, as the path vote does.
 mkdir -p "$user/runtimes"
 jq '.noninteractive.model = ["--model", "{model}"]' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/codex.json"

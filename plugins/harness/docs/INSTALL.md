@@ -26,7 +26,7 @@ Restart Claude Code, then check the engine at the Claude Code prompt:
 ! harness selftest
 ```
 
-Claude Code puts the plugin's `bin` folder on `PATH`, so `harness` works from any folder. The first line prints the version; the second prints `ISOLATION OK` when no 0.6.0 engine is in the way.
+Claude Code puts the plugin's `bin` folder on `PATH`, so `harness` works from any folder. The first line prints the version; the second prints `ISOLATION OK` when no 0.6.0 engine is in the way. When a folder on `PATH` holds 0.6.0 scripts, it prints one `ISOLATION FAIL` line per script, exits 65 and adds one `ISOLATION HINT` line per folder with a command that takes that folder off `PATH` in the current shell. A common case is the `bin` folder of an old harness version in the Claude Code plugin cache: Claude Code puts it on `PATH` while that version is enabled, a project-scope install included, and a shell or a Codex session started from that session inherits it. Uninstall that version with `/plugin` to stop it for good.
 
 ## 3. Configure a project
 

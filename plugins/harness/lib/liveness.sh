@@ -572,27 +572,26 @@ EOF_P
   # A settings file whose hooks were not checked is a finding too: its hooks may have no limit.
   local nu=0
   [ -z "$unread" ] || nu=$(printf '%s' "$unread" | grep -c '^  ')
-  # Review of PR #192: the project's own runtime hook files that the person has not approved by
-  # digest (ho_project_hooks_unapproved) are a finding too: a launch passes no hook trust
-  # bypass for them, so the runtime asks for its review. Paths and digests only, never commands.
-  local held="" nh=0 hf hd
-  if ! held=$(ho_project_hooks_unapproved "$profile" "$HO_PROJECT_DIR" 2>/dev/null); then
-    held="session.project_hooks_approved in the user config	is not a list of sha256 digests"
-  fi
+  # Review of PR #192: the project's own runtime hook files (ho_project_hooks) are a finding
+  # too: a launch passes no hook trust bypass for them, so the runtime asks for its review. There
+  # is no approval list (a hook may call a repository script that no digest covers), so such a
+  # project never reads "hooks OK". Paths and digests only, never commands.
+  local held nh=0 hf hd
+  held=$(ho_project_hooks "$profile" "$HO_PROJECT_DIR" 2>/dev/null) || held=""
   [ -z "$held" ] || nh=$(printf '%s\n' "$held" | grep -c .)
   if [ "$n" -eq 0 ] && [ "$nu" -eq 0 ] && [ "$nh" -eq 0 ]; then
     echo "hooks OK"
     return 0
   fi
   if [ "$nh" -gt 0 ]; then
-    printf 'harness: attention: project hooks the sessions may load are not approved; a session there gets no hook trust bypass and waits at the runtime'"'"'s hook review. Read each file, then add its sha256 digest to session.project_hooks_approved in your user config:\n' >&2
+    printf 'harness: attention: project hooks the sessions may load; a session there gets no hook trust bypass and waits at the runtime'"'"'s hook review. Read each file and every script its hooks call, then answer that review in the session:\n' >&2
     printf '%s\n' "$held" | while IFS=$'\t' read -r hf hd; do printf '  %s (sha256 %s)\n' "$hf" "$hd" >&2; done
     hf=$(printf '%s\n' "$held" | cut -f1 | paste -sd ' ' -)
     hd=$(printf '%s\n' "$held" | cut -f2 | paste -sd ' ' -)
     ho_ledger_append owner-action title "project hooks need your review" files "$hf" digests "$hd" \
-      why "$nh project hook file(s) the sessions may load are not approved; a collaborator can commit hook commands, so they are never run without a review" \
-      command "read each file named by: harness session <run> hooks-check; approve it by adding its sha256 digest to session.project_hooks_approved in your user config" \
-      verify "harness session <run> hooks-check prints hooks OK"
+      why "$nh project hook file(s) the sessions may load; a collaborator can commit hook commands, and a hook may call any script in the repository, so they never run without the runtime's own hook review" \
+      command "read each file named by: harness session <run> hooks-check, and every script its hooks call; answer the runtime's hook review in each session there, or remove the project hooks" \
+      verify "each session there runs past the hook review, or harness session <run> hooks-check prints hooks OK"
   fi
   [ -z "$unread" ] || printf 'harness: attention: settings that the sessions load could not be checked:\n%s' "$unread" >&2
   [ "$n" -eq 0 ] || printf 'harness: attention: %s hook(s) in the settings that the sessions will load have no time limit or one above %s s (design D42l); a hook that hangs can hold a session:\n%s' "$n" "$max" "$found" >&2

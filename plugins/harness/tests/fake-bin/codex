@@ -104,6 +104,8 @@ EOF_H
     # writes it into the rollout.
     [ -z "${HO_FAKE_CODEX_EXEC_RESET:-}" ] || jq -cn --argjson r "$HO_FAKE_CODEX_EXEC_RESET" '{type: "event_msg",
       payload: {type: "token_count", rate_limits: {limit_id: "codex", primary: {used_percent: 100, window_minutes: 10080, resets_at: $r}, secondary: null}}}' >> "$tr"
+    # The error event Codex writes into the rollout at the hit (runtime data limit_hit).
+    jq -cn --arg t "$$-$(date +%s)" '{timestamp: $t, type: "event_msg", payload: {type: "error", error: {codex_error_info: "usage_limit_exceeded", message: "You have hit your usage limit."}}}' >> "$tr"
     printf 'ERROR: You\xe2\x80\x99ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2099 6:18 PM.\n' >&2
     fx_hook Stop
     exit 1

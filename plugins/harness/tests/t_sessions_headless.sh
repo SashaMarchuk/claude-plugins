@@ -129,3 +129,36 @@ if [ -n "$plan" ]; then
     "$(printf '%s\n' "$plan" | jq -r .mode | sort -u | paste -sd ' ' -)"
   assert_eq "Headless: and notes each step as headless" headless "$(printf '%s\n' "$plan" | jq -r .note | sort -u | paste -sd ' ' -)"
 fi
+
+# ---- PR #192 review 4867593362: a next turn whose launch is refused for now keeps its queue ----------
+ucfg codex headless
+tid9=22222222-aaaa-4bbb-8ccc-000000000009
+HO_FAKE_CODEX_TID=$tid9 HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end9" launch hw9 >/dev/null 2>&1 || true
+sid9=$(rec hw9 .session_id)
+"$h" session "$run" deliver hw9 --id hlq-nine --text "keep this one" >/dev/null 2>&1 || true
+touch "$base/end9"
+wait_for ended hw9 || true
+"$h" state "$run" stop "test stop" >/dev/null 2>&1 || true
+"$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "Headless: a next-turn launch refused for now is recorded" 1 \
+  "$(jq -s '[.[] | select(.kind == "deliver-turn-failed" and .name == "hw9")] | length' "$ledger")"
+"$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "Headless: the next drain keeps the queued instruction (not dropped as task end)" "hlq-nine 0" \
+  "$(cat "$run/queue/$sid9" 2>/dev/null) $(jq -s '[.[] | select(.kind == "deliver-dropped" and .name == "hw9")] | length' "$ledger")"
+"$h" state "$run" resume >/dev/null 2>&1 || true
+out=$("$h" session "$run" turns 2>&1) || true
+assert_contains "Headless: once launching is allowed the held turn starts with the queued instruction" "$out" "DELIVERED id=hlq-nine"
+# A close of the held record by its task's end drops the queue as before.
+tid10=22222222-aaaa-4bbb-8ccc-000000000010
+HO_FAKE_CODEX_TID=$tid10 HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end10" launch hw10 >/dev/null 2>&1 || true
+sid10=$(rec hw10 .session_id)
+"$h" session "$run" deliver hw10 --id hlq-ten --text "x" >/dev/null 2>&1 || true
+touch "$base/end10"
+wait_for ended hw10 || true
+"$h" state "$run" stop "test stop" >/dev/null 2>&1 || true
+"$h" session "$run" turns >/dev/null 2>&1 || true
+"$h" session "$run" close hw10 >/dev/null 2>&1 || true
+"$h" state "$run" resume >/dev/null 2>&1 || true
+"$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "Headless: a close of the held record ends the hold; the queue is dropped as task end" "1" \
+  "$(jq -s '[.[] | select(.kind == "deliver-dropped" and .name == "hw10")] | length' "$ledger")"

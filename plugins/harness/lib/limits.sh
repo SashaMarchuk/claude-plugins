@@ -532,8 +532,15 @@ ho_limits_session_hit() {
   local -a marks=()
   while IFS= read -r line; do [ -z "$line" ] || marks+=(-e "$line"); done < <(jq -r '.line_marks // [] | .[] | strings' <<<"$spec")
   line=""
+  # A resumed launch reads only what it added to the transcript (transcript_offset, the size at
+  # its launch), never an earlier launch's hit; a file shorter than that is read whole.
+  local toff size
+  toff=$(jq -r '.transcript_offset // 0 | tostring' "$rec" 2>/dev/null) || toff=0
+  case $toff in '' | *[!0-9]*) toff=0 ;; esac
   if [ -n "$tr" ] && [ -f "$tr" ] && [ "${#marks[@]}" -gt 0 ]; then
-    line=$(grep -F "${marks[@]}" -- "$tr" 2>/dev/null \
+    size=$(wc -c < "$tr" | tr -d ' ')
+    [ "$size" -ge "$toff" ] 2>/dev/null || toff=0
+    line=$(tail -c +$((toff + 1)) -- "$tr" 2>/dev/null | grep -F "${marks[@]}" 2>/dev/null \
       | jq -R -c --argjson s "$spec" '(try fromjson catch null) | select(type == "object")
           | select(getpath($s.code_path) as $c | ($s.codes // []) | index([$c]) != null)' 2>/dev/null | tail -n 1) || line=""
     if [ -n "$line" ]; then

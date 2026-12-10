@@ -794,6 +794,23 @@ ho_session_live_pid() {
   return 0
 }
 
+# ho_session_transcript_size <session-id> <record>: the byte size of the transcript of the newest
+# other record of that session ID that knows its transcript folder; nothing when none is found.
+ho_session_transcript_size() {
+  local sid=$1 self=$2 f c best="" bt="" tr
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] && [ "$f" != "$self" ] || continue
+    [ "$(jq -r 'if type == "object" then .session_id // "" else "" end' "$f" 2>/dev/null)" = "$sid" ] || continue
+    [ -n "$(jq -r '.transcript_root // ""' "$f" 2>/dev/null)" ] || [ -s "${f%.json}.transcript_root" ] || continue
+    c=$(jq -r '.created // ""' "$f")
+    if [ -z "$best" ] || [[ "$c" > "$bt" ]]; then best=$f; bt=$c; fi
+  done
+  [ -n "$best" ] || return 0
+  tr=$(ho_live_transcript "$best" 2>/dev/null) || tr=""
+  [ -n "$tr" ] && [ -f "$tr" ] || return 0
+  wc -c < "$tr" | tr -d ' '
+}
+
 # ho_session_set <record> <jq-filter> [jq args]: rewrite one record atomically.
 ho_session_set() {
   local rec=$1 filter=$2 new
@@ -1632,6 +1649,13 @@ ho_session_launch_one() {
       user_dir: $udir, hook_events: $hev}' \
     | ho_atomic_write "$rec" || { rm -f "$rec"; return 1; }
   [ -z "$rsid" ] || ho_session_set "$rec" '.runtime_session_id = $r' --arg r "$rsid" || { rm -f "$rec"; return 1; }
+  # A resume appends to the transcript of the session's earlier launches: the size it had now is
+  # where this launch starts, so a limit hit read from it is this launch's own (ho_limits_session_hit).
+  if [ -n "$rsid" ]; then
+    local toff
+    toff=$(ho_session_transcript_size "$sid" "$rec") || toff=""
+    [ -z "$toff" ] || ho_session_set "$rec" '.transcript_offset = ($o | tonumber)' --arg o "$toff" || { rm -f "$rec"; return 1; }
+  fi
   ho_ledger_append session-launch name "$name" role "$role" session_id "$sid" account "$acct_name" ticket "$ticket"
 
   # A worker opens a terminal only while it holds its slot. Only a proven end frees a slot, and
@@ -1947,7 +1971,13 @@ ho_session_close_locked() {
     return 66
   fi
   status=$(jq -r '.status // ""' "$rec")
-  [ "$status" = closed ] && { printf 'session %s already closed\n' "$name"; return 0; }
+  if [ "$status" = closed ]; then
+    # A close of a record whose next headless turn is held (turn_held, lib/deliver.sh) ends that
+    # hold: the queue is then dropped as the task's end.
+    [ "$(jq -r '.turn_held // false' "$rec")" != true ] || ho_session_set "$rec" '.turn_held = false' || true
+    printf 'session %s already closed\n' "$name"
+    return 0
+  fi
   # Close marks a session closed and frees its slots only on proof (lib/liveness.sh). A caller
   # that cannot read the process facts of this record changes nothing.
   if ! ho_live_view_ok "$rec"; then

@@ -196,9 +196,11 @@ ho_in_judge_tier() {
 # The ticket text is untrusted, and the judge's questions are posted to the ticket. So the judge
 # gets nothing to read secrets with: it runs with the runtime profile's sandbox.no-tools flags
 # (no tools at all), from a new empty folder outside the project, and its questions are cut to
-# HO_IN_MAX_Q of at most HO_IN_MAX_QLEN characters; a question holding the home folder path is dropped.
-# D65: a profile without no-tools flags (a runtime with no such mode) still runs the judge, without the
-# tool limit, and its verdict counts as usual; HO_IN_NO_TOOL_LIMIT=1 tells the pickup to post one
+# HO_IN_MAX_Q of at most HO_IN_MAX_QLEN characters; a secret-like item (HO_IN_JQ_SECRET: a
+# key or token shape, a path under the home folder, a high-entropy word) is dropped.
+# D65: a profile without no-tools flags (a runtime with no such mode) still runs the
+# judge, without the tool limit (with its sandbox.reduced-tools flags when it has them), and its
+# verdict counts as usual; HO_IN_NO_TOOL_LIMIT=1 tells the pickup to post one
 # note on the ticket. A profile with no noninteractive mode gives no verdict (needs-review).
 HO_IN_MAX_Q=10
 HO_IN_MAX_QLEN=300
@@ -207,6 +209,32 @@ HO_IN_MAX_BRIEF=6000
 # injected ticket could ask for it in a question (#110). Every address-shaped word in what the
 # judge returns is replaced by a fixed mark before anything is posted; the text itself stays.
 HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]"); '
+# Second review of PR #192: a runtime with no no-tools mode may still read a file, so an
+# injected ticket could have a secret copied into what the judge returns. Every question,
+# assumption and the brief pass this filter before anything is posted, on every runtime (defence
+# in depth: an encoded or split secret passes any filter). A text is secret-like, and is dropped
+# whole (never cut), when it holds a known key or token shape (private key block, sk-, gh?_,
+# github_pat_, xox?-, AKIA/ASIA, AIza, glpat-, npm_, a JWT, "token: <value>" and the like), a
+# path under the home folder (the home path itself, ~/, /Users/<name>, /home/<name>, /root/) or
+# a credential file name (.ssh/, id_rsa, .aws/credentials, .netrc, auth.json, .git-credentials),
+# or a high-entropy word: 20 or more of [A-Za-z0-9+=_-] with letters and digits and at least
+# 3.5 bits per character, 32 or more hex digits, or a UUID. A high-entropy word that is in
+# the ticket text itself ($ticket) is allowed, so a commit hash the ticket names stays.
+HO_IN_JQ_SECRET='def entropy: explode as $c | ($c | length) as $n | [$c | group_by(.)[] | (length / $n) | . * (log / (2 | log))] | (add // 0) | -.;
+def secretish($ticket; $home):
+  test("-----BEGIN [A-Z ]*PRIVATE KEY")
+  or test("(sk-(proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.)")
+  or test("(bearer|authorization|api[_-]?key|secret|password|passwd|token)[\"'"'"']?\\s*[:=]\\s*\\S{8,}"; "i")
+  or (($home | length) > 1 and contains($home))
+  or test("(^|[^A-Za-z0-9_.-])~/")
+  or test("/(Users|home)/[^/\\s]+|(^|[\\s\"'"'"'(=])/root/")
+  or test("\\.ssh/|id_(rsa|dsa|ecdsa|ed25519)\\b|\\.aws/credentials|\\.netrc\\b|auth\\.json|\\.git-credentials")
+  or ([scan("[A-Za-z0-9+=_-]{20,}")
+      | select(. as $w | $ticket | contains($w) | not)
+      | select(test("^[0-9a-fA-F]{32,}$") or test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+          or (test("[A-Za-z]") and test("[0-9]") and entropy >= 3.5))]
+      | length > 0);
+'
 ho_in_judge() {
   local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model effort tier etail
   local -a argv
@@ -281,19 +309,32 @@ ho_in_judge() {
         and (.ready | type) == "boolean" and (.questions | type) == "array"
         and all(.questions[]; type == "string"))' 2>/dev/null | tail -n 1)
     if [ -n "$verdict" ]; then
-      # A question that holds the person's home folder path is dropped: it may carry a local path
-      # or file content, and it would be posted to the ticket.
-      printf '%s' "$verdict" | jq -r --argjson n "$HO_IN_MAX_Q" --argjson l "$HO_IN_MAX_QLEN" --arg home "${HOME:-}" \
-        "$HO_IN_JQ_NOADDR"'[.questions[] | gsub("[[:cntrl:]]"; " ") | noaddr | select(test("\\S"))
-          | select(($home | length) < 2 or (contains($home) | not))][:$n][] | .[:$l]' > "$qf"
-      # Assumptions (assume mode) and the working brief get the same bounds; a brief that holds
-      # the home folder path is dropped whole.
-      printf '%s' "$verdict" | jq -r --argjson n "$HO_IN_MAX_Q" --argjson l "$HO_IN_MAX_QLEN" --arg home "${HOME:-}" \
-        "$HO_IN_JQ_NOADDR"'[(.assumptions // [])[] | select(type == "string") | gsub("[[:cntrl:]]"; " ") | noaddr | select(test("\\S"))
-          | select(($home | length) < 2 or (contains($home) | not))][:$n][] | .[:$l]' > "$qf.assumptions"
-      printf '%s' "$verdict" | jq -r --argjson l "$HO_IN_MAX_BRIEF" --arg home "${HOME:-}" \
-        "$HO_IN_JQ_NOADDR"'.brief | select(type == "string") | explode | map(select(. == 9 or . == 10 or (. >= 32 and . != 127))) | implode
-          | noaddr | select(test("\\S")) | select(($home | length) < 2 or (contains($home) | not)) | .[:$l]' > "$qf.brief"
+      # Each question, assumption (assume mode) and the brief is bounded and must pass the
+      # secret filter (HO_IN_JQ_SECRET): a secret-like item is dropped whole, and the brief with
+      # it. The ticket text is read from a file of its own, outside the judge's folder.
+      local tf withheld
+      tf=$(mktemp "${TMPDIR:-/tmp}/ho-judge-ticket.XXXXXX") || { rm -f "$out" "$err"; rm -rf "$cwd"; return 0; }
+      printf '%s' "$ticket" > "$tf"
+      printf '%s' "$verdict" | jq -r --argjson n "$HO_IN_MAX_Q" --argjson l "$HO_IN_MAX_QLEN" --arg home "${HOME:-}" --rawfile ticket "$tf" \
+        "$HO_IN_JQ_NOADDR$HO_IN_JQ_SECRET"'[.questions[] | gsub("[[:cntrl:]]"; " ") | noaddr | select(test("\\S"))
+          | select(secretish($ticket; $home) | not)][:$n][] | .[:$l]' > "$qf"
+      printf '%s' "$verdict" | jq -r --argjson n "$HO_IN_MAX_Q" --argjson l "$HO_IN_MAX_QLEN" --arg home "${HOME:-}" --rawfile ticket "$tf" \
+        "$HO_IN_JQ_NOADDR$HO_IN_JQ_SECRET"'[(.assumptions // [])[] | select(type == "string") | gsub("[[:cntrl:]]"; " ") | noaddr | select(test("\\S"))
+          | select(secretish($ticket; $home) | not)][:$n][] | .[:$l]' > "$qf.assumptions"
+      printf '%s' "$verdict" | jq -r --argjson l "$HO_IN_MAX_BRIEF" --arg home "${HOME:-}" --rawfile ticket "$tf" \
+        "$HO_IN_JQ_NOADDR$HO_IN_JQ_SECRET"'.brief | select(type == "string") | explode | map(select(. == 9 or . == 10 or (. >= 32 and . != 127))) | implode
+          | noaddr | select(test("\\S")) | select(secretish($ticket; $home) | not) | .[:$l]' > "$qf.brief"
+      # One ledger line counts what the filter held back (never the text itself).
+      withheld=$(printf '%s' "$verdict" | jq -c --arg home "${HOME:-}" --rawfile ticket "$tf" \
+        "$HO_IN_JQ_NOADDR$HO_IN_JQ_SECRET"'def n($a): [$a[]? | select(type == "string") | gsub("[[:cntrl:]]"; " ") | noaddr | select(secretish($ticket; $home))] | length;
+          {questions: n(.questions), assumptions: n(.assumptions // []),
+           brief: (if (.brief | type) == "string" and (.brief | noaddr | secretish($ticket; $home)) then 1 else 0 end)}' 2>/dev/null) || withheld=""
+      rm -f "$tf"
+      if [ -n "$withheld" ] && [ "$withheld" != '{"questions":0,"assumptions":0,"brief":0}' ]; then
+        ho_ledger_append readiness-withheld ticket "$id" \
+          questions "$(printf '%s' "$withheld" | jq -r .questions)" assumptions "$(printf '%s' "$withheld" | jq -r .assumptions)" \
+          brief "$(printf '%s' "$withheld" | jq -r .brief)" reason "secret-like text in the judge's output"
+      fi
       if [ "$(printf '%s' "$verdict" | jq -r .ready)" = true ]; then
         # Ready only with no open question for a human (H-012).
         if [ -s "$qf" ]; then HO_IN_VERDICT=not-ready; else HO_IN_VERDICT=ready; fi
@@ -1134,6 +1175,30 @@ ho_in_free_workers() {
 }
 
 # ---- tick and poll ---------------------------------------------------------------------------
+# ho_in_features_gate: 0 when the readiness judge can run with its tool switches; else 1, after
+# printing "features-missing <names>" and writing the owner action (once per set of names).
+ho_in_features_gate() {
+  local prof last title="runtime tool switches missing"
+  prof=$(ho_runtime_profile 2>/dev/null) || return 0
+  jq -e '.sandbox["no-tools"] | type == "array"' "$prof" >/dev/null 2>&1 && return 0
+  last=$(ho_ledger_events | jq -c --arg t "$title" 'select((.kind == "owner-action" or .kind == "owner-action-resolved") and .title == $t)' | tail -n 1)
+  if ho_rt_feature_flags "$prof" >/dev/null; then
+    if [ "$(printf '%s' "$last" | jq -r '.kind // ""' 2>/dev/null)" = owner-action ]; then
+      ho_ledger_append owner-action-resolved title "$title"
+    fi
+    return 0
+  fi
+  [ -n "$HO_RT_FEAT_MISSING" ] || HO_RT_FEAT_MISSING=unknown
+  if [ "$(printf '%s' "$last" | jq -r 'if .kind == "owner-action" then .missing else "" end' 2>/dev/null)" != "$HO_RT_FEAT_MISSING" ]; then
+    ho_ledger_append owner-action title "$title" missing "$HO_RT_FEAT_MISSING" \
+      why "the installed $(basename "$prof" .json) does not list the feature(s) $HO_RT_FEAT_MISSING, which the readiness judge must switch off to read untrusted ticket text; no ticket is taken until then" \
+      command "check the feature names with the runtime's feature list (sandbox_features in runtimes/$(basename "$prof" .json).json), update the harness or the runtime, then start a new run" \
+      verify "the next intake tick takes tickets again"
+  fi
+  echo "features-missing $HO_RT_FEAT_MISSING"
+  return 1
+}
+
 ho_in_tick() {
   local max="" interval wait age mtime ids id free started=0 rc=0
   while [ $# -gt 0 ]; do
@@ -1175,6 +1240,11 @@ ho_in_tick() {
     return 69
   fi
   ho_in_record 0 || return 1
+  # Second review of PR #192: on a runtime with no no-tools mode, the judge needs its tool
+  # switches (ho_rt_feature_flags). When the installed runtime lacks a required one, no ticket
+  # is taken: the tickets stay ready, and one owner action names the missing switch (fail
+  # closed, never a block of every ticket). It is resolved once the switches are there again.
+  if [ -n "$ids" ]; then ho_in_features_gate || return 0; fi
   free=$(ho_in_free_workers)
   [ -n "$max" ] && [ "$max" -lt "$free" ] && free=$max
   # Urgent tickets first (H-083, H-084, D3).

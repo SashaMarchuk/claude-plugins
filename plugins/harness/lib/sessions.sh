@@ -1473,8 +1473,9 @@ ho_session_launch_one() {
     # untagged session (iTerm2); otherwise that exact process is ended, so no session runs
     # with no handle.
     : > "$closing" 2>/dev/null || true
-    local opid otty ah=""
-    opid=$(ho_session_orphan_pid "$pidfile" "$sid")
+    local opid="" otty ah=""
+    # A refusal before anything was opened (64 usage, 65 an unsafe value, 78 config) waits for nothing.
+    [ "$rc" -ne 70 ] || opid=$(ho_session_orphan_pid "$pidfile" "$sid")
     if [ -n "$opid" ] && [ "$backend" = iterm2 ]; then
       otty=$(ps -o tty= -p "$opid" 2>/dev/null | tr -d ' ')
       case $otty in tty?*) ah=$(ho_term_iterm2_adopt "/dev/$otty" "$tag" "$sid" "$title" 2>/dev/null) || ah="" ;; esac

@@ -52,9 +52,12 @@ wait_gone() {
 }
 ho_test_cleanup() {
   local f p
-  for f in "$HO_FAKE_TERM_DIR"/*.pid "$base"/proj/.harness/runs/*/sessions/*.json "$base"/extra.pids; do
+  # A run tick (or a restart) starts the run's watch loop in a session of its own; its PID file
+  # holds "<pid> <start time>", so only the first word is a PID (home#186: leaked watch loops).
+  for f in "$HO_FAKE_TERM_DIR"/*.pid "$base"/proj/.harness/runs/*/sessions/*.json "$base"/extra.pids "$base"/proj/.harness/runs/*/watch/watch.pid; do
     [ -f "$f" ] || continue
     case $f in
+      */watch/watch.pid) p=$(awk 'NR == 1 { print $1 }' "$f" 2>/dev/null || true) ;;
       *.json) p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true) ;;
       *) p=$(cat "$f") ;;
     esac

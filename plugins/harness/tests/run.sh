@@ -76,6 +76,42 @@ HO_TEST_RESULTS="$HOME/results.txt"
 : > "$HO_TEST_RESULTS"
 export HO_PLUGIN_ROOT HO_TESTS_DIR HO_TEST_RESULTS
 
+# ho_leftovers <dir>: "<pid> <command>" of every process (not this runner) whose command line
+# names that folder, by its given or its physical path. A watch loop started by "run start" runs
+# in a session of its own, so a test's own process group does not hold it.
+ho_leftovers() {
+  local d=$1 dp
+  dp=$(cd -P "$d" 2>/dev/null && pwd) || dp=$d
+  ps -axo pid=,command= 2>/dev/null | awk -v a="$d/" -v b="$dp/" -v me="$$" '
+    $1 != me && $2 != "awk" && (index($0, a) || index($0, b)) { print }' || true
+}
+# ho_sweep <name> <dir>: after a test file. Processes that name its folder get 5 s to end by
+# themselves; any still there is a leak: one FAIL line names it, and it is ended by its exact
+# PID (TERM, then KILL). The folder is removed after that; a folder that cannot be removed is
+# one FAIL line, never the end of the suite (home#186: a leaked watch loop wrote into a run
+# folder while the runner removed it, and the whole suite stopped).
+ho_sweep() {
+  local name=$1 d=$2 i=0 left p rest
+  left=$(ho_leftovers "$d")
+  while [ -n "$left" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); left=$(ho_leftovers "$d"); done
+  if [ -n "$left" ]; then
+    while read -r p rest; do
+      echo "FAIL  $name: left a process running: $p ${rest:0:160}"
+      echo "FAIL  $name: left a process running" >> "$HO_TEST_RESULTS"
+      kill -TERM "$p" 2>/dev/null || true
+    done <<EOF_LEFT
+$left
+EOF_LEFT
+    i=0
+    while [ -n "$(ho_leftovers "$d")" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    for p in $(ho_leftovers "$d" | awk '{ print $1 }'); do kill -KILL "$p" 2>/dev/null || true; done
+  fi
+  rm -rf "$d" 2>/dev/null || { sleep 1; rm -rf "$d" 2>/dev/null; } || {
+    echo "FAIL  $name: its work folder could not be removed: $d"
+    echo "FAIL  $name: work folder not removed" >> "$HO_TEST_RESULTS"
+  }
+}
+
 found=0
 for test_file in "$HO_TESTS_DIR"/t_*.sh; do
   [ -f "$test_file" ] || continue
@@ -86,7 +122,7 @@ for test_file in "$HO_TESTS_DIR"/t_*.sh; do
   before=$(wc -l < "$HO_TEST_RESULTS")
   rc=0
   (cd "$work" && exec bash -euo pipefail -c '. "$1"; . "$2"' _ "$HO_TESTS_DIR/lib.sh" "$test_file") || rc=$?
-  rm -rf "$work"
+  ho_sweep "$name" "$work"
   after=$(wc -l < "$HO_TEST_RESULTS")
   new_pass=$(tail -n "$((after - before))" "$HO_TEST_RESULTS" | grep -c '^PASS' || true)
   new_fail=$(tail -n "$((after - before))" "$HO_TEST_RESULTS" | grep -c '^FAIL' || true)

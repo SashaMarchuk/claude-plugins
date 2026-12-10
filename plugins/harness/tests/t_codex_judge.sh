@@ -34,8 +34,11 @@ done
 assert_contains "PR #192 (second review): the judge runs with web search off" "$args" "-c	web_search=\"disabled\"	"
 assert_contains "home#186 D1: the judge runs at the checker role's effort" "$args" "-c	model_reasoning_effort=\"$(jq -r '.roles.checker.codex.effort' "$HO_PLUGIN_ROOT/models.json")\""
 assert_eq "home#186 D1: the checker role maps to default on Codex, so no model flag" "" "$(printf '%s' "$args" | tr '\t' '\n' | grep -x -- -m || true)"
-assert_eq "PR #192 (second review): Codex declares no no-tools mode, so one note about the tool limit is posted" "1" \
-  "$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t1.json")"
+assert_eq "M6: the run without the tool limit is no ticket comment" "0" \
+  "$(jq '[.comments[].body | select(test("tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t1.json")"
+assert_eq "M6: it is one ledger line instead" "codex" \
+  "$(jq -rs --arg t "$t1" '[.[] | select(.kind == "readiness-no-tool-limit" and .ticket == $t)] | last | .runtime' "$run/ledger.jsonl")"
+assert_contains "M6: run status counts it" "$(HO_SESSION_NAME= "$h" run status "$run" 2>/dev/null)" "readiness check(s) ran without the tool limit"
 assert_eq "PR #192 (second review): the shipped Codex profile has no sandbox.no-tools" "null" "$(jq -c '.sandbox["no-tools"]' "$HO_PLUGIN_ROOT/runtimes/codex.json")"
 
 # Second review of PR #192: the judge's output passes the secret filter before it is posted. A
@@ -163,3 +166,89 @@ err=$(jq -r --arg t "$t6" 'select(.kind == "readiness-retry" and .ticket == $t) 
 assert_eq "home#186 A1: an earlier line of the error output is not kept" "" "$(printf '%s' "$err" | grep -o 'ticket text' || true)"
 assert_contains "home#186 A1: an e-mail address is removed" "$err" "ERROR: failed for [address removed] in ~/secret"
 assert_eq "home#186 A1: the kept line is at most 200 characters" yes "$([ "${#err}" -le 208 ] && echo yes || echo no)"
+
+
+# ---- M6 (harness-eval-rag-new#73): the harness puts the project text the ticket names into the
+# judge's prompt, because the judge cannot read files. Read from git at one commit: tracked
+# regular files only, never a link, never a path outside the repository.
+git -C "$proj" init -q
+git -C "$proj" config user.email t@example.com; git -C "$proj" config user.name t
+mkdir -p "$proj/openspec/changes/add-cfg/specs/providers" "$proj/openspec/specs/core"
+cat > "$proj/openspec/changes/add-cfg/specs/providers/spec.md" <<'MD'
+# Providers
+
+## ADDED Requirements
+
+### Requirement: CFG-001 Configuration file
+The system SHALL read one YAML file, zebra-config-sentence.
+
+#### Scenario: a missing file
+- **WHEN** no file exists
+- **THEN** the defaults apply
+
+### Requirement: CFG-002 Model roles
+Each role SHALL name a provider, quokka-roles-sentence.
+
+## Other
+Not part of a block, yak-after-heading.
+MD
+printf '# Tasks\n\n## 1. Configuration\n- [ ] CFG-001 and CFG-002, tasks-walrus-line\n' > "$proj/openspec/changes/add-cfg/tasks.md"
+printf '# Proposal\nWhy: proposal-otter-line\n' > "$proj/openspec/changes/add-cfg/proposal.md"
+printf '### Requirement: CORE-001 Core\nThe core SHALL run offline, core-heron-line.\n' > "$proj/openspec/specs/core/spec.md"
+printf 'outside-the-repo-secret\n' > "$base/outside.md"
+ln -s "$base/outside.md" "$proj/docs-link.md"
+printf 'untracked-file-line\n' > "$proj/untracked.md"
+git -C "$proj" add openspec docs-link.md && git -C "$proj" commit -qm spec
+prompt_of() { awk -v t="$1" 'index($0, t) { f = 1 } f' "$HO_FAKE_CODEX_LOG"; }
+
+# An id-only ticket: the requirement block reaches the prompt, without the next requirement.
+t7=$(ticket "Model roles" "" "Build CFG-002.")
+label alice "$t7" ready
+: > "$HO_FAKE_CODEX_LOG"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+p=$(cat "$HO_FAKE_CODEX_LOG")
+assert_contains "M6: the judge prompt of an id-only ticket holds the requirement text" "$p" "quokka-roles-sentence"
+assert_contains "M6: the block is fenced as project files at one commit" "$p" "BEGIN PROJECT FILES [commit $(git -C "$proj" rev-parse HEAD)]"
+assert_eq "M6: the block ends at the next heading" "0" "$(printf '%s' "$p" | grep -c 'yak-after-heading' || true)"
+assert_eq "M6: another requirement is not added for an id-only ticket" "0" "$(printf '%s' "$p" | grep -c 'zebra-config-sentence' || true)"
+assert_contains "M6: the ticket starts" "$out" "start $t7"
+
+# A change named by its folder: the ids' blocks first, then tasks, proposal and spec deltas.
+t8=$(ticket "Configuration" "" "CFG-001 in openspec/changes/add-cfg (group 1 of its tasks.md). Also CORE-001.")
+label alice "$t8" ready
+: > "$HO_FAKE_CODEX_LOG"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+p=$(cat "$HO_FAKE_CODEX_LOG")
+for w in zebra-config-sentence tasks-walrus-line proposal-otter-line core-heron-line; do
+  assert_contains "M6: the change's text reaches the judge ($w)" "$p" "$w"
+done
+order=$(printf '%s\n' "$p" | grep -n -e '^### requirement CFG-001' -e '^### openspec/changes/add-cfg/tasks.md' | cut -d: -f2 | tr '\n' ' ')
+assert_eq "M6: the requirement block comes before the change files" "### requirement CFG-001 (from openspec/changes/add-cfg/specs/providers/spec.md) ### openspec/changes/add-cfg/tasks.md " "$order"
+
+# Only tracked regular files: no link, no untracked file, no path outside the repository.
+t9=$(ticket "Paths" "" "See docs-link.md, untracked.md, ../outside.md and $base/outside.md.")
+label alice "$t9" ready
+: > "$HO_FAKE_CODEX_LOG"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+p=$(cat "$HO_FAKE_CODEX_LOG")
+assert_contains "M6: the judge ran on that ticket" "$p" "See docs-link.md"
+assert_eq "M6: a link, an untracked file or a path outside the repository is never read" "0" \
+  "$(printf '%s' "$p" | grep -c -e 'outside-the-repo-secret' -e 'untracked-file-line' || true)"
+
+# The size cap: requirement blocks first; what does not fit is named as left out.
+big=$(head -c 30000 /dev/zero | tr '\0' 'a')
+printf '# Tasks\n%s\n' "$big" > "$proj/openspec/changes/add-cfg/tasks.md"
+git -C "$proj" commit -qam big
+t10=$(ticket "Capped" "" "CFG-002 in openspec/changes/add-cfg")
+label alice "$t10" ready
+: > "$HO_FAKE_CODEX_LOG"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+p=$(cat "$HO_FAKE_CODEX_LOG")
+assert_contains "M6: with the cap hit the requirement block is still there" "$p" "quokka-roles-sentence"
+run_a=$(printf '%s' "$p" | tr -c 'a' '\n' | awk '{ if (length > m) m = length } END { print m + 0 }')
+assert_eq "M6: a file is cut to its cap (12000 characters)" "yes" "$([ "$run_a" -gt 11000 ] && [ "$run_a" -le 12000 ] && echo yes || echo "no ($run_a)")"
+
+# The path vote takes the same text through the intake verb "context" (lib/orch.sh).
+assert_contains "M6: the context verb gives the vote the requirement text" \
+  "$(printf 'Build CFG-002.\n' | "$h" intake "$run" context 2>/dev/null)" "quokka-roles-sentence"
+assert_eq "M6: a ticket that names nothing gives no context" "" "$(printf 'Fix the typo.\n' | "$h" intake "$run" context 2>/dev/null)"

@@ -332,8 +332,11 @@ ho_orch_vote() {
   voters=$(ho_cfg '.path_vote.voters | if type == "array" and length == 3 and (map(strings | select(test("^[a-z0-9][a-z0-9-]{0,30}$"))) | unique | length) == 3 then join(" ") else empty end' '') || voters=""
   [ -n "$voters" ] || voters="checker standard strong"
   ticket=$(ho_orch_text "$t")
+  # The project text the ticket names, read by the harness, as for the readiness judge.
+  local ctx
+  ctx=$(printf '%s\n' "$ticket" | ho_orch_h intake "$HO_RUN_DIR" context 2>/dev/null) || ctx=""
   prompt=$(while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = "@TICKET@" ]; then printf '%s\n' "$ticket"; else printf '%s\n' "$line"; fi
+    if [ "$line" = "@TICKET@" ]; then printf '%s\n' "$ticket"; [ -z "$ctx" ] || printf '\n%s\n' "$ctx"; else printf '%s\n' "$line"; fi
   done < "$HO_ROOT/templates/path-vote-prompt.md")
   for v in $voters; do
     i=$((i + 1))
@@ -1638,6 +1641,9 @@ ho_orch_status() {
   ho_orch_h loop "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
   echo "limits:"
   ho_orch_h limits "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
+  # D65: readiness checks that ran without the tool limit (a ledger fact, never a ticket comment).
+  ho_ledger_events | jq -rs '[.[] | select(.kind == "readiness-no-tool-limit")] | select(length > 0)
+    | "checks: \(length) readiness check(s) ran without the tool limit (runtime \(.[-1].runtime // "?") has no no-tools mode)"'
   echo "owner actions:"
   # An owner action with a later "owner-action-resolved" line of the same title no longer holds
   # and is not listed; a newer owner action of that title is listed again.

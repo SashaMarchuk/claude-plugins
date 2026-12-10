@@ -489,6 +489,13 @@ ho_orch_rearm() {
   # that is not a pass. "complete" would make no new commit and read the same verdict again, so
   # the ticket returns to its execution step for a corrective round instead.
   [ "$next" != complete ] || ! ho_orch_failed_verdict "$t" || { ho_orch_corrective "$t" "$phase"; return 0; }
+  # home#186 (M6): the same for a step that did not pass (verify, a review, a UI check): resuming
+  # at that step on the same commit gives the same failures, so the execution step runs first
+  # with the step's findings, then the failed step again.
+  local fst
+  fst=$(ho_orch_get "$t" failed_step)
+  if [ -n "$fst" ] && [ "$next" = "next $fst" ] && ho_orch_failed_step "$t"; then ho_orch_corrective "$t" "$phase" "$fst"; return 0; fi
+  ho_orch_set "$t" 'del(.failed_step, .failed_sha)'
   case $next in
     "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "${next#next }" ;;
     complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why)' ;;
@@ -512,23 +519,50 @@ ho_orch_failed_verdict() {
   return 0
 }
 
-# ho_orch_corrective <ticket> <from>: home#186 (finding 4). A ticket set ready again after a
+# ho_orch_failed_step <ticket>: 0 when the step recorded in .failed_step did not pass on the
+# commit the worktree is still at (.failed_sha), its result is still there and still not a pass,
+# and the step is the execution step or comes after it. A worktree that moved on (a fix made by
+# hand) is not this case: the failed step runs again on the new commit, as before.
+ho_orch_failed_step() {
+  local fst res first
+  fst=$(ho_orch_get "$1" failed_step)
+  res="$(ho_orch_dir)/$1/$fst.result"
+  [ -n "$fst" ] && [ -f "$res" ] && [ ! -L "$res" ] || return 1
+  [ "$(git -C "$(ho_orch_get "$1" worktree)" rev-parse HEAD 2>/dev/null)" = "$(ho_orch_get "$1" failed_sha)" ] || return 1
+  first=$(head -n 1 "$res" | tr -d '\r')
+  case $first in pass | questions | blocked:*) return 1 ;; esac
+  [ "$(ho_orch_step_pos "$1" "$fst")" -ge "$(ho_orch_step_pos "$1" "$(ho_orch_exec_step "$1")")" ]
+}
+
+# ho_orch_corrective <ticket> <from> [failed step]: home#186 (finding 4). A ticket set ready again after a
 # failed verdict goes back to its execution step, as a change-return does (D37-INTAKE-6): the
 # steps from there on run again, the judged commit is stale (a new finalize commit and a fresh
 # validator follow, H-055) and the new commit gets its own validator budget. The execution
 # step's worker gets the verdict's text (.findings, a file in the ticket's folder). Each round
 # starts only on a person's ready label; the step, recovery and validator limits apply as before.
+# With a failed step (home#186, M6), the findings are that step's result, and after the
+# execution step passes the failed step runs next (.resume_step): the steps between them keep
+# their results. The step and recovery limits apply to each step as before.
 ho_orch_corrective() {
-  local t=$1 from=$2 x sha d
+  local t=$1 from=$2 fst=${3-} x sha d resume=""
   x=$(ho_orch_exec_step "$t")
-  sha=$(ho_orch_get "$t" sha)
   d="$(ho_orch_dir)/$t"
-  jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json" 2>/dev/null | ho_atomic_write "$d/findings.md" || return 1
-  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)
-    | .change_step = $s | .redone = [] | .stale_sha = .sha | .validator_base = (.validator_runs // 0)
-    | .findings = $f | .corrective = ((.corrective // 0) + 1)' --arg s "$x" --arg f "$d/findings.md" || return 1
+  if [ -n "$fst" ]; then
+    sha=$(ho_orch_get "$t" failed_sha)
+    ho_atomic_write "$d/findings.md" < "$d/$fst.result" || return 1
+    [ "$fst" = "$x" ] || resume=$fst
+  else
+    sha=$(ho_orch_get "$t" sha)
+    jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json" 2>/dev/null | ho_atomic_write "$d/findings.md" || return 1
+  fi
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha)
+    | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
+    | .validator_base = (.validator_runs // 0)
+    | .findings = $f | .findings_from = $ff | .findings_sha = $sha | .corrective = ((.corrective // 0) + 1)
+    | (if $r == "" then del(.resume_step) else .resume_step = $r end)' \
+    --arg s "$x" --arg f "$d/findings.md" --arg ff "${fst:-validator}" --arg sha "$sha" --arg r "$resume" || return 1
   ho_ledger_append orch-rearm ticket "$t" from "$from" next "corrective $x"
-  ho_ledger_append orch-corrective ticket "$t" step "$x" sha "$sha" round "$(ho_orch_get "$t" corrective)"
+  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)"
 }
 
 # ho_orch_block <ticket> <state blocked|review> <reason>: the ticket leaves the run's work.
@@ -757,9 +791,15 @@ EOF
   ff=$(ho_orch_get "$t" findings)
   if [ -n "$ff" ] && [ -f "$ff" ] && [ ! -L "$ff" ] && [ "$s" = "$(ho_orch_get "$t" change_step)" ]; then
     fence=$(awk '{ while (match($0, /`+/)) { if (RLENGTH > m) m = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } } END { n = (m < 3 ? 3 : m + 1); while (n-- > 0) printf "`" }' "$ff")
-    { printf '\n## Corrective round: the validator did not pass the last commit\n\n'
+    if [ "$(ho_orch_get "$t" findings_from)" = validator ] || [ -z "$(ho_orch_get "$t" findings_from)" ]; then
+      printf '\n## Corrective round: the validator did not pass the last commit\n\n'
       printf 'The independent validator judged commit %s and did not pass it. Its verdict is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; a fresh validator then judges the new commit.\n\n' "$(ho_orch_get "$t" stale_sha)"
-      printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
+    else
+      printf '\n## Corrective round: step %s did not pass\n\n' "$(ho_orch_get "$t" findings_from)"
+      printf 'Step %s ran on commit %s and did not pass. Its result is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; step %s then runs again on the new commit.\n\n' \
+        "$(ho_orch_get "$t" findings_from)" "$(ho_orch_get "$t" findings_sha)" "$(ho_orch_get "$t" findings_from)"
+    fi >> "$prompt"
+    { printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
@@ -904,6 +944,17 @@ ho_orch_step_result() {
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
+      # home#186 (M6): a corrective round goes from its execution step straight back to the step
+      # that failed; the steps between keep their results (they count as passed again).
+      local rs
+      rs=$(ho_orch_get "$t" resume_step)
+      if [ -n "$rs" ] && [ "$s" = "$(ho_orch_get "$t" change_step)" ]; then
+        local between
+        between=$(ho_orch_steps "$t" | awk -F '\t' -v a="$s" -v b="$rs" '$1 == b { exit } f && NF { print $1 } $1 == a { f = 1 }' | jq -R . | jq -sc .)
+        ho_orch_set "$t" '.redone = ((.redone // []) + $b | unique) | del(.resume_step)' --argjson b "${between:-[]}"
+        ho_ledger_append orch-corrective-resume ticket "$t" step "$rs"
+        next=$rs
+      fi
       # H-165: the session stays open for the next step when that step shares its key. It closes
       # when a change waits for the boundary (the ticket returns first, D37-INTAKE-6) and while a
       # stop is in force or unknown (H-086; agent decision D37: a step a stop still lets begin
@@ -939,6 +990,7 @@ ho_orch_step_result() {
       ;;
     fail:* | *)
       ho_orch_close "$base"
+      ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
       ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"
       ;;
   esac
@@ -965,7 +1017,7 @@ ho_orch_ready() {
   sid=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$w.json" 2>/dev/null)
   HO_SESSION_NAME=$w HO_SESSION_ID=$sid ho_orch_h loop "$HO_RUN_DIR" ready "$lane" --worktree "$wt" --ticket "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha, .findings)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
+    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha, .findings, .findings_from, .findings_sha, .resume_step, .failed_step, .failed_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
     75) echo "wait $t stopped ready" ;;
     *) ho_orch_block "$t" blocked "loop ready refused the lane (exit $rc)" ;;
   esac

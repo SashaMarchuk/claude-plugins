@@ -169,9 +169,18 @@ ho_orch_known() {
   return 1
 }
 
+# ho_orch_never_started <run>: 0 when the run has no integration branch record and no session
+# record: "run new" made it and no start ever ran in it.
+ho_orch_never_started() {
+  local f
+  [ ! -e "$1/integration.json" ] || return 1
+  for f in "$1"/sessions/*.json; do [ -e "$f" ] && return 1; done
+  return 0
+}
+
 ho_orch_start() {
   local -a newargs=()
-  local last rc=0 flow base run st=0
+  local last rc=0 flow base run st=0 premade=""
   while [ $# -gt 0 ]; do
     case $1 in
       --workers | --standby) [ $# -ge 2 ] || { ho_orch_usage; return 64; }; newargs+=("$1" "$2"); shift 2 ;;
@@ -182,7 +191,12 @@ ho_orch_start() {
   export HO_PROJECT_DIR
   # D32, H-088: the next start resumes the last unfinished run without asking; a stop a person
   # set is lifted only by /harness:resume.
-  if last=$(ho_rec_last 2>/dev/null); then
+  # home#186 (item H): a run that "run new" made and that was never started (no integration
+  # branch, no session) is started here, not resumed: a resume sets up nothing.
+  if last=$(ho_rec_last 2>/dev/null) && ho_orch_never_started "$last"; then
+    premade=$last
+    [ ${#newargs[@]} -eq 0 ] || { ho_orch_err "run $(basename "$last") was made by run new with its own settings; start it with no --workers or --standby"; return 64; }
+  elif last=$(ho_rec_last 2>/dev/null); then
     ( ho_run_open "$last" >/dev/null 2>&1 && ho_stopped >/dev/null 2>&1 ) || st=$?
     if [ "$st" -eq 0 ]; then
       ho_orch_err "run $(basename "$last") is stopped; /harness:resume lifts the stop and continues it"
@@ -213,7 +227,8 @@ ho_orch_start() {
   ho_in_judge_effort >/dev/null || return 78
   local hints
   hints=$(ho_orch_h flow hints "$flow") || return $?
-  run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?
+  if [ -n "$premade" ]; then run=$premade
+  else run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?; fi
   ho_run_open "$run"
   # H-151 (D73): one ledger line with the versions doctor read and any change since the last run
   # start; the next start compares with it. No other record of the machine is kept.

@@ -114,15 +114,15 @@ ho_watch_outage_check() {
   echo "$st"
 }
 
-# ho_watch_orch: the newest orchestrator record of the run.
+# ho_watch_orch: the newest orchestrator record of the run (ho_session_newest_of: a restart in the
+# same second as its predecessor has the same .created; the open record wins the tie).
 ho_watch_orch() {
-  local f best="" bt="" c
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  local f best
+  best=$(for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
     jq -e 'type == "object" and .role == "orchestrator"' "$f" >/dev/null 2>&1 || continue
-    c=$(jq -r '.created // ""' "$f")
-    if [ -z "$best" ] || [[ "$c" > "$bt" ]]; then best=$f; bt=$c; fi
-  done
+    printf '%s\n' "$f"
+  done | ho_session_newest_of)
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 

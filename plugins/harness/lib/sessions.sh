@@ -803,18 +803,32 @@ ho_session_live_pid() {
 # ho_session_transcript_size <session-id> <record>: the byte size of the transcript of the newest
 # other record of that session ID that knows its transcript folder; nothing when none is found.
 ho_session_transcript_size() {
-  local sid=$1 self=$2 f c best="" bt="" tr
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  local sid=$1 self=$2 f best tr
+  best=$(for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] && [ "$f" != "$self" ] || continue
     [ "$(jq -r 'if type == "object" then .session_id // "" else "" end' "$f" 2>/dev/null)" = "$sid" ] || continue
     [ -n "$(jq -r '.transcript_root // ""' "$f" 2>/dev/null)" ] || [ -s "${f%.json}.transcript_root" ] || continue
-    c=$(jq -r '.created // ""' "$f")
-    if [ -z "$best" ] || [[ "$c" > "$bt" ]]; then best=$f; bt=$c; fi
-  done
+    printf '%s\n' "$f"
+  done | ho_session_newest_of)
   [ -n "$best" ] || return 0
   tr=$(ho_live_transcript "$best" 2>/dev/null) || tr=""
   [ -n "$tr" ] && [ -f "$tr" ] || return 0
   wc -c < "$tr" | tr -d ' '
+}
+
+# ho_session_newest_of: of the record files named on stdin (one per line), the newest one, the
+# rule of ho_deliver_newest_turn (PR #192 review): a record whose turn_next names another of these
+# records is older than it, whatever .created says; among the rest the latest .created wins, and
+# on a tie (.created has whole seconds) an open record beats a closed one. Prints nothing for none.
+ho_session_newest_of() {
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    jq -c --arg f "$f" 'select(type == "object")
+      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
+  done | jq -rs '(map(.name)) as $names
+    | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
+    | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
 }
 
 # ho_session_set <record> <jq-filter> [jq args]: rewrite one record atomically.

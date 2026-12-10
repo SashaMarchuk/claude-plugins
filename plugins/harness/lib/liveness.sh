@@ -128,7 +128,7 @@ ho_live_launch_cmd_alive() { [ "$(ho_live_launch_cmd_state "$1")" = alive ]; }
 ho_live_launcher_state() {
   local lf="${1%.json}.launcher" p="" s=""
   [ -f "$lf" ] || { echo none; return 0; }
-  read -r p s < "$lf" 2>/dev/null || [ -n "$p" ] || { echo unknown; return 0; }
+  read -r p s 2>/dev/null < "$lf" || [ -n "$p" ] || { echo unknown; return 0; }
   ho_proc_state "$p" "$s"
 }
 

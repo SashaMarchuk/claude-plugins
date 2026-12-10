@@ -763,7 +763,7 @@ ho_session_orphan_pid() {
 ho_session_pidfile_pid() {
   local p r s
   [ -f "$1" ] || return 0
-  read -r p r s < "$1" 2>/dev/null || return 0
+  read -r p r s 2>/dev/null < "$1" || return 0
   [ "$r" = "$HO_RUN_ID" ] && [ "$s" = "$2" ] && printf '%s\n' "$p"
   return 0
 }

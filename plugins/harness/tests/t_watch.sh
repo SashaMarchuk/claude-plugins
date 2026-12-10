@@ -296,3 +296,14 @@ fi
 assert_eq "H-082, D80: the orchestrator and the context watcher close" "yes yes" \
   "$(wait_gone "$po" && echo yes || echo no) $(wait_gone "$pw" && echo yes || echo no)"
 unset HO_FAKE_CAFFEINATE_HOLD HO_TICKETS_SOURCE HO_TICKETS_DIR
+
+# ---- home#186 (item G): a fresh run and a fresh user folder: no "No such file" noise ----------
+# The loop removes its own watch.pid before its end reads the PID files, and a fresh user folder
+# has no awake/ folder: a read of a missing file must stay silent (bash reports a failed "<"
+# before a later "2>/dev/null" applies).
+fu="$base/fresh-user"; mkdir -p "$fu"; cp "$user/config.json" "$fu/config.json"
+rf=$(HO_USER_DIR=$fu "$h" run new)
+FAKE_HTTP_STATE="$base/http-up"; printf 'up\n' > "$FAKE_HTTP_STATE"
+err=$(HO_USER_DIR=$fu "$h" watch "$rf" loop --cycles 1 2>&1 >/dev/null || true)
+assert_eq "item G: one loop on a fresh run and user folder writes no missing-file error" "" "$(printf '%s\n' "$err" | grep 'No such file' || true)"
+assert_eq "item G: the loop removed its PID file at its end" no "$([ -e "$rf/watch/watch.pid" ] && echo yes || echo no)"

@@ -319,7 +319,7 @@ ho_watch_restart() {
 ho_watch_pid_check() {
   local f pid start
   f="$(ho_watch_dir)/watch.pid"
-  read -r pid start < "$f" 2>/dev/null || { echo "the watch script is not running"; return 1; }
+  read -r pid start 2>/dev/null < "$f" || { echo "the watch script is not running"; return 1; }
   case $pid in '' | *[!0-9]*) echo "the watch script is not running"; return 1 ;; esac
   [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ] && { echo "the watch script runs as $pid"; return 0; }
   echo "the watch script is not running; start it with: harness watch <run-dir> loop"
@@ -442,7 +442,7 @@ ho_awake_controlling() {
     i=$((i + 1))
   done
   f="${HO_USER_DIR:-$HOME/.claude/harness}/awake/controlling-$p-$(ho_proc_start "$p" | cksum | cut -d' ' -f1)"
-  if read -r holder hstart < "$f" 2>/dev/null && [ -n "$holder" ] && [ "$(ho_proc_start "$holder")" = "$hstart" ]; then
+  if read -r holder hstart 2>/dev/null < "$f" && [ -n "$holder" ] && [ "$(ho_proc_start "$holder")" = "$hstart" ]; then
     return 0
   fi
   holder=$(ho_awake_hold "$p" controlling-session controlling_session) || return 0
@@ -466,7 +466,7 @@ ho_watch_end() {
   local what f pid start
   for what in watch awake; do
     f="$(ho_watch_dir)/$what.pid"
-    read -r pid start < "$f" 2>/dev/null || continue
+    read -r pid start 2>/dev/null < "$f" || continue
     case $pid in '' | *[!0-9]*) rm -f "$f"; continue ;; esac
     if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then
       kill -TERM "$pid" 2>/dev/null || true

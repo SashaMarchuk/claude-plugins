@@ -1323,6 +1323,10 @@ ho_deliver_turn() {
   new=$(ho_deliver_turn_name "$name")
   HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" launch --name "$new" "${args[@]}" >/dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" || rc=$?
   if [ "$rc" -ne 0 ]; then
+    # The old record is closed but its task goes on: turn_held keeps the queue for the next
+    # drain, which tries the turn again (a launch refused for now, such as exit 74 at a limit
+    # threshold, works later). A close of the record ends the hold.
+    ho_session_set "$rec" '.turn_held = true' || true
     ho_ledger_append deliver-turn-failed name "$name" new "$new" rc "$rc"
     ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
     return 1
@@ -1354,7 +1358,8 @@ ho_deliver_turn() {
 
 # ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's
 # newest record has ended (its turn is over, not closed) gets its next turn (ho_deliver_turn).
-# A queue whose newest record is closed is dropped, with one line: the session's task ended.
+# A queue whose newest record is closed is dropped, with one line: the session's task ended;
+# a record closed by a next-turn launch that was refused (turn_held) gets the turn again instead.
 ho_deliver_queue_drain() {
   local q sid f rec best bt c live profile
   for q in "$HO_RUN_DIR"/queue/*; do
@@ -1370,6 +1375,11 @@ ho_deliver_queue_drain() {
     done
     [ -n "$best" ] || continue
     rec=$best
+    if [ "$(jq -r '.status // ""' "$rec")" = closed ] && [ "$(jq -r '.turn_held // false' "$rec")" = true ]; then
+      profile=$(ho_deliver_profile "$rec" 2>/dev/null) || continue
+      ho_deliver_turn "$rec" "$profile" || true
+      continue
+    fi
     if [ "$(jq -r '.status // ""' "$rec")" = closed ]; then
       ho_ledger_append deliver-dropped session_id "$sid" name "$(jq -r .name "$rec")" ids "$(paste -sd ' ' - < "$q")" \
         reason "the session was closed before its next turn"

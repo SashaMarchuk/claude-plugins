@@ -67,7 +67,7 @@ assert_eq "Headless orchestrator: while the wait holds, it is neither continued 
 assert_eq "setup: the checks above ran before the reset" yes "$([ "$(date +%s)" -lt "$reset_at" ] && echo yes || echo no)"
 i=0; while [ "$(date +%s)" -le "$reset_at" ] && [ "$i" -lt 400 ]; do sleep 0.1; i=$((i + 1)); done
 # The resumed turn runs a while, so the next cycle finds it working.
-export HO_FAKE_CODEX_EXEC_HOLD=60
+export HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end-after-limit"
 cycle
 assert_eq "Headless orchestrator: after the reset it is resumed once (after limit)" 1 "$(n orchestrator-restart limit)"
 assert_contains "Headless orchestrator: by codex exec resume of its thread ID" "$(grep '^exec	resume' "$base/codex.log" | tail -n 1)" "$tid2	Continue from where you stopped."
@@ -77,3 +77,17 @@ assert_contains "Headless worker: that turn is codex exec resume of its thread I
 cycle
 assert_eq "Headless orchestrator: a later cycle makes no second restart while it runs" 1 \
   "$(jq -s '[.[] | select(.kind == "orchestrator-restart")] | length' "$ledger")"
+
+# PR #192 review 4867593373: the rollout of the resumed orchestrator still holds the old limit
+# event. Only what this launch added counts (transcript_offset), so its clean turn end is a
+# continue under watch.continues_per_hour, not a restart (cap 0 here: that would be down).
+o3=$(newest)
+assert_eq "Headless orchestrator: the resumed launch records where its part of the rollout starts" yes \
+  "$([ "$(rec "$o3" '.transcript_offset // 0')" -gt 0 ] && echo yes || echo no)"
+touch "$base/end-after-limit"
+wait_for ended "$o3" || true
+cycle
+assert_eq "Headless orchestrator: a clean turn after the limit is a continue, not a restart (old limit line not counted)" "1 0" \
+  "$(n orchestrator-restart turn-end) $(n orchestrator-down)"
+assert_eq "Headless orchestrator: and no second limit-hit line for it" 1 \
+  "$(jq -s '[.[] | select(.kind == "limit-hit" and .session == "orchestrator")] | length' "$ledger")"

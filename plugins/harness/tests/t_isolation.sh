@@ -46,6 +46,7 @@ for where in trailing leading middle; do
   esac
   rc=0; out=$(cd cwd-old && PATH="$p" "$h" selftest 2>&1) || rc=$?
   assert_eq "Rebuild isolation: a $where empty PATH component counts as the current folder" "65" "$rc"
+  assert_contains "finding 3: the hint for an empty PATH entry names the current folder" "$out" "PATH has an empty entry"
 done
 
 assert_eq "Rebuild isolation: claude resolves to the fake" "$HO_PLUGIN_ROOT/tests/fake-bin/claude" "$(command -v claude)"

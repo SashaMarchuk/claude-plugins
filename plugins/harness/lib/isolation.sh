@@ -16,6 +16,8 @@ HO_OLD_SCRIPTS="harness-run.sh harness-tickets.sh harness-spawn.sh harness-term.
 ho_isolation_hint() {
   local d=$1 v
   case $d in
+    .)
+      printf 'ISOLATION HINT: PATH has an empty entry or ".", which means the current folder, and the current folder holds scripts of the 0.6.0 engine; remove that entry from PATH (a leading, trailing or doubled ":") or run from another folder.\n' ;;
     */plugins/cache/*/harness/*/bin)
       v=${d%/bin}; v=${v##*/}
       printf 'ISOLATION HINT: %s is the bin folder of the installed harness plugin %s; a Claude Code session puts it on PATH while that version is enabled (also by a project-scope install), and shells started from that session inherit it. Remove it from PATH in this shell: PATH=$(printf %%s "$PATH" | tr : "\\n" | grep -vxF %s | paste -sd : -), or uninstall that version with /plugin.\n' "$d" "$v" "'$d'" ;;

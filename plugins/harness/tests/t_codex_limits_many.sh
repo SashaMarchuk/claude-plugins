@@ -14,3 +14,19 @@ i=0
 while [ "$i" -lt 1500 ]; do printf '%s\n' "$line" > "$d/rollout-$i-a-rather-long-name-to-fill-the-pipe-buffer.jsonl"; i=$((i + 1)); done
 assert_eq "PR #192: 1500 recent rollouts still give the reading" "99%" \
   "$("$h" limits "$run" status 2>/dev/null | awk -F '\t' '$2 == "seven_day" { print $3 }')"
+
+# Many more files than one xargs batch holds: the newest file decides even when it is listed
+# in a later batch (review of PR #192: batches sorted one by one picked the wrong files).
+old=$(jq -cn --argjson r "$((now + 3600))" '{type: "event_msg", payload: {type: "token_count",
+  rate_limits: {limit_id: "codex", primary: {used_percent: 1, window_minutes: 10080, resets_at: $r}, secondary: null}}}')
+i=0
+pad=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+while [ "$i" -lt 6000 ]; do
+  f="$d/rollout-$(printf '%05d' "$i")-b-$pad.jsonl"
+  printf '%s\n' "$old" > "$f"; touch -t 202612080000 "$f"; i=$((i + 1))
+done
+rm -f "$d"/rollout-*-a-rather-long-name-to-fill-the-pipe-buffer.jsonl
+newest="$d/rollout-05999-b-$pad.jsonl"
+printf '%s\n' "$line" > "$newest"
+assert_eq "PR #192: the newest of 6000 rollouts decides, whatever its batch" "99%" \
+  "$("$h" limits "$run" status 2>/dev/null | awk -F '\t' '$2 == "seven_day" { print $3 }')"

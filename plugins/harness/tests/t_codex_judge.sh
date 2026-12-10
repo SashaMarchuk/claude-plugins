@@ -1,8 +1,10 @@
 # home#186 A1, D1, D2, D3: the readiness judge on Codex. It runs codex exec from an empty folder
-# outside git, so the shipped profile passes --skip-git-repo-check; it runs with the Codex
-# no-tools approximation (read-only sandbox, no user config, no rules), on the checker role's
-# model and effort; and when a judge run fails, the last line of its error output is kept in the
-# ledger. The fake codex refuses a folder outside git as the real CLI does.
+# outside git, so the shipped profile passes --skip-git-repo-check; Codex has no no-tools mode
+# (second review of PR #192), so it runs with sandbox.reduced-tools (read-only sandbox, no user
+# config, no rules, the shell, exec, apps, helpers and web search switched off), the ticket gets
+# the D65 note, and a secret-like item of its output is never posted; it runs on the checker
+# role's model and effort; and when a judge run fails, the last line of its error output is kept
+# in the ledger. The fake codex refuses a folder outside git as the real CLI does.
 . "$HO_TESTS_DIR/intake-setup.sh"
 export HO_FAKE_CODEX_LOG="$base/codex.log"
 
@@ -26,10 +28,92 @@ assert_contains "home#186 A1: the Codex judge runs outside git and gives a verdi
 args=$(judge_args)
 assert_contains "home#186 A1: codex exec gets --skip-git-repo-check" "$args" "exec	--skip-git-repo-check	"
 assert_contains "home#186 D3: the judge runs in the read-only sandbox without the user config and rules" "$args" "--sandbox	read-only	--ignore-user-config	--ignore-rules	"
+for f in shell_tool unified_exec code_mode_host apps plugins multi_agent; do
+  assert_contains "PR #192 (second review): the judge runs with Codex feature $f off" "$args" "--disable	$f	"
+done
+assert_contains "PR #192 (second review): the judge runs with web search off" "$args" "-c	web_search=\"disabled\"	"
 assert_contains "home#186 D1: the judge runs at the checker role's effort" "$args" "-c	model_reasoning_effort=\"$(jq -r '.roles.checker.codex.effort' "$HO_PLUGIN_ROOT/models.json")\""
 assert_eq "home#186 D1: the checker role maps to default on Codex, so no model flag" "" "$(printf '%s' "$args" | tr '\t' '\n' | grep -x -- -m || true)"
-assert_eq "home#186 D3: with the no-tools flags no note about the tool limit is posted" "0" \
+assert_eq "PR #192 (second review): Codex declares no no-tools mode, so one note about the tool limit is posted" "1" \
   "$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t1.json")"
+assert_eq "PR #192 (second review): the shipped Codex profile has no sandbox.no-tools" "null" "$(jq -c '.sandbox["no-tools"]' "$HO_PLUGIN_ROOT/runtimes/codex.json")"
+
+# Second review of PR #192: the judge's output passes the secret filter before it is posted. A
+# secret-like question, assumption or brief is dropped whole; one ledger line counts it.
+t1s=$(ticket "Codex judge leaks")
+label alice "$t1s" ready
+leak=$(jq -cn --arg h "$HOME" '{ready: false, questions: [
+  "Which login page is meant?",
+  "Is this the key: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789?",
+  "The file \($h)/.zshenv says what?",
+  "Should it read ~/.codex/auth.json?",
+  "Is Zx8kQ2mN7pL4vR9tY3wB6cJ1 the value?",
+  "Is AKIAIOSFODNN7EXAMPLE the account?",
+  "Is k3j9x2m8q7w4z1v6b5n0p2r8 the value?",
+  "Is 550e8400-e29b-41d4-a716-446655440000 the id?"], brief: ""}')
+out=$(HO_FAKE_CODEX_STDOUT="$leak" tick 2>&1)
+body=$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1s.json")
+assert_contains "PR #192 (second review): a plain question still reaches the ticket" "$body" "Which login page is meant?"
+for bad in ghp_AbCd .zshenv auth.json Zx8kQ2mN AKIAIOSF k3j9x2m8 550e8400; do
+  assert_eq "PR #192 (second review): a secret-like question ($bad) is not posted" "0" "$(printf '%s' "$body" | grep -c "$bad" || true)"
+done
+assert_eq "PR #192 (second review): one ledger line counts the withheld questions, without their text" "7" \
+  "$(jq -rs --arg t "$t1s" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .questions' "$run/ledger.jsonl")"
+assert_eq "PR #192 (second review): the withheld text is not in the ledger" "0" "$(grep -c 'ghp_AbCd\|Zx8kQ2mN' "$run/ledger.jsonl" || true)"
+t1b=$(ticket "Codex judge brief leak 9f86d081884c7d659a2feaf0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
+label alice "$t1b" ready
+out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nFix it.\n## Checks\nCommit 9f86d081884c7d659a2feaf0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 builds."}')" tick 2>&1)
+assert_contains "PR #192 (second review): a hash that the ticket itself names does not drop the brief" \
+  "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1b.json")" "Fix it."
+t1c=$(ticket "Codex judge brief secret")
+label alice "$t1c" ready
+out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nFix it.\n## Checks\nUse token: sk-proj-abcdEFGH1234ijklMNOP5678 there."}')" tick 2>&1)
+assert_eq "PR #192 (second review): a brief with a secret-like line is dropped whole" "0" \
+  "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1c.json" | grep -c 'sk-proj\|Fix it' || true)"
+assert_contains "PR #192 (second review): a ticket whose brief was dropped still starts" "$out" "start $t1c"
+assert_eq "PR #192 (second review): the withheld brief is counted" "1" \
+  "$(jq -rs --arg t "$t1c" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .brief' "$run/ledger.jsonl")"
+
+# Second review of PR #192: only the feature switches the installed Codex lists are passed (an
+# unknown --disable name stops codex exec). The list is read once per run and kept in the run
+# folder. A missing required switch (the shell, the exec tool) takes no ticket: the ticket stays
+# ready, and one owner action names the switch.
+feats_calls() { grep -c '^features	list$' "$HO_FAKE_CODEX_LOG" || true; }
+assert_eq "PR #192 (second review): the feature list was read once in this run" "1" "$(feats_calls)"
+assert_contains "PR #192 (second review): the feature list is kept in the run folder" "$(cat "$run/runtime-features/codex.txt")" "shell_tool"
+rm -f "$run/runtime-features/codex.txt"
+t1f=$(ticket "Codex judge, a Codex without apps")
+label alice "$t1f" ready
+out=$(HO_FAKE_CODEX_FEATURES="shell_tool unified_exec code_mode_host plugins multi_agent hooks" HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "PR #192 (second review): a Codex that lacks an optional feature name still judges" "$out" "start $t1f"
+args=$(judge_args)
+assert_eq "PR #192 (second review): a feature name the installed Codex lacks is not passed" "" "$(printf '%s' "$args" | grep -o 'disable	apps	' || true)"
+assert_contains "PR #192 (second review): a listed feature is still switched off" "$args" "--disable	shell_tool	"
+rm -f "$run/runtime-features/codex.txt"
+t1m=$(ticket "Codex judge, a Codex without the shell switch")
+label alice "$t1m" ready
+n_exec=$(grep -c '^exec	' "$HO_FAKE_CODEX_LOG" || true)
+out=$(HO_FAKE_CODEX_FEATURES="unified_exec code_mode_host apps" tick 2>&1)
+assert_contains "PR #192 (second review): a missing required switch takes no ticket and says which" "$out" "features-missing shell_tool"
+assert_eq "PR #192 (second review): no judge runs without the required switch" "$n_exec" "$(grep -c '^exec	' "$HO_FAKE_CODEX_LOG" || true)"
+assert_eq "PR #192 (second review): the ticket stays ready" '["harness:ready"]' "$(labels "$t1m")"
+oa() { jq -s '[.[] | select(.kind == "owner-action" and .title == "runtime tool switches missing")]' "$run/ledger.jsonl"; }
+assert_eq "PR #192 (second review): one owner action names the missing switch" "1 shell_tool" "$(oa | jq -r 'length as $n | "\($n) \(.[0].missing)"')"
+out=$(HO_FAKE_CODEX_FEATURES="unified_exec code_mode_host apps" tick 2>&1)
+assert_eq "PR #192 (second review): a second tick writes no second owner action" "1" "$(oa | jq length)"
+rm -f "$run/runtime-features/codex.txt"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "PR #192 (second review): with the switch back the ticket is taken" "$out" "start $t1m"
+assert_eq "PR #192 (second review): and the owner action is resolved" "owner-action-resolved" \
+  "$(jq -rs '[.[] | select(.title == "runtime tool switches missing")] | last | .kind' "$run/ledger.jsonl")"
+rm -f "$run/runtime-features/codex.txt"
+t1u=$(ticket "Codex judge, a feature list that fails")
+label alice "$t1u" ready
+out=$(HO_FAKE_CODEX_FEATURES_EXIT=1 tick 2>&1 || true)
+assert_contains "PR #192 (second review): a feature list that cannot be read takes no ticket" "$out" "features-missing shell_tool unified_exec code_mode_host"
+assert_eq "PR #192 (second review): a failed read is not kept" "no" "$([ -e "$run/runtime-features/codex.txt" ] && echo yes || echo no)"
+out=$(HO_FAKE_CODEX_STDOUT='{"ready": true, "questions": []}' tick 2>&1)
+assert_contains "PR #192 (second review): the next good read takes the ticket" "$out" "start $t1u"
 
 # D2: the judge takes the model flag from noninteractive.model, as the path vote does.
 mkdir -p "$user/runtimes"

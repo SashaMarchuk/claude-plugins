@@ -974,8 +974,10 @@ ho_session_hooks_argv() {
 # once. A .toml file counts when any line names hooks (a [hooks] table, a hooks key, dotted or
 # inline; a comment may match too, which only asks for one review more) or holds a \u, \U or
 # \x escape (a quoted key could spell hooks with one); any other file counts
-# when it is there. A file that cannot be read counts, with the digest "unreadable", which no
-# approval matches (review of PR #192: a collaborator could commit a hook command).
+# when it is there. A file that cannot be read counts, with the digest "unreadable" (review of
+# PR #192: a collaborator could commit a hook command). The digest is for the record only: no
+# approval by digest lifts the hold, because a hook may run a repository script that the digest
+# does not cover (second review of PR #192).
 ho_project_hooks() {
   local profile=$1 dir=$2 top d rel f seen="" dirs="" dg
   jq -e '.project_hooks | type == "array" and length > 0' "$profile" >/dev/null 2>&1 || return 0
@@ -1015,24 +1017,6 @@ EOF_REL
   done <<EOF_DIRS
 $dirs
 EOF_DIRS
-}
-
-# ho_project_hooks_unapproved <profile> <folder>: the lines of ho_project_hooks whose digest the
-# person has not approved in the user config (session.project_hooks_approved: a list of sha256
-# digests of approved file contents; user config only, so a project cannot approve its own
-# hooks). Exit 65 when that setting is not such a list.
-ho_project_hooks_unapproved() {
-  local ok
-  ok=$(ho_cfg_user '.session.project_hooks_approved' | jq -c 'if . == null then []
-      elif type == "array" and all(.[]; type == "string" and test("^[0-9a-f]{64}$")) then . else "bad" end' 2>/dev/null) || ok='"bad"'
-  if [ "$ok" = '"bad"' ]; then
-    printf 'harness: session.project_hooks_approved in the user config %s must be a list of sha256 digests (64 lowercase hex characters)\n' "$(ho_user_config)" >&2
-    return 65
-  fi
-  ho_project_hooks "$1" "$2" | while IFS=$'\t' read -r f dg; do
-    [ -n "$f" ] || continue
-    printf '%s' "$ok" | jq -e --arg d "$dg" 'index([$d]) != null' >/dev/null 2>&1 || printf '%s\t%s\n' "$f" "$dg"
-  done
 }
 
 # ho_session_attempts <profile> <sid> <title> <perm-mode> <resume 0|1> <models>: one line per
@@ -1348,13 +1332,15 @@ ho_session_launch_one() {
     fi
   fi
   # Review of PR #192: the bypass would also run the project's own hooks unreviewed (a file a
-  # collaborator can commit). A session whose folder has project hooks the person has not
-  # approved by digest gets no bypass: the runtime shows its hook review, a dialog the harness
-  # never answers (an owner action, written once the launch is under way). Only a session with a
-  # terminal gets the bypass, so only such a launch is checked.
+  # collaborator can commit). A session whose folders hold project hooks never gets the bypass:
+  # the runtime shows its hook review, a dialog the harness never answers (an owner action,
+  # written once the launch is under way). There is no approval list: a hook may call a
+  # repository script, so a digest of the hook file would not cover the code it runs (second
+  # review of PR #192). Only a session with a terminal or a headless one gets the bypass, so only
+  # such a launch is checked.
   local hooks_held=""
   if [ "$hook_trust" = 1 ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; }; then
-    hooks_held=$(ho_project_hooks_unapproved "$profile" "$cwd") || return 65
+    hooks_held=$(ho_project_hooks "$profile" "$cwd")
     [ -z "$hooks_held" ] || hook_trust=""
   fi
   # Not in a command substitution: ho_session_account keeps what the account command printed in
@@ -1540,23 +1526,31 @@ ho_session_launch_one() {
       and .title == "project not trusted in the runtime") | .kind' | tail -n 1)" = owner-action ]; then
     ho_ledger_append owner-action-resolved title "project not trusted in the runtime" name "$name"
   fi
-  # Project hooks not approved (above): one ledger line per launch, naming the files and their
-  # digests (never their commands), and one owner action until those same files are approved.
+  # Project hooks found (above): one ledger line per launch, naming the files and their digests
+  # (never their commands), and one owner action per set of file contents.
   if [ -n "$hooks_held" ]; then
-    local held_files held_digests
+    local held_files held_digests held_cmd held_verify
+    # A headless session shows no hook review: without the bypass it runs no hook
+    # at all, so the person's step is to remove or move the project hooks.
+    if [ -n "$headless" ]; then
+      held_cmd="read $held_files; a headless session runs no project hook without the bypass, and its liveness hooks do not run either; remove the project hooks, or run this project in terminals to answer the runtime's hook review"
+      held_verify="the next launch has no hook-trust-held line"
+    else
+      held_cmd="read $held_files and every script its hooks call, then answer the runtime's hook review in session $name; or remove the project hooks"
+      held_verify="session $name runs past the hook review"
+    fi
     held_files=$(printf '%s\n' "$hooks_held" | cut -f1 | paste -sd ' ' -)
     held_digests=$(printf '%s\n' "$hooks_held" | cut -f2 | paste -sd ' ' -)
     ho_ledger_append hook-trust-held name "$name" files "$held_files" digests "$held_digests" \
-      reason "project hooks not approved; the runtime asks for its hook review"
+      reason "project hooks found; the runtime asks for its hook review"
     if [ "$(ho_ledger_events | jq -r --arg d "$held_digests" 'select(.kind == "owner-action" and .title == "project hooks need your review" and .digests == $d) | .kind' | tail -n 1)" != owner-action ]; then
       ho_ledger_append owner-action title "project hooks need your review" files "$held_files" digests "$held_digests" \
-        why "the project has its own runtime hooks, which a collaborator can commit; the harness runs them without a review only after you approve that exact content" \
-        command "read $held_files; to approve it, add each digest ($held_digests) to session.project_hooks_approved in your user config; or answer the runtime's hook review in session $name" \
-        verify "the next launch has no hook-trust-held line"
+        why "the project has its own runtime hooks, which a collaborator can commit, and a hook may call any script in the repository; the harness never runs them without the runtime's own hook review" \
+        command "$held_cmd" verify "$held_verify"
     fi
   elif [ "$hook_trust" = 1 ] && { [ "$mode" = interactive ] || [ -n "$headless" ]; } && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
       and .title == "project hooks need your review") | .kind' | tail -n 1)" = owner-action ]; then
-    # A launch that gets the bypass again (the files were approved or removed) resolves it.
+    # A launch that gets the bypass again (the project hooks were removed) resolves it.
     ho_ledger_append owner-action-resolved title "project hooks need your review" name "$name"
   fi
   # D28: the status line of each session records its account's limits (lib/limits.sh). The

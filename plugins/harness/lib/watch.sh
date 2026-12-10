@@ -501,7 +501,7 @@ ho_watch_end() {
     read -r pid start 2>/dev/null < "$f" || continue
     case $pid in '' | *[!0-9]*) rm -f "$f"; continue ;; esac
     if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then
-      kill -TERM "$pid" 2>/dev/null || true
+      ho_signal TERM "$pid" || true
       ho_ledger_append watch-ended part "$what" pid "$pid" reason "$1"
     fi
     rm -f "$f"

@@ -116,7 +116,7 @@ HO_FAKE_CODEX_EXEC_HOLD=120 HO_FAKE_CODEX_PIDFILE="$base/cx4.pid" launch hw4 >/d
 wait_for test -s "$base/cx4.pid" || true
 wp=$(rec hw4 .pid); cp=$(cat "$base/cx4.pid")
 assert_eq "setup: the wrapper and codex are two processes" yes "$([ -n "$wp" ] && [ -n "$cp" ] && [ "$wp" != "$cp" ] && echo yes || echo no)"
-kill -TERM "$wp" 2>/dev/null || true
+ho_test_kill -TERM "$wp"
 wait_gone "$cp" || true
 assert_eq "Headless: a TERM to the recorded wrapper ends codex too" gone "$(alive "$cp" && echo alive || echo gone)"
 wait_gone "$wp" || true

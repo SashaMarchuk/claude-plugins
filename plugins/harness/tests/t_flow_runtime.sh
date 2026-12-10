@@ -169,7 +169,7 @@ assert_eq "I1: a login check that ignores TERM stops the start (exit 69)" "69" "
 if [ $((t1 - t0)) -lt 15 ]; then ok "I1: the time limit holds when TERM is ignored"; else bad "I1: the time limit holds when TERM is ignored" "took $((t1 - t0)) s"; fi
 p=$(cat "$base/slow.pid" 2>/dev/null || echo 0)
 if [ "$p" != 0 ] && ! ps -o pid= -p "$p" >/dev/null 2>&1; then ok "I1: the timed-out check process is gone"; else
-  bad "I1: the timed-out check process is gone" "pid $p"; kill -KILL "$p" 2>/dev/null || true; fi
+  bad "I1: the timed-out check process is gone" "pid $p"; ho_test_kill -KILL "$p"; fi
 # A runtime command that is not installed is named with its install step.
 jq '.command = "ho-no-such-runtime"' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/ghost.json"
 mkflow sys "$(printf '%s' "$sys" | jq -c '.steps[2].runtime = "ghost"')"
@@ -262,7 +262,7 @@ sleep 0.5
 cp=$(cat "$base/child.pid" 2>/dev/null || echo 0)
 if [ "$cp" != 0 ] && ! ps -o pid= -p "$cp" >/dev/null 2>&1; then ok "H-103: a child of the timed-out login check is stopped too"; else
   bad "H-103: a child of the timed-out login check is stopped too" "pid $cp"; fi
-[ "$cp" = 0 ] || kill -KILL "$cp" 2>/dev/null || true
+ho_test_kill -KILL "$cp"
 
 # ---- unknown keys at the top level and in system are refused (review round 1, minor 6) -------
 mkflow sys "$(printf '%s' "$sys" | jq -c '.system.skils = ["acme-plan"]')"

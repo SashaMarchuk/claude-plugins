@@ -69,7 +69,7 @@ assert_eq "3a.2 O: and adds no second resolved line" 1 "$(resolved b1)"
 # A held session whose process ended by itself (closed by hand) is marked closed on the next
 # close: its owner action no longer holds either.
 pg=$(rec g1 .pid)
-kill "$pg" 2>/dev/null || true
+ho_test_kill "$pg"
 assert_eq "3a.2 O: the dialog session's process is gone" yes "$(wait_gone "$pg" && echo yes || echo no)"
 assert_exit "3a.2 O: the close marks the gone session closed" 0 "$h" session "$run" close g1
 assert_eq "3a.2 O: a process-gone close resolves the owner action too" "1 1 0" "$(owner_actions g1) $(resolved g1) $(oa_listed g1)"

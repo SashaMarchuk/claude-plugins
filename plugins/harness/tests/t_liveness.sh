@@ -42,7 +42,7 @@ assert_exit "H-090: read transcript fails clearly when there is none" 66 "$h" se
 # ---- a dead process reads as dead, and the record follows once ----
 launch w2 >/dev/null
 p2=$(rec w2 .pid)
-kill "$p2"
+ho_test_kill "$p2"
 wait_gone "$p2" || bad "test setup: w2 did not end" "$p2"
 # The launcher may still try the next model; it ends (or gives up) at once, as no model is left.
 i=0; while [ "$(st w2 | jq -r .liveness)" = starting ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -79,7 +79,7 @@ jq '.status = "running"' "$run/sessions/w4.json" > "$base/w4.json" && mv "$base/
 printf '%s %s\n' "$l4" "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$l4" | sed 's/^ *//; s/ *$//')" > "$run/sessions/w4.launcher"
 printf 'every model in the chain failed to start\n' > "$run/sessions/w4.failed"
 assert_eq "H-090: a launcher that gave up reads as dead" dead "$(st w4 | jq -r .liveness)"
-kill "$l4"; wait_gone "$l4" || true
+ho_test_kill "$l4"; wait_gone "$l4" || true
 
 # ---- cannot read is not dead (field note I1) ----
 printf 'not json' > "$run/sessions/w5.json"
@@ -111,7 +111,7 @@ touch -t "$(date -v-1H '+%Y%m%d%H%M' 2>/dev/null || date -d '-1 hour' '+%Y%m%d%H
 assert_eq "H-090: an old launching record with no readable process table reads as unknown, never dead" unknown \
   "$(PATH="$base/noproc:$PATH" "$h" session "$run" status w6 | jq -r .liveness)"
 jq '.status = "boot-failed"' "$run/sessions/w6.json" > "$base/w6.json" && mv "$base/w6.json" "$run/sessions/w6.json"
-kill "$p6"
+ho_test_kill "$p6"
 wait_gone "$p6" || true
 assert_eq "H-090: a boot-failed record with no process reads as dead" dead "$(st w6 | jq -r .liveness)"
 

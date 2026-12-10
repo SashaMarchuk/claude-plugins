@@ -85,6 +85,19 @@ ho_leftovers() {
   ps -axo pid=,command= 2>/dev/null | awk -v a="$d/" -v b="$dp/" -v me="$$" '
     $1 != me && $2 != "awk" && (index($0, a) || index($0, b)) { print }' || true
 }
+# ho_sweep_signal <SIG> <pid> <dir>: that signal to that one PID, only while it is a PID above 1
+# whose command line still names the folder (read again just before, so a PID that ended and was
+# given to another process is left alone). Never a process group: a negative value or 0 is a
+# group, and -1 is every process of the user (home#186).
+ho_sweep_signal() {
+  local sig=$1 p=$2 d=$3 dp cmd
+  case $p in '' | *[!0-9]*) return 0 ;; esac
+  [ "${#p}" -le 9 ] && [ "$((10#$p))" -gt 1 ] && [ "$p" != "$$" ] || return 0
+  dp=$(cd -P "$d" 2>/dev/null && pwd) || dp=$d
+  cmd=$(ps -ww -o command= -p "$p" 2>/dev/null) || return 0
+  case $cmd in *"$d/"* | *"$dp/"*) ;; *) return 0 ;; esac
+  kill -s "$sig" "$((10#$p))" 2>/dev/null || true # kill-guard: checked above
+}
 # ho_sweep <name> <dir>: after a test file. Processes that name its folder get 5 s to end by
 # themselves; any still there is a leak: one FAIL line names it, and it is ended by its exact
 # PID (TERM, then KILL). The folder is removed after that; a folder that cannot be removed is
@@ -98,13 +111,13 @@ ho_sweep() {
     while read -r p rest; do
       echo "FAIL  $name: left a process running: $p ${rest:0:160}"
       echo "FAIL  $name: left a process running" >> "$HO_TEST_RESULTS"
-      kill -TERM "$p" 2>/dev/null || true
+      ho_sweep_signal TERM "$p" "$d"
     done <<EOF_LEFT
 $left
 EOF_LEFT
     i=0
     while [ -n "$(ho_leftovers "$d")" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
-    for p in $(ho_leftovers "$d" | awk '{ print $1 }'); do kill -KILL "$p" 2>/dev/null || true; done
+    for p in $(ho_leftovers "$d" | awk '{ print $1 }'); do ho_sweep_signal KILL "$p" "$d"; done
   fi
   rm -rf "$d" 2>/dev/null || { sleep 1; rm -rf "$d" 2>/dev/null; } || {
     echo "FAIL  $name: its work folder could not be removed: $d"

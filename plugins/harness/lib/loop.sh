@@ -573,7 +573,7 @@ ho_loop_locked() {
   # Armed before the fork, so a signal that comes before the PID is known is passed on too.
   mpid=""
   ho_loop_caller_sig=0
-  trap 'ho_loop_caller_sig=1; if [ -n "$mpid" ]; then kill -TERM "$mpid" 2>/dev/null || true; fi' TERM INT HUP
+  trap 'ho_loop_caller_sig=1; if [ -n "$mpid" ]; then ho_signal TERM "$mpid" || true; fi' TERM INT HUP
   (
     HO_LOOP_LOCK="$HO_RUN_DIR/merge.lock"
     HO_LOOP_TAKEOVER=0
@@ -594,7 +594,7 @@ ho_loop_locked() {
     exit "$ho_loop_rc"
   ) &
   mpid=$!
-  [ "$ho_loop_caller_sig" -eq 0 ] || kill -TERM "$mpid" 2>/dev/null || true
+  [ "$ho_loop_caller_sig" -eq 0 ] || ho_signal TERM "$mpid" || true
   while :; do
     rc=0; wait "$mpid" || rc=$?
     kill -0 "$mpid" 2>/dev/null || break

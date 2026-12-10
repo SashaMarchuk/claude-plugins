@@ -17,7 +17,7 @@ select_config "$proj"
 HO_RUN_DIR=$("$HO_PLUGIN_ROOT/bin/harness" run new) HO_RUN_ID=$(basename "$HO_RUN_DIR")
 printf '#!/bin/bash\necho $$ > %q\nexec sleep 600\n' "$base/hang/pid" > "$base/hang/osascript"
 chmod 700 "$base/hang/osascript"
-cleanup() { [ -f "$base/hang/pid" ] && kill "$(cat "$base/hang/pid")" 2>/dev/null || true; return 0; }
+cleanup() { [ -f "$base/hang/pid" ] && ho_test_kill "$(cat "$base/hang/pid" 2>/dev/null || true)"; return 0; }
 trap cleanup EXIT
 ( rc=0; PATH="$base/hang:$PATH" ho_term_probe >/dev/null 2>"$base/err" || rc=$?; echo "$rc" > "$base/rc" ) &
 bg=$!

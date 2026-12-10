@@ -123,7 +123,7 @@ assert_exit "S8-27: a name only another run knows is not found here" 66 "$h" ses
 # ---- PR-3: the process is gone; the record is closed and no terminal is touched ------------
 launch g1 >/dev/null
 pg=$(rec g1 .pid)
-kill "$pg"
+ho_test_kill "$pg"
 wait_gone "$pg" || true
 before=$(calls | wc -l)
 assert_exit "PR-3: closing a session whose process is gone succeeds" 0 "$h" session "$run" close g1
@@ -141,7 +141,7 @@ sleep 30 &
 other=$!
 printf '%s\n' "$other" >> "$base/extra.pids"
 jq --argjson p "$other" '.pid = $p' "$run/sessions/g2.json" > "$base/r.json" && mv "$base/r.json" "$run/sessions/g2.json"
-kill "$pg2"
+ho_test_kill "$pg2"
 wait_gone "$pg2" || true
 before=$(calls | wc -l)
 assert_exit "S8-27: a reused PID without the session ID counts as gone" 0 "$h" session "$run" close g2

@@ -42,7 +42,7 @@ for n in a b c; do wait_mark "$base/wait-$n" 0.5 || bad "test setup: launch $n d
 age "$r"/sessions/a.json "$r"/sessions/b.json "$r"/sessions/c.json
 assert_eq "H-105: a launch waiting for a slot reads as starting at any age, never dead" "starting starting starting" \
   "$(for n in a b c; do "$h" session "$r" status "$n" | jq -r .liveness; done | tr '\n' ' ' | sed 's/ $//')"
-kill "$p1"
+ho_test_kill "$p1"
 wait_gone "$p1" || bad "test setup: w1 did not end" "$p1"
 for n in a b c; do wait_file "$base/rc-$n" 600 || bad "test setup: launch $n did not return" ""; done
 assert_eq "H-105: old waiting launches: cap 1 never shows two worker processes" 1 "$(live_workers "$r" a b c)"
@@ -83,7 +83,7 @@ i=0; while [ "$(jq -r '.handle // ""' "$r/sessions/k1.json" 2>/dev/null)" = "" ]
 lp=$(jq -r .launch_pid "$r/sessions/k1.json")
 assert_eq "test setup: the recorded launch PID is the running launch command" yes \
   "$(ps -o command= -p "$lp" 2>/dev/null | grep -q -- ' launch ' && echo yes || echo no)"
-kill -9 "$lp" 2>/dev/null || true; wait "$wrap" 2>/dev/null || true
+ho_test_kill -KILL "$lp"; wait "$wrap" 2>/dev/null || true
 wait_gone "$lp" || bad "test setup: the launch command did not end" "$lp"
 cp "$base/user.orig.json" "$user/config.json"
 age "$r/sessions/k1.json"
@@ -176,7 +176,7 @@ tp=$(pid_of "$r" t1)
 (c=0; wl "$r" t2 --slot-wait 20 >/dev/null 2>&1 || c=$?; echo "$c" > "$base/rc-t2") &
 wait_file "$r/sessions/t2.json" || bad "test setup: t2 has no record" ""
 "$h" state "$r" stop "test stop" >/dev/null
-kill "$tp"; wait_gone "$tp" || bad "test setup: t1 did not end" "$tp"
+ho_test_kill "$tp"; wait_gone "$tp" || bad "test setup: t1 did not end" "$tp"
 wait_file "$base/rc-t2" 250 || bad "test setup: t2 did not return" ""
 assert_eq "H-105: a stop during the slot wait ends the launch with exit 75 and starts nothing" "75 no" \
   "$(cat "$base/rc-t2") $([ -f "$r/sessions/t2.pid" ] && echo yes || echo no)"
@@ -225,7 +225,7 @@ assert_eq "H-090: a narrow view with an end file next to a live worker reads unk
   "$(PATH="$base/selfps:$PATH" "$h" session "$r" status e1 | jq -r .liveness)"
 rm -f "$r/sessions/e1.ended"
 # A real end under the same narrow view still reads dead: the kernel says no such process.
-kill "$ep"; wait_gone "$ep" || bad "test setup: e1 did not end" "$ep"
+ho_test_kill "$ep"; wait_gone "$ep" || bad "test setup: e1 did not end" "$ep"
 i=0; while [ "$(PATH="$base/selfps:$PATH" "$h" session "$r" status e1 | jq -r .liveness)" != dead ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 assert_eq "H-090: a worker that really ended reads dead under a narrow view too" dead \
   "$(PATH="$base/selfps:$PATH" "$h" session "$r" status e1 | jq -r .liveness)"
@@ -258,7 +258,7 @@ fs=$(LC_ALL=C TZ=UTC ps -o lstart= -p "$fo" | sed 's/^ *//; s/ *$//')
   | script -q /dev/null "$h" slot "$r" release worker --holder f1 --force > "$base/f1.screen" 2>&1 && rc=0 || rc=${PIPESTATUS[1]}
 assert_eq "H-105: a holder that reads starting after the answer keeps its slot, and no close flag is left" "65 held no" \
   "$rc $([ -f "$r/slots/worker/f1.json" ] && echo held || echo freed) $([ -f "$r/sessions/f1.closing" ] && echo yes || echo no)"
-kill "$fo" 2>/dev/null || true
+ho_test_kill "$fo"
 
 # The usage of slot acquire names every exit of a wait.
 assert_contains "H-105: the slot usage names exit 75 for a stopped run" "$("$h" slot 2>&1 || true)" "75"

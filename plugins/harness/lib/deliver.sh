@@ -960,21 +960,23 @@ EOF_ARGV
   [ "$rc" -eq 0 ] && return 0
   # A failed command may have left processes in its group: they are stopped before the
   # transcript is judged, so nothing of it can write later.
-  ho_deliver_stop_group "$pid"
+  ho_deliver_stop_group "$pid" pid-gone
   # An exit by a signal (128+N) says nothing about whether the hand-off happened: unknown.
   [ "$rc" -gt 128 ] && return 5
   return 1
 }
 
 # ho_deliver_stop_group <pgid>: SIGTERM to that exact process group, a bounded grace, then
-# SIGKILL. A group that is already gone is left alone.
+# SIGKILL. A group that is already gone is left alone. [pid-gone]: the leader was already
+# reaped (ho_signal_group then refuses a live process that took its PID).
 ho_deliver_stop_group() {
-  local g=$1 grace
+  local g=${1-} gone=${2-} grace
+  ho_pid_ok "$g" || return 0
   kill -0 -- "-$g" 2>/dev/null || return 0
-  kill -TERM -- "-$g" 2>/dev/null || true
+  ho_signal_group TERM "$g" "$gone" || return 0
   grace=$(( $(date +%s) + ${HO_DELIVER_GRACE:-2} ))
   while kill -0 -- "-$g" 2>/dev/null && [ "$(date +%s)" -lt "$grace" ]; do sleep 0.1; done
-  kill -KILL -- "-$g" 2>/dev/null || true
+  ho_signal_group KILL "$g" "$gone" || true
 }
 
 # ho_deliver_typed_line <id> <text> <file>: the line to type. The text itself when it is one

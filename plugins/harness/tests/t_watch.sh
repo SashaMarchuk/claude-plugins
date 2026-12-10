@@ -256,7 +256,7 @@ echo "$lp" >> "$base/extra.pids"
 i=0; while [ "$(events "$r" close-in-progress)" -lt 1 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 assert_eq "close once: the watch script's pass finds the watcher's close under way and types nothing" "yes 0" \
   "$([ "$i" -lt 100 ] && echo yes || echo no) $(calls | grep -c -E "send-text $(rec watcher .handle "$r") /exit$" || true)"
-kill "$sp" 2>/dev/null || true
+ho_test_kill "$sp"
 i=0; while alive "$lp" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 assert_eq "close once: a later pass closes the watcher once the other closer is gone" closed "$(rec watcher .status "$r")"
 assert_eq "close once: its process has ended, the exit command typed once" "yes 1" \

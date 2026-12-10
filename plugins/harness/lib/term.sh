@@ -214,7 +214,7 @@ ho_osa() {
   pid=$!
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((lim * 10)) ]; do sleep 0.1; i=$((i + 1)); done
   if kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
+    ho_signal TERM "$pid" || true
     wait "$pid" 2>/dev/null || true
     rm -f "$out" "$in"
     [ -z "${HO_RUN_DIR-}" ] || ho_ledger_append terminal-not-answering app iterm2 limit_seconds "$lim" 2>/dev/null || true

@@ -257,7 +257,7 @@ PATH="$PWD/slow-bin:$PATH" "$h" state "$run7" decision "late" "must not land" >/
 pid=$!
 n=0
 while [ ! -e tail.ready ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-kill -TERM "$pid" 2>/dev/null || true
+ho_test_kill -TERM "$pid"
 : > tail.go
 rc=0; wait "$pid" || rc=$?
 assert_eq "Rebuild ledger: TERM under the ledger lock exits 143" "143" "$rc"

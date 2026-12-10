@@ -150,7 +150,7 @@ holder "$r" k1 "$k1p"; holder "$r" k2
 assert_exit "H-105: a launching holder takes a slot" 0 "$h" slot "$r" acquire stage:lint --holder k1
 touch -t "$(date -v-1H '+%Y%m%d%H%M' 2>/dev/null || date -d '-1 hour' '+%Y%m%d%H%M')" "$r/sessions/k1.json"
 assert_exit "H-105: a launching holder whose launch process lives keeps it, however old its record" 73 "$h" slot "$r" acquire stage:lint --holder k2
-kill "$k1p"; wait_gone "$k1p" || bad "test setup: the k1 launch process did not end" "$k1p"
+ho_test_kill "$k1p"; wait_gone "$k1p" || bad "test setup: the k1 launch process did not end" "$k1p"
 assert_exit "H-105: once its launch process is gone, its slot is freed" 0 "$h" slot "$r" acquire stage:lint --holder k2
 
 # ---- H-105: a failed launch whose session process runs keeps its worker slot ----
@@ -202,7 +202,7 @@ for s in 1.7 2.0 2.3 2.6; do
     assert_eq "H-105: boot at ${s}s: close ends a late session whose launch failed and gives its slot back" "yes no" \
       "$cl $([ -f "$r/slots/worker/l1.json" ] && echo yes || echo no)"
   else ok "H-105: boot at ${s}s: close ends a late session whose launch failed and gives its slot back (l1 $l1v, rc $rc1)"; fi
-  [ -z "$lp" ] || kill "$lp" 2>/dev/null || true
+  ho_test_kill "$lp"
 done
 cp "$base/user.orig.json" "$user/config.json"
 cp "$base/config.orig.json" "$cfg"
@@ -219,7 +219,7 @@ jq --arg hold "$base/hold-k3" '.accounts = {roles: {default: "acc"}, list: {acc:
 "$h" session "$r" launch --role worker --name k3 --cwd "$proj/src" --prompt "$base/prompt.md" >/dev/null 2>&1 &
 lp=$!
 i=0; while [ "$(jq -r '.handle // ""' "$r/sessions/k3.json" 2>/dev/null)" = "" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
-kill -9 "$lp" 2>/dev/null || true; wait "$lp" 2>/dev/null || true
+ho_test_kill -KILL "$lp"; wait "$lp" 2>/dev/null || true
 cp "$base/user.orig.json" "$user/config.json"
 rm -f "$base/hold-k3"
 i=0; while [ ! -s "$r/sessions/k3.pid" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
@@ -229,6 +229,6 @@ assert_eq "test setup: the record says launching and the session runs" "launchin
 touch -t "$(date -v-1H '+%Y%m%d%H%M' 2>/dev/null || date -d '-1 hour' '+%Y%m%d%H%M')" "$r/sessions/k3.json"
 assert_eq "H-090: a launching record past the launch window with a live session reads as working" working "$("$h" session "$r" status k3 | jq -r .liveness)"
 assert_exit "H-105: its worker slot is not freed, so the next worker waits" 73 wl "$r" k4
-kill "$kp"; wait_gone "$kp" || bad "test setup: k3 did not end" "$kp"
+ho_test_kill "$kp"; wait_gone "$kp" || bad "test setup: k3 did not end" "$kp"
 assert_eq "H-090: once its session ends, the old launching record reads as dead" dead "$("$h" session "$r" status k3 | jq -r .liveness)"
 assert_exit "H-105: then the slot is free" 0 wl "$r" k4

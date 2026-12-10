@@ -24,26 +24,73 @@ HO_TEST_WORK=$(cd -P "$PWD" && pwd)
 # ended long ago; by then the system may have given the number to another process, such as a
 # test of another suite run at the same time (home#186: t_codex_limits ended by SIGTERM in the
 # middle of a check). Always returns 0.
+# ho_test_kill [-SIG] <pid>: the only way a test signals a process (home#186; tests/t_kill_guard.sh
+# fails on any other). Default SIGTERM. It also takes the test's own background job ($! of this
+# test's shell or of the subshell that calls it). Never a process group, never a value that is
+# not a PID above 1: a plain signal call reads 0 as the caller's own group and -1 as every
+# process of the user.
+HO_TEST_SHELL=$$
 ho_test_kill() {
-  local p=${1-} cmd w=$HO_TEST_WORK sid cwd f
-  case $p in '' | *[!0-9]*) return 0 ;; esac
-  cmd=$(ps -ww -o command= -p "$p" 2>/dev/null) || return 0
+  local sig=TERM
+  case ${1-} in -?*) sig=${1#-}; shift ;; esac
+  case $sig in 9) sig=KILL ;; 15) sig=TERM ;; TERM | KILL | INT | HUP) ;; *) return 0 ;; esac
+  local p=${1-}
+  ho_test_pid_ok "$p" || return 0
+  p=$((10#$p))
+  ho_test_owned "$p" || return 0
+  kill -s "$sig" "$p" 2>/dev/null || true # kill-guard: checked above
+  return 0
+}
+
+# ho_test_kill_group <SIG> <pgid>: a signal to the process group the test started itself with
+# "set -m" (the group's ID is the PID of the test's own job). Refuses the test's own group.
+ho_test_kill_group() {
+  local sig=${1-} g=${2-} own
+  case $sig in TERM | KILL | INT | HUP | QUIT) ;; *) return 0 ;; esac
+  ho_test_pid_ok "$g" || return 0
+  g=$((10#$g))
+  own=$(ps -o pgid= -p "$HO_TEST_SHELL" 2>/dev/null | tr -d ' ') || return 0
+  [ -n "$own" ] && [ "$g" != "$own" ] || return 0
+  [ "$(ps -o pgid= -p "$g" 2>/dev/null | tr -d ' ')" = "$g" ] || return 0
+  ho_test_owned "$g" || return 0
+  kill -s "$sig" -- "-$g" 2>/dev/null || true # kill-guard: checked above
+  return 0
+}
+
+# ho_test_pid_ok <value>: a plain decimal PID above 1.
+ho_test_pid_ok() {
+  case ${1-} in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 9 ] && [ "$((10#$1))" -gt 1 ]
+}
+
+# ho_test_owned <pid>: 0 while that PID is still a process of this test: a job of the test's
+# shell, or its command line names the test's work folder or a session ID recorded under it,
+# or it runs in a folder inside the test's work folder. A PID read from a record or a PID file
+# may name a process that ended long ago; by then the system may have given the number to
+# another process, such as a test of another suite run at the same time (home#186:
+# t_codex_limits ended by SIGTERM in the middle of a check).
+ho_test_owned() {
+  local p=${1-} cmd w=$HO_TEST_WORK sid cwd f pp
+  ho_test_pid_ok "$p" || return 1
+  cmd=$(ps -ww -o command= -p "$p" 2>/dev/null) || return 1
+  pp=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') || pp=""
+  if [ -n "$pp" ] && { [ "$pp" = "$HO_TEST_SHELL" ] || [ "$pp" = "$(exec sh -c 'echo "$PPID"')" ]; }; then return 0; fi
   case $cmd in
-    *"$w"* | *"${w#/private}"*) kill "$p" 2>/dev/null || true; return 0 ;;
+    *"$w"* | *"${w#/private}"*) return 0 ;;
   esac
   # One file at a time: a test may write a broken record on purpose, and one bad file must not
   # hide the IDs of the others. Every read here may fail under "set -e -o pipefail" (this runs in
   # the EXIT trap too), so each one ends in "|| true".
   for sid in $(for f in "$w"/proj/.harness/runs/*/sessions/*.json; do jq -r 'objects | .session_id // empty' "$f" 2>/dev/null || true; done); do
-    case $cmd in *"$sid"*) kill "$p" 2>/dev/null || true; return 0 ;; esac
+    case $cmd in *"$sid"*) return 0 ;; esac
   done
   # A runtime whose command line names neither (a new Codex session) runs in a folder of the test.
-  [ -x /usr/sbin/lsof ] || return 0
+  [ -x /usr/sbin/lsof ] || return 1
   cwd=$( { /usr/sbin/lsof -a -p "$p" -d cwd -Fn 2>/dev/null || true; } | sed -n 's/^n//p' | head -n 1) || cwd=""
   case $cwd in
-    "$w" | "$w"/* | "${w#/private}" | "${w#/private}"/*) kill "$p" 2>/dev/null || true ;;
+    "$w" | "$w"/* | "${w#/private}" | "${w#/private}"/*) return 0 ;;
   esac
-  return 0
+  return 1
 }
 
 # assert_eq <name> <expected> <actual>

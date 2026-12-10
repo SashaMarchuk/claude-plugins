@@ -26,7 +26,7 @@ out=$(tick)
 assert_contains "M6: a tick while another tick runs changes nothing" "$out" "tick-busy $holder"
 assert_eq "M6: the busy tick does not read the step result" 0 "$(printf '%s\n' "$out" | grep -c "step-done $t plan" || true)"
 # Its holder is gone: the next tick takes the lock over and moves the ticket.
-kill "$holder" 2>/dev/null || true
+ho_test_kill "$holder"
 wait "$holder" 2>/dev/null || true
 out=$(tick)
 assert_contains "M6: a lock whose holder is gone is taken over; the ticket moves on" "$out" "step-done $t plan"

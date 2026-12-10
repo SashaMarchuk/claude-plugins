@@ -104,7 +104,7 @@ assert_contains "Codex terminal: the resumed session takes a queued message" "$o
 rc=0; HO_FAKE_CODEX_NO_HOOKS=1 launch cx2 >/dev/null 2>&1 || rc=$?
 assert_eq "Codex terminal: a session with no hook still launches (exit 0)" "0" "$rc"
 sid2=$(rec cx2 .session_id)
-pid2=$(rec cx2 .pid); kill "$pid2" 2>/dev/null || true; wait_gone "$pid2" || true
+pid2=$(rec cx2 .pid); ho_test_kill "$pid2"; wait_gone "$pid2" || true
 "$h" session "$run" close cx2 >/dev/null 2>&1 || true
 rc=0; out=$("$h" session "$run" launch --role worker --name cx2r --cwd "$proj/src" --runtime codex --resume "$sid2" 2>&1) || rc=$?
 assert_eq "Codex terminal: a resume with no known Codex session ID is refused (exit 65)" "65" "$rc"

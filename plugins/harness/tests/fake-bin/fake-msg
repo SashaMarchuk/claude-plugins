@@ -68,7 +68,7 @@ case ${HO_FAKE_MSG_MODE:-deliver} in
     jq -cn --arg c "$(cat "$file")" '{type: "queue-operation", operation: "enqueue", content: $c}' >> "$tr"
     exit 1
     ;;
-  signal-exit) kill -KILL $$ ;;
+  signal-exit) kill -KILL $$ ;; # kill-guard: itself
   slow-ok)
     printf '%s\n' "$$" > "${HO_FAKE_MSG_PIDS:-$HOME/fake-msg.pids}.slow"
     sleep 3

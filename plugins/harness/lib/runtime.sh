@@ -25,7 +25,10 @@
 #                    project hook files (project_hooks)
 #   "sandbox"        {"read-only": [...]}: flags for a review step that runs without a terminal;
 #                    "no-tools": [...] runs with no tool at all (the readiness judge, lib/intake.sh;
-#                    without it the judge runs without the tool limit and notes that, D65)
+#                    without it the judge runs without the tool limit and notes that, D65);
+#                    "reduced-tools": [...] optional, for a runtime with no no-tools mode: the
+#                    flags that cut what tools it can (the judge and the vote still count as
+#                    without the tool limit; second review of PR #192)
 #   "skill_call", "session_log", "limits", "capabilities": the other D31 fields (data only here)
 #   "config_dir"     {"env": "<VAR>", "default": "{home}/..."}: the tool's own folder
 #   "check"          {"argv": [...], "expect": "<regex>", "timeout_seconds": n}: present and
@@ -116,7 +119,8 @@ ho_rt_check() {
 # path vote, the permission-prompt analysis), NUL-separated: the command, noninteractive.argv,
 # the model (noninteractive.model, else argv.model; none for an empty model), the effort
 # (noninteractive.effort; none for an empty effort or a profile without the key, home#186 D1),
-# sandbox.no-tools unless <none> is 1, and the prompt. One builder for all three (home#186 D2).
+# sandbox.no-tools (with <none> 1 or none in the profile: sandbox.reduced-tools, else nothing),
+# and the prompt. One builder for all three (home#186 D2).
 # [tier]: the role's service tier (noninteractive.tier, D86); none when empty or not in the profile.
 ho_rt_toolless_argv() {
   jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" --arg t "${7-}" '
@@ -124,7 +128,7 @@ ho_rt_toolless_argv() {
     + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
     + (if $e == "" then [] else ((.noninteractive.effort // []) | map(gsub("\\{effort\\}"; $e))) end)
     + (if $t == "" then [] else ((.noninteractive.tier // []) | map(gsub("\\{tier\\}"; $t))) end)
-    + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
+    + (if $none == "1" or (.sandbox["no-tools"] | type) != "array" then (.sandbox["reduced-tools"] // []) else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
     | .[] | ., "\u0000"' "$1"
 }
 

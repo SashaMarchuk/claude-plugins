@@ -403,6 +403,72 @@ OSA
   printf '%s\n' "$h"
 }
 
+# ho_term_iterm2_adopt <tty> <owner> <sid> <title>: home#186 (finding 14). After an open that
+# failed once the tab was made, the session is found by the terminal device of the process its
+# launcher started: exactly one iTerm2 session must have that tty, and it must carry no tag.
+# It is tagged as open tags a new session and its "<window> <unique ID>" printed. Anything else
+# (no such session, several, a tagged one, tags that cannot be set) prints nothing, exit 70,
+# and nothing is tagged or closed. References end in identity filters, as in open.
+ho_term_iterm2_adopt() {
+  local tty=$1 owner=$2 sid=$3 title=$4 out
+  case $tty in /dev/tty[A-Za-z0-9]*) ;; *) return 65 ;; esac
+  ho_term_safe "$tty" && ho_term_safe "$title" && ho_term_owner_ok "$owner" && ho_term_owner_ok "$sid" || return 65
+  out=$(ho_osa <<OSA
+-- ho adopt by tty
+set ho_tty to "$tty"
+tell application "iTerm2"
+  set hits to {}
+  set ws to (id of every window)
+  repeat with i from 1 to (count of ws)
+    set w1 to (item i of ws)
+    repeat with k from 1 to (count of tabs of (first window whose id is w1))
+      set us to (unique ID of every session of (tab k of (first window whose id is w1)))
+      repeat with j from 1 to (count of us)
+        set u1 to (item j of us)
+        try
+          if (tty of (first session of (tab k of (first window whose id is w1)) whose unique ID is u1)) is ho_tty then set end of hits to {w1, k, u1}
+        end try
+      end repeat
+    end repeat
+  end repeat
+  if (count of hits) is not 1 then return "none " & (count of hits)
+  set wid to (item 1 of (item 1 of hits))
+  set k to (item 2 of (item 1 of hits))
+  set u to (item 3 of (item 1 of hits))
+  tell (first session of (tab k of (first window whose id is wid)) whose unique ID is u)
+    if (tty) is not ho_tty then return "moved"
+    set vns to {"user.ho_run", "user.ho_session", "user.ho_session_id"}
+    repeat with i from 1 to (count of vns)
+      set v to ""
+      try
+        set v to (variable named (item i of vns))
+      end try
+      if v is not missing value and v is not "" then return "taken"
+    end repeat
+    set tagged to false
+    try
+      set variable named "user.ho_run" to "$HO_RUN_ID"
+      set variable named "user.ho_session" to "$owner"
+      set variable named "user.ho_session_id" to "$sid"
+      set tagged to true
+    end try
+    if not tagged then return "notag"
+    try
+      set name to "$title"
+    end try
+  end tell
+  return (wid as string) & " " & u
+end tell
+OSA
+) || { echo "harness: iTerm2 did not answer the lookup of the session on $tty" >&2; return 70; }
+  case $out in
+    none* | moved | taken | notag | '') printf 'harness: the session on %s was not adopted (%s)\n' "$tty" "${out:-no answer}" >&2; return 70 ;;
+  esac
+  local w=${out%% *} h=${out#* }
+  ho_term_safe "$w" 2>/dev/null && ho_term_safe "$h" 2>/dev/null || { echo "harness: iTerm2 returned no usable session ID" >&2; return 70; }
+  printf '%s\n' "$h"
+}
+
 # ho_term_iterm2_do <handle> <owner> <sid> <AppleScript body>: run the body against that one
 # session, only if it carries this run's tag, the owner's tag and the session ID. The body runs
 # inside a tell to the session's pinned reference (see open), right after the check in the same

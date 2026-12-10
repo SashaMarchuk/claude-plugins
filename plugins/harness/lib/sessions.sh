@@ -676,6 +676,27 @@ ho_session_identity() {
   return 1
 }
 
+# ho_session_orphan_pid <pid-file> <session-id>: after a failed open with the close flag
+# written, the session process its launcher started anyway, or nothing. Waits up to
+# HO_SESSION_ORPHAN_WAIT seconds for one of: the launcher's end mark (it saw the flag), or a
+# PID in the PID file that is alive with this session ID on two reads in a row.
+HO_SESSION_ORPHAN_WAIT=${HO_SESSION_ORPHAN_WAIT:-10}
+ho_session_orphan_pid() {
+  local deadline p last="" n=0
+  deadline=$(( $(date +%s) + HO_SESSION_ORPHAN_WAIT ))
+  while [ "$(date +%s)" -le "$deadline" ]; do
+    p=$(ho_session_pidfile_pid "$1" "$2")
+    if [ -n "$p" ] && ho_session_identity "$p" "$2"; then
+      if [ "$p" = "$last" ]; then n=$((n + 1)); else n=0; last=$p; fi
+      [ "$n" -lt 1 ] || { printf '%s\n' "$p"; return 0; }
+    elif [ -e "${1%.pid}.ended" ] || [ -e "${1%.pid}.failed" ]; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 0
+}
+
 # ho_session_pidfile_pid <pid-file> <session-id>: the PID the launcher reported for this run and
 # session, or nothing.
 ho_session_pidfile_pid() {
@@ -1439,13 +1460,39 @@ ho_session_launch_one() {
     printf 'harness: %s no longer holds a worker slot; nothing was opened\n' "$name" >&2
     return "$HO_SLOT_NOSLOT"
   fi
-  local handle rc=0
-  handle=$(ho_term_open "$group" "$title" "$launcher" "$tag" "$sid") || rc=$?
+  local handle rc=0 oerr owhy=""
+  oerr=$(mktemp "${TMPDIR:-/tmp}/ho-open-err.XXXXXX") || return 1
+  handle=$(ho_term_open "$group" "$title" "$launcher" "$tag" "$sid" 2>"$oerr") || rc=$?
+  owhy=$(tail -n 1 "$oerr" 2>/dev/null | sed 's/^harness: //' | tr -d '\r' | cut -c1-200)
+  cat "$oerr" >&2; rm -f "$oerr"
   if [ "$rc" -ne 0 ]; then
+    # home#186 (finding 14): an open can fail after the terminal made the tab (no single new
+    # session seen, a lost reference, a script error), and the tab runs the launcher. The close
+    # flag stops a launcher that has not started its session yet; one that already started is
+    # found by its PID file. Its tab is adopted when the PID's terminal names exactly one
+    # untagged session (iTerm2); otherwise that exact process is ended, so no session runs
+    # with no handle.
     : > "$closing" 2>/dev/null || true
-    ho_session_set "$rec" '.status = "launch-failed"' || rm -f "$rec"
-    ho_ledger_append session-launch-failed name "$name" reason "terminal did not open"
-    return "$rc"
+    local opid otty ah=""
+    opid=$(ho_session_orphan_pid "$pidfile" "$sid")
+    if [ -n "$opid" ] && [ "$backend" = iterm2 ]; then
+      otty=$(ps -o tty= -p "$opid" 2>/dev/null | tr -d ' ')
+      case $otty in tty?*) ah=$(ho_term_iterm2_adopt "/dev/$otty" "$tag" "$sid" "$title" 2>/dev/null) || ah="" ;; esac
+    fi
+    if [ -n "$ah" ] && ho_session_identity "$opid" "$sid"; then
+      rm -f "$closing"
+      ho_ledger_append session-launch-adopted name "$name" handle "$ah" pid "$opid" reason "${owhy:-the terminal open failed}"
+      handle=$ah rc=0
+    else
+      ho_session_set "$rec" '.status = "launch-failed"' || rm -f "$rec"
+      ho_ledger_append session-launch-failed name "$name" reason "terminal did not open${owhy:+: $owhy}"
+      if [ -n "$opid" ] && ho_session_identity "$opid" "$sid"; then
+        ho_group_stop "$opid"
+        ho_ledger_append session-launch-orphan-ended name "$name" pid "$opid" \
+          result "$(ho_session_identity "$opid" "$sid" && echo alive || echo ended)"
+      fi
+      return "$rc"
+    fi
   fi
   ho_session_set "$rec" '.handle = $h' --arg h "$handle" || { printf 'harness: session %s opened as %s but its record could not be written\n' "$name" "$handle" >&2; return 1; }
 

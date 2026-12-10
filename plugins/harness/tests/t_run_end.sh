@@ -208,12 +208,23 @@ assert_eq "H-082, D2: that unknown ends nothing" "" "$(jq -r 'select(.kind == "r
 # A person's merge of the harness PR ("Closes #N") closes the issue while it carries in-progress;
 # the open-issue listings then show it in no state. The run's own record still waits for the
 # merge to be confirmed, so the run does not end until that record is done.
+# A ticket blocked outside the orchestrator (recovery, a person) is listed, so it holds nothing.
+rb=$("$h" run new --workers 5)
+export HO_TICKETS_DIR="$base/tk-rb"
+tk "$HO_TICKETS_DIR" blocked
+mkdir -p "$rb/orch"
+printf '{"ticket": "1", "phase": "step"}\n' > "$rb/orch/1.json"
+assert_eq "finding 7: a ticket the tracker lists as blocked does not hold the run at work" "wait-blocked" "$(decision "$rb")"
 ra=$("$h" run new --workers 5)
 export HO_TICKETS_DIR="$base/tk-ra"
 tk "$HO_TICKETS_DIR" done
 mkdir -p "$ra/orch"
+printf '{"ticket": "1", "phase": "wait-merge"}\n' > "$ra/orch/1.json"
+assert_eq "finding 7: a done ticket is not held, whatever its record says" "end" "$(decision "$ra")"
+ra=$("$h" run new --workers 5)
+mkdir -p "$ra/orch"
 printf '{"ticket": "7", "phase": "wait-merge"}\n' > "$ra/orch/7.json"
-assert_eq "finding 7: a ticket of this run waiting for its merge keeps the run at work" "work" "$(decision "$ra")"
+assert_eq "finding 7: a ticket of this run in no listed state, waiting for its merge, keeps the run at work" "work" "$(decision "$ra")"
 assert_eq "finding 7: no run-end while it waits" "" "$(jq -r 'select(.kind == "run-end") | .kind' "$ra/ledger.jsonl")"
 printf '{"ticket": "7", "phase": "done"}\n' > "$ra/orch/7.json"
 assert_eq "finding 7: once the run records it done, the run ends" "end" "$(decision "$ra")"

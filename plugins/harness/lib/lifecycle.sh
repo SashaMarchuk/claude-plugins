@@ -153,14 +153,21 @@ ho_life_live_others() {
   done
 }
 
-# ho_life_run_active: the tickets of this run whose orchestrator record is in a phase other than
-# done or blocked (a step, ready, validate, merge, ship or wait-merge), one per line.
-ho_life_run_active() {
-  local f
+# ho_life_run_unlisted <listed ids>: the tickets of this run whose orchestrator record is in a
+# phase other than done or blocked (a step, ready, validate, merge, ship or wait-merge) and that
+# the tracker lists neither in the given ids (blocked, needs-review) nor as done, one per line.
+# A ticket blocked or sent to review outside the orchestrator (recovery, a person's label) is
+# listed, so it never holds the run. A done listing that fails counts nothing as done.
+ho_life_run_unlisted() {
+  local f t active="" done=""
   for f in "$HO_RUN_DIR"/orch/*.json; do
     [ -f "$f" ] || continue
-    jq -r 'select(type == "object" and ((.phase // "") | IN("done", "blocked") | not)) | .ticket // empty | tostring' "$f" 2>/dev/null
+    t=$(jq -r 'select(type == "object" and ((.phase // "") | IN("done", "blocked") | not)) | .ticket // empty | tostring' "$f" 2>/dev/null)
+    [ -z "$t" ] || ho_life_has "$t" "$1" || active="$active $t"
   done
+  [ -n "$active" ] || return 0
+  done=$(ho_life_ids done 2>/dev/null) || done=""
+  for t in $active; do ho_life_has "$t" "$done" || printf '%s\n' "$t"; done
 }
 
 # ho_life_has <id> <list>: 0 when the id is in the space or newline separated list.
@@ -220,11 +227,11 @@ ho_life_check() {
     if [ -z "$live" ] && [ -z "$active" ]; then decision=end reason=stop; else decision=stopping; fi
   elif [ -n "$ready$inprog" ]; then
     decision=work
-  elif [ -n "$(ho_life_run_active)" ]; then
-    # home#186 (finding 7): a ticket this run still works on is work, whatever the tracker lists.
-    # The PR body says "Closes #N", so a person's merge closes the issue while it still carries
-    # in-progress, and the open-issue listings then show it in no state: the run ended as
-    # all-done before the ship step confirmed the merge and marked the ticket done.
+  elif [ -n "$(ho_life_run_unlisted "$blocked $review")" ]; then
+    # home#186 (finding 7): a ticket this run still works on that the tracker lists in no state
+    # is work. The PR body says "Closes #N", so a person's merge closes the issue while it still
+    # carries in-progress, and the open-issue listings then show it in no state: the run ended
+    # as all-done before the ship step confirmed the merge and marked the ticket done.
     decision=work
   elif [ -n "$review" ]; then
     # H-082, D80: on_only_review decides, also when the other tickets are blocked by a person.

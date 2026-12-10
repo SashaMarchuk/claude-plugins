@@ -271,8 +271,11 @@ jq --arg c "$acct_cmd" '.accounts.roles.default = "a1" | .accounts.list.a1.env_c
 # ran the account command once; its folder is read from what it printed. The consent rule holds
 # there: the account has not trusted the project, so nothing is written and the launch stops.
 p2=$(cd "$proj/src2" && pwd -P); pp=$(cd "$proj" && pwd -P)
-rc=0; launch w2 --cwd "$proj/src2" >/dev/null 2>&1 || rc=$?
+rc=0; err=$(launch w2 --cwd "$proj/src2" 2>&1 >/dev/null) || rc=$?
 assert_eq "item I: a session on an account that has not trusted the project is refused (77)" 77 "$rc"
+assert_contains "item I: the refusal names the account and its folder" "$err" "under the account a1 (runtime folder $base/acct)"
+assert_eq "item I: the ledger reason names the account too" "1" \
+  "$(jq -s --arg w "the project is not trusted in the runtime under the account a1 (runtime folder $base/acct)" '[.[] | select(.kind == "pretrust-refused" and .reason == $w)] | length' "$ledger")"
 assert_eq "item I: no skipped pre-trust is recorded for it" "0" "$(count pretrust-skipped "")"
 assert_eq "H-099 (D37-SESSIONS-5): nothing was written for that folder in the caller's place" "0" \
   "$(jq --arg p "$p2" '[.projects // {} | to_entries[] | select(.key == $p)] | length' "$HOME/.claude.json")"

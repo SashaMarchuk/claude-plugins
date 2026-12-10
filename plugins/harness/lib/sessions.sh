@@ -348,6 +348,12 @@ ho_session_account_cmd() {
   local -a u=()
   local v
   for v in $(ho_session_scrub_names); do u+=(-u "$v"); done
+  # home#186 (item I): a launch runs its check in the session's working folder, as the launcher
+  # does, so a command that builds a folder from $PWD gives the pre-trust the session's folder.
+  if [ -n "${HO_SESSION_ACCOUNT_CWD:-}" ]; then
+    ( cd "$HO_SESSION_ACCOUNT_CWD" && /usr/bin/env ${u[@]+"${u[@]}"} /bin/bash -c "$2" )
+    return
+  fi
   /usr/bin/env ${u[@]+"${u[@]}"} /bin/bash -c "$2"
 }
 
@@ -1366,7 +1372,7 @@ ho_session_launch_one() {
   local acctf
   HO_SESSION_ACCOUNT_ENV=""
   acctf=$(mktemp "${TMPDIR:-/tmp}/ho-acct.XXXXXX") || return 1
-  ho_session_account "$role" "$account" "$profile" > "$acctf" || { rm -f "$acctf"; return 65; }
+  HO_SESSION_ACCOUNT_CWD=$cwd ho_session_account "$role" "$account" "$profile" > "$acctf" || { rm -f "$acctf"; return 65; }
   acct=$(cat "$acctf"); rm -f "$acctf"
   if [ -n "$acct" ]; then
     acct_name=${acct%%"$(printf '\t')"*}
@@ -1490,7 +1496,7 @@ ho_session_launch_one() {
   # launch stops with one owner action. Any other failure to pre-trust is not a launch
   # failure: the runtime then holds the folder itself, its dialog shows on the screen and
   # becomes an owner action (lib/screen.sh), and nothing is ever typed into it.
-  local trust_rc=0 trust_why=""
+  local trust_rc=0 trust_why="" trust_where=""
   if [ "$mode" = noninteractive ]; then
     # A run with no terminal session shows no trust question; nothing is written.
     trust_rc=78
@@ -1500,7 +1506,7 @@ ho_session_launch_one() {
     # launch check above ran it once and kept what it printed, so the state file is the one the
     # session gets: the account's folder variable when it sets one, else none (the launcher
     # removes it), under the account's HOME or the caller's. Consent and scope are as below.
-    local tpairs tvar
+    local tpairs tvar tval thome
     tpairs=$(printf '%s\n' "$HO_SESSION_ACCOUNT_ENV" | ho_account_env_parse 2>/dev/null) || tpairs=""
     tvar=$(ho_screen_trust_data 2>/dev/null | jq -r '.config_dir_env // ""') || tvar=""
     if [ -z "$HO_SESSION_ACCOUNT_ENV" ] || [ -z "$tpairs" ]; then
@@ -1508,10 +1514,16 @@ ho_session_launch_one() {
       trust_why="the account command's output could not be read again"
     else
       trust_rc=0
+      thome=$(ho_rt_home "$tpairs")
+      tval=""
+      [ -z "$tvar" ] || tval=$(printf '%s\n' "$tpairs" | awk -F '\t' -v k="$tvar" '$1 == k { v = $2 } END { print v }')
+      # A refusal names the account and its folder: the project is trusted under the person's
+      # own account, so "open it in the runtime" alone would send them to the wrong one.
+      if [ -n "$tval" ]; then trust_where=" under the account $acct_name (runtime folder $tval)"
+      else trust_where=" under the account $acct_name (home folder $thome)"; fi
       (
-        HOME=$(ho_rt_home "$tpairs"); export HOME
+        HOME=$thome; export HOME
         if [ -n "$tvar" ]; then
-          tval=$(printf '%s\n' "$tpairs" | awk -F '\t' -v k="$tvar" '$1 == k { v = $2 } END { print v }')
           if [ -n "$tval" ]; then export "$tvar=$tval"; else unset "$tvar"; fi
         fi
         ho_screen_pretrust "$cwd" >/dev/null 2>&1
@@ -1527,12 +1539,12 @@ ho_session_launch_one() {
   [ "$trust_why" != "exit 78" ] || trust_why="the runtime profile has no pre-trust data; this runtime takes the project's trust"
   if [ "$trust_rc" -eq 77 ]; then
     rm -f "$rec"
-    ho_ledger_append pretrust-refused name "$name" cwd "$cwd" reason "the project is not trusted in the runtime"
-    ho_ledger_append owner-action title "project not trusted in the runtime" \
+    ho_ledger_append pretrust-refused name "$name" cwd "$cwd" reason "the project is not trusted in the runtime$trust_where"
+    ho_ledger_append owner-action title "project not trusted in the runtime$trust_where" \
       why "the harness trusts a working folder only after you have trusted the project once yourself" \
-      command "open the project once in the runtime and accept its trust question" \
+      command "open the project once in the runtime$trust_where and accept its trust question" \
       verify "the next launch of session $name starts"
-    printf 'harness: the project %s is not trusted in the runtime; open it once in the runtime and accept its trust question. Session %s was not launched.\n' "$HO_PROJECT_DIR" "$name" >&2
+    printf 'harness: the project %s is not trusted in the runtime%s; open it once in the runtime%s and accept its trust question. Session %s was not launched.\n' "$HO_PROJECT_DIR" "$trust_where" "$trust_where" "$name" >&2
     return 77
   fi
   [ "$trust_rc" -eq 0 ] || ho_ledger_append pretrust-skipped name "$name" cwd "$cwd" reason "$trust_why"

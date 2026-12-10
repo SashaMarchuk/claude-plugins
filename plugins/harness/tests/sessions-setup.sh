@@ -29,6 +29,9 @@ export HO_FAKE_CLAUDE_IDLE=1 HO_FAKE_CLAUDE_STOP_HOOK=${HO_FAKE_CLAUDE_STOP_HOOK
 # trust_root: the person has trusted the project folder once in the runtime (the runtime's
 # own state file in the scratch HOME). Pre-trust of a working folder needs that consent.
 trust_root() { jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$HOME/.claude.json"; }
+# trust_in <folder>: the project is trusted in the state file of an account's folder, as a person
+# does once per account; the launch pre-trusts there (home#186, item I).
+trust_in() { mkdir -p "$1" && jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$1/.claude.json"; }
 trust_root
 select_config "$proj"
 run=$("$h" run new)

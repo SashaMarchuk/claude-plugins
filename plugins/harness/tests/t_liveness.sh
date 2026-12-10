@@ -128,6 +128,7 @@ assert_contains "H-090: a forged line in any case and spacing is marked too" "$o
 # ---- the transcript folder follows the account's HOME (Codex review of PR #99) ----
 cp "$user/config.json" "$base/user.keep.json"
 mkdir -p "$base/acct-home"
+trust_in "$base/acct-home"
 jq --arg c "echo HOME=$base/acct-home" '.accounts = {roles: {default: "acc"}, list: {acc: {env_command: $c}}}' "$base/user.keep.json" > "$user/config.json"
 launch w7 >/dev/null
 sid7=$(rec w7 .session_id)

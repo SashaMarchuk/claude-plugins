@@ -162,13 +162,17 @@ pidof_s() { local p; p=$(cut -d' ' -f1 "$1/sessions/$2.pid" 2>/dev/null || true)
 r=$("$h" run new --workers 1)
 rc=0; HO_FAKE_TMUX_NO_TAG=1 HO_FAKE_TMUX_NO_TAG_DELAY=3 wl "$r" f1 >/dev/null 2>&1 || rc=$?
 fp=$(pidof_s "$r" f1)
-assert_eq "test setup: the open failed while the session process ran" "70 launch-failed yes" \
-  "$rc $(jq -r .status "$r/sessions/f1.json") $(alive "$fp" && echo yes || echo no)"
-assert_eq "H-105: a failed launch whose session runs keeps its worker slot" yes "$([ -f "$r/slots/worker/f1.json" ] && echo yes || echo no)"
-assert_exit "H-105: the next worker waits for that slot" 73 wl "$r" f2
-assert_eq "H-105: cap 1 never shows two worker sessions after a failed open" 1 "$(working_workers "$r")"
-kill "$fp"; wait_gone "$fp" || bad "test setup: f1 did not end" "$fp"
-assert_exit "H-105: once that session process ends, its slot is free" 0 wl "$r" f2
+# home#186 (finding 14): the launch no longer leaves that session running with no handle. On a
+# terminal where its tab cannot be adopted, the launch ends that exact process, so the slot it
+# held is free for the next worker, and cap 1 still never shows two workers.
+assert_eq "test setup: the open failed after the session process started" "70 launch-failed" \
+  "$rc $(jq -r .status "$r/sessions/f1.json")"
+assert_eq "home#186: the session process of the failed open was ended" yes \
+  "$([ -n "$fp" ] && wait_gone "$fp" && echo yes || echo no)"
+assert_eq "home#186: the ledger records the ended session" "1 ended" \
+  "$(jq -s -r '[.[] | select(.kind == "session-launch-orphan-ended" and .name == "f1")] | "\(length) \(last.result // "")"' "$r/ledger.jsonl")"
+assert_eq "H-105: cap 1 never shows two worker sessions after a failed open" 0 "$(working_workers "$r")"
+assert_exit "H-105: once that session process is gone, its slot is free" 0 wl "$r" f2
 
 # A session that boots around the boot timeout (validator finding 1): at every timing, cap 1
 # never shows two workers, and a working late session still holds its slot.

@@ -91,7 +91,7 @@ hit "$tr"
 tui_launches=$(grep -c -- '--no-alt-screen' "$HO_FAKE_CODEX_LOG")
 # The orchestrator ends at the limit (stopped here by its exact PID, as Codex exits).
 p=$(rec lead .pid)
-kill "$p" 2>/dev/null || true
+ho_test_kill "$p"
 wait_gone "$p" || true
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "C1: the hit in the rollout is one limit-hit line for the session" 1 \

@@ -66,7 +66,7 @@ ho_test_cleanup() {
     esac
     for p in $p; do
       case $p in '' | *[!0-9]*) continue ;; esac
-      kill "$p" 2>/dev/null || true
+      ho_test_kill "$p"
     done
   done
 }

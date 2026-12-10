@@ -79,7 +79,7 @@ assert_eq "H-105: still one worker at a time" 1 "$(working_workers "$r")"
 
 # A dead worker gives its slot back without a close.
 p=$(jq -r .pid "$r/sessions/c2.json")
-kill "$p"
+ho_test_kill "$p"
 wait_gone "$p" || bad "test setup: c2 did not end" "$p"
 # The launcher may still try the next model; it ends (or gives up) at once, as no model is left.
 i=0; while [ "$("$h" session "$r" status c2 | jq -r .liveness)" = starting ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done

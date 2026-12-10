@@ -15,7 +15,7 @@ work() { "$h" session "$1" launch --role worker --name "$2" --cwd "$proj/src" --
 die() {
   local p i=0
   p=$(jq -r .pid "$1/sessions/$2.json")
-  kill "$p" 2>/dev/null || true
+  ho_test_kill "$p"
   wait_gone "$p" || true
   while [ "$("$h" session "$1" status "$2" | jq -r .liveness)" != dead ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 }

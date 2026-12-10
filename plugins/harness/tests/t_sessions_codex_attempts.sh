@@ -17,7 +17,7 @@ rollout() { ls "$CODEX_HOME"/sessions/*/*/*/rollout-*-"$1".jsonl 2>/dev/null | h
 stop_session() {
   local p
   p=$(rec "$1" .pid)
-  kill "$p" 2>/dev/null || true
+  ho_test_kill "$p"
   wait_gone "$p" || true
   "$h" session "$run" close "$1" >/dev/null 2>&1 || true
 }

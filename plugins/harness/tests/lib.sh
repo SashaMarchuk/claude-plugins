@@ -16,6 +16,33 @@ bad() {
   return 0
 }
 
+# The test's own work folder (the runner starts each test file in a new one).
+HO_TEST_WORK=$(cd -P "$PWD" && pwd)
+# ho_test_kill <pid>: SIGTERM to that PID only while it is still a process of this test: its
+# command line names the test's work folder or a session ID recorded under it, or it runs in a
+# folder inside the test's work folder. A PID read from a record or a PID file may name a process that
+# ended long ago; by then the system may have given the number to another process, such as a
+# test of another suite run at the same time (home#186: t_codex_limits ended by SIGTERM in the
+# middle of a check). Always returns 0.
+ho_test_kill() {
+  local p=${1-} cmd w=$HO_TEST_WORK sid cwd
+  case $p in '' | *[!0-9]*) return 0 ;; esac
+  cmd=$(ps -ww -o command= -p "$p" 2>/dev/null) || return 0
+  case $cmd in
+    *"$w"* | *"${w#/private}"*) kill "$p" 2>/dev/null || true; return 0 ;;
+  esac
+  for sid in $(cat "$w"/proj/.harness/runs/*/sessions/*.json 2>/dev/null | jq -r '.session_id // empty' 2>/dev/null); do
+    case $cmd in *"$sid"*) kill "$p" 2>/dev/null || true; return 0 ;; esac
+  done
+  # A runtime whose command line names neither (a new Codex session) runs in a folder of the test.
+  [ -x /usr/sbin/lsof ] || return 0
+  cwd=$(/usr/sbin/lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+  case $cwd in
+    "$w" | "$w"/* | "${w#/private}" | "${w#/private}"/*) kill "$p" 2>/dev/null || true ;;
+  esac
+  return 0
+}
+
 # assert_eq <name> <expected> <actual>
 assert_eq() {
   if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$2], got [$3]"; fi

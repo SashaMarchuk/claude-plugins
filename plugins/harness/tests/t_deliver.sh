@@ -56,7 +56,7 @@ reap() {
   local n p i ps=""
   while IFS= read -r n; do ps="$ps $(sess_pids "$n" | tr '\n' ' ')"; done < "$base/open"
   for p in $ps; do case $p in '' | *[!0-9]*) ;; *) ! alive "$p" || printf '%s\t%s\n' "$p" "$(pstart "$p")" >> "$base/reaped" ;; esac; done
-  for p in $ps; do case $p in '' | *[!0-9]*) ;; *) kill "$p" 2>/dev/null || true ;; esac; done
+  for p in $ps; do case $p in '' | *[!0-9]*) ;; *) ho_test_kill "$p" ;; esac; done
   for p in $ps; do case $p in '' | *[!0-9]*) ;; *) i=0; while alive "$p" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done ;; esac; done
 }
 # launch_one <name> [launch-args]: close the earlier sessions, then launch this one.

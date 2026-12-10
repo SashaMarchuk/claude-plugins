@@ -1482,7 +1482,7 @@ ho_session_launch_one() {
   # (never their commands), and one owner action per set of file contents.
   if [ -n "$hooks_held" ]; then
     local held_files held_digests held_cmd held_verify
-    # A headless session (codex exec) shows no hook review: without the bypass it runs no hook
+    # A headless session shows no hook review: without the bypass it runs no hook
     # at all, so the person's step is to remove or move the project hooks.
     if [ -n "$headless" ]; then
       held_cmd="read $held_files; a headless session runs no project hook without the bypass, and its liveness hooks do not run either; remove the project hooks, or run this project in terminals to answer the runtime's hook review"

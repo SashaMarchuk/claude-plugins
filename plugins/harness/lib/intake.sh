@@ -198,7 +198,7 @@ ho_in_judge_tier() {
 # (no tools at all), from a new empty folder outside the project, and its questions are cut to
 # HO_IN_MAX_Q of at most HO_IN_MAX_QLEN characters; a secret-like item (HO_IN_JQ_SECRET: a
 # key or token shape, a path under the home folder, a high-entropy word) is dropped.
-# D65: a profile without no-tools flags (a runtime with no such mode, such as Codex) still runs the
+# D65: a profile without no-tools flags (a runtime with no such mode) still runs the
 # judge, without the tool limit (with its sandbox.reduced-tools flags when it has them), and its
 # verdict counts as usual; HO_IN_NO_TOOL_LIMIT=1 tells the pickup to post one
 # note on the ticket. A profile with no noninteractive mode gives no verdict (needs-review).
@@ -209,7 +209,7 @@ HO_IN_MAX_BRIEF=6000
 # injected ticket could ask for it in a question (#110). Every address-shaped word in what the
 # judge returns is replaced by a fixed mark before anything is posted; the text itself stays.
 HO_IN_JQ_NOADDR='def noaddr: gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+"; "[address removed]"); '
-# Second review of PR #192: a runtime with no no-tools mode (Codex) may still read a file, so an
+# Second review of PR #192: a runtime with no no-tools mode may still read a file, so an
 # injected ticket could have a secret copied into what the judge returns. Every question,
 # assumption and the brief pass this filter before anything is posted, on every runtime (defence
 # in depth: an encoded or split secret passes any filter). A text is secret-like, and is dropped

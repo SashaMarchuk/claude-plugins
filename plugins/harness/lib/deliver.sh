@@ -1048,6 +1048,11 @@ ho_session_deliver() {
   local rec profile tr off msg tmp st rc pid screen
   rec=$(ho_deliver_record "$name") || return $?
   profile=$(ho_deliver_profile "$rec") || return $?
+  # session.mode headless: no input line and no message route; see ho_deliver_headless.
+  if [ "$(jq -r '.headless // false' "$rec" 2>/dev/null)" = true ]; then
+    ho_deliver_headless "$name" "$rec" "$profile" "$id" "$text"
+    return $?
+  fi
   [ "$(jq -r '.status // ""' "$rec")" = running ] || { printf 'harness: session %s is not running\n' "$name" >&2; return 65; }
   pid=$(ho_session_live_pid "$rec") || return 1
   [ -n "$pid" ] || ho_deliver_not "$id" "$name" "the session's process is gone" "" sent none || return 1
@@ -1204,6 +1209,179 @@ ho_session_deliver() {
   ho_deliver_owner "$id" "$name" "the instruction was typed and no transcript entry carries it; it is not typed again"
   ho_deliver_not "$id" "$name" "no transcript entry carries the instruction id" "" state "$st" \
     transcript_grew "$(ho_deliver_grew "$tr" "$off")"
+}
+
+# ---- headless sessions (session.mode headless) ------------------------------------------------
+# A headless session runs one turn of the runtime's non-interactive command and ends; a turn
+# that runs takes no input. So an instruction to a session whose turn still runs is queued
+# (<run>/queue/<session id>: one instruction id per line; its text is messages/<id>.txt, as for
+# every delivery): exit 1 with state queued, so no caller sends it again, and "proof" reads
+# delivered once it went in. It goes in as the session's next turn once this one has ended: a
+# resume of the session (session launch --resume <session id> --prompt <the instructions>), a new
+# record <base>-r<n> with the same role, folder, ticket, runtime, account, model chain and
+# read-only mark. The watch script starts that turn (ho_deliver_queue_drain). An instruction to a
+# session whose turn has ended starts that turn at once. The proof is the same as for every
+# delivery: a user turn of the transcript that carries the instruction id.
+# The turn is not started while the session's account waits for a limit reset (a hit noted from
+# the ended turn's files first), during an outage, or when the launch is refused; the queue then
+# keeps what was queued, and an instruction that would have started the turn itself is reported
+# not sent (sent none) and is not kept.
+
+# ho_deliver_queued <session-id>: 0 when instructions wait in the queue of that session ID.
+ho_deliver_queued() { [ -s "$HO_RUN_DIR/queue/$1" ]; }
+
+# ho_deliver_turn_name <name>: a free record name for the next turn: the base name (no -r<n>
+# suffix), cut to 32 characters, then -r and a number from the clock, so it stays within 40.
+ho_deliver_turn_name() {
+  local base k
+  base=$(printf '%s\n' "$1" | sed -E 's/-r[0-9]+$//')
+  base=${base:0:32}
+  base=${base%-}
+  k=$(( $(date +%s) % 1000000 ))
+  while [ -e "$HO_RUN_DIR/sessions/$base-r$k.json" ]; do k=$((k + 1)); done
+  printf '%s-r%s\n' "$base" "$k"
+}
+
+ho_deliver_headless() {
+  local name=$1 rec=$2 profile=$3 id=$4 text=$5 sid msg tmp live
+  case $(jq -r '.status // ""' "$rec") in
+    running | dead) ;;
+    *) printf 'harness: session %s is not running\n' "$name" >&2; return 65 ;;
+  esac
+  sid=$(jq -r '.session_id // ""' "$rec")
+  ho_session_uuid_ok "$sid" 2>/dev/null || { printf 'harness: session %s has no session ID\n' "$name" >&2; return 65; }
+  mkdir -p "$HO_RUN_DIR/messages" "$HO_RUN_DIR/logs" "$HO_RUN_DIR/queue"
+  msg="$HO_RUN_DIR/messages/$id.txt"
+  [ ! -e "$msg" ] || { printf 'harness: instruction id %s was used before in this run\n' "$id" >&2; return 65; }
+  tmp=$(umask 077 && mktemp "$HO_RUN_DIR/messages/.tmp.XXXXXX") || return 1
+  printf '%s: %s\n' "$id" "$text" > "$tmp" || { rm -f "$tmp"; return 1; }
+  if ! ln "$tmp" "$msg" 2>/dev/null; then
+    rm -f "$tmp"
+    printf 'harness: instruction id %s was used before in this run\n' "$id" >&2
+    return 65
+  fi
+  rm -f "$tmp"
+  ho_ledger_append deliver-request id "$id" name "$name" bytes "$(ho_deliver_bytes "$text")" force_send 0 headless 1
+  live=$(ho_live_verdict "$rec")
+  case $live in
+    working | starting)
+      printf '%s\n' "$id" >> "$HO_RUN_DIR/queue/$sid"
+      ho_ledger_append deliver-queued id "$id" name "$name" session_id "$sid" \
+        reason "a headless turn takes no input while it runs; the instruction goes in as the next turn"
+      ho_deliver_not "$id" "$name" "the session runs a headless turn; the instruction is queued and goes in as its next turn when this one ends; check with proof, do not send it again" "" state queued
+      return 1
+      ;;
+    dead) ;;
+    *) ho_deliver_not "$id" "$name" "the session's process reads $live; nothing was sent" "" sent none; return 1 ;;
+  esac
+  printf '%s\n' "$id" >> "$HO_RUN_DIR/queue/$sid"
+  ho_deliver_turn "$rec" "$profile" "$id"
+}
+
+# ho_deliver_turn <record> <profile> [<id>]: start the next turn of a headless session whose turn
+# has ended, with every instruction of its queue, and wait for the proof. Exit 0 when <id> (or,
+# with no id, every queued one) is proven delivered; 1 otherwise.
+ho_deliver_turn() {
+  local rec=$1 profile=$2 want=${3-} name sid q ids i tr off prompt new rc=0 a ac st all=0 role cwd
+  local -a args=()
+  name=$(jq -r .name "$rec"); sid=$(jq -r .session_id "$rec")
+  q="$HO_RUN_DIR/queue/$sid"
+  ids=$(awk 'NF && !seen[$0]++' "$q" 2>/dev/null) || ids=""
+  [ -n "$ids" ] || return 1
+  HO_DELIVER_WAIT=${HO_DELIVER_WAIT:-$(ho_deliver_setting .delivery.wait_seconds 30 2 3600 2>/dev/null || echo 30)}
+  # The wanted instruction is not kept when the turn does not start (sent none); queued ones are.
+  ho_deliver_turn_fail() {
+    [ -z "$want" ] || { grep -vxF -- "$want" "$q" > "$q.tmp" 2>/dev/null; mv -f "$q.tmp" "$q"; }
+    if [ -n "$want" ]; then ho_deliver_not "$want" "$name" "$1" "" sent none; else
+      ho_ledger_append deliver-turn-held name "$name" session_id "$sid" reason "$1"; printf 'held %s: %s\n' "$name" "$1"; fi
+    return 1
+  }
+  # A turn that ended at a hit limit opens the account's wait first; no turn starts during it.
+  a=$(ho_limits_session_account "$name")
+  ho_limits_note_hit "$name" >/dev/null 2>&1 || true
+  if ac=$(ho_limits_wait_active "$a"); then ho_deliver_turn_fail "the session's account waits for a limit reset (until $ac); the next turn starts after it"; return 1; fi
+  ho_watch_outage_open && { ho_deliver_turn_fail "the service is down"; return 1; }
+  tr=$(ho_deliver_transcript "$rec" "$profile") || tr=""
+  off=""
+  [ -z "$tr" ] || { head -c 1 "$tr" > /dev/null 2>&1 && off=$(ho_deliver_size "$tr"); }
+  case $off in '' | *[!0-9]*) ho_deliver_turn_fail "no readable transcript of the session to check delivery against; nothing was sent"; return 1 ;; esac
+  prompt="$HO_RUN_DIR/messages/turn-$sid-$(date +%s)-$$.md"
+  {
+    printf 'New instructions for this session, each after its id. Follow them, then go on with your task.\n\n'
+    for i in $ids; do cat -- "$HO_RUN_DIR/messages/$i.txt" 2>/dev/null; printf '\n'; done
+  } > "$prompt" || { ho_deliver_turn_fail "the turn prompt cannot be written"; return 1; }
+  role=$(jq -r .role "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
+  args=(--role "$role" --cwd "$cwd" --resume "$sid" --prompt "$prompt")
+  [ -z "$(jq -r '.ticket // "" | tostring' "$rec")" ] || args+=(--ticket "$(jq -r '.ticket | tostring' "$rec")")
+  [ -z "$(jq -r '.runtime // ""' "$rec")" ] || args+=(--runtime "$(jq -r .runtime "$rec")")
+  [ -z "$(jq -r '.model_chain // ""' "$rec")" ] || args+=(--model "$(jq -r .model_chain "$rec")")
+  [ -z "$(jq -r '.account // ""' "$rec")" ] || args+=(--account "$(jq -r .account "$rec")")
+  [ "$(jq -r '.read_only // false' "$rec")" != true ] || args+=(--read-only)
+  # The ended record is closed first (its process is gone): a resume never runs beside an open
+  # record of the same session ID.
+  HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
+  new=$(ho_deliver_turn_name "$name")
+  HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" launch --name "$new" "${args[@]}" >/dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    ho_ledger_append deliver-turn-failed name "$name" new "$new" rc "$rc"
+    ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
+    return 1
+  fi
+  ho_ledger_append deliver-turn name "$name" new "$new" session_id "$sid" ids "$(printf '%s' "$ids" | paste -sd ' ' -)"
+  # The turn has the instructions: they leave the queue now, whatever the proof says, so none
+  # is sent twice.
+  : > "$q"
+  for i in $ids; do
+    st=$(ho_deliver_wait "$HO_RUN_DIR/sessions/$new.json" "$profile" "$tr" "$off" "$i" 0)
+    case $st in
+      delivered*)
+        ho_ledger_append deliver-confirmed id "$i" name "$new" route turn proof "${st#delivered }"
+        [ -n "$want" ] && [ "$i" != "$want" ] || printf 'DELIVERED id=%s session=%s route=turn proof=%s\n' "$i" "$new" "${st#delivered }"
+        ;;
+      *)
+        all=1
+        ho_ledger_append owner-action title "check instruction $i of session $new" \
+          why "the instruction went in as a new headless turn and its transcript shows no proof yet; it is not sent again" \
+          command "harness session $HO_RUN_DIR proof $new $i" verify "proof prints delivered"
+        [ -n "$want" ] && [ "$i" != "$want" ] || ho_deliver_not "$i" "$new" "the next turn started and its transcript shows no proof of the instruction yet; it is not sent again" "" state "$st" || true
+        [ "$i" != "$want" ] || rc=1
+        ;;
+    esac
+  done
+  [ -n "$want" ] || [ "$all" -eq 0 ] || rc=1
+  return "$rc"
+}
+
+# ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's
+# newest record has ended (its turn is over, not closed) gets its next turn (ho_deliver_turn).
+# A queue whose newest record is closed is dropped, with one line: the session's task ended.
+ho_deliver_queue_drain() {
+  local q sid f rec best bt c live profile
+  for q in "$HO_RUN_DIR"/queue/*; do
+    [ -s "$q" ] && [ ! -L "$q" ] || continue
+    sid=$(basename "$q")
+    ho_session_uuid_ok "$sid" 2>/dev/null || continue
+    best="" bt=""
+    for f in "$HO_RUN_DIR"/sessions/*.json; do
+      [ -f "$f" ] || continue
+      [ "$(jq -r 'if type == "object" then .session_id // "" else "" end' "$f" 2>/dev/null)" = "$sid" ] || continue
+      c=$(jq -r '.created // ""' "$f")
+      if [ -z "$best" ] || [[ "$c" > "$bt" ]]; then best=$f; bt=$c; fi
+    done
+    [ -n "$best" ] || continue
+    rec=$best
+    if [ "$(jq -r '.status // ""' "$rec")" = closed ]; then
+      ho_ledger_append deliver-dropped session_id "$sid" name "$(jq -r .name "$rec")" ids "$(paste -sd ' ' - < "$q")" \
+        reason "the session was closed before its next turn"
+      : > "$q"
+      continue
+    fi
+    # The status read marks an ended record dead and notes a limit hit from its files first.
+    live=$(HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
+    [ "$live" = dead ] || continue
+    profile=$(ho_deliver_profile "$rec" 2>/dev/null) || continue
+    ho_deliver_turn "$rec" "$profile" || true
+  done
 }
 
 # ho_deliver_pending <id> <name> <state>: 1 (and the report) when the transcript shows the

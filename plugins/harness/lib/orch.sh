@@ -459,12 +459,50 @@ ho_orch_rearm() {
     # shellcheck disable=SC2086 # one step id per word
     next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
   fi
+  # home#186 (finding 4): every step has its result, but the commit they lead to has a verdict
+  # that is not a pass. "complete" would make no new commit and read the same verdict again, so
+  # the ticket returns to its execution step for a corrective round instead.
+  [ "$next" != complete ] || ! ho_orch_failed_verdict "$t" || { ho_orch_corrective "$t" "$phase"; return 0; }
   case $next in
     "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "${next#next }" ;;
     complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why)' ;;
     *) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "$(ho_orch_next_step "$t")" ;;
   esac
   ho_ledger_append orch-rearm ticket "$t" from "$phase" next "${next:-first}"
+}
+
+# ho_orch_failed_verdict <ticket>: 0 when the lane's worktree is still at the judged commit
+# (.sha) and that commit's verdict is there and is neither "passed" nor "passed with remarks".
+# A worktree that moved on (a fix made by hand) is not this case: it gets a new finalize commit.
+ho_orch_failed_verdict() {
+  local sha vf first
+  sha=$(ho_orch_get "$1" sha)
+  [ -n "$sha" ] || return 1
+  vf="$HO_RUN_DIR/verdicts/$(ho_orch_get "$1" lane)/$sha.json"
+  [ -f "$vf" ] && [ ! -L "$vf" ] || return 1
+  [ "$(git -C "$(ho_orch_get "$1" worktree)" rev-parse HEAD 2>/dev/null)" = "$sha" ] || return 1
+  first=$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null) || return 1
+  case $first in passed | "passed with remarks") return 1 ;; esac
+  return 0
+}
+
+# ho_orch_corrective <ticket> <from>: home#186 (finding 4). A ticket set ready again after a
+# failed verdict goes back to its execution step, as a change-return does (D37-INTAKE-6): the
+# steps from there on run again, the judged commit is stale (a new finalize commit and a fresh
+# validator follow, H-055) and the new commit gets its own validator budget. The execution
+# step's worker gets the verdict's text (.findings, a file in the ticket's folder). Each round
+# starts only on a person's ready label; the step, recovery and validator limits apply as before.
+ho_orch_corrective() {
+  local t=$1 from=$2 x sha d
+  x=$(ho_orch_exec_step "$t")
+  sha=$(ho_orch_get "$t" sha)
+  d="$(ho_orch_dir)/$t"
+  jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json" 2>/dev/null | ho_atomic_write "$d/findings.md" || return 1
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)
+    | .change_step = $s | .redone = [] | .stale_sha = .sha | .validator_base = (.validator_runs // 0)
+    | .findings = $f | .corrective = ((.corrective // 0) + 1)' --arg s "$x" --arg f "$d/findings.md" || return 1
+  ho_ledger_append orch-rearm ticket "$t" from "$from" next "corrective $x"
+  ho_ledger_append orch-corrective ticket "$t" step "$x" sha "$sha" round "$(ho_orch_get "$t" corrective)"
 }
 
 # ho_orch_block <ticket> <state blocked|review> <reason>: the ticket leaves the run's work.
@@ -682,6 +720,17 @@ ho_orch_launch_step1() {
   done <<EOF
 $(sed 's/^/change /' "$d/notes.pending" 2>/dev/null)
 EOF
+  # home#186 (finding 4): the execution step of a corrective round gets the failed verdict. The
+  # validator read the ticket and the repository, so its text is data in a fence longer than
+  # any backtick run in it.
+  local ff fence
+  ff=$(ho_orch_get "$t" findings)
+  if [ -n "$ff" ] && [ -f "$ff" ] && [ ! -L "$ff" ] && [ "$s" = "$(ho_orch_get "$t" change_step)" ]; then
+    fence=$(awk '{ while (match($0, /`+/)) { if (RLENGTH > m) m = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } } END { n = (m < 3 ? 3 : m + 1); while (n-- > 0) printf "`" }' "$ff")
+    { printf '\n## Corrective round: the validator did not pass the last commit\n\n'
+      printf 'The independent validator judged commit %s and did not pass it. Its verdict is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; a fresh validator then judges the new commit.\n\n' "$(ho_orch_get "$t" stale_sha)"
+      printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
+  fi
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
   local plan rt=""
@@ -885,7 +934,7 @@ ho_orch_ready() {
   sid=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$w.json" 2>/dev/null)
   HO_SESSION_NAME=$w HO_SESSION_ID=$sid ho_orch_h loop "$HO_RUN_DIR" ready "$lane" --worktree "$wt" --ticket "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
+    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha, .findings)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
     75) echo "wait $t stopped ready" ;;
     *) ho_orch_block "$t" blocked "loop ready refused the lane (exit $rc)" ;;
   esac

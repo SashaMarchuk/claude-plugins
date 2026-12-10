@@ -15,8 +15,9 @@ SH
 chmod +x "$base/bin/curl"
 export PATH="$base/bin:$PATH" FAKE_HTTP_STATE="$base/http" FAKE_HTTP_LOG="$base/http.log"
 pcfg="$proj/.harness/config.json"
-jq '.watch = {service_url: "https://service.invalid/", internet_url: "https://net.invalid/", back_wait_seconds: 0}
-    | .delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+jq '.watch = {service_url: "https://service.invalid/", internet_url: "https://net.invalid/", back_wait_seconds: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+# Delivery safety settings are read from the user config only (a project value is refused).
+jq '.delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$user/config.json" > "$base/c.json" && mv "$base/c.json" "$user/config.json"
 events() { jq -c "select(.kind == \"$2\")" "$1/ledger.jsonl" | wc -l | tr -d ' '; }
 orch() { "$h" session "$1" launch --role orchestrator --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" > /dev/null; }
 die() {
@@ -90,6 +91,16 @@ die "$r" boss
 assert_eq "D23: the watch script restarts a dead orchestrator" 1 "$(events "$r" orchestrator-restart)"
 newest=$(jq -r 'select(.kind == "orchestrator-restart") | .name' "$r/ledger.jsonl" | tail -n 1)
 assert_contains "D23: the restart resumes the session by its ID" "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | tail -n 1)" "$(jq -r .session_id "$r/sessions/$newest.json")"
+# home#186 (M6): a session resumed by its ID gets no new instruction, so the resumed orchestrator
+# sat idle after "run resume". The watch script sends it one continue instruction.
+assert_eq "M6: the resumed orchestrator gets a continue instruction" "$newest" \
+  "$(jq -r 'select(.kind == "orchestrator-continue") | .name' "$r/ledger.jsonl" | head -n 1)"
+# Here the fake session keeps no transcript, so delivery proves nothing and types nothing; the
+# next cycles try again, at most HO_WATCH_CONTINUE_TRIES times in all.
+HO_WATCH_CONTINUE_TRIES=2 "$h" watch "$r" cycle > /dev/null 2>&1 || true
+HO_WATCH_CONTINUE_TRIES=2 "$h" watch "$r" cycle > /dev/null 2>&1 || true
+assert_eq "M6: an instruction that was not delivered is tried again, within the limit" "1 2" \
+  "$(jq -r --arg n "$newest" 'select(.kind == "orchestrator-continue" and .name == $n) | .try' "$r/ledger.jsonl" | tr '\n' ' ' | sed 's/ $//')"
 assert_exit "D37-SESSIONS-4: a live orchestrator is left alone" 0 "$h" watch "$r" restart
 assert_eq "D37-SESSIONS-4: the live check started nothing" 1 "$(events "$r" orchestrator-restart)"
 for i in 1 2 3; do

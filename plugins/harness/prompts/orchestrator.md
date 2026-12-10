@@ -22,6 +22,8 @@ Repeat until the tick prints `lifecycle end`, `lifecycle ended` or `ended`:
    - `error ...`: record one owner action with the line, then go on.
    - `lifecycle stopping`, `lifecycle wait-review`, `lifecycle wait-blocked`, `lifecycle standby`:
      nothing to do; keep the loop going.
+   - `tick-busy <pid>`: another tick of this run is still running; nothing changed. Keep the loop
+     going; never run a second tick at the same time on purpose.
 3. Run `harness run wait "$HO_RUN_DIR"`. It returns when the next tick is due, or at once on a
    stop, the run end, or a step or validator that finished.
 

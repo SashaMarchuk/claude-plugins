@@ -738,6 +738,25 @@ ho_orch_launch_step1() {
   # A step launched again (after an unblock) needs a new name in recovery's -r<n> form; the record
   # keeps the base name, and the newest open session of that base is the step's session.
   [ ! -e "$HO_RUN_DIR/sessions/$name.json" ] || name="$sbase-r$(date +%s)"
+  # home#186 (M6): one lane never has two live workers on one step. A worker of this step that
+  # is still at work (launched by an earlier tick, whose record lost track of it) becomes the
+  # step's session again instead of a second launch.
+  local cur clive
+  cur=$(ho_orch_session "$sbase")
+  # A worker whose task ended (its close may be held while it sits idle), or one whose result for
+  # the step is already written, is not running the step.
+  if [ -n "$cur" ] && [ ! -e "$d/$s.result" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$cur.json" 2>/dev/null)" != closed ] \
+    && ! ho_ledger_events | jq -e --arg n "$cur" 'select(.kind == "session-task-ended" and .name == $n)' >/dev/null 2>&1; then
+    clive=$(ho_orch_h session "$HO_RUN_DIR" status "$cur" 2>/dev/null | jq -r '.liveness // "unknown"') || clive=unknown
+    case $clive in
+      dead | closed) ;;
+      *)
+        ho_orch_set "$t" '.session = $n' --arg n "$sbase"
+        ho_ledger_append orch-step-running ticket "$t" step "$s" session "$cur" liveness "$clive"
+        echo "working $t $s"
+        return 0 ;;
+    esac
+  fi
   # H-037, H-036: the profile's gate on this step first; a human gate waits, a refusal blocks.
   # home#186 (finding 5): the engine's reconcile step is not a flow step. It runs as the
   # execution step does: that step's gate, template, runtime and model.
@@ -1550,10 +1569,41 @@ ho_orch_close_ended() {
   return 0
 }
 
+# One tick at a time per run (home#186, M6): two ticks that ran at the same moment (the
+# orchestrator's and a second caller's) each moved the same ticket and launched two execution
+# workers on one worktree. A tick takes <run>/orch/.tick.lock (a folder whose file "pid" holds the
+# holder's PID and start time); while a live tick holds it, another prints "tick-busy <pid>" and
+# changes nothing. A lock whose holder is gone (no such process, or the PID now names a process
+# with another start time) is taken over, with one ledger line.
+ho_orch_tick_lock() {
+  local lock="$(ho_orch_dir)/.tick.lock" held hpid hstart n=0
+  while ! mkdir "$lock" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 3 ] || { printf '%s\n' "${hpid:-unknown}"; return 1; }
+    held=$(cat "$lock/pid" 2>/dev/null || true)
+    hpid=${held%% *} hstart=${held#* }
+    case $hpid in '' | *[!0-9]*) hpid="" ;; esac
+    if [ -n "$hpid" ] && [ "$(ho_proc_start "$hpid")" = "$hstart" ]; then printf '%s\n' "$hpid"; return 1; fi
+    # A holder that has made the folder but not yet written its PID: under way, for a minute.
+    if [ -z "$hpid" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then printf 'unknown\n'; return 1; fi
+    rm -rf "$lock" 2>/dev/null || true
+    ho_ledger_append orch-tick-lock-taken-over from "${hpid:-none}"
+  done
+  printf '%s %s\n' "$$" "$(ho_proc_start "$$")" > "$lock/pid"
+}
+
 ho_orch_tick() {
+  local holder rc=0
+  mkdir -p "$(ho_orch_dir)"
+  if ! holder=$(ho_orch_tick_lock); then echo "tick-busy $holder"; return 0; fi
+  ho_orch_tick1 || rc=$?
+  rm -rf "$(ho_orch_dir)/.tick.lock"
+  return "$rc"
+}
+
+ho_orch_tick1() {
   local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
-  mkdir -p "$(ho_orch_dir)"
   ho_orch_watcher
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 || ho_orch_watch_start
   ho_orch_h limits "$HO_RUN_DIR" check >/dev/null 2>&1 || true

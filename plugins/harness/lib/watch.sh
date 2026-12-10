@@ -303,6 +303,12 @@ ho_watch_restart() {
     echo "orchestrator restart deferred (rc $rc)"
     return 0 ;;
   esac
+  # home#186 (M6): a session resumed by its ID gets no new instruction, and one that was told to
+  # park before the stop waited 17 minutes after "run resume". It gets one continue instruction
+  # (ho_watch_continue_pending, in this and the next cycles).
+  if [ "$rc" -eq 0 ] && [ "$how" = resume ]; then
+    ho_watch_save "$(ho_watch_state | jq -c --arg n "$new" '.continue_pending = $n | .continue_tries = 0')"
+  fi
   if [ -n "$after" ]; then
     ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc" after "$after"
   else
@@ -313,6 +319,30 @@ ho_watch_restart() {
     turn-end) echo "orchestrator continued as $new ($how, rc $rc, after its headless turn ended)" ;;
     *) echo "orchestrator restarted as $new ($how, rc $rc)" ;;
   esac
+}
+
+# ho_watch_continue_pending: the continue instruction of an orchestrator resumed by its ID. It goes
+# through "session deliver" with its proof; a session that is busy or not yet idle gets nothing
+# typed, and the next cycle tries again, at most HO_WATCH_CONTINUE_TRIES times (a busy session
+# is at work, so no owner action follows). One orchestrator-continue ledger line per try.
+HO_WATCH_CONTINUE_TRIES=${HO_WATCH_CONTINUE_TRIES:-5}
+ho_watch_continue_pending() {
+  local s n tries rc=0
+  s=$(ho_watch_state); n=$(jq -r '.continue_pending // ""' <<<"$s"); [ -n "$n" ] || return 0
+  tries=$(jq -r '.continue_tries // 0' <<<"$s")
+  if [ "$tries" -ge "$HO_WATCH_CONTINUE_TRIES" ] || [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" = closed ]; then
+    ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+    return 0
+  fi
+  local err
+  err=$(ho_watch_h session "$HO_RUN_DIR" deliver "$n" --text "The harness restarted this session after the run stopped or the session ended. Continue the run loop now: run tick, then wait, as your instructions say." 2>&1 >/dev/null) || rc=$?
+  ho_ledger_append orchestrator-continue name "$n" rc "$rc" try "$((tries + 1))" error "$(printf '%s' "$err" | tail -n 1 | cut -c1-200)"
+  if [ "$rc" -eq 0 ]; then
+    ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+    echo "orchestrator $n continued"
+  else
+    ho_watch_save "$(jq -c '.continue_tries += 1' <<<"$s")"
+  fi
 }
 
 # watch <run> pid-check: 0 when the watch loop of this run runs.
@@ -391,6 +421,7 @@ ho_watch_cycle() {
     elif ho_watch_turn_ended "$rec"; then ho_watch_restart --turn-end || true
     else ho_watch_restart || true; fi
   fi
+  ho_watch_continue_pending || true
   # H-108: a usage reading every watch.sample_seconds (300) while the run is active.
   local s now every
   s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.sample_seconds' 300)

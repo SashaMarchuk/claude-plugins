@@ -153,6 +153,16 @@ ho_life_live_others() {
   done
 }
 
+# ho_life_run_active: the tickets of this run whose orchestrator record is in a phase other than
+# done or blocked (a step, ready, validate, merge, ship or wait-merge), one per line.
+ho_life_run_active() {
+  local f
+  for f in "$HO_RUN_DIR"/orch/*.json; do
+    [ -f "$f" ] || continue
+    jq -r 'select(type == "object" and ((.phase // "") | IN("done", "blocked") | not)) | .ticket // empty | tostring' "$f" 2>/dev/null
+  done
+}
+
 # ho_life_has <id> <list>: 0 when the id is in the space or newline separated list.
 ho_life_has() { printf '%s\n' $2 | grep -qx -- "$1"; }
 
@@ -209,6 +219,12 @@ ho_life_check() {
     live=$(ho_life_live_others)
     if [ -z "$live" ] && [ -z "$active" ]; then decision=end reason=stop; else decision=stopping; fi
   elif [ -n "$ready$inprog" ]; then
+    decision=work
+  elif [ -n "$(ho_life_run_active)" ]; then
+    # home#186 (finding 7): a ticket this run still works on is work, whatever the tracker lists.
+    # The PR body says "Closes #N", so a person's merge closes the issue while it still carries
+    # in-progress, and the open-issue listings then show it in no state: the run ended as
+    # all-done before the ship step confirmed the merge and marked the ticket done.
     decision=work
   elif [ -n "$review" ]; then
     # H-082, D80: on_only_review decides, also when the other tickets are blocked by a person.

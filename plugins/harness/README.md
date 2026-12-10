@@ -349,7 +349,7 @@ The four commands each call one engine verb; the control flow is in the engine (
 
 `bin/harness lifecycle <run-dir> check` decides what the run does now, acts on it, and prints the decision as the first line (H-079 to H-082, S8-20a, D37-LIFECYCLE-3, D80). The decision is worked out again at every call. Only a run end stays, until a resume.
 
-- **`work`**: a ticket is ready or in progress.
+- **`work`**: a ticket is ready or in progress, or the run still works on one of its tickets: its orchestrator record is in a phase other than done or blocked (home#186). The harness PR body says `Closes #N`, so a person's merge closes the issue while it still carries in-progress, and the tracker then lists it in no state; the run ends only after its ship step confirmed the merge and marked the ticket done. A ticket a person takes out of the run by hand in the middle of a step keeps the run at work until a stop ends it.
 - **`stopping`**: a soft stop is in force, and work it allows still runs. Nothing is closed.
 - **`wait-review`**: every remaining ticket waits on review (or some on review and the rest on a person), and `on_only_review` is `wait` or standby is on. The worker, validator and question sessions close. The orchestrator and the watcher wait, and nothing is sent to them.
 - **`wait-blocked`**: only human-blocked tickets remain. The same as `wait-review`, with no nudges.

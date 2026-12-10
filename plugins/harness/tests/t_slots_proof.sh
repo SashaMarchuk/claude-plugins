@@ -317,6 +317,7 @@ cp "$base/user.orig.json" "$base/user.r3.json"
 jq --arg c '[ -n "${HO_SESSION_NAME:-}" ] || echo x >> "'"$base"'/acct-runs"; echo CLAUDE_CONFIG_DIR=$PWD/account-config' \
   '.accounts = {roles: {default: "acc"}, list: {acc: {env_command: $c}}}' "$base/user.r3.json" > "$user/config.json"
 r=$("$h" run new --workers 3)
+trust_in "$proj/src/account-config"
 : > "$base/acct-runs"
 HO_FAKE_CLAUDE_TRANSCRIPT=1 wl "$r" p1 >/dev/null
 assert_eq "H-090: the recorded transcript folder is the session's own (\$PWD is the session's folder)" "$proj/src/account-config" "$(jq -r .transcript_root "$r/sessions/p1.json")"

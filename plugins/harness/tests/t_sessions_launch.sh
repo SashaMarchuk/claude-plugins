@@ -139,6 +139,8 @@ assert_eq "#119: a caller with no account folder: the terminal's stale one is re
 assert_eq "#119: transcript_root is then the runtime's default folder" "$HOME/.claude" "$(rec e3 .transcript_root)"
 assert_contains "#119: the launcher removes the variable" "$(cat "$(rec e3 .launcher)")" "unset CLAUDE_CONFIG_DIR"
 cp "$user/config.json" "$base/user.keep.json"
+# home#186 (item I): the launch pre-trusts in each account's own folder; the project is trusted there.
+for d in "$base/acct-a" "$base/acct-home" "$HOME/.claude-work" "$HOME/.cw"; do trust_in "$d"; done
 jq --arg c "echo CLAUDE_CONFIG_DIR=$base/acct-a" '.accounts = {roles: {default: "acc"}, list: {acc: {env_command: $c}}}' "$base/user.keep.json" > "$user/config.json"
 CLAUDE_CONFIG_DIR=$ax HO_FAKE_TERM_ENV="CLAUDE_CONFIG_DIR=$base/acct-term" HO_FAKE_CLAUDE_SHOW_ENV=CLAUDE_CONFIG_DIR launch e4 >/dev/null
 assert_eq "#119: the role's account command still wins over the caller's folder" "env CLAUDE_CONFIG_DIR=$base/acct-a" "$(envlog e4)"

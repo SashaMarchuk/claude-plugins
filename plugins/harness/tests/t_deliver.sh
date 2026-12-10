@@ -543,6 +543,8 @@ set_delay 0
 
 # ---- Codex P2 (line 116): delivery never runs the account command ---------------------------
 mkdir -p "$base/acct-cfg"
+# home#186 (item I): the launch pre-trusts inside the account's folder, so the project is trusted there.
+jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$base/acct-cfg/.claude.json"
 printf '{"schemaVersion": 2, "runtime": {"main": "claude-code"}, "delivery": {"wait_seconds": 2}, "accounts": {"roles": {"worker": "acct-one"}, "list": {"acct-one": {"env_command": "echo run >> %s/acct-runs; echo CLAUDE_CONFIG_DIR=%s/acct-cfg"} } } }\n' "$base" "$base" > "$user/config.json"
 start q2
 screen q2 idle-empty
@@ -1052,6 +1054,7 @@ set_runtime claude-code
 acct="$base/acct-ln"
 mkdir -p "$acct" "$base/real-projects" "$base/other-projects"
 ln -s "$base/real-projects" "$acct/projects"
+jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$acct/.claude.json"
 printf '{"schemaVersion": 2, "runtime": {"main": "claude-code"}, "delivery": {"wait_seconds": 2, "message_timeout_seconds": 5, "message_kill_grace_seconds": 2}, "accounts": {"roles": {"worker": "acct-ln"}, "list": {"acct-ln": {"env_command": "echo CLAUDE_CONFIG_DIR=%s"} } } }\n' "$acct" > "$user/config.json"
 ltr() { ls "$acct"/projects/*/"$(rec "$1" .session_id).jsonl" 2>/dev/null | head -n 1; }
 lstart() { local i=0; launch_one "$1" >/dev/null; while [ -z "$(ltr "$1")" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done; }

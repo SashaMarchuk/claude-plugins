@@ -46,8 +46,10 @@ tc() {
         secondary: null, credits: {has_credits: false, balance: "0"}, plan_type: "prolite", rate_limit_reached_type: null}}}' >> "$1"
 }
 # hit <file>: the event that ends a turn at the limit.
+# The notice time is in the past (the day of the record), so the rate-limit reset decides; a
+# notice dated today made H-114 read the notice time on 10.12.2026 (home#186, item F).
 hit() {
-  jq -cn --arg m "You$(printf '\xe2\x80\x99')ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2026 6:18 PM." \
+  jq -cn --arg m "You$(printf '\xe2\x80\x99')ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 8th, 2026 6:18 PM." \
     '{timestamp: "2026-12-08T23:14:02.615Z", type: "event_msg", payload: {type: "task_complete", last_agent_message: null,
       error: {message: $m, codex_error_info: "usage_limit_exceeded"}}}' >> "$1"
 }

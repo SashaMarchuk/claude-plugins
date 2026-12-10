@@ -1519,7 +1519,7 @@ ho_session_launch_one() {
     ho_screen_pretrust "$cwd" >/dev/null 2>&1 || trust_rc=$?
     trust_why="exit $trust_rc"
   fi
-  # home#186 (item I): a runtime profile with no trust data (Codex) has no pre-trust, and the
+  # home#186 (item I): a runtime profile with no trust data has no pre-trust, and the
   # README says it needs none; the line says so instead of a bare exit code.
   [ "$trust_why" != "exit 78" ] || trust_why="the runtime profile has no pre-trust data; this runtime takes the project's trust"
   if [ "$trust_rc" -eq 77 ]; then

@@ -1345,14 +1345,15 @@ ho_deliver_turn() {
   [ -z "$(jq -r '.model_chain // ""' "$rec")" ] || args+=(--model "$(jq -r .model_chain "$rec")")
   [ -z "$(jq -r '.account // ""' "$rec")" ] || args+=(--account "$(jq -r .account "$rec")")
   [ "$(jq -r '.read_only // false' "$rec")" != true ] || args+=(--read-only)
-  # The ended record is closed first (its process is gone): a resume never runs beside an open
+  # The record names its next turn before it is closed and before that turn's record exists: the
+  # drain never takes the closed one for the newest (two turns started in one second have the
+  # same .created), and while the turn's record is not there yet the drain keeps the queue
+  # instead of dropping it as the task's end (reviews of PR #192).
+  new=$(ho_deliver_turn_name "$name")
+  ho_session_set "$rec" '.turn_next = $n' --arg n "$new" || true
+  # The ended record is closed then (its process is gone): a resume never runs beside an open
   # record of the same session ID.
   HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
-  new=$(ho_deliver_turn_name "$name")
-  # The closed record names its next turn before that turn's record exists, so the drain never
-  # takes the closed one for the newest (two turns started in one second have the same .created;
-  # review of PR #192).
-  ho_session_set "$rec" '.turn_next = $n' --arg n "$new" || true
   HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" launch --name "$new" "${args[@]}" >/dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" || rc=$?
   if [ "$rc" -ne 0 ]; then
     # The old record is closed but its task goes on: turn_held keeps the queue for the next
@@ -1406,7 +1407,10 @@ ho_deliver_newest_turn() {
 # ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's
 # newest record has ended (its turn is over, not closed) gets its next turn (ho_deliver_turn).
 # A queue whose newest record is closed is dropped, with one line: the session's task ended;
-# a record closed by a next-turn launch that was refused (turn_held) gets the turn again instead.
+# a record closed by a next-turn launch that was refused (turn_held) gets the turn again instead,
+# and one whose next turn is starting (turn_next names a record that does not exist yet) keeps its
+# queue: that turn takes it, or its refused launch holds it. A turn_next older than 2 minutes was
+# left by a caller that died and holds nothing.
 ho_deliver_queue_drain() {
   local q sid rec best live profile ids
   for q in "$HO_RUN_DIR"/queue/*; do
@@ -1419,6 +1423,10 @@ ho_deliver_queue_drain() {
     if [ "$(jq -r '.status // ""' "$rec")" = closed ] && [ "$(jq -r '.turn_held // false' "$rec")" = true ]; then
       profile=$(ho_deliver_profile "$rec" 2>/dev/null) || continue
       ho_deliver_turn "$rec" "$profile" || true
+      continue
+    fi
+    if [ "$(jq -r '.status // ""' "$rec")" = closed ] && [ -n "$(jq -r '.turn_next // ""' "$rec")" ] \
+      && [ -z "$(find "$rec" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
       continue
     fi
     if [ "$(jq -r '.status // ""' "$rec")" = closed ]; then

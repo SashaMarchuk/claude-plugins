@@ -192,3 +192,24 @@ jq --arg c "$c" '.created = $c' "$run/sessions/hw11-r1.json" > "$base/r1.json" &
 assert_eq "PR #192: with equal .created the drain takes the running turn; its queue is kept" "hlq-11b 0" \
   "$(paste -sd ' ' - < "$run/queue/$sid11" 2>/dev/null) $(jq -s '[.[] | select(.kind == "deliver-dropped" and .session_id == "'"$sid11"'")] | length' "$ledger")"
 touch "$base/end11"
+
+# ---- PR #192 review 4881891900: a drain during a turn change keeps the queue ---------------------
+# The turn closed the old record and named its next turn (turn_next), whose record does not exist
+# yet: the turn is in flight, so a drain at that moment keeps the queue (the turn takes it out, or
+# a refused launch holds it). A turn_next left by a caller that died is stale after 2 minutes;
+# then the queue is dropped as the task's end, as before.
+tid14=22222222-aaaa-4bbb-8ccc-000000000014
+HO_FAKE_CODEX_TID=$tid14 HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end14" launch hw14 >/dev/null 2>&1 || true
+sid14=$(rec hw14 .session_id)
+"$h" session "$run" deliver hw14 --id hlq-14 --text "in flight" >/dev/null 2>&1 || true
+touch "$base/end14"
+wait_for ended hw14 || true
+"$h" session "$run" close hw14 >/dev/null 2>&1 || true
+jq '.turn_next = "hw14-r999999"' "$run/sessions/hw14.json" > "$base/r14.json" && mv "$base/r14.json" "$run/sessions/hw14.json"
+"$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "PR #192: a drain while the next turn starts keeps the queue (no deliver-dropped)" "hlq-14 0" \
+  "$(paste -sd ' ' - < "$run/queue/$sid14" 2>/dev/null) $(jq -s '[.[] | select(.kind == "deliver-dropped" and .name == "hw14")] | length' "$ledger")"
+touch -t 202001010000 "$run/sessions/hw14.json"
+"$h" session "$run" turns >/dev/null 2>&1 || true
+assert_eq "PR #192: a turn_next older than 2 minutes is stale; the queue is dropped as the task's end" "1" \
+  "$(jq -s '[.[] | select(.kind == "deliver-dropped" and .name == "hw14")] | length' "$ledger")"

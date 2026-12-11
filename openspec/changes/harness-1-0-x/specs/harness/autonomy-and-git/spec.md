@@ -124,6 +124,10 @@ Source: home#216, item 3
 - **WHEN** a ticket's `.auto_rounds` equals the profile's `autonomy.corrective_rounds` and its work fails again
 - **THEN** the ticket blocks, and the reason names the limit of automatic corrective rounds
 
+#### Scenario: Only a recorded failure starts an automatic round
+- **WHEN** a step did not pass without its own `fail:` result line, its session ended by a stop signal (exit 129, 130, 137 or 143), its last usage-limit hit was not followed by a delivered continue, the run is stopped or in a limit wait, or the flow has no execute step
+- **THEN** no automatic round starts, and the ticket goes the way it went before this field (recovery, limit wait or block for a person)
+
 #### Scenario: The last round changed no file
 - **WHEN** the commit that failed has the same file tree as the commit the last round started from
 - **THEN** no automatic round starts, and the ticket blocks with the reason that the last corrective round changed no file

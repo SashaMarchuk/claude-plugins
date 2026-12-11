@@ -1,6 +1,6 @@
 {
   "name": "harness",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "(beta) Harness Orchestrator runs agent sessions in real terminals (tmux or iTerm2) to work through your ticket queue unattended, end to end, on Codex or Claude Code. These Codex skills call the same bash engine as the Claude Code commands.",
   "author": {
     "name": "Sasha Marchuk",

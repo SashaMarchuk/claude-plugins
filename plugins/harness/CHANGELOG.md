@@ -1,6 +1,6 @@
 # Changelog — harness
 
-## Unreleased
+## 1.0.5 — the loops close by themselves within the configured autonomy
 - **The orchestrator and watcher prompts call the engine by its absolute path (home#216).** They wrote each call as a bare `harness`, which the session found through PATH: another build's harness, or none. Every call now names the running engine's own `bin/harness`; a test fails on any bare `harness <verb>` in a role prompt.
 - **A session ended by a stop signal is not a model failure (home#216).** A TERM, HUP, INT or KILL (exit 143, 129, 130 or 137) within the boot grace started the next model of the chain and, after the last one, wrote `FATAL: every model in the chain failed to start`. The launcher now ends as for a normal end (`.ended`) with one log line, `session ended by signal <name> (rc <n>); no model fallback`. A crash signal (for example SEGV, 139, or ABRT, 134) and any other exit still hand over to the next model.
 - **A queue drain during a headless turn change keeps the queue (PR #192 review).** A drain between the close of the old record and the registration of the next turn took the closed record for the task's end and dropped the queued instructions; a launch refused right after could not bring them back. The closed record now names its next turn (`turn_next`) before the close, and a drain leaves the queue of a closed record whose next turn does not exist yet. A `turn_next` older than 2 minutes, left by a caller that died, holds nothing.

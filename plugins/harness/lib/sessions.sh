@@ -601,10 +601,29 @@ ho_session_launcher_log() {
   printf '%s harness: %s\n' "$(ho_now)" "$1" >> "$HO_RUN_DIR/logs/launcher.log" 2>/dev/null || true
 }
 
+# ho_session_other_harness_bin <dir> <own>: 0 when the folder is the bin folder of a harness
+# plugin build other than the running engine's (<own>, a physical path): it holds an executable
+# "harness" and its parent folder has a plugin manifest named harness, in either runtime's
+# layout. A runtime session puts the bin folder of every plugin it has enabled on PATH, so a
+# session started from it would find an older engine under the bare name (home#216, item 10).
+ho_session_other_harness_bin() {
+  local d m
+  [ -f "$1/harness" ] && [ -x "$1/harness" ] || return 1
+  d=$(cd -P "$1" 2>/dev/null && pwd) || return 1
+  [ "$d" != "$2" ] || return 1
+  for m in "$d/../.claude-plugin/plugin.json" "$d/../.codex-plugin/plugin.json"; do
+    [ "$(jq -r '.name? // empty' "$m" 2>/dev/null)" = harness ] && return 0
+  done
+  return 1
+}
+
 # ho_session_clean_path: absolute PATH entries only, each once, without folders that hold a
-# 0.6.0 engine script.
+# 0.6.0 engine script and without the bin folder of another harness build. Nothing is put in
+# front: a person may have another tool named harness, and the engine prompts name the engine
+# by its absolute path.
 ho_session_clean_path() {
-  local out="" dir s rest skip roots
+  local out="" dir s rest skip roots own
+  own=""; [ -z "${HO_ROOT-}" ] || own=$(cd -P "$HO_ROOT/bin" 2>/dev/null && pwd) || own=""
   # Folders of the project, its worktrees folder and its worktrees are left out too, so nothing
   # from the repository is found on the session's PATH (#89, D61).
   roots=$(ho_session_project_roots 2>/dev/null) || roots=""
@@ -619,6 +638,7 @@ ho_session_clean_path() {
       [ -e "$dir/$s" ] && { skip=1; break; }
     done
     [ "$skip" -eq 1 ] || ! ho_session_under_roots "$dir" "$roots" || skip=1
+    [ "$skip" -eq 1 ] || ! ho_session_other_harness_bin "$dir" "$own" || skip=1
     [ "$skip" -eq 0 ] && out="${out:+$out:}$dir"
   done
   printf '%s\n' "$out"

@@ -164,7 +164,7 @@ reread() { jq -c --arg n "$1" 'select(.kind == "session-close-reread" and .name 
 assert_eq "I: the passed re-read before Enter writes one ledger line" 1 "$(reread e3)"
 assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "session-close-reread" and .name == "e3") | .result' "$run/ledger.jsonl")" "the input line held exactly the exit command"
 assert_eq "I: the line holds the session ID and no screen text" "yes" \
-  "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
+  "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "actor", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
 assert_eq "I: a held close writes no re-read line" 0 "$(reread e2)"
 
 # ---- A/B finding 4: dim suggested text on the idle input line (tmux) ---------------------------
@@ -202,7 +202,7 @@ jq -cn '{ts: (now | todate), run: "x", kind: "run-end", reason: "stop"}' | jq -c
 assert_exit "run end: the watcher with a line under its box that is not the status area closes on the hook-log proof" 0 "$h" session "$run" close k1
 assert_eq "run end: its process has ended" yes "$(wait_gone "$k1p" && echo yes || echo no)"
 assert_eq "run end: one hook-proof ledger line, with fixed fields and no screen text" "1 yes" \
-  "$(hp k1) $(jq -e 'select(.kind == "session-close-hook-proof" and .name == "k1") | (keys - ["ts", "run", "kind", "name", "session_id", "result"] | length == 0) and (tostring | contains("zq") | not)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
+  "$(hp k1) $(jq -e 'select(.kind == "session-close-hook-proof" and .name == "k1") | (keys - ["ts", "run", "kind", "actor", "name", "session_id", "result"] | length == 0) and (tostring | contains("zq") | not)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
 assert_eq "run end: the exit command was typed with its Enter after the re-read" "1 yes" \
   "$(calls | grep -cE "send-text $(rec k1 .handle) /exit$") $([ -n "$(calls | grep -E "key $(rec k1 .handle) Enter")" ] && echo yes || echo no)"
 # An open tool call: the hook log does not prove idle.

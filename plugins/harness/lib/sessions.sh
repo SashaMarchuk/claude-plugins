@@ -959,6 +959,11 @@ ho_session_launcher_text() {
     printf 'ho_attempt %s %s\n' "$(ho_q "$cmdpath")" "$line"
     printf 'ho_rc=$?; ho_dt=$(( $(date +%%s) - ho_t0 ))\n'
     printf 'if [ "$ho_rc" -eq 0 ] || [ "$ho_dt" -gt %s ] || [ -e %s ]; then ho_note "session ended rc=$ho_rc after ${ho_dt}s"; : > %s; exit "$ho_rc"; fi\n' "$grace" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.ended")"
+    # home#216: an end by a stop signal (HUP, INT, KILL, TERM: rc 128 + n) came from outside, for
+    # example a hard stop or a lost terminal; it is a normal end, not a model failure, so no other
+    # model starts. A crash signal (ABRT, SEGV and others) and any other exit still hand over.
+    printf 'case $ho_rc in 129) ho_sig=HUP ;; 130) ho_sig=INT ;; 137) ho_sig=KILL ;; 143) ho_sig=TERM ;; *) ho_sig="" ;; esac\n'
+    printf 'if [ -n "$ho_sig" ]; then ho_note "session ended by signal $ho_sig (rc $ho_rc); no model fallback"; : > %s; exit "$ho_rc"; fi\n' "$(ho_q "${pidfile%.pid}.ended")"
     printf 'ho_note "start failed rc=$ho_rc after ${ho_dt}s; trying the next model"\n'
   done
   printf 'ho_fatal 69 "every model in the chain failed to start"\n'

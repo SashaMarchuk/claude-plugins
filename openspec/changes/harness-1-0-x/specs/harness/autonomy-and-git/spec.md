@@ -93,3 +93,49 @@ Decided: design.md D37-AUTONOMY-3
 - **WHEN** a smoke test fails after a release and the reaction is set to fix
 - **THEN** the harness makes a fix for the failure
 
+## ADDED Requirements
+
+### Requirement: H-170 Under a profile that allows it, a failed verdict or step gets corrective rounds without a person
+A corrective round SHALL send a ticket back to its execution step with the failure as findings. The profile field `autonomy.corrective_rounds` (0 to 10; `full` 3, `safe`, `draft-pr` and `gated` 0, unset 0) SHALL set how many rounds per ticket the run starts by itself after a failed verdict or step, counted in `.auto_rounds`. Past that, the ticket SHALL block as before.
+Decided: design.md D84-3 (agent decision, home D90)
+Source: home#216, item 3
+
+#### Scenario: What a round runs
+- **WHEN** a corrective round starts after a failed verdict
+- **THEN** the execution step runs with the verdict's text as findings, the steps from there on run again with the same gates as every step, and a new finalize commit and a fresh validator follow
+
+#### Scenario: What a round runs after a failed step
+- **WHEN** a corrective round starts after a step at or after the execution step did not pass
+- **THEN** the execution step runs with that step's result as findings, then the failed step runs again, and the steps between keep their results
+
+#### Scenario: The ranking kind higher with absent
+- **WHEN** a field of the ranking file has the kind `higher` and the rule `absent: 0`
+- **THEN** a bigger value than the recorded one is a raise, a smaller one is a lowering, and an unset value on either side reads as 0
+
+#### Scenario: A failed verdict under full
+- **WHEN** a ticket under `full` gets a failed verdict and its `.auto_rounds` is below 3
+- **THEN** the run starts the corrective round by itself, adds one to `.auto_rounds`, and the `orch-corrective` ledger line says `auto true`
+
+#### Scenario: A failed verdict under safe
+- **WHEN** a ticket under `safe`, `draft-pr` or `gated` gets a failed verdict
+- **THEN** the ticket blocks, and a corrective round starts only on a person's ready label
+
+#### Scenario: The limit is reached
+- **WHEN** a ticket's `.auto_rounds` equals the profile's `autonomy.corrective_rounds` and its work fails again
+- **THEN** the ticket blocks, and the reason names the limit of automatic corrective rounds
+
+#### Scenario: The last round changed no file
+- **WHEN** the commit that failed has the same file tree as the commit the last round started from
+- **THEN** no automatic round starts, and the ticket blocks with the reason that the last corrective round changed no file
+
+#### Scenario: A person sets the ticket ready again
+- **WHEN** a person sets the ready label on a blocked ticket
+- **THEN** its `.auto_rounds` is 0 again, and the profile's full count of automatic rounds is available
+
+#### Scenario: A committed config raises the rounds
+- **WHEN** a committed config sets `autonomy.corrective_rounds` higher than the approved record
+- **THEN** the run start treats it as a raise (ranking kind `higher`) and asks for the person's yes
+
+#### Scenario: An approved record from an earlier release
+- **WHEN** an approved record has no `autonomy.corrective_rounds` and the committed config uses a profile with 0
+- **THEN** the compare reads the record as 0 (the rule's `absent: 0`) and the run starts without a new question; under `full` (3) it asks once

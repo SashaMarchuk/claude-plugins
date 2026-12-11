@@ -7,7 +7,7 @@
 # edit (labels, assignees, --body-file)|comment|close; api user, api repos/<r>/issues (open issues, per_page, --paginate),
 # api repos/<r>/collaborators/<login>/permission, api repos/<r>/issues/<n>/events,
 # api graphql (the issue's userContentEdits: -f query=... -f owner= -f name= -F number=).
-# Clock: every recorded event and edit gets the next second of a counter in $HO_FAKE_GH_DIR/clock,
+# Clock: every recorded event, edit and comment (createdAt) gets the next second of a counter in $HO_FAKE_GH_DIR/clock,
 # so their times grow with each call, as on GitHub.
 # Edits: issue edit --body-file records {editedAt, editor: {login}} in $HO_FAKE_GH_DIR/edits/<n>.json
 # (served by api graphql as userContentEdits); issue edit --title records a "renamed" event.
@@ -91,7 +91,7 @@ save() { # save <file> <jq filter> [jq args...]; edits the issue JSON in place
 shape='{number, title, body, state, updatedAt,
         labels: [.labels[] | {name: .}],
         assignees: [.assignees[] | {login: .}],
-        comments: [.comments[] | {author: {login: .author}, body}]}'
+        comments: [.comments[] | {author: {login: .author}, body, createdAt: (.createdAt // null)}]}'
 pick() { # pick <comma-separated fields>
   jq -c --arg f "$1" "$shape"' | with_entries(select(.key as $k | ($f | split(",") | index($k))))'
 }
@@ -253,7 +253,7 @@ case "$group $cmd" in
       save "$f" '(.comments | map(.author == $u) | rindex(true)) as $i | .comments[$i].body = $b' \
         --arg u "$user" --rawfile b "$bodyf"
     else
-      save "$f" '.comments += [{author: $u, body: $b}]' --arg u "$user" --rawfile b "$bodyf"
+      save "$f" '.comments += [{author: $u, body: $b, createdAt: $t}]' --arg u "$user" --rawfile b "$bodyf" --arg t "$(now)"
     fi
     ;;
   "issue close")
@@ -261,7 +261,7 @@ case "$group $cmd" in
     while [ $# -gt 0 ]; do
       case $1 in
         --repo) shift 2 ;;
-        --comment) save "$f" '.comments += [{author: $u, body: $b}]' --arg u "$user" --arg b "$2"; shift 2 ;;
+        --comment) save "$f" '.comments += [{author: $u, body: $b, createdAt: $t}]' --arg u "$user" --arg b "$2" --arg t "$(now)"; shift 2 ;;
         *) fail "issue close: unsupported flag $1" ;;
       esac
     done

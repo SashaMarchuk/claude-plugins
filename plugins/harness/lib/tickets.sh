@@ -389,16 +389,34 @@ EOF_WHO
   case $briefs in all | latest | none) ;; *) briefs=all ;; esac
   printf '### Ticket %s (state: %s)\n' "$id" "${state:-none}"
   # HO_TK_SHOW_PEOPLE=1: only the comments of people, for the validator's scope decisions
-  # (home#216): the comments this text trusts, minus every comment the harness's own account
-  # posted. Every session (worker, orchestrator) writes as that account, and can post any text
-  # there, a machine line with a person's name included (`tickets answer`, or gh itself), so
-  # none of it may narrow the acceptance a session is judged against. Also minus the changes
-  # the run did not accept. When the own account cannot be read, no comment is taken.
+  # (home#216). A comment of another account counts as before: its author, and the author of its
+  # machine line if any, have write access. A comment of the harness's own account is the
+  # person's only when it was written while no session of the ticket was alive: a solo user
+  # works under the same account as every session, and a session could post any text there,
+  # a recorded answer with a person's name included. HO_TK_SHOW_BUSY holds those times as
+  # [{from, to}] (to null: no end recorded); a comment with no time, or a time inside or at the
+  # edge of one, stays out. Of the own account's comments only a plain one (no machine line)
+  # and a recorded answer (`tickets answer`, shown by its author) can count; reports, briefs
+  # and change notices never do. The changes the run did not accept stay out too. When the
+  # own account cannot be read, no comment is taken.
   if [ "${HO_TK_SHOW_PEOPLE:-}" = 1 ]; then
-    printf '%s' "$json" | jq -r --arg own "$own" --argjson ok "$ok" --argjson drop "$drop" '
-      [.comments | to_entries[] | (.value.author.login // "") as $l
-        | select($own != "" and $l != "" and $l != $own and $ok[$l] == true and $drop[(.key + 1 | tostring)] == null)
-        | "", "--- comment \(.key + 1) by \($l) ---", .value.body]
+    local busy=${HO_TK_SHOW_BUSY:-'[]'}
+    printf '%s' "$busy" | jq -e 'type == "array"' >/dev/null 2>&1 || busy='null'
+    printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" \
+      --argjson busy "$busy" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
+      def idle($c): $busy != null and ($c | type) == "string" and $c != ""
+        and all($busy[]; (.from // "") > $c or (.to != null and .to < $c));
+      def mlast: (.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re);
+      [.comments | to_entries[] | (.value.author.login // "") as $l | (.value | mlast) as $m
+        | (if $own == "" or $l == "" then null
+           elif $l != $own then (.value | who($own; $re)) as $w
+             | if ($w | length) > 0 and all($w[]; $ok[.] == true) then $l else null end
+           elif (idle(.value.createdAt) | not) then null
+           elif $m == null then $l
+           elif ($m.event // "") == "answer" and ($m.author | type) == "string" and $ok[$m.author] == true then $m.author
+           else null end) as $who
+        | select($who != null and $drop[(.key + 1 | tostring)] == null)
+        | "", "--- comment \(.key + 1) by \($who) ---", .value.body]
       | if length == 0 then "No comment of a person on this ticket." else .[] end' |
       ho_tk_fence "$id"
     return

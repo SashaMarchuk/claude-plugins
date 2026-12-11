@@ -1074,17 +1074,19 @@ ho_orch_step_result() {
 
 # ho_orch_step_recorded <first line> <session record>: 0 when a step that did not pass recorded
 # its failure itself (home#216 item 3): its first line is a fail line, its session did not end by
-# a stop signal (HUP, INT, KILL, TERM: exit 129, 130, 137, 143) and did not hit a usage limit
-# (a limit-hit line, or the notice in its files). Only such a failure starts an automatic
+# a stop signal (HUP, INT, KILL, TERM: exit 129, 130, 137, 143), and its newest usage limit hit,
+# if any (a limit-hit line; the tick's limit check writes it before this), was followed by a
+# delivered continue instruction (limit-continue, rc 0). Only such a failure starts an automatic
 # corrective round; any other end blocks the ticket as before. The fail line the engine writes
 # for a step with no result line (ho_orch_step_result) is not one.
 ho_orch_step_recorded() {
-  local first=$1 srec=$2 name
+  local first=$1 srec=$2
   case $first in "fail: step "*" on runtime "*") with no result line"*) return 1 ;; fail:*) ;; *) return 1 ;; esac
   case $(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') in 129 | 130 | 137 | 143) return 1 ;; esac
-  name=$(basename "$srec" .json)
-  ! ho_ledger_events | jq -e --arg n "$name" 'select(.kind == "limit-hit" and .session == $n)' >/dev/null 2>&1 || return 1
-  ! ho_limits_session_hit "$name" >/dev/null 2>&1
+  ! ho_ledger_events | jq -se --arg n "$(basename "$srec" .json)" '
+    [.[] | select((.kind == "limit-hit" or .kind == "limit-continue") and .session == $n)] as $e
+    | ([$e | to_entries[] | select(.value.kind == "limit-hit") | .key] | last) as $h
+    | $h != null and (any($e[$h + 1:][]; .kind == "limit-continue" and (.rc | tostring) == "0") | not)' >/dev/null 2>&1
 }
 
 # ready: the finalize commit and "loop ready" (Rebuild: the finalize commit is the only

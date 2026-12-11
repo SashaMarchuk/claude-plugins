@@ -125,7 +125,7 @@ ho_flow_locate() {
 }
 
 # Top-level keys of the autonomy profile (D12, D37-FLOW-8 (b)). A flow config never holds them.
-HO_FLOW_AUTONOMY_KEYS='["gates","push","pr","pr_open","merge","post_merge","deploy_production","remarks","allow_zero_tests","permissions","autonomy"]'
+HO_FLOW_AUTONOMY_KEYS='["gates","push","pr","pr_open","merge","post_merge","deploy_production","remarks","allow_zero_tests","corrective_rounds","permissions","autonomy"]'
 
 # The keys a step may hold. Any other key is refused by name, so a typo such as "enable" never
 # passes as a step that stays on.

@@ -104,7 +104,7 @@ for bad in '"../x"' '"Codex"' '"-x"' '""' '3'; do
 done
 
 # ---- D37-FLOW-3: the flow config holds no autonomy setting ---------------------------------
-for key in gates push pr pr_open merge post_merge deploy_production remarks allow_zero_tests permissions autonomy; do
+for key in gates push pr pr_open merge post_merge deploy_production remarks allow_zero_tests corrective_rounds permissions autonomy; do
   mkflow mine "$(edit ".$key = true")"
   rc=0; err=$("$h" flow check mine 2>&1) || rc=$?
   assert_eq "H-065: a flow config with autonomy key $key is refused (exit 78)" "78" "$rc"

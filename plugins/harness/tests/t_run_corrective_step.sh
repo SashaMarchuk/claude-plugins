@@ -4,6 +4,9 @@
 # ticket went straight back to the failed step on the same commit, and the same failures came
 # back with no execution step in between.
 RUN_STEPS='["plan","execute","code-review","verify"]'
+# home#216 item 3: this file covers the rounds a person starts; with corrective_rounds 0 (today's
+# behaviour, every profile but full) a failure blocks. The automatic rounds: t_run_corrective_auto*.sh.
+RUN_CONFIG_EDIT='.autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 0}}'
 . "$HO_TESTS_DIR/run-setup.sh"
 assert_contains "setup: the first step runs" "$out" "launched $t plan"
 pass plan; out=$(tick)

@@ -455,8 +455,9 @@ ho_orch_rearm() {
   case $phase in blocked | done) ;; *) return 0 ;; esac
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
-  # home#186: a person's ready label starts a new pass, with its own reconcile step.
-  ho_orch_set "$t" 'del(.reconciled, .reconcile_base)'
+  # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
+  # (item 3): it also starts a new count of automatic corrective rounds.
+  ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = 0'
   q=$(ho_orch_get "$t" questions)
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
@@ -539,12 +540,13 @@ ho_orch_failed_step() {
 # steps from there on run again, the judged commit is stale (a new finalize commit and a fresh
 # validator follow, H-055) and the new commit gets its own validator budget. The execution
 # step's worker gets the verdict's text (.findings, a file in the ticket's folder). Each round
-# starts only on a person's ready label; the step, recovery and validator limits apply as before.
+# starts on a person's ready label, or by itself within the profile's corrective_rounds
+# (ho_orch_auto_round, home#216 item 3); the step, recovery and validator limits apply as before.
 # With a failed step (home#186, M6), the findings are that step's result, and after the
 # execution step passes the failed step runs next (.resume_step): the steps between them keep
 # their results. The step and recovery limits apply to each step as before.
 ho_orch_corrective() {
-  local t=$1 from=$2 fst=${3-} x sha d resume=""
+  local t=$1 from=$2 fst=${3-} auto=${4:-false} x sha d resume="" tree
   x=$(ho_orch_exec_step "$t")
   d="$(ho_orch_dir)/$t"
   if [ -n "$fst" ]; then
@@ -555,14 +557,49 @@ ho_orch_corrective() {
     sha=$(ho_orch_get "$t" sha)
     jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json" 2>/dev/null | ho_atomic_write "$d/findings.md" || return 1
   fi
+  # The tree the round starts from: the next automatic round needs a different one (home#216).
+  tree=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse -q --verify "$sha^{tree}" 2>/dev/null) || tree=""
   ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha)
-    | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
+    | .round_tree = $tree | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
     | .validator_base = (.validator_runs // 0)
     | .findings = $f | .findings_from = $ff | .findings_sha = $sha | .corrective = ((.corrective // 0) + 1)
     | (if $r == "" then del(.resume_step) else .resume_step = $r end)' \
-    --arg s "$x" --arg f "$d/findings.md" --arg ff "${fst:-validator}" --arg sha "$sha" --arg r "$resume" || return 1
+    --arg s "$x" --arg f "$d/findings.md" --arg ff "${fst:-validator}" --arg sha "$sha" --arg r "$resume" --arg tree "$tree" || return 1
   ho_ledger_append orch-rearm ticket "$t" from "$from" next "corrective $x"
-  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)"
+  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto"
+}
+
+# ho_orch_auto_round <ticket> <from> <reason> [failed step]: home#216 (item 3). After a failed
+# verdict (ho_orch_failed_verdict) or a failed step from the execution step on
+# (ho_orch_failed_step), the run starts the corrective round itself, as a person's ready label
+# would, while the ticket's automatic rounds (.auto_rounds; a person's ready label resets it) are
+# below the profile's corrective_rounds (unset: 0). No round starts when the commit that failed
+# has the same tree as the commit the last round started from: that round changed no file (trees,
+# not commit ids, because every round gets a new, possibly empty finalize commit). Otherwise the
+# ticket blocks as before, with the reason; the reason names the limit or the unchanged files.
+# The round's steps go through the same gates (autonomy, stop, limits) as every step.
+ho_orch_auto_round() {
+  local t=$1 from=$2 why=$3 fst=${4-} max n sha tree
+  max=$(ho_au_profile 2>/dev/null | jq -r '.corrective_rounds // 0' 2>/dev/null) || max=0
+  case $max in '' | *[!0-9]*) max=0 ;; esac
+  if [ "$max" -gt 0 ] && { if [ -n "$fst" ]; then ho_orch_failed_step "$t"; else ho_orch_failed_verdict "$t"; fi; }; then
+    n=$(ho_orch_get "$t" auto_rounds); case $n in '' | *[!0-9]*) n=0 ;; esac
+    if [ -n "$fst" ]; then sha=$(ho_orch_get "$t" failed_sha); else sha=$(ho_orch_get "$t" sha); fi
+    tree=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse -q --verify "$sha^{tree}" 2>/dev/null) || tree=""
+    if [ "$n" -ge "$max" ]; then
+      why="$why; the limit of $max automatic corrective rounds is reached"
+    elif [ -z "$tree" ] || [ "$tree" = "$(ho_orch_get "$t" round_tree)" ]; then
+      why="$why; the last corrective round changed no file"
+    else
+      # What ho_orch_block and ho_orch_rearm do around a person's round.
+      ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+      ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
+      ho_orch_corrective "$t" "$from" "$fst" true || return 1
+      echo "corrective $t round $((n + 1)) of $max"
+      return 0
+    fi
+  fi
+  ho_orch_block "$t" blocked "$why"
 }
 
 # ho_orch_block <ticket> <state blocked|review> <reason>: the ticket leaves the run's work.
@@ -1010,7 +1047,7 @@ ho_orch_step_result() {
     fail:* | *)
       ho_orch_close "$base"
       ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
-      ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"
+      ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
       ;;
   esac
 }
@@ -1060,7 +1097,7 @@ ho_orch_validate() {
         # and the change merges (home#173).
         if [ "$rc" -eq 0 ] && [ "${rout#clean:}" != "$rout" ]; then ho_orch_set "$t" '.phase = "merge"'; echo "verdict $t passed"
         else ho_orch_block "$t" review "the verdict has remarks for a person"; fi ;;
-      *) ho_orch_block "$t" blocked "the validator verdict is not a pass: ${first:0:200}" ;;
+      *) ho_orch_auto_round "$t" validate "the validator verdict is not a pass: ${first:0:200}" ;;
     esac
     return 0
   fi
@@ -1636,7 +1673,7 @@ ho_orch_tick1() {
       cat "$mf"
       mv=$(tail -n 1 "$mf")
       n=$((n + 1))
-      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "*) ;; *) break ;; esac
+      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
     done
   done
   rm -f "$mf"

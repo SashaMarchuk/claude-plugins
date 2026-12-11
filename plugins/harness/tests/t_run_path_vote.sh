@@ -64,6 +64,7 @@ if [ "\$p" = 1 ]; then
   unset HO_FAKE_CLAUDE_HOLD
   case \$m in opus | sonnet) v=quick ;; *) v=full ;; esac
   [ "\$vote" = 1 ] && [ "\$m" = opus ] && export HO_FAKE_CLAUDE_EXIT=1
+  [ "\$vote" = 1 ] && pwd -P >> "$base/vote-cwd.log"
   export HO_FAKE_CLAUDE_STDOUT="{\"path\": \"\$v\", \"why\": \"test\"}
 {\"ready\": true, \"questions\": []}"
 fi
@@ -78,3 +79,10 @@ while [ ! -f "$run/orch/$t3.json" ] && [ "$i" -lt 10 ]; do out=$(tick); i=$((i +
 assert_contains "home#173: the failed judge's answer is not counted" \
   "$(jq -r 'select(.kind == "path-vote") | .votes' "$run/ledger.jsonl" | tail -n 1)" "strong (opus): none"
 assert_eq "home#173: one quick vote of the two that ran gives the full path" full "$(rec "$t3" .path)"
+# PR #192 review (lib/orch.sh:358): like the readiness judge, each voter runs in an empty folder
+# outside the project, so the runtime finds no project config above its working folder.
+assert_eq "PR #192: three voters ran" 3 "$(wc -l < "$base/vote-cwd.log" | tr -d ' ')"
+assert_eq "PR #192: no voter's working folder lies inside the project" "" \
+  "$(grep -F "$(cd -P "$proj" && pwd)" "$base/vote-cwd.log" || true)"
+assert_eq "PR #192: the voters' folders are removed after the vote" "" \
+  "$(while IFS= read -r c; do [ ! -e "$c" ] || printf '%s\n' "$c"; done < "$base/vote-cwd.log")"

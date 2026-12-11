@@ -312,14 +312,17 @@ ho_orch_on_path() {
 # три незалежні агенти.» When the ticket's flow has a "quick" or "full" step, three judges on three
 # models (path_vote.voters, default the roles checker, standard and strong) each read the ticket
 # and answer quick or full; two quick votes make the quick path, anything else the full path.
-# Like the readiness judge (lib/intake.sh), each judge runs with no tools, in an empty folder, on
-# the ticket text as untrusted data, with a time limit (path_vote.timeout_seconds, default 180).
+# Like the readiness judge (lib/intake.sh), each judge runs with no tools, in an empty folder of its
+# own outside the project (so the runtime reads no project config above its working folder, PR #192
+# review), on the ticket text as untrusted data, with a time limit (path_vote.timeout_seconds,
+# default 180).
 # The three run at the same time; the pickup waits for them.
 ho_orch_vote_needed() {
   ho_orch_steps "$1" | awk -F '\t' '$2 == "quick" || $2 == "full" { f = 1 } END { exit !f }'
 }
 ho_orch_vote() {
-  local t=$1 prof voters v m e tr ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
+  local t=$1 prof voters v m e tr ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full c
+  local -a cwds=()
   d="$(ho_orch_dir)/$t/vote"
   rm -rf "$d"; mkdir -p "$d" || return 1
   prof=$(ho_runtime_profile) || return 1
@@ -356,8 +359,10 @@ ho_orch_vote() {
     printf '%s\n' "$v${m:+ ($m)}" > "$d/$i.who"
     local -a argv=()
     while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$(ho_session_new_id)" "$m" "$e" "$prompt" "$none" "$tr")
-    mkdir -p "$d/cwd$i"
-    (cd "$d/cwd$i" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
+    c=$(mktemp -d "${TMPDIR:-/tmp}/ho-vote-cwd.XXXXXX") || c=""
+    [ -n "$c" ] || { printf 'none\n' > "$d/$i.rc"; continue; }
+    cwds+=("$c")
+    (cd "$c" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
       pid=$HO_GROUP_PID; k=0
       while kill -0 "$pid" 2>/dev/null && [ "$k" -lt $((timeout * 5)) ]; do sleep 0.2; k=$((k + 1)); done
       if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; echo 124 > "$d/$i.rc"; exit 124; fi
@@ -376,7 +381,7 @@ ho_orch_vote() {
     [ "$a" != quick ] || quick=$((quick + 1))
     votes="$votes${votes:+, }$(cat "$d/$i.who"): $a"
   done
-  rm -rf "$d"/cwd*
+  for c in ${cwds[@]+"${cwds[@]}"}; do rm -rf "$c"; done
   [ "$quick" -lt 2 ] || path=quick
   ho_orch_set "$t" '.path = $p | .path_votes = $v' --arg p "$path" --arg v "$votes"
   ho_ledger_append path-vote ticket "$t" path "$path" votes "$votes"

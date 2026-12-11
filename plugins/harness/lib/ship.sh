@@ -18,7 +18,11 @@
 #   merge <lane> --facts F             the remote merge (H-050): only under a profile that may merge,
 #                                      with every mechanical condition (autonomy check merge), the
 #                                      validator's pass and the tests for the pushed commit; gh
-#                                      merges the PR, then `merged` confirms it by git
+#                                      merges the PR, then `merged` confirms it by git. With a
+#                                      reviewer (external_review.reviewer, home#216 item 5) it
+#                                      first waits for the reviewer's clean done sign on the PR
+#                                      head (ho_ship_review_wait): 70 while it waits, 76 when the
+#                                      review needs a person
 #   merged <lane>                      confirm the merge through git (H-046): the remote base
 #                                      holds the pushed commit, or the PR's merge commit is on
 #                                      the base and carries the same change (a squash merge).
@@ -440,6 +444,8 @@ ho_ship_merge() {
     return "$HO_EXIT_GATE"
   fi
   [ "$(jq -r '.head_moved // ""' "$(ho_ship_rec "$lane")")" = "" ] || ho_ship_set "$lane" 'del(.head_moved)' || return 1
+  rc=0; ho_ship_review_wait "$lane" "$head" || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
   if ! gh pr merge "$S_PR" --merge --match-head-commit "$S_SHA" $(ho_ship_gh_repo) >"$HO_RUN_DIR/logs/ship-merge.log" 2>&1; then
     ho_ledger_append ship-merge-failed lane "$lane" pr "$S_PR"
     ho_ship_err "gh pr merge of PR #$S_PR failed (see $HO_RUN_DIR/logs/ship-merge.log); ticket $S_TICKET stays open"
@@ -447,6 +453,111 @@ ho_ship_merge() {
   fi
   ho_ledger_append ship-merge-requested lane "$lane" pr "$S_PR"
   ho_ship_merged "$lane"
+}
+
+# ---- the reviewer wait (home#216 item 5; design D69, H-145 to H-147, task 1.4, minimal core) ----
+# The review-comments step of task 1.5 is not built, so the merge is the only step that reads the
+# reviewer's result: only a clean done sign on the PR head lets it go on. Everything else that
+# ends the wait goes to a person.
+
+# ho_ship_er <key> <default>: a key of external_review in its object form; the string form
+# (external_review: react | ask | ignore) is the mode, and sets nothing else.
+ho_ship_er() {
+  local v
+  if [ "$1" = mode ]; then
+    v=$(ho_cfg '.external_review | if type == "object" then .mode else . end' "$2") || return 78
+  else
+    v=$(ho_cfg ".external_review | if type == \"object\" then .$1 else null end" "$2") || return 78
+  fi
+  printf '%s\n' "$v"
+}
+
+# ho_ship_review_mode: react (default) | ask | ignore, from either form.
+ho_ship_review_mode() {
+  local m
+  m=$(ho_ship_er mode react) || return 78
+  case $m in react | ask | ignore) printf '%s\n' "$m" ;; *) ho_ship_err "external_review must be react, ask or ignore: $m"; return 78 ;; esac
+}
+
+ho_ship_review_bots() { printf '%s/review/review-bots.json\n' "$HO_ROOT"; }
+
+# ho_ship_review_sign <entry> <head> <pr json>: clean | findings | unclear | started | none. Only
+# comments and reviews by the entry's account count; its newest state block that names the head
+# decides. A review object by the account on the head is a finding.
+ho_ship_review_sign() {
+  printf '%s' "$3" | jq -r --argjson e "$1" --arg h "$2" '
+    ([(.reviews // [])[] | select((.author.login // "") == $e.login and (.commit.oid // "") == $h)] | length > 0) as $rev
+    | [(.comments // [])[] | select((.author.login // "") == $e.login) | (.body // "")
+        | (capture("<!-- " + $e.state_marker + " (?<j>[^\n]*) -->")? // null) | select(. != null)
+        | (.j | try fromjson catch null) | select(type == "object") | .[$e.state_part]
+        | select(type == "object" and .commit_sha == $h)] | last as $p
+    | if $rev then "findings"
+      elif $p == null then "none"
+      elif $p.status != "completed" then "started"
+      elif $p.has_any_findings == false then "clean"
+      elif $p.has_any_findings == true then "findings"
+      else "unclear" end' 2>/dev/null || echo none
+}
+
+# ho_ship_review_hold <lane> <head> <why>: the merge goes to a person (the orchestrator moves the
+# ticket to needs-review with one owner action, ho_orch_ship_held).
+ho_ship_review_hold() {
+  ho_ship_set "$1" '.review_held = {head: $h, why: $w}' --arg h "$2" --arg w "$3" || return 1
+  ho_ledger_append review-held lane "$1" pr "$S_PR" head "$2" why "$3"
+  ho_ship_err "no merge: $3; ticket $S_TICKET waits for a person"
+  return "$HO_EXIT_HUMAN"
+}
+
+# ho_ship_review_wait <lane> <head>: 0 go on, 70 wait (the merge is tried again), 76 a person.
+# Only for external review react or ask. The wait for a head starts at the first merge attempt
+# on it (.review_wait); the limits of D44: no start sign within
+# external_review.wait.first_signal_seconds (60), no done sign within
+# external_review.wait.total_minutes (20). Deviation from H-146 (agent decision, home#216): a
+# reviewer that never starts holds the merge for a person instead of going on, because no step
+# but the merge reads the review yet. external_review.wait.no_reviewer_seconds (H-147) stays 0;
+# another value is not built (one ledger line).
+ho_ship_review_wait() {
+  local lane=$1 head=$2 mode r e first total now since pj sign el
+  mode=$(ho_ship_review_mode) || return 78
+  case $mode in react | ask) ;; *) return 0 ;; esac
+  r=$(ho_ship_er reviewer none) || return 78
+  if [ "$r" = none ]; then
+    first=$(ho_ship_er 'wait.no_reviewer_seconds' 0) || return 78
+    [ "$first" = 0 ] || ho_ledger_append review-wait-not-built lane "$lane" setting no_reviewer_seconds value "$first"
+    return 0
+  fi
+  e=$(jq -c --arg r "$r" '.bots[$r] // null' "$(ho_ship_review_bots)" 2>/dev/null) || e=null
+  if [ "$e" = null ]; then
+    # A reviewer that posts a check run: the merge already waits for every check of the head.
+    [ "$(jq -r --arg h "$head" '.review_checks // ""' "$(ho_ship_rec "$lane")")" = "$head" ] || {
+      ho_ship_set "$lane" '.review_checks = $h' --arg h "$head" || return 1
+      ho_ledger_append review-wait-checks lane "$lane" reviewer "$r" head "$head"
+    }
+    return 0
+  fi
+  first=$(ho_ship_er 'wait.first_signal_seconds' 60) || return 78
+  total=$(ho_ship_er 'wait.total_minutes' 20) || return 78
+  case $first:$total in *[!0-9:]* | :* | *:) ho_ship_err "external_review.wait limits must be whole numbers"; return 78 ;; esac
+  now=$(date +%s)
+  if [ "$(jq -r '.review_wait.head // ""' "$(ho_ship_rec "$lane")")" != "$head" ]; then
+    ho_ship_set "$lane" '.review_wait = {head: $h, since: ($n | tonumber)} | del(.review_held)' --arg h "$head" --arg n "$now" || return 1
+    ho_ledger_append review-wait lane "$lane" pr "$S_PR" reviewer "$r" head "$head"
+  fi
+  since=$(jq -r '.review_wait.since // 0' "$(ho_ship_rec "$lane")")
+  el=$(( now - since ))
+  pj=$(gh pr view "$S_PR" --json comments,reviews $(ho_ship_gh_repo) 2>/dev/null) || pj=""
+  if [ -n "$pj" ]; then sign=$(ho_ship_review_sign "$e" "$head" "$pj"); else sign=none; fi
+  case $sign in
+    clean) ho_ledger_append review-done lane "$lane" pr "$S_PR" reviewer "$r" head "$head"; return 0 ;;
+    findings) ho_ship_review_hold "$lane" "$head" "the reviewer $r reported findings on the PR head ${head:0:12}; no step handles review comments yet" ;;
+    unclear) ho_ship_review_hold "$lane" "$head" "the reviewer $r finished on the PR head ${head:0:12} but its result does not say whether it found anything" ;;
+    started)
+      [ "$el" -lt $(( total * 60 )) ] || { ho_ship_review_hold "$lane" "$head" "the reviewer $r started on the PR head ${head:0:12} but was not done within $total minutes"; return; }
+      ho_ship_err "no merge yet: waits for the reviewer $r to finish on the PR head ${head:0:12} (${el}s of $total minutes)"; return 70 ;;
+    *)
+      [ "$el" -lt "$first" ] || { ho_ship_review_hold "$lane" "$head" "the reviewer $r gave no sign on the PR head ${head:0:12} within $first seconds$([ -n "$pj" ] || printf '; the PR could not be read')"; return; }
+      ho_ship_err "no merge yet: waits for the reviewer $r on the PR head ${head:0:12} (${el}s of $first seconds for its first sign)"; return 70 ;;
+  esac
 }
 
 ho_ship_status() {

@@ -7,7 +7,9 @@ RUN_STEPS='["classify","plan","execute"]'
 RUN_FLOW_EDIT='.steps |= (map(if .id == "classify" then . + {model: "strong"} elif .id == "plan" or .id == "execute" then . + {when: "full"} else . end)
   | .[0:1] + [{id: "quick", title: "Quick task", when: "quick", prompt: "steps/execute.md", model: "standard"}] + .[1:])'
 # A voter list that is not three different roles is ignored (Codex security review of #187).
-RUN_CONFIG_EDIT='.path_vote.voters = ["strong", "strong", "standard", "strongest", "checker"]'
+# Without automatic corrective rounds (home#216 item 3): a failed step ends each ticket at once.
+RUN_CONFIG_EDIT='.path_vote.voters = ["strong", "strong", "standard", "strongest", "checker"]
+  | .autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 0}}'
 . "$HO_TESTS_DIR/run-setup.sh"
 
 # ---- the first ticket: the judges answer no path (the fake readiness answer), so it is full ----

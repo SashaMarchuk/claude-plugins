@@ -1,6 +1,8 @@
 # A/B finding 1, the other side: "no UI change" passes only the UI-check step. On any other
 # step it is not a result line, so the step does not pass and the ticket is blocked, as before.
 RUN_STEPS='["plan","ui-check"]'
+# Without automatic corrective rounds (home#216 item 3), so the failed step blocks at once.
+RUN_CONFIG_EDIT='.autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 0}}'
 . "$HO_TESTS_DIR/run-setup.sh"
 printf 'no UI change\n' > "$run/orch/$t/plan.result"
 out=$(tick)

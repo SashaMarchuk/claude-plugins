@@ -25,7 +25,8 @@
 #        each judged by a fresh validator session (exit 0 "fix round N"); then needs-review.
 #        A clean "passed" from a validator not used in an earlier round: exit 0 "clean".
 #   reviews <lane>   external review comments on the lane's PR (H-061 to H-063,
-#        D37-VERIFICATION-5). external_review: react (default) | ask | ignore. Only a trusted
+#        D37-VERIFICATION-5). external_review: react (default) | ask | ignore, or the object
+#        {mode, reviewer, wait} (D69; mode as before). Only a trusted
 #        author (write access, or listed in external_review_bots) is acted on; anyone else is
 #        recorded in the ticket thread and not applied. react falls back to ask when the flow has
 #        no review-comments step or the profile allows no push. ask: shown to a human, the
@@ -298,8 +299,8 @@ ho_vf_reviews() {
   local lane=${1-} mode pr ticket repo reviews bots steps prof login body trusted=0 untrusted=0 act f
   [ $# -eq 1 ] || { ho_vf_usage; return 64; }
   ho_loop_lane_ok "$lane" || return 65
-  mode=$(ho_cfg '.external_review' react) || return 78
-  case $mode in react | ask | ignore) ;; *) ho_vf_err "external_review must be react, ask or ignore: $mode"; return 78 ;; esac
+  # The string form or the object form's mode (home#216, D69: read as the ranking ranks it).
+  mode=$(ho_ship_review_mode) || return 78
   if [ "$mode" = ignore ]; then
     ho_ledger_append reviews-ignored lane "$lane"
     printf 'external review is set to ignore; nothing is done\n'

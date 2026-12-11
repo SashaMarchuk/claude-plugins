@@ -136,6 +136,8 @@ ho_sel_effective() {
 # ho_sel_record <config-file>: the record of the approved profile, {profile, fields, effective,
 # digest}. profile and fields are the values the committed file gives; effective is the
 # profile the run would use (H-036: a committed config never raises it without a yes here).
+# external_review in its string form is recorded as external_review.mode, the form the engine
+# reads (home#216, D69).
 ho_sel_record() {
   local f=$1 prof pj body eff
   prof=$(jq -r '.autonomy.profile // (.guardrails.never_push | if . == true then "safe" elif . == false then "draft-pr" else empty end) // empty' "$f" 2>/dev/null) || return 78
@@ -151,6 +153,8 @@ ho_sel_record() {
        fields: (reduce ($r[0].fields | keys[]) as $k ({};
          . + {($k): (if ($k | startswith("autonomy.")) and $k != "autonomy.always_human_paths"
                      then (($p // {})[$k | ltrimstr("autonomy.")])
+                     elif $k == "external_review.mode" and ($c.external_review | type) == "string"
+                     then $c.external_review
                      else ($c | try getpath($k | split(".")) catch null) end)})),
        effective: $e}' "$f" 2>/dev/null) || return 78
   printf '%s' "$body" | jq -c --arg d "$(printf '%s' "$body" | ho_sel_digest)" '. + {digest: $d}'
@@ -191,8 +195,12 @@ ho_sel_tracker_committed() {
 ho_sel_raises() {
   jq -rn --argjson o "$1" --argjson n "$2" --slurpfile r "$(ho_sel_ranking)" '
     def idx($l; $v): first(range(0; $l | length) as $i | select($l[$i] == $v) | $i) // null;
-    def raised($rule; $old; $new):
-      if $old == $new then false
+    # home#216: a rule with "absent" reads an unset value as that value (a field a later release
+    # added is no change for a record written before it).
+    def fill($rule; $v): if $v == null and ($rule | has("absent")) then $rule.absent else $v end;
+    def raised($rule; $o; $n):
+      fill($rule; $o) as $old | fill($rule; $n) as $new
+      | if $old == $new then false
       elif $old == null or $new == null then true
       elif $rule.kind == "order" then
         (idx($rule.order; $old)) as $a | (idx($rule.order; $new)) as $b
@@ -206,6 +214,8 @@ ho_sel_raises() {
         if ($old | type) != "array" or ($new | type) != "array" then true else (($old - $new) | length) > 0 end
       elif $rule.kind == "lower" then
         if ($old | type) != "number" or ($new | type) != "number" then true else $new < $old end
+      elif $rule.kind == "higher" then
+        if ($old | type) != "number" or ($new | type) != "number" then true else $new > $old end
       elif $rule.kind == "from" then $new != $rule.safe
       elif $rule.kind == "same" then true
       else true end;
@@ -371,10 +381,13 @@ ho_sel_gate() {
       # An effective profile that cannot be resolved is refused by the run (78); no yes was given,
       # so the record stays as approved.
       # Fields compared without their unset (null) entries: a record written before a field was
-      # recorded is not a lowering.
-      norm='{profile, fields: ((.fields // {}) | with_entries(select(.value != null))), effective}'
+      # recorded is not a lowering. Nor is a field at its ranking's "absent" value (home#216).
+      norm='($r[0].fields | with_entries(select(.value | has("absent")) | .value = .value.absent)) as $a
+        | def keep: with_entries(.key as $k | select(.value != null and (($a | has($k)) and $a[$k] == .value | not)));
+        {profile, fields: ((.fields // {}) | keep),
+         effective: (.effective | if type == "object" and (.fields | type) == "object" then .fields |= keep else . end)}'
       if [ "$(printf '%s' "$new" | jq -c '.effective.profile')" != null ] \
-        && [ "$(printf '%s' "$new" | jq -cS "$norm")" != "$(printf '%s' "$rec" | jq -cS "$norm")" ]; then
+        && [ "$(printf '%s' "$new" | jq -cS --slurpfile r "$(ho_sel_ranking)" "$norm")" != "$(printf '%s' "$rec" | jq -cS --slurpfile r "$(ho_sel_ranking)" "$norm")" ]; then
         ho_sel_write "$proj" "$(printf '%s' "$s" | jq -c --argjson a "$new" '.approved = $a')" || return 1
         ho_sel_err "notice: the autonomy with $name selected was lowered; the record is updated"
       fi

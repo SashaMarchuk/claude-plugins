@@ -250,3 +250,71 @@ done
 assert_contains "D33a: the first description line names the other skill" "$(sed -n '/^description:/p' "$c/config.md" 2>/dev/null)" "/harness:ai-ready"
 assert_contains "H-128: the skill offers the limit thresholds at 90%" "$(cat "$c/config.md" 2>/dev/null)" "90%"
 assert_contains "H-077: the skill offers the agent language, English by default" "$(cat "$c/config.md" 2>/dev/null)" "agent.language"
+
+# ---- home#216 item 3: autonomy.corrective_rounds is ranked "higher", an absent value counts as 0 --
+printf '%s\n' '{"schemaVersion":2}' > "$user/config.json"
+c0=$(printf '%s' "$safe_custom" | jq -c '. + {corrective_rounds: 0}')
+c2=$(printf '%s' "$safe_custom" | jq -c '. + {corrective_rounds: 2}')
+assert_eq "item 3: more automatic corrective rounds is a raise" 73 \
+  "$(raise_of "$(jq -nc --argjson c "$c0" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}')" "$(jq -nc --argjson c "$c2" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}')")"
+assert_contains "item 3: the stop names the field" "$(cat "$base/err")" "autonomy.corrective_rounds"
+assert_eq "item 3: fewer automatic corrective rounds is a lowering" 0 \
+  "$(raise_of "$(jq -nc --argjson c "$c2" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}')" "$(jq -nc --argjson c "$c0" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}')")"
+assert_eq "item 3: a custom profile without the field reads as 0 rounds, no raise" 0 \
+  "$(raise_of "$(jq -nc --argjson c "$c0" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}')" "$(jq -nc --argjson c "$safe_custom" '{schemaVersion: 2, autonomy: {profile: "custom", custom: $c}}')")"
+# A record written before the field existed (an upgrade): absent counts as 0, in the committed
+# fields and in the effective fields. 0 is no change; 3 (full) asks once.
+old_record() { # drop the field from the record and sign it again, as an older engine wrote it
+  jq '.approved |= (del(.fields["autonomy.corrective_rounds"], .effective.fields["autonomy.corrective_rounds"]))' "$proj/.harness/local.json" > "$base/l"
+  d=$(printf '%s' "$(jq -cS '.approved | {profile, fields, effective}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+  jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
+}
+for p in safe draft-pr gated; do
+  printf '{"schemaVersion":2,"autonomy":{"profile":"%s"}}\n' "$p" > "$proj/.harness/config.alice.json"
+  hp config select alice >/dev/null 2>&1; old_record
+  assert_eq "item 3: after the upgrade an approved $p config still starts" 0 "$(rc_of hp config gate --unattended)"
+  assert_eq "item 3: no lowering notice for $p after the upgrade" "" "$(grep -F lowered "$base/err" || true)"
+done
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"full"}}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1; old_record
+assert_eq "item 3: after the upgrade an approved full config asks once" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "item 3: the stop names the new field" "$(cat "$base/err")" "autonomy.corrective_rounds"
+hp config select alice >/dev/null 2>&1
+assert_eq "item 3: a new yes lets full start" 0 "$(rc_of hp config gate --unattended)"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+
+# ---- home#216 item 5: external_review read in the form the ranking ranks (D69) -----------------
+assert_eq "D69: a committed switch of the string form to ignore is a raise" 73 \
+  "$(raise_of '{"schemaVersion":2,"external_review":"react"}' '{"schemaVersion":2,"external_review":"ignore"}')"
+assert_eq "D69: the string form and the object form of one mode are the same" 0 \
+  "$(raise_of '{"schemaVersion":2,"external_review":"ask"}' '{"schemaVersion":2,"external_review":{"mode":"ask"}}')"
+assert_eq "D69: any change of the reviewer is a raise" 73 \
+  "$(raise_of '{"schemaVersion":2,"external_review":{"reviewer":"codex"}}' '{"schemaVersion":2,"external_review":{"reviewer":"none"}}')"
+assert_eq "D69: no reviewer set is the reviewer none" 0 \
+  "$(raise_of '{"schemaVersion":2}' '{"schemaVersion":2,"external_review":{"reviewer":"none"}}')"
+# An approved string-form config from before (its mode was not recorded) still starts.
+printf '%s\n' '{"schemaVersion":2,"external_review":"react"}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1
+jq '.approved |= del(.fields["external_review.mode"])' "$proj/.harness/local.json" > "$base/l"
+d=$(printf '%s' "$(jq -cS '.approved | {profile, fields, effective}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
+assert_eq "D69: after the upgrade an approved external_review react still starts" 0 "$(rc_of hp config gate --unattended)"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+printf '%s\n' '{"schemaVersion":2,"external_review":"ignore"}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1
+jq '.approved |= del(.fields["external_review.mode"])' "$proj/.harness/local.json" > "$base/l"
+d=$(printf '%s' "$(jq -cS '.approved | {profile, fields, effective}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
+assert_eq "D69: after the upgrade an approved external_review ignore asks once (it was not recorded)" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "D69: the stop names external_review.mode" "$(cat "$base/err")" "external_review.mode"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+
+# home#216 item 3: the effective compare carries the field too. No committed profile; the user
+# profile is full. A record from before the field asks once, through the effective compare.
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"full"}}' > "$user/config.json"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1; old_record
+assert_eq "item 3: after the upgrade an effective full profile asks once" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "item 3: the stop comes from the effective compare" "$(cat "$base/err")" "effective"
+assert_contains "item 3: and names the field" "$(cat "$base/err")" "autonomy.corrective_rounds"
+printf '%s\n' '{"schemaVersion":2}' > "$user/config.json"

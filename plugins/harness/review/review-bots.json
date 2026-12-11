@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "_comment": "Known review bots (design D69, H-145). external_review.reviewer names one entry. Each entry: login, the account as gh pr view prints a comment's author; state_marker, the HTML comment that holds the bot's machine-readable state as JSON on one line (<!-- <marker> {json} --> in a comment by that account); state_part, the part of that JSON for the code review, with commit_sha, status and has_any_findings. Start sign: the part names the PR head. Done sign: it names the head and its status is completed; only has_any_findings false is clean. A review object by the account on the head is a finding. A reviewer that posts a check run needs no entry: the merge already waits for every check of the head. Not yet listed (task 1.4): CodeRabbit and the Claude review app, whose signs are not confirmed.",
+  "bots": {
+    "codex": {
+      "login": "chatgpt-codex-connector",
+      "state_marker": "codex-review-state:v1",
+      "state_part": "code_review"
+    }
+  }
+}

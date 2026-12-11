@@ -4,7 +4,8 @@
 # Findings, a sign that cannot be read, no sign within the first limit and no done sign within
 # the total limit hold the merge for a person (exit 76, .review_held in the ship record). The
 # review-comments step (task 1.5) is not built, so the merge is the only reader of the review.
-# The bot's comment below has the shape of a real summary comment (a clean review of 10.12).
+# The bot's comment below has the shape of a real summary comment (10.12; its edit history shows
+# code_review naming the head with status "running" 2 s after the trigger, then "completed").
 . "$HO_TESTS_DIR/ship-setup.sh"
 printf '{"validator": "passed", "tests": {"total": 1, "failed": 0}, "ci": "green", "open_questions": 0, "paths": ["f.txt"], "risk": "safe"}\n' > "$base/facts.json"
 bot=chatgpt-codex-connector
@@ -52,7 +53,7 @@ assert_eq "H-146: nothing is merged while it waits" 0 "$(merges)"
 assert_eq "H-146: the wait starts for the PR head" "$sha" "$(jq -r .review_wait.head "$run/ship/$lane.json")"
 comment someone-else "$(summary "$sha" completed false)"
 assert_eq "H-146: a done sign from another account is no sign" 70 "$(merge_rc)"
-comment "$bot" "$(summary "$sha" in_progress null)"
+comment "$bot" "$(summary "$sha" running null)"
 assert_eq "H-146: a review in progress waits" 70 "$(merge_rc)"
 comment "$bot" "$(summary "$sha" completed false)"
 assert_eq "H-146: a clean done sign for the head merges" 0 "$(merge_rc)"
@@ -93,7 +94,7 @@ assert_eq "H-146: no sign within the first limit holds the merge" 76 "$(merge_rc
 assert_contains "H-146: the hold says no sign came" "$(held)" "no sign"
 assert_eq "H-146: nothing is merged after the silent first limit" 0 "$(merges)"
 lane_up "$RV"
-comment "$bot" "$(summary "$sha" in_progress null)"
+comment "$bot" "$(summary "$sha" running null)"
 assert_eq "setup: it waits" 70 "$(merge_rc)"
 backdate 1180
 assert_eq "H-146: a started review within the total limit (20 min) waits" 70 "$(merge_rc)"

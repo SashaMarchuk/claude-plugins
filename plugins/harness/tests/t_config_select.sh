@@ -300,3 +300,21 @@ d=$(printf '%s' "$(jq -cS '.approved | {profile, fields, effective}' "$base/l")"
 jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
 assert_eq "D69: after the upgrade an approved external_review react still starts" 0 "$(rc_of hp config gate --unattended)"
 printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+printf '%s\n' '{"schemaVersion":2,"external_review":"ignore"}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1
+jq '.approved |= del(.fields["external_review.mode"])' "$proj/.harness/local.json" > "$base/l"
+d=$(printf '%s' "$(jq -cS '.approved | {profile, fields, effective}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
+assert_eq "D69: after the upgrade an approved external_review ignore asks once (it was not recorded)" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "D69: the stop names external_review.mode" "$(cat "$base/err")" "external_review.mode"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+
+# home#216 item 3: the effective compare carries the field too. No committed profile; the user
+# profile is full. A record from before the field asks once, through the effective compare.
+printf '%s\n' '{"schemaVersion":2,"autonomy":{"profile":"full"}}' > "$user/config.json"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1; old_record
+assert_eq "item 3: after the upgrade an effective full profile asks once" 73 "$(rc_of hp config gate --unattended)"
+assert_contains "item 3: the stop comes from the effective compare" "$(cat "$base/err")" "effective"
+assert_contains "item 3: and names the field" "$(cat "$base/err")" "autonomy.corrective_rounds"
+printf '%s\n' '{"schemaVersion":2}' > "$user/config.json"

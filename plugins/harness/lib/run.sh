@@ -91,17 +91,20 @@ ho_ledger_actor() {
 }
 
 # ho_ledger_append <kind> [<key> <value>]...: append one line. Never rewrites the file. Every
-# line carries ts, run, kind and actor (ho_ledger_actor) before the caller's own fields.
+# line carries ts, run, kind, the caller's own fields and last actor (ho_ledger_actor).
 ho_ledger_append() {
   local kind=$1 line f="$HO_RUN_DIR/ledger.jsonl"
   local -a args
-  args=(--arg ts "$(ho_now)" --arg run "$HO_RUN_ID" --arg kind "$kind" --arg actor "$(ho_ledger_actor)")
+  args=(--arg ts "$(ho_now)" --arg run "$HO_RUN_ID" --arg kind "$kind")
   shift
   local -a fields=("$@")
   while [ $# -ge 2 ]; do
     args+=(--arg "$1" "$2")
     shift 2
   done
+  # Last, so the line keeps its earlier field order (readers that match "kind" and the first
+  # field together keep working).
+  args+=(--arg actor "$(ho_ledger_actor)")
   line=$(jq -cn "${args[@]}" '$ARGS.named') || { echo "harness: cannot build a ledger line" >&2; exit 1; }
   if [ "${#line}" -gt "$HO_LEDGER_MAX" ]; then
     printf 'harness: ledger line for %s is %s bytes; the limit is %s\n' "$kind" "${#line}" "$HO_LEDGER_MAX" >&2

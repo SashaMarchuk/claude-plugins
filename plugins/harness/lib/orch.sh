@@ -583,10 +583,21 @@ ho_orch_corrective() {
 # not commit ids, because every round gets a new, possibly empty finalize commit). Otherwise the
 # ticket blocks as before, with the reason; the reason names the limit or the unchanged files.
 # The round's steps go through the same gates (autonomy, stop, limits) as every step.
+#
+# Only a recorded failure qualifies (the caller checks a step's own result: ho_orch_step_recorded),
+# and only while the run goes on: no round starts while a stop is in force or unknown, while a
+# limit wait holds, or in a flow with no execution step to go back to. Each of these blocks the
+# ticket as before.
 ho_orch_auto_round() {
-  local t=$1 from=$2 why=$3 fst=${4-} max n sha tree
+  local t=$1 from=$2 why=$3 fst=${4-} max n sha tree sst=0
   max=$(ho_au_profile 2>/dev/null | jq -r '.corrective_rounds // 0' 2>/dev/null) || max=0
   case $max in '' | *[!0-9]*) max=0 ;; esac
+  if [ "$max" -gt 0 ]; then
+    ho_stopped >/dev/null 2>&1 || sst=$?
+    if [ "$sst" -ne 1 ]; then why="$why; no automatic corrective round while the run is stopped"; max=0
+    elif ho_limits_any_wait_active >/dev/null 2>&1; then why="$why; no automatic corrective round during a limit wait"; max=0
+    elif [ -z "$(ho_orch_exec_step "$t" strict)" ]; then max=0; fi
+  fi
   if [ "$max" -gt 0 ] && { if [ -n "$fst" ]; then ho_orch_failed_step "$t"; else ho_orch_failed_verdict "$t"; fi; }; then
     n=$(ho_orch_get "$t" auto_rounds); case $n in '' | *[!0-9]*) n=0 ;; esac
     if [ -n "$fst" ]; then sha=$(ho_orch_get "$t" failed_sha); else sha=$(ho_orch_get "$t" sha); fi
@@ -665,10 +676,11 @@ ho_orch_exec_step() {
   local p
   p=$(ho_orch_get "$1" path)
   # home#173: on the quick path the "quick" step (when the flow has one) is the execution step.
-  ho_orch_steps "$1" | awk -F '\t' -v p="$p" '$1 == "" { next } !f { f = $1 }
+  # With "strict", a flow with neither step prints nothing instead of its first step.
+  ho_orch_steps "$1" | awk -F '\t' -v p="$p" -v strict="${2-}" '$1 == "" { next } !f { f = $1 }
     $1 == "quick" && $2 == "quick" && p == "quick" { q = 1 }
     $1 == "execute" && ((p == "quick" && $2 != "full") || (p != "quick" && $2 != "quick")) { x = 1 }
-    END { print (q ? "quick" : (x ? "execute" : f)) }'
+    END { print (q ? "quick" : (x ? "execute" : (strict == "strict" ? "" : f))) }'
 }
 
 # ho_orch_step_pos <ticket> <step>: the step's place in the flow (1 is first), 0 when not found.
@@ -1050,11 +1062,29 @@ ho_orch_step_result() {
       echo "blocked $t step $s asked a question"
       ;;
     fail:* | *)
+      local recorded=0
+      ! ho_orch_step_recorded "$first" "$srec" || recorded=1
       ho_orch_close "$base"
       ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
-      ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
+      if [ "$recorded" = 1 ]; then ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
+      else ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"; fi
       ;;
   esac
+}
+
+# ho_orch_step_recorded <first line> <session record>: 0 when a step that did not pass recorded
+# its failure itself (home#216 item 3): its first line is a fail line, its session did not end by
+# a stop signal (HUP, INT, KILL, TERM: exit 129, 130, 137, 143) and did not hit a usage limit
+# (a limit-hit line, or the notice in its files). Only such a failure starts an automatic
+# corrective round; any other end blocks the ticket as before. The fail line the engine writes
+# for a step with no result line (ho_orch_step_result) is not one.
+ho_orch_step_recorded() {
+  local first=$1 srec=$2 name
+  case $first in "fail: step "*" on runtime "*") with no result line"*) return 1 ;; fail:*) ;; *) return 1 ;; esac
+  case $(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') in 129 | 130 | 137 | 143) return 1 ;; esac
+  name=$(basename "$srec" .json)
+  ! ho_ledger_events | jq -e --arg n "$name" 'select(.kind == "limit-hit" and .session == $n)' >/dev/null 2>&1 || return 1
+  ! ho_limits_session_hit "$name" >/dev/null 2>&1
 }
 
 # ready: the finalize commit and "loop ready" (Rebuild: the finalize commit is the only

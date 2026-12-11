@@ -1504,8 +1504,9 @@ usage: harness intake <run-dir> <verb>
                       pause <id> for <urgent-id>, unpause <id>, closed|close-failed <session>,
                       not-due <seconds>, tracker-error, stopped, ended
   poll [--max N]      tick until the run is stopped or has ended
-  text <id>           the ticket text for a session: the description as picked up and the
-                      comments of writers, inside the untrusted fence
+  text <id> [--people] the ticket text for a session: the description as picked up and the
+                      comments of writers, inside the untrusted fence; --people: only the
+                      comments of people (no description, no harness comment), for the validator
   context             the project files that the ticket text on stdin names, read from the
                       integration branch at one commit, in a fence of their own (or nothing)
 USAGE
@@ -1532,8 +1533,12 @@ ho_intake_main() {
     text)
       # The ticket text a session gets: the description as picked up (D37-INTAKE-7) and the
       # comments of writers (H-018, D9), inside the untrusted fence.
-      local tid bf
+      # --people: only the comments of people, in the fence: the scope decisions the validator
+      # takes as part of the acceptance (home#216). The same comments this text trusts, minus every
+      # comment of the harness's own account: each session writes as that account.
+      local tid bf people=""
       tid=$(ho_stop_ticket_arg "${1-}") || exit 64
+      case ${2-} in '') ;; --people) people=1 ;; *) ho_in_usage; exit 64 ;; esac
       bf="$HO_RUN_DIR/intake/watch/$tid.body"
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
@@ -1546,8 +1551,8 @@ ho_intake_main() {
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
       # Only the newest working brief: an older one may send work to a ticket closed since.
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
-      else HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
     context) ho_in_context || rc=$? ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

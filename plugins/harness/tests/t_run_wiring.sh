@@ -211,6 +211,10 @@ assert_eq "H-055: the lane's worker is the last worker session" "$(sid_of "w$t-e
 assert_contains "H-055: an independent validator session starts" "$out" "launched $t validator v$t"
 assert_contains "H-055: the validator prompt gives the verdict command for the exact commit" "$(cat "$run/orch/$t/validator.prompt.md")" \
   "loop \"\$HO_RUN_DIR\" verdict t$t --sha $(rec "$t" .sha)"
+# home#216: the engine fills the scope decisions of people, fenced for this ticket (a local
+# ticket has none).
+assert_contains "home#216: the validator prompt carries the comments of people of this ticket" \
+  "$(cat "$run/orch/$t/validator.prompt.md")" "$(printf 'No comment of a person on this ticket.\n' | "$h" tickets fence "$t")"
 # The validator does its part from inside its session.
 vs=$(sid_of "v$t")
 HO_SESSION_NAME=v$t HO_SESSION_ID=$vs "$h" verify "$run" tests "t$t" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null

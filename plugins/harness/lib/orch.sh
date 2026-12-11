@@ -414,8 +414,8 @@ ho_orch_session() {
   printf '%s\n' "$best"
 }
 
-ho_orch_text() { # <ticket>: the ticket text exactly as "tickets fence" prints it
-  ho_orch_h intake "$HO_RUN_DIR" text "$1" | sed '1{/^### Ticket /d;}'
+ho_orch_text() { # <ticket> [--people]: the ticket text exactly as "tickets fence" prints it
+  ho_orch_h intake "$HO_RUN_DIR" text "$@" | sed '1{/^### Ticket /d;}'
 }
 
 ho_orch_claim() {
@@ -1088,9 +1088,13 @@ ho_orch_validate() {
   name="v$t"
   [ "$runs" -eq 1 ] || name="v$t-$runs"
   ho_orch_text "$t" > "$d/ticket.txt"
+  # home#216: the comments of people on the ticket, its scope decisions, go to the validator as
+  # part of the acceptance; a comment of the harness's own account (any session) never is.
+  ho_orch_text "$t" --people > "$d/people.txt"
   rc=0
   ho_orch_h flow render "$(ho_orch_get "$t" flow)" validator \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \
+    --file PERSON_COMMENTS "$d/people.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
     --set WORKDIR "$(ho_orch_get "$t" worktree)" --set VERDICT_FILE "$d/verdict.md" \
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?

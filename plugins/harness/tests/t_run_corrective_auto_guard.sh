@@ -10,7 +10,7 @@ RUN_CONFIG_EDIT='.session.boot_timeout_seconds = 5'
 export HO_FAKE_CODEX_LOG="$PWD/codex.log"
 mkdir -p "$PWD/bin"
 real_codex=$(command -v codex)
-# The review's end is read from the file mode: sig (ends itself by TERM), noresult (exit 0, no
+# The review's end is read from the file mode: sig (exits 143, as a TERM end does), noresult (exit 0, no
 # result line), fail (exit 0 with a fail line), limit (a fail line, but the usage limit notice on
 # the error output: the session hit the limit, so its fail line is not the review's finding).
 cat > "$PWD/bin/codex" <<SH
@@ -18,7 +18,7 @@ cat > "$PWD/bin/codex" <<SH
 "$real_codex" "\$@" || exit \$?
 [ "\${1:-}" = exec ] || exit 0
 case \$(cat "$PWD/mode") in
-  sig) kill -TERM \$\$; sleep 5; exit 0 ;;
+  sig) exit 143 ;;
   noresult) printf 'the review looks fine to me\n'; exit 0 ;;
   fail) printf 'fail: the review found no test for greeting.txt\n'; exit 0 ;;
   limit) printf 'ERROR: You have hit your usage limit. Try again later.\n' >&2; printf 'fail: the review could not finish\n'; exit 0 ;;

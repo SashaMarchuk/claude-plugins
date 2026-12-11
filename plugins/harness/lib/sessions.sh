@@ -611,7 +611,9 @@ ho_session_other_harness_bin() {
   [ -f "$1/harness" ] && [ -x "$1/harness" ] || return 1
   d=$(cd -P "$1" 2>/dev/null && pwd) || return 1
   [ "$d" != "$2" ] || return 1
-  for m in "$d/../.claude-plugin/plugin.json" "$d/../.codex-plugin/plugin.json"; do
+  # Any manifest folder layout (.<runtime>-plugin/plugin.json): the engine names no runtime.
+  for m in "$d"/../.*-plugin/plugin.json; do
+    [ -f "$m" ] || continue
     [ "$(jq -r '.name? // empty' "$m" 2>/dev/null)" = harness ] && return 0
   done
   return 1

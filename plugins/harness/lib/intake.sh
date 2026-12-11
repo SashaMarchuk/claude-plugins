@@ -940,6 +940,27 @@ ho_in_watch_skip() {
   n=$(gh issue view "$1" --repo "$HO_TK_REPO" --json comments 2>/dev/null | jq '.comments | length') || return 1
   jq -c --argjson n "$n" '.seen = $n' "$wf" | ho_atomic_write "$wf"
 }
+# ho_in_busy <id>: the times a session of that ticket was alive, as a JSON list of
+# {from, to} (to null: still alive, or its end is not recorded), from the ledgers of every run
+# of the project. A session opens at its session-launch line and ends at the first
+# session-close, session-launch-failed or session-boot-failed line of the same run and name.
+# home#216: a solo user and every session share one tracker account, so a comment of that
+# account counts as the person's only when it was written while no session of the ticket was
+# alive (the ticket was waiting for a person). An end that is not recorded keeps the window
+# open: a comment then stays out, never in.
+ho_in_busy() {
+  local runs
+  runs=$(dirname "$HO_RUN_DIR")
+  # shellcheck disable=SC2086
+  cat "$runs"/*/ledger.jsonl 2>/dev/null | jq -scR --arg t "$1" '
+    [split("\n")[] | select(length > 0) | (fromjson? // null) | select(type == "object")] as $ev
+    | [$ev | to_entries[] | select(.value.kind == "session-launch" and ((.value.ticket // "") | tostring) == $t)
+        | .key as $k | .value as $l
+        | {from: ($l.ts // ""),
+           to: ([$ev[$k + 1:][] | select((.run // "") == ($l.run // "") and (.name // "") == ($l.name // "")
+                 and (.kind == "session-close" or .kind == "session-launch-failed" or .kind == "session-boot-failed"))
+                 | .ts // empty] | first // null)}]'
+}
 # ho_in_merged <id>: the ticket's lane has a merge-confirmed line in this run after the ticket's
 # newest pickup, so the work the comment is about is already merged. A merge before the newest
 # pickup belongs to an earlier round: the ticket was set ready again (a repair) and its running
@@ -1504,8 +1525,9 @@ usage: harness intake <run-dir> <verb>
                       pause <id> for <urgent-id>, unpause <id>, closed|close-failed <session>,
                       not-due <seconds>, tracker-error, stopped, ended
   poll [--max N]      tick until the run is stopped or has ended
-  text <id>           the ticket text for a session: the description as picked up and the
-                      comments of writers, inside the untrusted fence
+  text <id> [--people] the ticket text for a session: the description as picked up and the
+                      comments of writers, inside the untrusted fence; --people: only the
+                      comments of people (no description, no harness comment), for the validator
   context             the project files that the ticket text on stdin names, read from the
                       integration branch at one commit, in a fence of their own (or nothing)
 USAGE
@@ -1532,8 +1554,12 @@ ho_intake_main() {
     text)
       # The ticket text a session gets: the description as picked up (D37-INTAKE-7) and the
       # comments of writers (H-018, D9), inside the untrusted fence.
-      local tid bf
+      # --people: only the comments of people, in the fence: the scope decisions the validator
+      # takes as part of the acceptance (home#216). See ho_in_busy for the harness's own account.
+      local tid bf people="" busy='[]'
       tid=$(ho_stop_ticket_arg "${1-}") || exit 64
+      case ${2-} in '') ;; --people) people=1 ;; *) ho_in_usage; exit 64 ;; esac
+      [ -z "$people" ] || busy=$(ho_in_busy "$tid") || exit 1
       bf="$HO_RUN_DIR/intake/watch/$tid.body"
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
@@ -1546,8 +1572,8 @@ ho_intake_main() {
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
       # Only the newest working brief: an older one may send work to a ticket closed since.
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
-      else HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BUSY=$busy HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BUSY=$busy HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
     context) ho_in_context || rc=$? ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

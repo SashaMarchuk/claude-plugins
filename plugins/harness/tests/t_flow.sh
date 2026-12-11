@@ -9,11 +9,12 @@ assert_eq "H-064: both flow profiles ship" "basic gsd" "$("$h" flow list | tr '\
 
 # Caller values for a render. The engine fills FLOW_*, STEP_* itself.
 printf 'ticket body line 1\nline 2\n' | "$h" tickets fence 41 > ticket.txt
+printf 'No comment of a person on this ticket.\n' | "$h" tickets fence 41 > people.txt
 set_args() {
   printf '%s\0' --set RUN_ID 20261125-000000-abcdef --set TICKET_ID 41 \
     --set BRANCH lane/t8 --set BASE trunk --set WORKDIR /work/lane \
     --set STEP_RESULT_FILE /run/step-result --set VERDICT_FILE /run/verdict --set LANE t1 --set SHA 0123abc \
-    --file TICKET_TEXT "${TICKET_FILE:-ticket.txt}"
+    --file TICKET_TEXT "${TICKET_FILE:-ticket.txt}" --file PERSON_COMMENTS people.txt
 }
 render() { set_args | xargs -0 "$h" flow render "$@"; }
 
@@ -175,7 +176,8 @@ done
 # a later --set or --file of the same name replaces the earlier value.
 v41() {
   HO_FLOWS_DIR= "$h" flow render basic validator --set RUN_ID r --set TICKET_ID 41 --set BRANCH b \
-    --set BASE m --set WORKDIR /w --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc --file TICKET_TEXT ticket.txt "$@"
+    --set BASE m --set WORKDIR /w --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc --file TICKET_TEXT ticket.txt \
+    --file PERSON_COMMENTS people.txt "$@"
 }
 refused() { # refused <label> <args for v41>...: exit 65, nothing on stdout
   local label=$1 rc=0 out

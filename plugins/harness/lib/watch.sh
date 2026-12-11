@@ -591,7 +591,9 @@ ho_watch_main() {
   local verb=$2 rc=0
   shift 2
   case $verb in
-    loop) ho_watch_loop "$@" || rc=$? ;;
+    # The loop is the engine's own: its ledger lines, and those of the commands it runs, read
+    # "engine" (home#216 item 7), also when it inherited the identity of the session that started it.
+    loop) export HO_ACTOR=engine; ho_watch_loop "$@" || rc=$? ;;
     cycle) ho_watch_cycle "$@" || rc=$? ;;
     outage-check) ho_watch_outage_check "$@" || rc=$? ;;
     back-check) ho_watch_back_check || rc=$? ;;

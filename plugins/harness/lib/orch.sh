@@ -1664,7 +1664,7 @@ ho_orch_tick1() {
       ( sleep 5
         i=0
         while [ "$i" -lt 12 ]; do
-          env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE HO_PROJECT_DIR="$HO_PROJECT_DIR" \
+          env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE HO_ACTOR=engine HO_PROJECT_DIR="$HO_PROJECT_DIR" \
             "$HO_ROOT/bin/harness" lifecycle "$HO_RUN_DIR" check
           [ "$(jq -r '.status // ""' "$orec" 2>/dev/null)" != closed ] || break
           i=$((i + 1)); sleep 10

@@ -238,6 +238,22 @@ i=0; while alive "$first" && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 sleep 1
 assert_eq "H-165: a shared session's launcher starts no other model" 0 \
   "$(grep -F "$(rec w13s .session_id)" "$HO_FAKE_CLAUDE_LOG" | grep -c -- "--model	m-good" || true)"
+# home#216 item 9: a session ended by a stop signal (TERM, rc 143) inside the start grace is a
+# normal end, not a model failure: no next model, no FATAL, an .ended note. A crash signal
+# (SEGV, rc 139) still falls through to the next model.
+HO_FAKE_CLAUDE_FAIL_MODEL=m-bad HO_FAKE_CLAUDE_FAIL_AFTER=2 HO_FAKE_CLAUDE_FAIL_RC=143 launch w14s >/dev/null
+i=0; while [ ! -e "$run/sessions/w14s.ended" ] && [ ! -e "$run/sessions/w14s.failed" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+sleep 0.5
+assert_eq "home#216: a stop signal inside the grace starts no other model and writes .ended, not .failed" "0 yes no" \
+  "$(grep -F "$(rec w14s .session_id)" "$HO_FAKE_CLAUDE_LOG" | grep -c -- "--model	m-good" || true) $([ -e "$run/sessions/w14s.ended" ] && echo yes || echo no) $([ -e "$run/sessions/w14s.failed" ] && echo yes || echo no)"
+assert_contains "home#216: the launcher log names the signal and says no model fallback" \
+  "$(grep -F ' w14s]' "$run/logs/launcher.log")" "session ended by signal TERM (rc 143); no model fallback"
+assert_eq "home#216: and has no start-failed or FATAL line" 0 \
+  "$(grep -F ' w14s]' "$run/logs/launcher.log" | grep -c -e 'trying the next model' -e 'FATAL' || true)"
+HO_FAKE_CLAUDE_FAIL_MODEL=m-bad HO_FAKE_CLAUDE_FAIL_AFTER=2 HO_FAKE_CLAUDE_FAIL_RC=139 launch w15s >/dev/null
+i=0; while [ "$(grep -F "$(rec w15s .session_id)" "$HO_FAKE_CLAUDE_LOG" | grep -c -- "--model	m-good" || true)" = 0 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "home#216: a crash signal (rc 139) inside the grace still tries the next model" 1 \
+  "$(grep -F "$(rec w15s .session_id)" "$HO_FAKE_CLAUDE_LOG" | grep -c -- "--model	m-good" || true)"
 jq '.session.boot_timeout_seconds = 3' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 assert_exit "Rebuild model chain: a launch where every model fails to start reports it" 69 env HO_FAKE_CLAUDE_FAIL_MODEL=m-only "$h" session "$run" launch --role worker --name w10 --cwd "$proj/src" --prompt "$base/prompt.md" --model m-only
 assert_eq "Rebuild model chain: the failed launch is recorded as boot-failed" "boot-failed" "$(rec w10 .status)"

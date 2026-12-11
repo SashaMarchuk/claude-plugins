@@ -394,8 +394,8 @@ EOF_WHO
   # person's only when it was written while no session of the ticket was alive: a solo user
   # works under the same account as every session, and a session could post any text there,
   # a recorded answer with a person's name included. HO_TK_SHOW_BUSY holds those times as
-  # [{from, to}] (to null: no end recorded); a comment with no time, or a time inside or at the
-  # edge of one, stays out. Of the own account's comments only a plain one (no machine line)
+  # [{from, to}] (to null: no end recorded; intake ho_in_busy names the end lines); a comment
+  # with no time, or a time inside or at the edge of one, stays out. Of the own account's comments only a plain one (no machine line)
   # and a recorded answer (`tickets answer`, shown by its author) can count; reports, briefs
   # and change notices never do. The changes the run did not accept stay out too. When the
   # own account cannot be read, no comment is taken.

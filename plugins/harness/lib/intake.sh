@@ -943,7 +943,12 @@ ho_in_watch_skip() {
 # ho_in_busy <id>: the times a session of that ticket was alive, as a JSON list of
 # {from, to} (to null: still alive, or its end is not recorded), from the ledgers of every run
 # of the project. A session opens at its session-launch line and ends at the first
-# session-close, session-launch-failed or session-boot-failed line of the same run and name.
+# session-close, session-dead, session-launch-failed or session-boot-failed line of the same run
+# and name. session-dead is written once the liveness check proves every process of the session
+# gone (a crash, a lost terminal); without it one crash would keep the window open for good.
+# Lines that prove no end keep it open: a close that timed out or failed, a hard stop that could
+# not close, a task end before its close, a recovery attempt (its old session may still run) and
+# the run end.
 # home#216: a solo user and every session share one tracker account, so a comment of that
 # account counts as the person's only when it was written while no session of the ticket was
 # alive (the ticket was waiting for a person). An end that is not recorded keeps the window
@@ -958,7 +963,7 @@ ho_in_busy() {
         | .key as $k | .value as $l
         | {from: ($l.ts // ""),
            to: ([$ev[$k + 1:][] | select((.run // "") == ($l.run // "") and (.name // "") == ($l.name // "")
-                 and (.kind == "session-close" or .kind == "session-launch-failed" or .kind == "session-boot-failed"))
+                 and (.kind == "session-close" or .kind == "session-dead" or .kind == "session-launch-failed" or .kind == "session-boot-failed"))
                  | .ts // empty] | first // null)}]'
 }
 # ho_in_merged <id>: the ticket's lane has a merge-confirmed line in this run after the ticket's

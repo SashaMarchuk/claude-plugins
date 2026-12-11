@@ -85,6 +85,13 @@ gone "home#216: the description is not repeated" "$p" "Export reports as CSV."
 lline session-launch "$(fclock 1)"
 say harness-bot "$t" "Scope: everything else is out (no end recorded)."
 gone "home#216: with no recorded end the own account's comment stays out" "$("$h" intake "$run" text "$t" --people)" "everything else is out"
+# The session dies (a crash: the liveness check proves its process gone, session-dead). Its end
+# is recorded: a later comment of the own account counts, one written while it ran still does not.
+lline session-dead "$(fclock 0)"
+say harness-bot "$t" "Scope: emoji keys are out (solo user, after a crash)."
+p=$("$h" intake "$run" text "$t" --people)
+assert_contains "home#216: after a session-dead line the own account's comment counts" "$p" "emoji keys are out"
+gone "home#216: a comment written before the session died still stays out" "$p" "everything else is out"
 body=$(printf '%s\n' "$p" | sed '1{/^### Ticket /d;}')
 assert_eq "home#216: the comments of people are exactly a fence of this ticket" \
   "$(printf '%s\n' "$body" | sed -e '1d' -e '$d' | "$h" tickets fence "$t")" "$body"

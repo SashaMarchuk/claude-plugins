@@ -850,7 +850,9 @@ ho_session_launcher_text() {
   printf 'HO_LOG=%s\n' "$(ho_q "$log")"
   printf 'ho_note() { printf '"'"'[%%s %%s] %%s\\n'"'"' "$(date -u +%%H:%%M:%%S)" %s "$*" >> "$HO_LOG"; printf '"'"'%%s\\n'"'"' "$*" >&2; }\n' "$(ho_q "$name")"
   printf 'ho_fatal() { ho_note "FATAL: $2"; printf '"'"'%%s\\n'"'"' "$2" > %s; sleep %s; exit "$1"; }\n' "$(ho_q "${pidfile%.pid}.failed")" "$hold"
-  printf 'unset %s\n' "$HO_OLD_VARS"
+  # The engine's label (HO_ACTOR, home#216 item 7) stays with the engine: a session the watch
+  # script launches names itself on its own ledger lines.
+  printf 'unset %s HO_ACTOR\n' "$HO_OLD_VARS"
   ho_session_account_env_lines "$aenv" "$acct_cmd"
   printf 'export PATH=%s\n' "$(ho_q "$path")"
   printf 'export HO_PROJECT_DIR=%s HO_RUN_DIR=%s HO_RUN_ID=%s\n' "$(ho_q "$HO_PROJECT_DIR")" "$(ho_q "$HO_RUN_DIR")" "$(ho_q "$HO_RUN_ID")"

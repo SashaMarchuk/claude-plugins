@@ -78,11 +78,24 @@ ho_stop_file() {
   printf '%s/STOP\n' "$(dirname "$(dirname "$HO_RUN_DIR")")"
 }
 
-# ho_ledger_append <kind> [<key> <value>]...: append one line. Never rewrites the file.
+# ho_ledger_actor: who writes a ledger line (home#216 item 7), a label for reading, never for
+# access: "engine" in the engine's own loops (HO_ACTOR, set by the watch script and the detached
+# lifecycle check; it wins over a session identity they inherited), "<role>:<name>" inside a
+# harness session (the launcher's HO_SESSION_*), and "person" for a command run from a shell
+# with neither (a person, or the person's own agent session).
+ho_ledger_actor() {
+  if [ -n "${HO_ACTOR-}" ]; then printf '%s\n' "$HO_ACTOR"
+  elif [ -n "${HO_SESSION_NAME-}" ]; then printf '%s:%s\n' "${HO_SESSION_ROLE:-session}" "$HO_SESSION_NAME"
+  else echo person
+  fi
+}
+
+# ho_ledger_append <kind> [<key> <value>]...: append one line. Never rewrites the file. Every
+# line carries ts, run, kind and actor (ho_ledger_actor) before the caller's own fields.
 ho_ledger_append() {
   local kind=$1 line f="$HO_RUN_DIR/ledger.jsonl"
   local -a args
-  args=(--arg ts "$(ho_now)" --arg run "$HO_RUN_ID" --arg kind "$kind")
+  args=(--arg ts "$(ho_now)" --arg run "$HO_RUN_ID" --arg kind "$kind" --arg actor "$(ho_ledger_actor)")
   shift
   local -a fields=("$@")
   while [ $# -ge 2 ]; do

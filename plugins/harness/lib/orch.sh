@@ -1431,6 +1431,23 @@ ho_orch_ship_held() {
     ho_orch_block "$1" review "the PR head moved after the validator pass (head $moved, verified $(ho_orch_get "$1" sha)); a new verdict is needed"
     return 0
   fi
+  # home#216 item 5: the reviewer's result on the PR head needs a person (findings, an unclear
+  # result, or no result within the wait's limits). One line on the ticket, one owner action, and
+  # the ticket goes to needs-review; the hold is cleared, so a later merge reads the signs again.
+  local rh
+  rh=$(jq -r '.review_held.why // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || rh=""
+  if [ -n "$rh" ]; then
+    local pr f
+    pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$2.json")
+    f="$(ho_orch_dir)/$1/review-held.md"
+    printf 'The merge of PR #%s waits for a person: %s.\n' "$pr" "$rh" > "$f"
+    ho_orch_h tickets comment "$1" "$f" --role orchestrator >/dev/null 2>&1 || true
+    ho_ledger_append owner-action title "review of PR #$pr of ticket $1" why "$rh" \
+      command "read the review on the PR, then merge it or set the ticket ready again" verify "the ticket is done after the merge"
+    jq 'del(.review_held)' "$HO_RUN_DIR/ship/$2.json" | ho_atomic_write "$HO_RUN_DIR/ship/$2.json"
+    ho_orch_block "$1" review "$rh"
+    return 0
+  fi
   # H-051: a failed smoke test after the merge; ship already moved the ticket to blocked, so the
   # run stops asking about this shipment.
   failed=$(jq -r '.smoke_failed // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || failed=""

@@ -1,8 +1,7 @@
 # home#216 item 3: an automatic corrective round after a failed step (here verify, after the
-# execution step). The tree guard compares the tree of the commit the step failed on. A failed
-# step before the execution step (plan) never starts a round.
+# execution step). The tree guard compares the tree of the commit the step failed on. It runs
+# under the shipped profile full (3 rounds).
 RUN_STEPS='["plan","execute","verify"]'
-RUN_CONFIG_EDIT='.autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 3}}'
 . "$HO_TESTS_DIR/run-setup.sh"
 assert_contains "setup: the first step runs" "$out" "launched $t plan"
 pass plan; out=$(tick)

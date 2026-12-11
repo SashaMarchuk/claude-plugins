@@ -282,3 +282,21 @@ assert_contains "item 3: the stop names the new field" "$(cat "$base/err")" "aut
 hp config select alice >/dev/null 2>&1
 assert_eq "item 3: a new yes lets full start" 0 "$(rc_of hp config gate --unattended)"
 printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"
+
+# ---- home#216 item 5: external_review read in the form the ranking ranks (D69) -----------------
+assert_eq "D69: a committed switch of the string form to ignore is a raise" 73 \
+  "$(raise_of '{"schemaVersion":2,"external_review":"react"}' '{"schemaVersion":2,"external_review":"ignore"}')"
+assert_eq "D69: the string form and the object form of one mode are the same" 0 \
+  "$(raise_of '{"schemaVersion":2,"external_review":"ask"}' '{"schemaVersion":2,"external_review":{"mode":"ask"}}')"
+assert_eq "D69: any change of the reviewer is a raise" 73 \
+  "$(raise_of '{"schemaVersion":2,"external_review":{"reviewer":"codex"}}' '{"schemaVersion":2,"external_review":{"reviewer":"none"}}')"
+assert_eq "D69: no reviewer set is the reviewer none" 0 \
+  "$(raise_of '{"schemaVersion":2}' '{"schemaVersion":2,"external_review":{"reviewer":"none"}}')"
+# An approved string-form config from before (its mode was not recorded) still starts.
+printf '%s\n' '{"schemaVersion":2,"external_review":"react"}' > "$proj/.harness/config.alice.json"
+hp config select alice >/dev/null 2>&1
+jq '.approved |= del(.fields["external_review.mode"])' "$proj/.harness/local.json" > "$base/l"
+d=$(printf '%s' "$(jq -cS '.approved | {profile, fields, effective}' "$base/l")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+jq --arg d "$d" '.approved.digest = $d' "$base/l" > "$proj/.harness/local.json"
+assert_eq "D69: after the upgrade an approved external_review react still starts" 0 "$(rc_of hp config gate --unattended)"
+printf '%s\n' '{"schemaVersion":2}' > "$proj/.harness/config.alice.json"

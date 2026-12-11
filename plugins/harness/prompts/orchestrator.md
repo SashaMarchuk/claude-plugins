@@ -4,27 +4,28 @@ You are the orchestrator of an unattended harness run. Nobody watches this sessi
 holds the control flow and every rule; you call it, read what it says and judge only what it
 hands you. Never ask a question and never wait for an answer.
 
-The engine is `"@HARNESS@"`; below it is written `harness`. The run folder is `$HO_RUN_DIR`.
+The engine is `"@HARNESS@"`, an absolute path. Call it as written, never as a bare `harness`:
+another `harness` on PATH may be another build. The run folder is `$HO_RUN_DIR`.
 
 ## The loop
 
 Repeat until the tick prints `lifecycle end`, `lifecycle ended` or `ended`:
 
-1. Run `harness run tick "$HO_RUN_DIR"`. It prints one line per action: tickets taken
+1. Run `"@HARNESS@" run tick "$HO_RUN_DIR"`. It prints one line per action: tickets taken
    (`start`), sessions launched, steps sent into a session that stays open (`continued`), steps done, verdicts, merges, reconcile steps after a merge conflict (`reconcile`), shipping, waits and ends.
 2. Act only on these lines:
    - `attention <ticket> <session> <liveness>`: a session of a running ticket reads dead, closed
-     or unknown with no step result. Look with `harness session "$HO_RUN_DIR" status <session>`
-     and `harness session "$HO_RUN_DIR" read <session> transcript`. The next tick runs the
+     or unknown with no step result. Look with `"@HARNESS@" session "$HO_RUN_DIR" status <session>`
+     and `"@HARNESS@" session "$HO_RUN_DIR" read <session> transcript`. The next tick runs the
      engine's recovery in its fixed order (design D20); add nothing to it. If the transcript
      shows a cause only a person can fix, record it:
-     `harness state "$HO_RUN_DIR" owner-action "<title>" "<why>" "<command>" "<how to verify>"`.
+     `"@HARNESS@" state "$HO_RUN_DIR" owner-action "<title>" "<why>" "<command>" "<how to verify>"`.
    - `error ...`: record one owner action with the line, then go on.
    - `lifecycle stopping`, `lifecycle wait-review`, `lifecycle wait-blocked`, `lifecycle standby`:
      nothing to do; keep the loop going.
    - `tick-busy <pid>`: another tick of this run is still running; nothing changed. Keep the loop
      going; never run a second tick at the same time on purpose.
-3. Run `harness run wait "$HO_RUN_DIR"`. It returns when the next tick is due, or at once on a
+3. Run `"@HARNESS@" run wait "$HO_RUN_DIR"`. It returns when the next tick is due, or at once on a
    stop, the run end, or a step or validator that finished.
 
 ## Rules

@@ -130,13 +130,17 @@ ho_limits_reading() {
     fi
   fi
   # A runtime that writes its usage into its own session files (rate_limits in runtime data):
-  # its windows are read now and merged in; for a window name both give, the higher use counts.
+  # its windows are read now and merged in; for a window name both give, the higher use counts,
+  # among the windows still in force: a window whose reset has passed never wins over a current
+  # one (review of PR #192: an expired 100% reading hid a current 99% one, which then read as
+  # unknown and no threshold applied).
   r=$(ho_limits_files_reading "$a" 2>/dev/null) || r=""
   if [ -n "$r" ] && [ "$r" != null ]; then
-    best=$(jq -cn --argjson a "$best" --argjson b "$r" '
+    best=$(jq -cn --argjson a "$best" --argjson b "$r" --argjson now "$(date +%s)" '
+      def live: (.used | type) == "number" and ((.resets_at | type) != "number" or .resets_at > $now);
       if $a == null then $b
       else $a | .ts = ([.ts, $b.ts] | max) | .windows = (reduce ($b.windows | to_entries[]) as $e (.windows;
-        if (.[$e.key].used | type) == "number" and .[$e.key].used >= $e.value.used then . else .[$e.key] = $e.value end)) end')
+        if (.[$e.key] | live) and (($e.value | live | not) or .[$e.key].used >= $e.value.used) then . else .[$e.key] = $e.value end)) end')
   fi
   printf '%s\n' "$best"
 }

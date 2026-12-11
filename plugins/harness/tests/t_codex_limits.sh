@@ -66,6 +66,11 @@ tc "$day/rollout-c.jsonl" 100 "$((now - 60))"
 # A newest file with no usage line yet (a session that just started) costs nothing.
 printf '{"type":"session_meta","payload":{}}\n' > "$day/rollout-f.jsonl"
 assert_eq "C1: Codex limits are read from the newest rollout files (highest use, premium lines skipped, a passed reset ignored)" "95%" "$(status_row)"
+# PR #192 review: a cached status-line reading whose reset has passed never wins the merge.
+mkdir -p "$run/limits"
+jq -cn --argjson now "$now" '{schemaVersion: 2, account: "default", ts: $now, windows: {seven_day: {used: 100, resets_at: ($now - 60)}}}' > "$run/limits/default.json"
+assert_eq "PR #192: an expired 100% cached reading does not hide the current 95% one" "95%" "$(status_row)"
+rm -f "$run/limits/default.json"
 assert_eq "C1: the window is named by its length (10080 minutes: seven_day) with its reset time" "$((now + 3600))" \
   "$("$h" limits "$run" status | awk -F '\t' '$2 == "seven_day" { print $4 }' | xargs -I{} jq -rn --arg d {} '$d | fromdateiso8601')"
 out=$("$h" limits "$run" check 2>&1)

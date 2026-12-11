@@ -335,15 +335,29 @@ ho_watch_continue_pending() {
     ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
     return 0
   fi
-  local err
-  err=$(ho_watch_h session "$HO_RUN_DIR" deliver "$n" --text "The harness restarted this session after the run stopped or the session ended. Continue the run loop now: run tick, then wait, as your instructions say." 2>&1 >/dev/null) || rc=$?
-  ho_ledger_append orchestrator-continue name "$n" rc "$rc" try "$((tries + 1))" error "$(printf '%s' "$err" | tail -n 1 | cut -c1-200)"
-  if [ "$rc" -eq 0 ]; then
-    ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
-    echo "orchestrator $n continued"
-  else
-    ho_watch_save "$(jq -c '.continue_tries += 1' <<<"$s")"
-  fi
+  # Each try has its own instruction ID, and only a try that delivery proved not sent is tried
+  # again (as the limit-reset continue, ho_limits_continue_outcome): an unknown outcome may have
+  # reached the session, so it ends the tries with one owner action and is never sent twice
+  # (review of PR #192).
+  local err id outcome seq
+  # Unique within the run: the number of earlier tries of this session, whatever its pending round.
+  seq=$(ho_ledger_events | jq -s --arg n "$n" '[.[] | select(.kind == "orchestrator-continue" and .name == $n)] | length + 1' 2>/dev/null) || seq=""
+  case $seq in '' | *[!0-9]*) seq=0 ;; esac
+  id="ho-cont-$(printf '%s' "$n" | cksum | awk '{ print $1 }')-$seq-$(date +%s)"
+  err=$(ho_watch_h session "$HO_RUN_DIR" deliver "$n" --id "$id" --text "The harness restarted this session after the run stopped or the session ended. Continue the run loop now: run tick, then wait, as your instructions say." 2>&1 >/dev/null) || rc=$?
+  outcome=$(ho_limits_continue_outcome "$id" "$rc")
+  ho_ledger_append orchestrator-continue name "$n" rc "$rc" try "$((tries + 1))" id "$id" outcome "$outcome" error "$(printf '%s' "$err" | tail -n 1 | cut -c1-200)"
+  case $outcome in
+    delivered)
+      ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+      echo "orchestrator $n continued" ;;
+    not-sent) ho_watch_save "$(jq -c '.continue_tries += 1' <<<"$s")" ;;
+    *)
+      ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+      ho_ledger_append owner-action title "orchestrator $n did not confirm the continue instruction" \
+        why "the outcome of continue instruction $id is unknown (exit $rc); it is not sent again" \
+        command "harness session $HO_RUN_DIR proof $n $id" verify "proof prints delivered and the orchestrator works, or the owner sends the instruction by hand" ;;
+  esac
 }
 
 # watch <run> pid-check: 0 when the watch loop of this run runs.

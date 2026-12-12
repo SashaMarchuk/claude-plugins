@@ -728,7 +728,10 @@ HO_ORCH_KEEP_WAITS=5
 # HO_ORCH_MOVES_MAX moves per ticket, each after a finished one. A result written while the
 # worker's turn still runs (its hook log reads busy) is taken once the turn ended, or once the
 # result is HO_ORCH_SETTLE_MAX seconds old, so the next step does not meet a busy session.
-HO_ORCH_MOVES_MAX=8 HO_ORCH_SETTLE_MAX=30
+# home#231: 30 s let the engine take a "pass" that the worker rewrote to "questions" 87 s later
+# in the same turn, after one more check, and the grill step was skipped. A turn that keeps
+# running is held up to 5 minutes; a log that proves nothing still holds nothing.
+HO_ORCH_MOVES_MAX=8 HO_ORCH_SETTLE_MAX=300
 
 # ho_orch_share_key <ticket> <step>: the key a step shares a session by, or nothing when the
 # step cannot share one: no terminal session (it ends with its process), or a review step. A

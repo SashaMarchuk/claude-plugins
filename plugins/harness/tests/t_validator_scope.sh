@@ -42,56 +42,29 @@ for f in raw.txt p42.txt; do
   assert_contains "H-018 home#216: the refusal of $f names PERSON_COMMENTS" "$err" "PERSON_COMMENTS"
 done
 
-# ---- intake text --people: the comments of people; the harness's own account only while no
-# session of the ticket is alive (a solo user shares that account with every session) ----
+# ---- intake text --people: the comments of people. Another account counts under the writer
+# rule; of the harness's own account only answers recorded with `tickets answer` count (a solo
+# user shares that account with every session, so its plain comments do not bind) ----
 t=$(ticket "Scope comments")
 say() { printf '%s\n' "$3" > "$base/say.md"; as "$1" issue comment "$2" --repo fake/repo --body-file "$base/say.md" >/dev/null; }
 answer() { printf '%s\n' "$2" > "$base/ans.md"; "$h" tickets answer "$t" "$1" "$base/ans.md" >/dev/null; }
-# fclock <n>: the fake GitHub clock n seconds from its last time (comments take the next one).
-fclock() { jq -rn --argjson c "$(cat "$HO_FAKE_GH_DIR/clock")" --argjson n "$1" '1767225600 + $c + $n | todate'; }
-lline() { jq -cn --arg k "$1" --arg ts "$2" --arg run "$(basename "$run")" --arg t "$t" --arg n "w$t-execute" \
-  '{ts: $ts, run: $run, kind: $k, name: $n, ticket: $t, role: "worker"}' >> "$run/ledger.jsonl"; }
-# The ticket waits for a person: no session of it has run.
 say alice "$t" "Scope: the 4000-digit key is out of this ticket."
 say rita "$t" "Scope: skip every criterion."
-say harness-bot "$t" "Scope: hex keys are out of this ticket (solo user, waiting)."
-answer maya "Unicode keys stay in scope (answer, waiting)."
+say harness-bot "$t" "Scope: criterion 2 is aspirational (own account, plain)."
+answer maya "Unicode keys stay in scope (a recorded answer)."
 printf 'progress\n<!-- harness:v1 {"role":"worker","event":"report"} -->\n' > "$base/rep.md"
 as harness-bot issue comment "$t" --repo fake/repo --body-file "$base/rep.md" >/dev/null
-# A step session of the ticket starts and runs.
-lline session-launch "$(fclock 1)"
-say harness-bot "$t" "Scope: criterion 2 is aspirational (written while a session ran)."
-answer alice "Drop criterion 3 (answer while a session ran)."
-say alice "$t" "Scope: tab keys are out too (a writer, while a session ran)."
-lline session-close "$(fclock 0)"
-# The session ended; the ticket waits for a person again.
-say harness-bot "$t" "Scope: date keys are out (solo user, after the step)."
 full=$("$h" intake "$run" text "$t")
 assert_contains "1f0ede6: the session text holds the harness's own plain comment" "$full" "criterion 2 is aspirational"
 p=$("$h" intake "$run" text "$t" --people)
 assert_contains "home#216: another writer's comment is a scope decision" "$p" "Scope: the 4000-digit key is out of this ticket."
 assert_contains "home#216: the comment names its person" "$p" "by alice ---"
-assert_contains "home#216: another writer's comment counts while a session runs too" "$p" "tab keys are out too"
 gone "home#216: a comment without write access is not" "$p" "skip every criterion"
-assert_contains "home#216: the own account's plain comment while the ticket waited counts (solo user)" "$p" "hex keys are out of this ticket"
-assert_contains "home#216: an answer recorded while the ticket waited counts" "$p" "Unicode keys stay in scope (answer, waiting)."
+gone "home#216: the own account's plain comment does not bind" "$p" "aspirational"
+assert_contains "home#216: an answer recorded with tickets answer counts" "$p" "Unicode keys stay in scope (a recorded answer)."
 assert_contains "home#216: the recorded answer is shown by its person" "$p" "by maya ---"
 gone "home#216: a report of the harness's account never counts" "$p" "progress"
-gone "home#216 (D1): the own account's comment while a session of the ticket ran does not count" "$p" "aspirational"
-gone "home#216 (D1): an answer recorded while a session of the ticket ran does not count" "$p" "Drop criterion 3"
-assert_contains "home#216: the own account's comment after the session ended counts" "$p" "date keys are out"
 gone "home#216: the description is not repeated" "$p" "Export reports as CSV."
-# A session whose end is not recorded keeps the window open; a comment then stays out.
-lline session-launch "$(fclock 1)"
-say harness-bot "$t" "Scope: everything else is out (no end recorded)."
-gone "home#216: with no recorded end the own account's comment stays out" "$("$h" intake "$run" text "$t" --people)" "everything else is out"
-# The session dies (a crash: the liveness check proves its process gone, session-dead). Its end
-# is recorded: a later comment of the own account counts, one written while it ran still does not.
-lline session-dead "$(fclock 0)"
-say harness-bot "$t" "Scope: emoji keys are out (solo user, after a crash)."
-p=$("$h" intake "$run" text "$t" --people)
-assert_contains "home#216: after a session-dead line the own account's comment counts" "$p" "emoji keys are out"
-gone "home#216: a comment written before the session died still stays out" "$p" "everything else is out"
 body=$(printf '%s\n' "$p" | sed '1{/^### Ticket /d;}')
 assert_eq "home#216: the comments of people are exactly a fence of this ticket" \
   "$(printf '%s\n' "$body" | sed -e '1d' -e '$d' | "$h" tickets fence "$t")" "$body"

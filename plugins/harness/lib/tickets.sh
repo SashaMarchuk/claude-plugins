@@ -390,29 +390,19 @@ EOF_WHO
   printf '### Ticket %s (state: %s)\n' "$id" "${state:-none}"
   # HO_TK_SHOW_PEOPLE=1: only the comments of people, for the validator's scope decisions
   # (home#216). A comment of another account counts as before: its author, and the author of its
-  # machine line if any, have write access. A comment of the harness's own account is the
-  # person's only when it was written while no session of the ticket was alive: a solo user
-  # works under the same account as every session, and a session could post any text there,
-  # a recorded answer with a person's name included. HO_TK_SHOW_BUSY holds those times as
-  # [{from, to}] (to null: no end recorded; intake ho_in_busy names the end lines); a comment
-  # with no time, or a time inside or at the edge of one, stays out. Of the own account's comments only a plain one (no machine line)
-  # and a recorded answer (`tickets answer`, shown by its author) can count; reports, briefs
-  # and change notices never do. The changes the run did not accept stay out too. When the
-  # own account cannot be read, no comment is taken.
+  # machine line if any, have write access. Of the harness's own account only an answer recorded
+  # with `tickets answer` counts (shown by its author): a solo user works under the same account
+  # as every session, so its plain comments stay context in the ticket text and do not bind.
+  # Reports, briefs and change notices never count, nor the changes the run did not accept. When
+  # the own account cannot be read, no comment is taken.
   if [ "${HO_TK_SHOW_PEOPLE:-}" = 1 ]; then
-    local busy=${HO_TK_SHOW_BUSY:-'[]'}
-    printf '%s' "$busy" | jq -e 'type == "array"' >/dev/null 2>&1 || busy='null'
     printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" \
-      --argjson busy "$busy" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
-      def idle($c): $busy != null and ($c | type) == "string" and $c != ""
-        and all($busy[]; (.from // "") > $c or (.to != null and .to < $c));
+      "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
       def mlast: (.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re);
       [.comments | to_entries[] | (.value.author.login // "") as $l | (.value | mlast) as $m
         | (if $own == "" or $l == "" then null
            elif $l != $own then (.value | who($own; $re)) as $w
              | if ($w | length) > 0 and all($w[]; $ok[.] == true) then $l else null end
-           elif (idle(.value.createdAt) | not) then null
-           elif $m == null then $l
            elif ($m.event // "") == "answer" and ($m.author | type) == "string" and $ok[$m.author] == true then $m.author
            else null end) as $who
         | select($who != null and $drop[(.key + 1 | tostring)] == null)

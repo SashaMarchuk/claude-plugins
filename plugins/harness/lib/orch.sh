@@ -1163,8 +1163,8 @@ ho_orch_validate() {
   [ "$runs" -eq 1 ] || name="v$t-$runs"
   ho_orch_text "$t" > "$d/ticket.txt"
   # home#216: the comments of people on the ticket, its scope decisions, go to the validator as
-  # part of the acceptance; a comment of the harness's own account only when no session of the
-  # ticket was alive as it was written (intake ho_in_busy).
+  # part of the acceptance; of the harness's own account only answers recorded with
+  # `tickets answer`.
   ho_orch_text "$t" --people > "$d/people.txt"
   rc=0
   ho_orch_h flow render "$(ho_orch_get "$t" flow)" validator \

@@ -64,6 +64,11 @@ if [ "${HO_FAKE_CLAUDE_TRANSCRIPT:-}" = 1 ]; then
     printf '{"type":"user","sessionId":"%s","message":"fake turn"}\n' "$fsid" >> "$tdir/$fsid.jsonl"
   fi
 fi
+# HO_FAKE_CLAUDE_FAIL_RESUME=1: exit 1 at once when started with --resume, as Claude Code does for
+# a session ID it does not have ("No conversation found", home#231).
+if [ "${HO_FAKE_CLAUDE_FAIL_RESUME:-}" = 1 ]; then
+  for a in "$@"; do [ "$a" != --resume ] || exit 1; done
+fi
 if [ -n "${HO_FAKE_CLAUDE_FAIL_MODEL:-}" ]; then
   prev=""
   for a in "$@"; do

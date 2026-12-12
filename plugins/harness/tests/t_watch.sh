@@ -136,6 +136,19 @@ sleep 1
 "$h" watch "$r" restart > /dev/null 2>&1 || true
 assert_eq "home#231: an ID whose start failed is not resumed" 0 "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | grep -cF -- "$nsid" || true)"
 assert_eq "home#231: the second restart also starts from the handoff" "handoff 0" "$(jq -r 'select(.kind == "orchestrator-restart") | "\(.how) \(.rc)"' "$r/ledger.jsonl" | tail -n 1)"
+# A resume launch that fails at start keeps its record under the new name; the handoff launch
+# that follows takes a name of its own instead of being refused as "already registered" (65).
+newest=$(jq -r 'select(.kind == "orchestrator-restart") | .name' "$r/ledger.jsonl" | tail -n 1)
+die "$r" "$newest"
+jq '.session.boot_timeout_seconds = 3' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+sleep 1
+HO_FAKE_CLAUDE_FAIL_RESUME=1 "$h" watch "$r" restart > /dev/null 2>&1 || true
+last=$(jq -c 'select(.kind == "orchestrator-restart")' "$r/ledger.jsonl" | tail -n 1)
+assert_eq "home#231: after a failed resume launch the handoff starts" "handoff 0" "$(printf '%s' "$last" | jq -r '"\(.how) \(.rc)"')"
+assert_eq "home#231: the failed resume launch left its own record" 1 "$(jq -c 'select(.kind == "session-boot-failed")' "$r/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_eq "home#231: the handoff session has a name other than the failed launch's" yes \
+  "$([ "$(printf '%s' "$last" | jq -r .name)" != "$(jq -r 'select(.kind == "session-boot-failed") | .name' "$r/ledger.jsonl" | tail -n 1)" ] && echo yes || echo no)"
+jq '.session.boot_timeout_seconds = 30' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 
 # ---- D37-SESSIONS-4: a soft stop does not hold back the restart; a refused launch is deferred ----
 r=$("$h" run new)

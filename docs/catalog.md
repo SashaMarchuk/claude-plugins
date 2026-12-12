@@ -217,7 +217,7 @@ Universal /g-event skill for scheduling, updating, and cancelling Google Calenda
 
 | Field | Value |
 |---|---|
-| Version | `0.1.1` |
+| Version | `0.1.2` |
 | Source | `./plugins/log-time` |
 | Category | productivity |
 | Keywords | - |

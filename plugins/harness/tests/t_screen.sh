@@ -264,10 +264,27 @@ assert_eq "named top rule: a password prompt above a box named for this session 
 
 # ---- a session on its own account: nothing is written to the wrong trust file -----------
 mkdir -p "$proj/src2" "$base/acct"
-acct_cmd="printf CLAUDE_CONFIG_DIR=$base/acct\\n"
+acct_cmd="echo CLAUDE_CONFIG_DIR=$base/acct"
 jq --arg c "$acct_cmd" '.accounts.roles.default = "a1" | .accounts.list.a1.env_command = $c' \
   "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
-launch w2 --cwd "$proj/src2" >/dev/null
-assert_eq "H-099 (D37-SESSIONS-5): a session with its own account records a skipped pre-trust" "1" "$(count pretrust-skipped "")"
-assert_eq "H-099 (D37-SESSIONS-5): nothing was written for that folder in this account's place" "0" \
-  "$(jq --arg p "$(cd "$proj/src2" && pwd -P)" '[.projects // {} | to_entries[] | select(.key == $p)] | length' "$HOME/.claude.json")"
+# home#186 (item I): the account's own state file is the one the session gets. The launch check
+# ran the account command once; its folder is read from what it printed. The consent rule holds
+# there: the account has not trusted the project, so nothing is written and the launch stops.
+p2=$(cd "$proj/src2" && pwd -P); pp=$(cd "$proj" && pwd -P)
+rc=0; err=$(launch w2 --cwd "$proj/src2" 2>&1 >/dev/null) || rc=$?
+assert_eq "item I: a session on an account that has not trusted the project is refused (77)" 77 "$rc"
+assert_contains "item I: the refusal names the account and its folder" "$err" "under the account a1 (runtime folder $base/acct)"
+assert_eq "item I: the ledger reason names the account too" "1" \
+  "$(jq -s --arg w "the project is not trusted in the runtime under the account a1 (runtime folder $base/acct)" '[.[] | select(.kind == "pretrust-refused" and .reason == $w)] | length' "$ledger")"
+assert_eq "item I: no skipped pre-trust is recorded for it" "0" "$(count pretrust-skipped "")"
+assert_eq "H-099 (D37-SESSIONS-5): nothing was written for that folder in the caller's place" "0" \
+  "$(jq --arg p "$p2" '[.projects // {} | to_entries[] | select(.key == $p)] | length' "$HOME/.claude.json")"
+assert_eq "item I: nothing was written into the account's folder" no "$([ -e "$base/acct/.claude.json" ] && echo yes || echo no)"
+# Once the person trusted the project on that account, the working folder is pre-trusted there.
+jq -n --arg p "$pp" '.projects[$p].hasTrustDialogAccepted = true' > "$base/acct/.claude.json"
+launch w2b --cwd "$proj/src2" >/dev/null
+assert_eq "item I: the working folder is trusted in the account's state file" "true" \
+  "$(jq -r --arg p "$p2" '.projects[$p].hasTrustDialogAccepted // false' "$base/acct/.claude.json")"
+assert_eq "item I: the caller's state file is still untouched for that folder" "0" \
+  "$(jq --arg p "$p2" '[.projects // {} | to_entries[] | select(.key == $p)] | length' "$HOME/.claude.json")"
+assert_eq "item I: no skipped pre-trust" "0" "$(count pretrust-skipped "")"

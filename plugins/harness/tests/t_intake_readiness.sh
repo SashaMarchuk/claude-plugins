@@ -144,8 +144,8 @@ assert_contains "H-032 the judge's questions still reach the ticket" "$q" "2. Qu
 assert_eq "H-018 at most 10 questions of the judge are posted" "" "$(printf '%s\n' "$q" | grep -E '^11\. ' || true)"
 assert_eq "H-018 a question of the judge is cut to 300 characters" "300" "$(printf '%s\n' "$q" | sed -n 's/^1\. //p' | tr -d '\n' | wc -c | tr -d ' ')"
 # H-012 H-018 D65: a main runtime whose profile has no no-tools mode (as Codex) still runs the
-# readiness check, without the tool limit, and its verdict counts as usual. The harness posts one
-# note on the ticket that the check ran without the tool limit and needs a fix.
+# readiness check, without the tool limit, and its verdict counts as usual. One ledger line
+# records it (M6: a fact, not an action for a person, so no ticket comment).
 mkdir -p "$user/runtimes"
 jq 'del(.sandbox["no-tools"])' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$user/runtimes/claude-open.json"
 jq '.runtime.main = "claude-open"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
@@ -167,9 +167,10 @@ assert_contains "H-012 D65 with no no-tools mode the readiness verdict counts as
 assert_eq "H-012 D65 with no no-tools mode the readiness check still runs once" "1" "$(judge_calls)"
 args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
 assert_eq "D65 the check runs without the tool limit (no --tools flag)" "" "$(printf '%s' "$args" | grep -e '--tools' || true)"
-notes=$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t12.json")
-assert_eq "H-012 D65 one note on the ticket says the check ran without the tool limit" "1" "$notes"
-assert_contains "H-012 D65 the note says it needs a fix" "$(jq -r '.comments[].body' "$HO_FAKE_GH_DIR/issues/$t12.json")" "needs a fix"
+notes=$(jq '[.comments[].body | select(test("tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t12.json")
+assert_eq "H-012 D65 M6: a check without the tool limit posts no ticket comment" "0" "$notes"
+assert_eq "H-012 D65 M6: one ledger line records it" "1" \
+  "$(jq -s --arg t "$t12" '[.[] | select(.kind == "readiness-no-tool-limit" and .ticket == $t)] | length' "$run/ledger.jsonl")"
 assert_eq "D65 a profile with a no-tools mode posts no such note" "0" "$(jq '[.comments[].body | select(test("without the tool limit"))] | length' "$HO_FAKE_GH_DIR/issues/$t10.json")"
 
 # H-018 security: the judge loads no user or project settings and no CLAUDE.md (an empty

@@ -91,6 +91,21 @@ input Stop | HO_HOOK_LOG="$dlog" /bin/sh -c "$(hook_cmd Stop)"
 assert_eq "H-142: without the launcher's mark, both forms write (no event is lost)" "2" "$(wc -l < "$dlog" | tr -d ' ')"
 rm -f "$dlog"
 
+# ---- Codex: the harness session ID as third argument (runtime data hooks_argv) ----
+own=12345678-1234-4234-8234-123456789abc
+clog="$base/run/codex.jsonl"
+input SessionStart | HO_HOOK_LOG="$clog" HO_HOOK_VIA=settings HO_HOOK_EVENTS="Stop" HO_SESSION_ID=$own "$script" SessionStart run-settings "$own"
+input Stop | HO_HOOK_LOG="$clog" HO_HOOK_VIA=settings HO_HOOK_EVENTS="Stop" HO_SESSION_ID=$own "$script" Stop run-settings "$own"
+assert_eq "Codex terminal: with the third argument the line names the harness session ID" "$own $own" \
+  "$(jq -r .session_id "$clog" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "Codex terminal: and the runtime's own ID as runtime_session_id" "$sid" "$(jq -r 'select(.event == "SessionStart") | .runtime_session_id' "$clog")"
+assert_eq "Codex terminal: SessionStart is written even when the events leave it out" "SessionStart Stop" \
+  "$(jq -r .event "$clog" | tr '\n' ' ' | sed 's/ $//')"
+rm -f "$clog"
+input Stop | HO_HOOK_LOG="$clog" HO_HOOK_VIA=settings HO_SESSION_ID=$own "$script" Stop run-settings "aaaaaaaa-0000-4000-8000-000000000000"
+input Stop | HO_HOOK_LOG="$clog" HO_HOOK_VIA=settings HO_SESSION_ID=$own "$script" Stop run-settings "not-an-id"
+assert_eq "Codex terminal: a third argument that is not the launcher's session ID writes nothing" "no" "$([ -s "$clog" ] && echo yes || echo no)"
+
 # ---- no mark: other sessions of the same user are untouched ----
 rm -f "$log"
 before=$(snap)

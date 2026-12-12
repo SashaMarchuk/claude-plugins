@@ -83,6 +83,25 @@ One more tweak."
 out=$(tick)
 assert_contains "D37-INTAKE-6 after the merge a change becomes a new ticket, even with harness:apply" "$out" "change-ticket $t5 "
 
+# home#186 (M6, #75): a merge of an earlier round does not count once the ticket was picked up
+# again (a repair): a writer's comment changes the running ticket, never a duplicate ticket.
+t8=$(take "Repaired ticket")
+printf '{"lane": "l8", "ticket": "%s"}\n' "$t8" > "$run/lanes/l8.json"
+printf '{"kind": "merge-confirmed", "lane": "l8", "sha": "abc", "tip": "def"}\n' >> "$run/ledger.jsonl"
+printf '{"kind": "pickup", "ticket": "%s", "by": "alice"}\n' "$t8" >> "$run/ledger.jsonl"
+n8=$(nissues)
+say alice "$t8" "Also handle the request timeout."
+say alice "$t8" "And log the timeout."
+out=$(tick)
+assert_contains "home#186 a comment on a ticket picked up again after a merge changes that ticket" "$out" "change-applied $t8"
+assert_eq "home#186 no change ticket is made for the running work" "" "$(printf '%s\n' "$out" | grep "change-ticket $t8" || true)"
+assert_eq "home#186 no new ticket at all (#86, #87 were duplicates)" "$n8" "$(nissues)"
+assert_eq "home#186 both comments are applied as notes for the worker" 2 "$(ls "$run/notes/$t8" | grep -c '\.md$' || true)"
+# A merge of the current round still makes the next change a new ticket.
+printf '{"kind": "merge-confirmed", "lane": "l8", "sha": "abd", "tip": "deg"}\n' >> "$run/ledger.jsonl"
+say alice "$t8" "One more tweak after this merge."
+assert_contains "home#186 after a merge of the current round a change still becomes a new ticket" "$(tick)" "change-ticket $t8 "
+
 # D37-FLOW-8 (c): an accepted change that names a target repository needs its author's access there.
 setcfg '.tickets.target_repos = ["fake/repo", "fake/api"]'
 t6=$(take "Target change")

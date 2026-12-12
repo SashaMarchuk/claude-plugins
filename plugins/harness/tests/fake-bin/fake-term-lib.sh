@@ -54,14 +54,19 @@ ft_screen() {
     fi
   fi
   [ -z "$p" ] || p="$p${HO_FAKE_TERM_ECHO_EXTRA:-}"
+  # HO_FAKE_TERM_TYPED_SCREEN=<file>: while typed text waits, show that file instead (a real
+  # capture of the runtime with that text typed, home#186); nothing else is drawn.
+  if [ -n "$p" ] && [ -n "${HO_FAKE_TERM_TYPED_SCREEN:-}" ]; then cat "$HO_FAKE_TERM_TYPED_SCREEN"; return 0; fi
   FT_P=$p awk -v e="$(printf '\033')" '
     { l[NR] = $0; s = $0; gsub(e "\\[[0-9;]*m", "", s) }
     s ~ /^>( |$)/ { k = NR }
     index(s, "\342\235\257") == 1 { k = NR }
+    index(s, "\342\200\272") == 1 { k = NR; cx[NR] = 1 }
     END {
       for (i = 1; i <= NR; i++) {
         if (i == k && ENVIRON["FT_P"] != "") {
-          if (index(l[i], e "[2m")) print "> " ENVIRON["FT_P"]
+          if (cx[i]) print e "[1m\342\200\272" e "[0m " ENVIRON["FT_P"]
+          else if (index(l[i], e "[2m")) print "> " ENVIRON["FT_P"]
           else if (l[i] == ">") print "> " ENVIRON["FT_P"]
           else print l[i] ENVIRON["FT_P"]
         } else print l[i]

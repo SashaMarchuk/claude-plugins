@@ -3,7 +3,9 @@
 # engine does not wait for a boot that cannot come, and never launches the step again.
 RUN_STEPS='["plan","code-review"]'
 RUN_FLOW_EDIT='.steps |= map(if .id == "code-review" then . + {runtime: "codex", kind: "review"} else . end)'
-RUN_CONFIG_EDIT='.session.boot_timeout_seconds = 5'
+# Without automatic corrective rounds (home#216 item 3), so the failed step blocks at once.
+RUN_CONFIG_EDIT='.session.boot_timeout_seconds = 5
+  | .autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 0}}'
 export HO_FAKE_CODEX_LOG="$PWD/codex.log"
 mkdir -p "$PWD/bin"
 real_codex=$(command -v codex)

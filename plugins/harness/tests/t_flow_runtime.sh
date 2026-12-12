@@ -49,14 +49,21 @@ assert_eq "H-102: a review step on codex is not experimental" "-" "$(col rev cod
 assert_eq "H-102: a review step on the main runtime stays interactive" "interactive" "$(col rev ui-check 6)"
 mkflow rev "$(redit '(.steps[] | select(.id == "execute" or .id == "ui-check")) += {runtime: "codex"}')"
 assert_eq "H-075: UI review can run on codex" "codex noninteractive" "$(col rev ui-check 5) $(col rev ui-check 6)"
-assert_eq "H-075 (D37-RUNTIME-2): execution on codex is marked experimental" "experimental" "$(col rev execute 8)"
+assert_eq "Codex terminal: execution on codex runs in a terminal" "codex interactive -" "$(col rev execute 5) $(col rev execute 6) $(col rev execute 8)"
+assert_contains "Codex terminal: its launch line is the terminal UI" "$(col rev execute 9)" "codex --no-alt-screen"
 assert_eq "H-075: execution on codex runs only where the config names it" "claude-code" "$(col rev plan 5)"
+# A runtime with no interactive mode (a user's own profile) runs execution without a terminal,
+# marked experimental (D37-RUNTIME-2).
+jq '.modes = ["noninteractive"] | del(.review_mode)' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/cx-exec.json"
+mkflow rev "$(redit '(.steps[] | select(.id == "execute" or .id == "ui-check")) += {runtime: "cx-exec"}')"
+assert_eq "H-075 (D37-RUNTIME-2): execution on a runtime with no terminal is marked experimental" "noninteractive experimental" "$(col rev execute 6) $(col rev execute 8)"
+assert_eq "D37-RUNTIME-2: a review step there runs without a terminal, not experimental" "noninteractive -" "$(col rev ui-check 6) $(col rev ui-check 8)"
 
 # A shipped flow's code review edits and commits, so it is no review-type step: on codex it runs
-# without the read-only sandbox and is marked experimental (D37-RUNTIME-2, decision of T39).
+# in the terminal UI, without the read-only sandbox (D37-RUNTIME-2, decision of T39).
 "$h" flow copy basic b2 >/dev/null 2>&1 || true
 jq '(.steps[] | select(.id == "code-review")) += {runtime: "codex"}' "$fl/b2/flow.json" > "$fl/b2/f" && mv "$fl/b2/f" "$fl/b2/flow.json"
-assert_eq "H-075: code review of the shipped basic flow runs on codex when the config names it" "codex noninteractive experimental" \
+assert_eq "H-075: code review of the shipped basic flow runs on codex when the config names it" "codex interactive -" \
   "$(col b2 code-review 5) $(col b2 code-review 6) $(col b2 code-review 8)"
 case $(col b2 code-review 9) in *read-only*) bad "D37-RUNTIME-2: a step that edits is not run read-only" "$(col b2 code-review 9)" ;;
   *) ok "D37-RUNTIME-2: a step that edits is not run read-only" ;; esac
@@ -132,6 +139,14 @@ assert_eq "D37-RUNTIME-3: the start check installs nothing" "" \
   "$(cat "$base/claude.log" "$base/codex.log" | grep -vE '^(auth	status|login	status)$' || true)"
 for s in acme-plan acme-review; do skill_cc "$s"; skill_cx "$s"; done
 
+# Codex reads user skills from ~/.agents/skills too (GSD installs its Codex skills there).
+rm -rf "$base/cx/skills/acme-review"
+mkdir -p "$HOME/.agents/skills/acme-review" && printf 'x\n' > "$HOME/.agents/skills/acme-review/SKILL.md"
+rc=0; out=$("$h" flow preflight sys 2>&1) || rc=$?
+assert_eq "H-073: a Codex skill in ~/.agents/skills counts as installed" "0" "$rc"
+rm -rf "$HOME/.agents/skills/acme-review"
+skill_cx acme-review
+
 # A login check that answers "logged out" with exit 0 still fails (fail closed on the output).
 rc=0; out=$(HO_FAKE_CLAUDE_LOGGED_OUT=lie "$h" flow preflight sys 2>&1) || rc=$?
 assert_eq "D37-RUNTIME-3: a login check whose output says logged out stops (exit 69)" "69" "$rc"
@@ -154,7 +169,7 @@ assert_eq "I1: a login check that ignores TERM stops the start (exit 69)" "69" "
 if [ $((t1 - t0)) -lt 15 ]; then ok "I1: the time limit holds when TERM is ignored"; else bad "I1: the time limit holds when TERM is ignored" "took $((t1 - t0)) s"; fi
 p=$(cat "$base/slow.pid" 2>/dev/null || echo 0)
 if [ "$p" != 0 ] && ! ps -o pid= -p "$p" >/dev/null 2>&1; then ok "I1: the timed-out check process is gone"; else
-  bad "I1: the timed-out check process is gone" "pid $p"; kill -KILL "$p" 2>/dev/null || true; fi
+  bad "I1: the timed-out check process is gone" "pid $p"; ho_test_kill -KILL "$p"; fi
 # A runtime command that is not installed is named with its install step.
 jq '.command = "ho-no-such-runtime"' "$HO_PLUGIN_ROOT/runtimes/codex.json" > "$user/runtimes/ghost.json"
 mkflow sys "$(printf '%s' "$sys" | jq -c '.steps[2].runtime = "ghost"')"
@@ -179,8 +194,8 @@ rc=0; out=$("$h" flow preflight sys 2>&1) || rc=$?
 assert_eq "D31: skills are checked in the worker account's config folder (exit 69)" "69" "$rc"
 assert_contains "D31: the account's missing skill is named" "$out" "skill acme-plan for runtime claude-code"
 printf '{"schemaVersion": 2}\n' > "$user/config.json"
-# Execution on codex is reported as experimental at start.
-mkflow sys "$(printf '%s' "$sys" | jq -c '.steps[1].runtime = "codex"')"
+# Execution on a runtime with no terminal is reported as experimental at start.
+mkflow sys "$(printf '%s' "$sys" | jq -c '.steps[1].runtime = "cx-exec"')"
 rc=0; out=$("$h" flow preflight sys 2>&1) || rc=$?
 assert_eq "D37-RUNTIME-2: an experimental step does not stop the start (exit 0)" "0" "$rc"
 assert_contains "D37-RUNTIME-2: the start output marks it experimental and untested" "$out" "experimental, untested: step plan"
@@ -247,7 +262,7 @@ sleep 0.5
 cp=$(cat "$base/child.pid" 2>/dev/null || echo 0)
 if [ "$cp" != 0 ] && ! ps -o pid= -p "$cp" >/dev/null 2>&1; then ok "H-103: a child of the timed-out login check is stopped too"; else
   bad "H-103: a child of the timed-out login check is stopped too" "pid $cp"; fi
-[ "$cp" = 0 ] || kill -KILL "$cp" 2>/dev/null || true
+ho_test_kill -KILL "$cp"
 
 # ---- unknown keys at the top level and in system are refused (review round 1, minor 6) -------
 mkflow sys "$(printf '%s' "$sys" | jq -c '.system.skils = ["acme-plan"]')"

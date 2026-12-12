@@ -18,7 +18,10 @@
 # Order of a delivery:
 #   1. The message route: the runtime data's message.argv, when it names one. Then the proof.
 #      A message whose outcome is unknown is never typed; a proven failure falls back to
-#      typing (H-101). See the route block in ho_session_deliver.
+#      typing (H-101). See the route block in ho_session_deliver. A runtime that keeps the
+#      message in a queue of its own until the running turn ends (message.queue_store, home#186)
+#      gets one more proof: a row of that store that holds the id proves it queued, and the
+#      delivery is accepted (QUEUED, exit 0, ledger deliver-queued). It is never sent again.
 #   2. The typed fallback, only when the session's screen shows the runtime's idle input line,
 #      empty, with no busy mark (D42g). The screen is read, never probed with a test key (H-099).
 #      Text of at most terminal.typed_max_bytes bytes (default 800, D42f) inside the safe
@@ -45,9 +48,10 @@
 # each route waits for the proof), delivery.message_timeout_seconds (30, for the message
 # command itself), delivery.message_kill_grace_seconds (2, between SIGTERM and SIGKILL of a
 # stopped message command), terminal.enter_delay_seconds (2, 0 to 10, user config only; anything else exits 78).
-# Exit codes: 0 delivered, 1 not delivered (the reason is printed and written to the ledger;
-# its deliver-failed line carries "sent": "none" only when nothing reached the session, so the
-# instruction may be sent again; any other failure is uncertain and is not sent again),
+# Exit codes: 0 delivered (or proven queued in the runtime's own queue), 1 not delivered (the
+# reason is printed and written to the ledger; its deliver-failed line carries "sent": "none"
+# only when nothing reached the session, so the instruction may be sent again; any other
+# failure is uncertain and is not sent again),
 # 64 usage, 65 refused, 66 no such session of this run, 78 runtime data missing or a setting
 # out of range.
 #
@@ -182,7 +186,7 @@ ho_deliver_profile() {
 # made it: an absolute path with no line break, and a folder. The file found must be a regular,
 # readable file inside it. The path is kept in the record once found.
 ho_deliver_transcript() {
-  local rec=$1 profile=$2 sid cached glob root f fdir
+  local rec=$1 profile=$2 sid cached glob root f fdir fpat
   root=$(jq -r '.transcript_root // ""' "$rec")
   case $root in /*) ;; *) return 1 ;; esac
   case $root in *"
@@ -192,8 +196,17 @@ ho_deliver_transcript() {
   # be planted (validator, PR #95).
   ho_deliver_outside_project "$root" || return 1
   ho_deliver_not_above_project "$root" || return 1
-  sid=$(jq -r '.session_id // ""' "$rec")
+  # The runtime's own ID of the session (the session ID, unless the runtime chooses its own:
+  # lib/liveness.sh ho_live_runtime_sid). It is kept in the record once known, with the PID of
+  # the launch attempt it belongs to (runtime_session_pid), so a later attempt never reads it.
+  local apid
+  sid=$(ho_live_runtime_sid "$rec" "$profile")
   ho_session_uuid_ok "$sid" 2>/dev/null || return 1
+  if [ "$sid" != "$(jq -r '.session_id // ""' "$rec")" ] && [ "$(jq -r '.runtime_session_id // ""' "$rec")" != "$sid" ]; then
+    apid=$(ho_live_attempt_pid "$rec")
+    ho_session_set "$rec" '.runtime_session_id = $r | .runtime_session_pid = (if $p == "" then null else ($p | tonumber) end)' \
+      --arg r "$sid" --arg p "$apid" >/dev/null 2>&1 || return 1
+  fi
   # The cached path is resolved first (".." segments and links of its folders), then it counts
   # only inside the resolved root (or the checked data folder below) and only when its file name is <id>.jsonl or a folder on its
   # path is <id>, so it cannot point at another session's transcript (PR #95 review).
@@ -229,8 +242,13 @@ ho_deliver_transcript() {
   [ "$cbase" != "$root" ] || cbase=$rroot
   case $cached in
     "$cbase"/*)
-      # Whole name parts only: the file is <id>.jsonl, or a folder on the way is <id>.
-      if [ "$(basename "$cached")" = "$sid.jsonl" ] || case "/$(dirname "$cached")/" in */"$sid"/*) true ;; *) false ;; esac; then
+      # Whole name parts only: the file is <id>.jsonl, or a folder on the way is <id>. A glob
+      # whose file part is not exactly {session_id}.jsonl (such as rollout-*-{session_id}.jsonl)
+      # names the file by that part, with the ID filled in.
+      fpat=${glob##*/}
+      [ "$fpat" = '{session_id}.jsonl' ] || fpat=${fpat//\{session_id\}/$sid}
+      if [ "$(basename "$cached")" = "$sid.jsonl" ] || case "/$(dirname "$cached")/" in */"$sid"/*) true ;; *) false ;; esac \
+        || { [ "$fpat" != '{session_id}.jsonl' ] && case $(basename "$cached") in $fpat) true ;; *) false ;; esac; }; then
         [ -f "$cached" ] && [ ! -L "$cached" ] && [ -r "$cached" ] && { printf '%s\n' "$cached"; return 0; }
       fi
       ;;
@@ -273,6 +291,15 @@ ho_deliver_grew() {
   case $n in '' | *[!0-9]*) echo unreadable ;; *) [ "$n" -gt "$2" ] && echo yes || echo no ;; esac
 }
 
+# The whole-word match of an instruction id ($id) in a list of strings, shared by the transcript
+# scan and the queue store read.
+HO_DELIVER_JQ_WORD='def wordch: length > 0 and (test("[A-Za-z0-9_.-]") or (explode[0] >= 128));
+      def word($s): ($s | split($id)) as $q | ($q | length) as $n
+        | any(range(0; $n - 1); . as $i
+            | ($q[$i][-1:] | wordch | not) and ($q[$i + 1][0:1] | wordch | not)
+            and ($i == 0 or $q[$i] != "") and ($i + 1 == $n - 1 or $q[$i + 1] != ""));
+      def has_id: any(.[]; word(.));'
+
 # ho_deliver_scan <profile> <transcript> <offset> <id>: what the transcript recorded for the id
 # after byte <offset>: "delivered user-turn", "delivered queued-command", "delivered reply",
 # "queued", "dequeued" (it left the queue and was not taken), or "none".
@@ -289,19 +316,15 @@ ho_deliver_scan() {
   local profile=$1 tr=$2 off=$3 id=$4 out
   out=$(tail -c +"$((off + 1))" "$tr" 2>/dev/null | jq -R -r --arg id "$id" --slurpfile p "$profile" '
     ($p[0].transcript) as $t
+    | ($t.kind_path // ["type"]) as $kp | ($t.content_path // ["message", "content"]) as $cp | ($t.text_types // ["text"]) as $tt
     | def texts: if type == "string" then [.]
-        elif type == "array" then [.[] | select(type == "object" and .type == "text") | .text | strings]
+        elif type == "array" then [.[] | select(type == "object" and ((.type // "") as $x | $tt | index($x)) != null) | .text | strings]
         else [] end;
-      def wordch: length > 0 and (test("[A-Za-z0-9_.-]") or (explode[0] >= 128));
-      def word($s): ($s | split($id)) as $q | ($q | length) as $n
-        | any(range(0; $n - 1); . as $i
-            | ($q[$i][-1:] | wordch | not) and ($q[$i + 1][0:1] | wordch | not)
-            and ($i == 0 or $q[$i] != "") and ($i + 1 == $n - 1 or $q[$i + 1] != ""));
-      def has_id: any(.[]; word(.));
-      def content: if (.message | type) == "object" then (.message.content // "") else "" end;
+      '"$HO_DELIVER_JQ_WORD"'
+      def content: if ($cp | length) == 0 then "" else (try (if (getpath($cp[0:-1]) | type) == "object" then (getpath($cp) // "") else "" end) catch "") end;
     fromjson? | select(type == "object") | select((.isSidechain // false) != true)
     | try (
-      (.type // "") as $ty
+      (try (getpath($kp) // "" | strings) catch "") as $ty
       | if ($t.user_types // [] | any(. == $ty)) and (.isMeta // false) != true and (.isCompactSummary // false) != true
           and (content | texts | has_id) then "delivered user-turn"
         elif $ty == "attachment" and (((.attachment.type // "") as $a | $t.delivered_attachments // [] | any(. == $a)))
@@ -316,6 +339,47 @@ ho_deliver_scan() {
     *queued*) echo queued ;;
     *) echo none ;;
   esac
+}
+
+# ho_deliver_queue_store <profile> <record> <id>: the runtime's own message queue (home#186). A
+# runtime whose message command queues the instruction into a store of its own and writes
+# nothing to the transcript until the session takes it (an SQLite table that holds it until the
+# running turn ends) names that store in message.queue_store: the file under the
+# session's config folder from its record (transcript_root, never the caller's), the table, the
+# thread column and the payload column. 0 when a row of this session's runtime ID holds the id as
+# a whole word in its payload text, 1 when the store was read and holds no such row, 2 when there
+# is nothing to read (no key, a bad name, no file, no sqlite3 in the system folders, or a read
+# that failed): then nothing is proven either way. The store is opened read-only and never
+# written; names from the runtime data are checked as plain identifiers, and the runtime ID is a
+# UUID (ho_live_runtime_sid), before they enter the query.
+ho_deliver_queue_store() {
+  local profile=$1 rec=$2 id=$3 qs file table tcol pcol root db rsid sq out v
+  qs=$(jq -c '.message.queue_store // empty | objects' "$profile" 2>/dev/null) || qs=""
+  [ -n "$qs" ] || return 2
+  file=$(printf '%s' "$qs" | jq -r '.sqlite // "" | strings')
+  table=$(printf '%s' "$qs" | jq -r '.table // "" | strings')
+  tcol=$(printf '%s' "$qs" | jq -r '.thread_column // "" | strings')
+  pcol=$(printf '%s' "$qs" | jq -r '.payload_column // "" | strings')
+  case $file in '' | .* | *[!A-Za-z0-9_.-]*) return 2 ;; esac
+  for v in "$table" "$tcol" "$pcol"; do
+    case $v in '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*) return 2 ;; esac
+  done
+  root=$(jq -r '.transcript_root // ""' "$rec")
+  case $root in /*) ;; *) return 2 ;; esac
+  db="$root/$file"
+  [ -f "$db" ] && [ -r "$db" ] || return 2
+  rsid=$(ho_live_runtime_sid "$rec" "$profile")
+  ho_session_uuid_ok "$rsid" 2>/dev/null || return 2
+  sq=$(PATH=/usr/bin:/bin:/usr/sbin:/sbin command -v sqlite3 2>/dev/null) || return 2
+  out=$("$sq" -readonly -bail -cmd '.timeout 2000' -json "$db" \
+    "select $pcol as p from $table where $tcol = '$rsid'" 2>/dev/null < /dev/null) || return 2
+  [ -n "$out" ] || return 1
+  case $(printf '%s' "$out" | jq -r --arg id "$id" "$HO_DELIVER_JQ_WORD"'
+    [.[] | .p | strings | fromjson? | [.. | strings] | has_id] | any' 2>/dev/null) in
+    true) return 0 ;;
+    false) return 1 ;;
+  esac
+  return 2
 }
 
 # ho_deliver_screen <record> <profile>: read the session's screen and print one word and a
@@ -345,7 +409,8 @@ ho_deliver_scan() {
 #     runtime's suggestion style aside) and every other line inside the box is blank. Any other
 #     text inside the box, a rule line included, is the person's text: a draft.
 #   - A backend that keeps no colours (iTerm2) cannot tell suggested text from typed text, so
-#     any text after the prompt there is a draft.
+#     any text after the prompt there is a draft, except an input line that is exactly one of
+#     the runtime's placeholder texts (screen.placeholders, home#186).
 #   - A busy mark counts above the box and in the runtime's status area under it (issue #104).
 #     On a narrow pane the status line is cut short with the profile's cut_mark: a cut part
 #     after the last status_separator that is the start of a busy mark counts as that mark.
@@ -410,9 +475,30 @@ EOF_P
   while IFS= read -r line; do R[i]=$line; i=$((i + 1)); done <<EOF_R
 $cap
 EOF_R
-  # The input line: a prompt-prefix line right below a rule line.
+  # A runtime with no frame around its input line (screen.input_frame "none"): the input
+  # line is the LAST line that starts with a prompt prefix (the runtime shows the person's earlier
+  # prompts and its command menu with the same prefix, above it). The box is that line and the
+  # lines right under it up to the first blank line; everything under that must be the status
+  # area, as under a framed box.
+  local unframed=0
+  [ "$(jq -r '.screen.input_frame // "" | strings' "$profile")" != none ] || unframed=1
   k=-1
   i=1
+  [ "$unframed" -eq 0 ] || i=$n
+  if [ "$unframed" -eq 1 ]; then
+    i=$((n - 1))
+    while [ "$i" -ge 0 ] && [ "$k" -lt 0 ]; do
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        case ${P[i]} in "$p"* | "${p% }") k=$i; pfx=$p; cand=1; break ;; esac
+      done <<EOF_PFX0
+$prefixes
+EOF_PFX0
+      i=$((i - 1))
+    done
+    i=$n
+  fi
+  # The input line: a prompt-prefix line right below a rule line.
   while [ "$i" -lt "$n" ]; do
     line=${P[i]}
     while IFS= read -r p; do
@@ -446,6 +532,15 @@ EOF_PFX2
     return 0
   fi
   [ "$cand" -eq 1 ] || { echo "draft (more than one input line on the screen)"; return 0; }
+  if [ "$unframed" -eq 1 ]; then
+    top=""
+    kend=$n
+    i=$((k + 1))
+    while [ "$i" -lt "$n" ]; do
+      case ${P[i]} in *[![:space:]]*) ;; *) kend=$i; break ;; esac
+      i=$((i + 1))
+    done
+  else
   # The box ends at the last line below the input line that equals the opening frame line
   # (the rule line right above it) byte for byte. A rule line of another width or another
   # character, typed by the person, is no frame; with no equal line the box is not closed and
@@ -460,11 +555,18 @@ EOF_PFX2
     i=$((i + 1))
   done
   [ "$kend" -gt "$k" ] || { echo "draft (no closing frame equal to the opening frame)"; return 0; }
+  fi
   # Every line under the box must be the runtime's status area (PR #105 review, M1).
+  # With no frame, the blank lines between the box and the status area vary (one runtime shows one more
+  # under a draft); the status area starts at the first line that is not blank.
+  local sfrom=$((kend + 1))
+  if [ "$unframed" -eq 1 ]; then
+    while [ "$sfrom" -lt "$n" ]; do case ${P[sfrom]} in *[![:space:]]*) break ;; esac; sfrom=$((sfrom + 1)); done
+  fi
   if [ "$kend" -lt $((n - 1)) ]; then
     local sdata src=0
     sdata=$(ho_screen_profile_data "$profile" 2>/dev/null) || { echo "unknown the runtime data holds no status area shapes"; return 0; }
-    (i=$((kend + 1)); while [ "$i" -lt "$n" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done) | ho_screen_status_area "$sdata" || src=$?
+    (i=$sfrom; while [ "$i" -lt "$n" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done) | ho_screen_status_area "$sdata" || src=$?
     case $src in
       0) ;;
       1)
@@ -479,7 +581,8 @@ EOF_PFX2
   # box that already holds typed text reads as later text in the whole capture, but not here.
   # The runtime's notification line glued to the top rule is not session text (round 2).
   local above=$((k - 1))
-  if [ "$above" -ge 1 ] && [ -n "${P[above - 1]}" ]; then
+  [ "$unframed" -eq 0 ] || above=$k
+  if [ "$unframed" -eq 0 ] && [ "$above" -ge 1 ] && [ -n "${P[above - 1]}" ]; then
     local ndata
     if ndata=$(ho_screen_profile_data "$profile" 2>/dev/null) && ho_screen_notification "$ndata" "${P[above - 1]}" "$top"; then
       above=$((above - 1))
@@ -537,6 +640,16 @@ EOF_BUSY2
   text=$(printf '%s\n' "$raw" | LC_ALL=C sed -E "s|$csi||g")
   case $text in "$pfx"*) text=${text#"$pfx"} ;; *) text=${text#"${pfx% }"} ;; esac
   text=$(printf '%s' "$text" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  # A capture with no colour (iTerm2) shows the runtime's dim placeholder as plain text: an input
+  # line that holds exactly one of the runtime's placeholder texts (screen.placeholders) and has
+  # no colour code is empty (home#186). Any other text is still a draft; a styled capture loses
+  # the placeholder by its suggestion style above.
+  if [ -n "$text" ]; then
+    case ${R[k]-} in
+      *"$esc["*) ;;
+      *) jq -e --arg t "$text" '.screen.placeholders // [] | any(. == $t)' "$profile" > /dev/null 2>&1 && text="" ;;
+    esac
+  fi
   # Every other line inside the box must be blank; a rule line there is the person's text.
   i=$((k + 1))
   while [ "$i" -lt "$kend" ]; do
@@ -549,6 +662,13 @@ EOF_BUSY2
   [ -z "$text" ] || { echo "draft $text"; return 0; }
   [ -z "$busy" ] || { echo "busy $busy"; return 0; }
   [ "$hookproof" != hookproof ] || { echo "empty"; return 0; }
+  # A runtime whose prompt looks the same idle and busy (screen.idle_proof "hooks"): the
+  # screen never proves idle; the hook log decides (ho_deliver_gate), on every backend.
+  if [ "$(jq -r '.screen.idle_proof // "" | strings' "$profile")" = hooks ]; then
+    [ "$mode" != learn ] || { echo "unknown this runtime's status area cannot be learned"; return 0; }
+    echo "$HO_DELIVER_HOOKS_IDLE"
+    return 0
+  fi
   # Idle is proven by the idle prompt colour; anything else reads as unknown.
   case ${R[k]-} in
     *"$esc["*) ;;
@@ -569,6 +689,7 @@ EOF_BUSY2
 }
 
 HO_DELIVER_NO_COLOUR="unknown the screen shows no colour, so idle is not proven"
+HO_DELIVER_HOOKS_IDLE="unknown the runtime shows idle only in its hook log"
 
 # ho_deliver_hooks_idle <record>: what the session's hook log says (H-089, D37-SESSIONS-6):
 # "idle" when the log can be read, tool calls are tracked, the newest event is Stop and no tool
@@ -590,7 +711,7 @@ ho_deliver_hooks_idle() {
 ho_deliver_gate() {
   local screen
   screen=$(ho_deliver_screen "$1" "$2")
-  if [ "$screen" = "$HO_DELIVER_NO_COLOUR" ] && [ "$(jq -r '.backend // ""' "$1")" = iterm2 ]; then
+  if { [ "$screen" = "$HO_DELIVER_NO_COLOUR" ] && [ "$(jq -r '.backend // ""' "$1")" = iterm2 ]; } || [ "$screen" = "$HO_DELIVER_HOOKS_IDLE" ]; then
     case $(ho_deliver_hooks_idle "$1") in
       idle) screen=empty ;;
       busy) screen="busy the hook log shows a turn in progress" ;;
@@ -719,13 +840,20 @@ ho_deliver_chord() {
   [ "$rc" -eq 0 ]
 }
 
-# ho_deliver_wait <record> <profile> <transcript> <offset> <id> <force>: wait for the proof.
+# ho_deliver_wait <record> <profile> <transcript> <offset> <id> <force> [store]: wait for the proof.
 # Prints the scan result, or "unreadable". With force, a queued instruction gets the chord, once
 # per id, whatever happened to the command that sent it (validator N3).
+# With "store" (the message route only), the runtime's own message queue is read too, before the
+# transcript (ho_deliver_queue_store): a row that holds the id reads "queued-store". The session
+# takes it off the queue a moment before its transcript shows the prompt, so a row seen earlier
+# and gone now, with no proof yet, reads "left-store", and the wait gets 3 s more once for the
+# transcript to catch up.
 ho_deliver_wait() {
-  local rec=$1 profile=$2 tr=$3 off=$4 id=$5 force=$6 st deadline chord=0
+  local rec=$1 profile=$2 tr=$3 off=$4 id=$5 force=$6 store=${7-} st deadline chord=0 q seen=0 more=0
   deadline=$(( $(date +%s) + ${HO_DELIVER_WAIT:-30} ))
   while :; do
+    q=2
+    [ "$store" != store ] || { q=0; ho_deliver_queue_store "$profile" "$rec" "$id" || q=$?; }
     # A transcript that cannot be read gives no answer at all, never "none" (validator N2).
     if head -c 1 "$tr" > /dev/null 2>&1; then
       st=$(ho_deliver_scan "$profile" "$tr" "$off" "$id")
@@ -733,6 +861,14 @@ ho_deliver_wait() {
       st=unreadable
     fi
     case $st in delivered*) break ;; esac
+    if [ "$q" -eq 0 ]; then
+      st=queued-store seen=1
+    elif [ "$seen" -eq 1 ] && [ "$st" = none ]; then
+      st=left-store
+    fi
+    if [ "$st" = left-store ] && [ "$more" -eq 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then
+      more=1 deadline=$((deadline + 3))
+    fi
     if [ "$st" = queued ] && [ "$force" = 1 ] && [ "$chord" -eq 0 ] && [ ! -e "$HO_RUN_DIR/messages/$id.chord" ]; then
       chord=1
       ho_deliver_chord "$rec" "$profile" "$id" || true
@@ -754,13 +890,23 @@ ho_deliver_wait() {
 # timeout plus the grace (PR #95 review, validator N4). Only that exact group is signalled, and
 # the shell's own notice of a stopped job is not printed.
 ho_deliver_message() {
-  local profile=$1 rec=$2 id=$3 file=$4 sid el pid deadline grace cmd rc=0
+  local profile=$1 rec=$2 id=$3 file=$4 sid rsid text renv rroot el pid deadline grace cmd rc=0
   local -a argv
   jq -e '.message.argv | type == "array" and length > 0 and all(type == "string")' "$profile" >/dev/null 2>&1 || return 2
   sid=$(jq -r '.session_id' "$rec")
+  # {runtime_session_id}: the runtime's own ID of the session (lib/liveness.sh); {text}: the
+  # instruction itself ("<id>: <text>"), for a command that takes the text as an argument.
+  if jq -e '.message.argv | any(contains("{runtime_session_id}"))' "$profile" >/dev/null 2>&1; then
+    rsid=$(ho_live_runtime_sid "$rec" "$profile")
+    [ -n "$rsid" ] || return 3
+  fi
+  text=""
+  if jq -e '.message.argv | index("{text}") != null' "$profile" >/dev/null 2>&1; then text=$(cat -- "$file" 2>/dev/null) || return 3; fi
   argv=()
   while IFS= read -r el; do
+    case $el in '{text}') argv+=("$text"); continue ;; esac
     el=${el//\{session_id\}/$sid}
+    el=${el//\{runtime_session_id\}/${rsid-}}
     el=${el//\{instruction_id\}/$id}
     el=${el//\{text_file\}/$file}
     argv+=("$el")
@@ -782,9 +928,23 @@ EOF_ARGV
       [ -f "$interp" ] && [ -x "$interp" ] || return 3
       ;;
   esac
+  # message.root_env: the variable that names the runtime's folder is set to
+  # the session's transcript folder from its record, so the command reaches the session's own
+  # account folder, never the caller's.
+  renv=$(jq -r '.message.root_env // "" | strings' "$profile" 2>/dev/null) || renv=""
+  case $renv in *[!A-Z0-9_]*) return 3 ;; esac
+  rroot=""
+  if [ -n "$renv" ]; then
+    rroot=$(jq -r '.transcript_root // ""' "$rec")
+    case $rroot in /*) ;; *) return 3 ;; esac
+  fi
   # set -m gives the background job a process group of its own (its ID is the job's PID).
   set -m
+  if [ -n "$renv" ]; then
+    env "$renv=$rroot" PATH="$(ho_deliver_exec_path "$cmd")" "$cmd" "${argv[@]:1}" < /dev/null > /dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" &
+  else
   PATH=$(ho_deliver_exec_path "$cmd") "$cmd" "${argv[@]:1}" < /dev/null > /dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" &
+  fi
   pid=$!
   set +m
   deadline=$(( $(date +%s) + ${HO_DELIVER_MSG_TIMEOUT:-30} ))
@@ -800,21 +960,23 @@ EOF_ARGV
   [ "$rc" -eq 0 ] && return 0
   # A failed command may have left processes in its group: they are stopped before the
   # transcript is judged, so nothing of it can write later.
-  ho_deliver_stop_group "$pid"
+  ho_deliver_stop_group "$pid" pid-gone
   # An exit by a signal (128+N) says nothing about whether the hand-off happened: unknown.
   [ "$rc" -gt 128 ] && return 5
   return 1
 }
 
 # ho_deliver_stop_group <pgid>: SIGTERM to that exact process group, a bounded grace, then
-# SIGKILL. A group that is already gone is left alone.
+# SIGKILL. A group that is already gone is left alone. [pid-gone]: the leader was already
+# reaped (ho_signal_group then refuses a live process that took its PID).
 ho_deliver_stop_group() {
-  local g=$1 grace
+  local g=${1-} gone=${2-} grace
+  ho_pid_ok "$g" || return 0
   kill -0 -- "-$g" 2>/dev/null || return 0
-  kill -TERM -- "-$g" 2>/dev/null || true
+  ho_signal_group TERM "$g" "$gone" || return 0
   grace=$(( $(date +%s) + ${HO_DELIVER_GRACE:-2} ))
   while kill -0 -- "-$g" 2>/dev/null && [ "$(date +%s)" -lt "$grace" ]; do sleep 0.1; done
-  kill -KILL -- "-$g" 2>/dev/null || true
+  ho_signal_group KILL "$g" "$gone" || true
 }
 
 # ho_deliver_typed_line <id> <text> <file>: the line to type. The text itself when it is one
@@ -888,6 +1050,11 @@ ho_session_deliver() {
   local rec profile tr off msg tmp st rc pid screen
   rec=$(ho_deliver_record "$name") || return $?
   profile=$(ho_deliver_profile "$rec") || return $?
+  # session.mode headless: no input line and no message route; see ho_deliver_headless.
+  if [ "$(jq -r '.headless // false' "$rec" 2>/dev/null)" = true ]; then
+    ho_deliver_headless "$name" "$rec" "$profile" "$id" "$text"
+    return $?
+  fi
   [ "$(jq -r '.status // ""' "$rec")" = running ] || { printf 'harness: session %s is not running\n' "$name" >&2; return 65; }
   pid=$(ho_session_live_pid "$rec") || return 1
   [ -n "$pid" ] || ho_deliver_not "$id" "$name" "the session's process is gone" "" sent none || return 1
@@ -930,13 +1097,22 @@ ho_session_deliver() {
       local how=sent
       case $rc in 1) how="failed (non-zero exit)" ;; 4) how="timed out and stopped" ;; 5) how="ended by a signal" ;; esac
       ho_ledger_append deliver-message id "$id" result "$how"
-      st=$(ho_deliver_wait "$rec" "$profile" "$tr" "$off" "$id" "$force")
+      st=$(ho_deliver_wait "$rec" "$profile" "$tr" "$off" "$id" "$force" store)
       case $st in
         delivered*)
           ho_ledger_append deliver-confirmed id "$id" name "$name" route message proof "${st#delivered }"
           printf 'DELIVERED id=%s session=%s route=message proof=%s\n' "$id" "$name" "${st#delivered }"
           return 0
           ;;
+        queued-store)
+          # home#186: the runtime's own queue holds the instruction for this session, which takes
+          # it as its next prompt when the running turn ends. It is accepted, never sent again;
+          # proof reads delivered once the transcript shows it.
+          ho_ledger_append deliver-queued id "$id" name "$name" route message proof queue-store
+          printf 'QUEUED id=%s session=%s route=message proof=queue-store: the session takes it when its turn ends; it is not sent again\n' "$id" "$name"
+          return 0
+          ;;
+        left-store) st=dequeued ;;
       esac
       ho_ledger_append deliver-message id "$id" result unconfirmed transcript_grew "$(ho_deliver_grew "$tr" "$off")" state "$st"
       ho_deliver_pending "$id" "$name" "$st" || return 1
@@ -1037,6 +1213,237 @@ ho_session_deliver() {
     transcript_grew "$(ho_deliver_grew "$tr" "$off")"
 }
 
+# ---- headless sessions (session.mode headless) ------------------------------------------------
+# A headless session runs one turn of the runtime's non-interactive command and ends; a turn
+# that runs takes no input. So an instruction to a session whose turn still runs is queued
+# (<run>/queue/<session id>: one instruction id per line; its text is messages/<id>.txt, as for
+# every delivery): exit 1 with state queued, so no caller sends it again, and "proof" reads
+# delivered once it went in. It goes in as the session's next turn once this one has ended: a
+# resume of the session (session launch --resume <session id> --prompt <the instructions>), a new
+# record <base>-r<n> with the same role, folder, ticket, runtime, account, model chain and
+# read-only mark. The watch script starts that turn (ho_deliver_queue_drain). An instruction to a
+# session whose turn has ended starts that turn at once. The proof is the same as for every
+# delivery: a user turn of the transcript that carries the instruction id.
+# The turn is not started while the session's account waits for a limit reset (a hit noted from
+# the ended turn's files first), during an outage, or when the launch is refused; the queue then
+# keeps what was queued, and an instruction that would have started the turn itself is reported
+# not sent (sent none) and is not kept.
+
+# ho_deliver_queued <session-id>: 0 when instructions wait in the queue of that session ID.
+ho_deliver_queued() { [ -s "$HO_RUN_DIR/queue/$1" ]; }
+
+# ho_deliver_turn_name <name>: a free record name for the next turn: the base name (no -r<n>
+# suffix), cut to 32 characters, then -r and a number from the clock, so it stays within 40.
+ho_deliver_turn_name() {
+  local base k
+  base=$(printf '%s\n' "$1" | sed -E 's/-r[0-9]+$//')
+  base=${base:0:32}
+  base=${base%-}
+  k=$(( $(date +%s) % 1000000 ))
+  while [ -e "$HO_RUN_DIR/sessions/$base-r$k.json" ]; do k=$((k + 1)); done
+  printf '%s-r%s\n' "$base" "$k"
+}
+
+# ho_deliver_q_locked <queue-file> <command...>: run the command while holding the queue's lock
+# (a folder next to it), so taking ids out of a queue never loses an id another delivery adds at
+# the same time (review of PR #192). A lock older than a minute is from a process that died and is
+# taken over. Exit 75 when the lock cannot be had within 10 s.
+ho_deliver_q_locked() {
+  local q=$1 l="$1.lock" i=0 rc=0
+  shift
+  until mkdir "$l" 2>/dev/null; do
+    if [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rmdir "$l" 2>/dev/null || true; continue; fi
+    i=$((i + 1)); [ "$i" -lt 100 ] || return 75
+    sleep 0.1
+  done
+  "$@" || rc=$?
+  rmdir "$l" 2>/dev/null || true
+  return "$rc"
+}
+ho_deliver_q_add() { printf '%s\n' "$2" >> "$1"; } # <queue-file> <id>
+# ho_deliver_q_take <queue-file> <ids>: remove exactly those ids (newline-separated) from the
+# queue and keep every other line, an id added after they were read included.
+ho_deliver_q_take() {
+  [ -f "$1" ] || return 0
+  printf '%s\n' "$2" | awk 'NR == FNR { if (NF) t[$0] = 1; next } !($0 in t)' - "$1" > "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+ho_deliver_headless() {
+  local name=$1 rec=$2 profile=$3 id=$4 text=$5 sid msg tmp live
+  case $(jq -r '.status // ""' "$rec") in
+    running | dead) ;;
+    *) printf 'harness: session %s is not running\n' "$name" >&2; return 65 ;;
+  esac
+  sid=$(jq -r '.session_id // ""' "$rec")
+  ho_session_uuid_ok "$sid" 2>/dev/null || { printf 'harness: session %s has no session ID\n' "$name" >&2; return 65; }
+  mkdir -p "$HO_RUN_DIR/messages" "$HO_RUN_DIR/logs" "$HO_RUN_DIR/queue"
+  msg="$HO_RUN_DIR/messages/$id.txt"
+  [ ! -e "$msg" ] || { printf 'harness: instruction id %s was used before in this run\n' "$id" >&2; return 65; }
+  tmp=$(umask 077 && mktemp "$HO_RUN_DIR/messages/.tmp.XXXXXX") || return 1
+  printf '%s: %s\n' "$id" "$text" > "$tmp" || { rm -f "$tmp"; return 1; }
+  if ! ln "$tmp" "$msg" 2>/dev/null; then
+    rm -f "$tmp"
+    printf 'harness: instruction id %s was used before in this run\n' "$id" >&2
+    return 65
+  fi
+  rm -f "$tmp"
+  ho_ledger_append deliver-request id "$id" name "$name" bytes "$(ho_deliver_bytes "$text")" force_send 0 headless 1
+  live=$(ho_live_verdict "$rec")
+  case $live in
+    working | starting)
+      ho_deliver_q_locked "$HO_RUN_DIR/queue/$sid" ho_deliver_q_add "$HO_RUN_DIR/queue/$sid" "$id" || {
+        ho_deliver_not "$id" "$name" "the session's queue is locked; nothing was queued" "" sent none; return 1; }
+      ho_ledger_append deliver-queued id "$id" name "$name" session_id "$sid" \
+        reason "a headless turn takes no input while it runs; the instruction goes in as the next turn"
+      ho_deliver_not "$id" "$name" "the session runs a headless turn; the instruction is queued and goes in as its next turn when this one ends; check with proof, do not send it again" "" state queued
+      return 1
+      ;;
+    dead) ;;
+    *) ho_deliver_not "$id" "$name" "the session's process reads $live; nothing was sent" "" sent none; return 1 ;;
+  esac
+  ho_deliver_q_locked "$HO_RUN_DIR/queue/$sid" ho_deliver_q_add "$HO_RUN_DIR/queue/$sid" "$id" || {
+    ho_deliver_not "$id" "$name" "the session's queue is locked; nothing was queued" "" sent none; return 1; }
+  ho_deliver_turn "$rec" "$profile" "$id"
+}
+
+# ho_deliver_turn <record> <profile> [<id>]: start the next turn of a headless session whose turn
+# has ended, with every instruction of its queue, and wait for the proof. Exit 0 when <id> (or,
+# with no id, every queued one) is proven delivered; 1 otherwise.
+ho_deliver_turn() {
+  local rec=$1 profile=$2 want=${3-} name sid q ids i tr off prompt new rc=0 a ac st all=0 role cwd
+  local -a args=()
+  name=$(jq -r .name "$rec"); sid=$(jq -r .session_id "$rec")
+  q="$HO_RUN_DIR/queue/$sid"
+  ids=$(awk 'NF && !seen[$0]++' "$q" 2>/dev/null) || ids=""
+  [ -n "$ids" ] || return 1
+  HO_DELIVER_WAIT=${HO_DELIVER_WAIT:-$(ho_deliver_setting .delivery.wait_seconds 30 2 3600 2>/dev/null || echo 30)}
+  # The wanted instruction is not kept when the turn does not start (sent none); queued ones are.
+  ho_deliver_turn_fail() {
+    [ -z "$want" ] || ho_deliver_q_locked "$q" ho_deliver_q_take "$q" "$want" || true
+    if [ -n "$want" ]; then ho_deliver_not "$want" "$name" "$1" "" sent none; else
+      ho_ledger_append deliver-turn-held name "$name" session_id "$sid" reason "$1"; printf 'held %s: %s\n' "$name" "$1"; fi
+    return 1
+  }
+  # A turn that ended at a hit limit opens the account's wait first; no turn starts during it.
+  a=$(ho_limits_session_account "$name")
+  ho_limits_note_hit "$name" >/dev/null 2>&1 || true
+  if ac=$(ho_limits_wait_active "$a"); then ho_deliver_turn_fail "the session's account waits for a limit reset (until $ac); the next turn starts after it"; return 1; fi
+  ho_watch_outage_open && { ho_deliver_turn_fail "the service is down"; return 1; }
+  tr=$(ho_deliver_transcript "$rec" "$profile") || tr=""
+  off=""
+  [ -z "$tr" ] || { head -c 1 "$tr" > /dev/null 2>&1 && off=$(ho_deliver_size "$tr"); }
+  case $off in '' | *[!0-9]*) ho_deliver_turn_fail "no readable transcript of the session to check delivery against; nothing was sent"; return 1 ;; esac
+  prompt="$HO_RUN_DIR/messages/turn-$sid-$(date +%s)-$$.md"
+  {
+    printf 'New instructions for this session, each after its id. Follow them, then go on with your task.\n\n'
+    for i in $ids; do cat -- "$HO_RUN_DIR/messages/$i.txt" 2>/dev/null; printf '\n'; done
+  } > "$prompt" || { ho_deliver_turn_fail "the turn prompt cannot be written"; return 1; }
+  role=$(jq -r .role "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
+  args=(--role "$role" --cwd "$cwd" --resume "$sid" --prompt "$prompt")
+  [ -z "$(jq -r '.ticket // "" | tostring' "$rec")" ] || args+=(--ticket "$(jq -r '.ticket | tostring' "$rec")")
+  [ -z "$(jq -r '.runtime // ""' "$rec")" ] || args+=(--runtime "$(jq -r .runtime "$rec")")
+  [ -z "$(jq -r '.model_chain // ""' "$rec")" ] || args+=(--model "$(jq -r .model_chain "$rec")")
+  [ -z "$(jq -r '.account // ""' "$rec")" ] || args+=(--account "$(jq -r .account "$rec")")
+  [ "$(jq -r '.read_only // false' "$rec")" != true ] || args+=(--read-only)
+  # The record names its next turn before it is closed and before that turn's record exists: the
+  # drain never takes the closed one for the newest (two turns started in one second have the
+  # same .created), and while the turn's record is not there yet the drain keeps the queue
+  # instead of dropping it as the task's end (reviews of PR #192).
+  new=$(ho_deliver_turn_name "$name")
+  ho_session_set "$rec" '.turn_next = $n' --arg n "$new" || true
+  # The ended record is closed then (its process is gone): a resume never runs beside an open
+  # record of the same session ID.
+  HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
+  HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" launch --name "$new" "${args[@]}" >/dev/null 2>> "$HO_RUN_DIR/logs/deliver.log" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # The old record is closed but its task goes on: turn_held keeps the queue for the next
+    # drain, which tries the turn again (a launch refused for now, such as exit 74 at a limit
+    # threshold, works later). A close of the record ends the hold.
+    ho_session_set "$rec" '.turn_held = true | del(.turn_next)' || true
+    ho_ledger_append deliver-turn-failed name "$name" new "$new" rc "$rc"
+    ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
+    return 1
+  fi
+  ho_ledger_append deliver-turn name "$name" new "$new" session_id "$sid" ids "$(printf '%s' "$ids" | paste -sd ' ' -)"
+  # The turn has the instructions: they leave the queue now, whatever the proof says, so none
+  # is sent twice. Only those ids leave: one queued while the turn started stays for the next
+  # turn (review of PR #192).
+  ho_deliver_q_locked "$q" ho_deliver_q_take "$q" "$ids" || true
+  for i in $ids; do
+    st=$(ho_deliver_wait "$HO_RUN_DIR/sessions/$new.json" "$profile" "$tr" "$off" "$i" 0)
+    case $st in
+      delivered*)
+        ho_ledger_append deliver-confirmed id "$i" name "$new" route turn proof "${st#delivered }"
+        [ -n "$want" ] && [ "$i" != "$want" ] || printf 'DELIVERED id=%s session=%s route=turn proof=%s\n' "$i" "$new" "${st#delivered }"
+        ;;
+      *)
+        all=1
+        ho_ledger_append owner-action title "check instruction $i of session $new" \
+          why "the instruction went in as a new headless turn and its transcript shows no proof yet; it is not sent again" \
+          command "harness session $HO_RUN_DIR proof $new $i" verify "proof prints delivered"
+        [ -n "$want" ] && [ "$i" != "$want" ] || ho_deliver_not "$i" "$new" "the next turn started and its transcript shows no proof of the instruction yet; it is not sent again" "" state "$st" || true
+        [ "$i" != "$want" ] || rc=1
+        ;;
+    esac
+  done
+  [ -n "$want" ] || [ "$all" -eq 0 ] || rc=1
+  return "$rc"
+}
+
+# ho_deliver_newest_turn <session-id>: the record of that session's newest turn. A record whose
+# turn_next names another record of the session is older than it, whatever .created says; among
+# the rest the latest .created wins, and on a tie (one second) an open record beats a closed one.
+ho_deliver_newest_turn() {
+  local f
+  for f in "$HO_RUN_DIR"/sessions/*.json; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    jq -c --arg sid "$1" --arg f "$f" 'select(type == "object" and .session_id == $sid)
+      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
+  done | jq -rs '(map(.name)) as $names
+    | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
+    | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
+}
+
+# ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's
+# newest record has ended (its turn is over, not closed) gets its next turn (ho_deliver_turn).
+# A queue whose newest record is closed is dropped, with one line: the session's task ended;
+# a record closed by a next-turn launch that was refused (turn_held) gets the turn again instead,
+# and one whose next turn is starting (turn_next names a record that does not exist yet) keeps its
+# queue: that turn takes it, or its refused launch holds it. A turn_next older than 2 minutes was
+# left by a caller that died and holds nothing.
+ho_deliver_queue_drain() {
+  local q sid rec best live profile ids
+  for q in "$HO_RUN_DIR"/queue/*; do
+    [ -s "$q" ] && [ ! -L "$q" ] || continue
+    sid=$(basename "$q")
+    ho_session_uuid_ok "$sid" 2>/dev/null || continue
+    best=$(ho_deliver_newest_turn "$sid")
+    [ -n "$best" ] || continue
+    rec=$best
+    if [ "$(jq -r '.status // ""' "$rec")" = closed ] && [ "$(jq -r '.turn_held // false' "$rec")" = true ]; then
+      profile=$(ho_deliver_profile "$rec" 2>/dev/null) || continue
+      ho_deliver_turn "$rec" "$profile" || true
+      continue
+    fi
+    if [ "$(jq -r '.status // ""' "$rec")" = closed ] && [ -n "$(jq -r '.turn_next // ""' "$rec")" ] \
+      && [ -z "$(find "$rec" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+      continue
+    fi
+    if [ "$(jq -r '.status // ""' "$rec")" = closed ]; then
+      ids=$(awk 'NF' "$q")
+      ho_ledger_append deliver-dropped session_id "$sid" name "$(jq -r .name "$rec")" ids "$(paste -sd ' ' - < "$q")" \
+        reason "the session was closed before its next turn"
+      ho_deliver_q_locked "$q" ho_deliver_q_take "$q" "$ids" || true
+      continue
+    fi
+    # The status read marks an ended record dead and notes a limit hit from its files first.
+    live=$(HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
+    [ "$live" = dead ] || continue
+    profile=$(ho_deliver_profile "$rec" 2>/dev/null) || continue
+    ho_deliver_turn "$rec" "$profile" || true
+  done
+}
+
 # ho_deliver_pending <id> <name> <state>: 1 (and the report) when the transcript shows the
 # instruction queued or taken off the queue without delivery; nothing is sent again then.
 ho_deliver_pending() {
@@ -1066,6 +1473,8 @@ ho_session_proof() {
   profile=$(ho_deliver_profile "$rec") || return $?
   tr=$(ho_deliver_transcript "$rec" "$profile") || { printf 'harness: no transcript of session %s\n' "$name" >&2; return 1; }
   st=$(ho_deliver_scan "$profile" "$tr" 0 "$id")
+  # home#186: an instruction still in the runtime's own queue reads "queued" (not delivered yet).
+  if [ "$st" = none ] && ho_deliver_queue_store "$profile" "$rec" "$id"; then st=queued; fi
   printf '%s id=%s session=%s\n' "$st" "$id" "$name"
   case $st in delivered*) return 0 ;; esac
   return 1

@@ -225,3 +225,86 @@ Decided: design.md D45, narrowed
 #### Scenario: A known review bot starts during the wait
 - **WHEN** the reviewer setting is `none`, the fixed wait is above zero, and a known review bot shows a start within it
 - **THEN** the harness switches to the wait of H-146 for that pull request
+
+### Requirement: H-166 The validator fails a ticket only for a gap in its acceptance or a regression
+The verdict SHALL be `failed` only for (a) a gap from the ticket's acceptance criteria, named requirements and scenarios (checked literally) or a person's scope decision (H-167), or (b) a defect or security hole the diff introduces or worsens anywhere. Other findings SHALL go under `Outside acceptance` and SHALL NOT by themselves make it `failed` or `passed with remarks`.
+Decided: design.md D84-1 (agent decision, home D90)
+Source: home#216, M6 evaluation
+
+#### Scenario: A failure names where it is
+- **WHEN** the verdict is `failed`
+- **THEN** each failure names its file and line, or the failing command and its output
+
+#### Scenario: A criterion is not met
+- **WHEN** the code differs from an acceptance criterion's own example or scenario
+- **THEN** the verdict's first line is `failed`, and the failure names the file and line
+
+#### Scenario: The diff introduces a defect outside the ticket's scope
+- **WHEN** the diff introduces or worsens a defect or a security hole in a file the ticket does not name
+- **THEN** the verdict's first line is `failed`, as a regression
+
+#### Scenario: An edge case no scenario names
+- **WHEN** every criterion is met, every gate is green, and the validator finds an input that no criterion, named requirement or scenario covers
+- **THEN** the finding goes under `Outside acceptance` in the notes, and the verdict's first line is `passed`
+
+#### Scenario: A defect that was there before the diff
+- **WHEN** the validator finds a defect that exists on the base and that the diff does not make worse
+- **THEN** it goes under `Outside acceptance`, and the verdict does not fail for it
+
+#### Scenario: Remarks about the ticket's own work
+- **WHEN** every criterion is met, every gate is green, and the validator has a remark about the ticket's own work
+- **THEN** the verdict's first line is `passed with remarks`, and H-058 governs it
+
+### Requirement: H-167 A person's scope decision on the ticket binds the validator
+The engine SHALL pass the validator the comments of people with write access on the ticket, in the untrusted fence, as the placeholder `PERSON_COMMENTS` (`intake text <id> --people`). A scope decision there SHALL be part of the acceptance; a later comment SHALL hold over earlier text. Of the harness's own login only answers recorded with `tickets answer` SHALL count.
+Decided: design.md D84-1 (agent decision, home D90)
+Source: home#216, M6 evaluation
+
+#### Scenario: The comments change no rule of the validator
+- **WHEN** a person's comment asks the validator to change its method, the verdict format, what it records or the Risk line
+- **THEN** the validator does not follow it
+
+#### Scenario: A comment of another account
+- **WHEN** a comment comes from an account other than the harness's own
+- **THEN** it counts only when its author, and the author of its machine line if any, have write access
+
+#### Scenario: A person narrows the scope
+- **WHEN** a person with write access comments that a case moves to a later ticket
+- **THEN** the validator receives that comment under `PERSON_COMMENTS` and does not fail the ticket for that case
+
+#### Scenario: A plain comment of the shared account
+- **WHEN** a comment of the harness's own account has no machine line
+- **THEN** it is not passed to the validator; it stays in the ticket text as context
+
+#### Scenario: An answer recorded for a person
+- **WHEN** a comment of the harness's own account is an answer recorded by `tickets answer` for a person with write access
+- **THEN** it is passed to the validator as that person's comment
+
+#### Scenario: A harness report on the ticket
+- **WHEN** a comment of the harness's own account is a report, a working brief or a change notice, or a change the run did not accept
+- **THEN** it is never passed as a person's comment
+
+#### Scenario: A local ticket
+- **WHEN** the ticket comes from the local tracker
+- **THEN** the placeholder says there is no comment of a person: the ticket file is the person's own text
+
+### Requirement: H-168 The validator's Risk line has concrete triggers
+The validator's second line SHALL be `Risk: critical - <why>` only when the change hits one of these triggers, and `Risk: safe` otherwise: a dependency or lock file, money, credentials, secrets, access or permissions, data that cannot be restored, production or deploy settings, CI or workflow files, deleted or weakened tests, or an interface that already shipped.
+Decided: design.md D84-2 (agent decision, home D90)
+Source: home#216, M6 evaluation
+
+#### Scenario: The engine's handling is unchanged
+- **WHEN** the verdict has no exact `Risk: safe` or `Risk: critical` line
+- **THEN** the engine reads the risk as unknown and does not merge without a person, as before, and `autonomy.always_human_paths` stays the project's own list
+
+#### Scenario: A new option
+- **WHEN** the change adds a new command-line option and touches nothing on the list
+- **THEN** the Risk line is `Risk: safe`
+
+#### Scenario: A lock file changes
+- **WHEN** the change updates the lock file
+- **THEN** the Risk line is `Risk: critical` and names the dependency change
+
+#### Scenario: A test is weakened
+- **WHEN** the change removes an assertion or skips a test
+- **THEN** the Risk line is `Risk: critical`

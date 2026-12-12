@@ -177,7 +177,7 @@ assert_eq "D37-SESSIONS-2: with all seven events, open calls are tracked" "true"
 launch w2 >/dev/null
 sid2=$(rec w2 .session_id)
 p2=$(rec w2 .pid)
-kill "$p2"
+ho_test_kill "$p2"
 wait_gone "$p2" || bad "test setup: w2 did not end" "$p2"
 line 1 "$sid2" PreToolUse toolu_fresh
 i=0; while [ "$(st w2 | jq -r .liveness)" = starting ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done

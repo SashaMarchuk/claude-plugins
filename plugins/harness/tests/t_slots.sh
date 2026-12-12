@@ -79,7 +79,7 @@ assert_eq "H-105: still one worker at a time" 1 "$(working_workers "$r")"
 
 # A dead worker gives its slot back without a close.
 p=$(jq -r .pid "$r/sessions/c2.json")
-kill "$p"
+ho_test_kill "$p"
 wait_gone "$p" || bad "test setup: c2 did not end" "$p"
 # The launcher may still try the next model; it ends (or gives up) at once, as no model is left.
 i=0; while [ "$("$h" session "$r" status c2 | jq -r .liveness)" = starting ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
@@ -150,7 +150,7 @@ holder "$r" k1 "$k1p"; holder "$r" k2
 assert_exit "H-105: a launching holder takes a slot" 0 "$h" slot "$r" acquire stage:lint --holder k1
 touch -t "$(date -v-1H '+%Y%m%d%H%M' 2>/dev/null || date -d '-1 hour' '+%Y%m%d%H%M')" "$r/sessions/k1.json"
 assert_exit "H-105: a launching holder whose launch process lives keeps it, however old its record" 73 "$h" slot "$r" acquire stage:lint --holder k2
-kill "$k1p"; wait_gone "$k1p" || bad "test setup: the k1 launch process did not end" "$k1p"
+ho_test_kill "$k1p"; wait_gone "$k1p" || bad "test setup: the k1 launch process did not end" "$k1p"
 assert_exit "H-105: once its launch process is gone, its slot is freed" 0 "$h" slot "$r" acquire stage:lint --holder k2
 
 # ---- H-105: a failed launch whose session process runs keeps its worker slot ----
@@ -162,13 +162,17 @@ pidof_s() { local p; p=$(cut -d' ' -f1 "$1/sessions/$2.pid" 2>/dev/null || true)
 r=$("$h" run new --workers 1)
 rc=0; HO_FAKE_TMUX_NO_TAG=1 HO_FAKE_TMUX_NO_TAG_DELAY=3 wl "$r" f1 >/dev/null 2>&1 || rc=$?
 fp=$(pidof_s "$r" f1)
-assert_eq "test setup: the open failed while the session process ran" "70 launch-failed yes" \
-  "$rc $(jq -r .status "$r/sessions/f1.json") $(alive "$fp" && echo yes || echo no)"
-assert_eq "H-105: a failed launch whose session runs keeps its worker slot" yes "$([ -f "$r/slots/worker/f1.json" ] && echo yes || echo no)"
-assert_exit "H-105: the next worker waits for that slot" 73 wl "$r" f2
-assert_eq "H-105: cap 1 never shows two worker sessions after a failed open" 1 "$(working_workers "$r")"
-kill "$fp"; wait_gone "$fp" || bad "test setup: f1 did not end" "$fp"
-assert_exit "H-105: once that session process ends, its slot is free" 0 wl "$r" f2
+# home#186 (finding 14): the launch no longer leaves that session running with no handle. On a
+# terminal where its tab cannot be adopted, the launch ends that exact process, so the slot it
+# held is free for the next worker, and cap 1 still never shows two workers.
+assert_eq "test setup: the open failed after the session process started" "70 launch-failed" \
+  "$rc $(jq -r .status "$r/sessions/f1.json")"
+assert_eq "home#186: the session process of the failed open was ended" yes \
+  "$([ -n "$fp" ] && wait_gone "$fp" && echo yes || echo no)"
+assert_eq "home#186: the ledger records the ended session" "1 ended" \
+  "$(jq -s -r '[.[] | select(.kind == "session-launch-orphan-ended" and .name == "f1")] | "\(length) \(last.result // "")"' "$r/ledger.jsonl")"
+assert_eq "H-105: cap 1 never shows two worker sessions after a failed open" 0 "$(working_workers "$r")"
+assert_exit "H-105: once that session process is gone, its slot is free" 0 wl "$r" f2
 
 # A session that boots around the boot timeout (validator finding 1): at every timing, cap 1
 # never shows two workers, and a working late session still holds its slot.
@@ -198,7 +202,7 @@ for s in 1.7 2.0 2.3 2.6; do
     assert_eq "H-105: boot at ${s}s: close ends a late session whose launch failed and gives its slot back" "yes no" \
       "$cl $([ -f "$r/slots/worker/l1.json" ] && echo yes || echo no)"
   else ok "H-105: boot at ${s}s: close ends a late session whose launch failed and gives its slot back (l1 $l1v, rc $rc1)"; fi
-  [ -z "$lp" ] || kill "$lp" 2>/dev/null || true
+  ho_test_kill "$lp"
 done
 cp "$base/user.orig.json" "$user/config.json"
 cp "$base/config.orig.json" "$cfg"
@@ -215,7 +219,7 @@ jq --arg hold "$base/hold-k3" '.accounts = {roles: {default: "acc"}, list: {acc:
 "$h" session "$r" launch --role worker --name k3 --cwd "$proj/src" --prompt "$base/prompt.md" >/dev/null 2>&1 &
 lp=$!
 i=0; while [ "$(jq -r '.handle // ""' "$r/sessions/k3.json" 2>/dev/null)" = "" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
-kill -9 "$lp" 2>/dev/null || true; wait "$lp" 2>/dev/null || true
+ho_test_kill -KILL "$lp"; wait "$lp" 2>/dev/null || true
 cp "$base/user.orig.json" "$user/config.json"
 rm -f "$base/hold-k3"
 i=0; while [ ! -s "$r/sessions/k3.pid" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
@@ -225,6 +229,6 @@ assert_eq "test setup: the record says launching and the session runs" "launchin
 touch -t "$(date -v-1H '+%Y%m%d%H%M' 2>/dev/null || date -d '-1 hour' '+%Y%m%d%H%M')" "$r/sessions/k3.json"
 assert_eq "H-090: a launching record past the launch window with a live session reads as working" working "$("$h" session "$r" status k3 | jq -r .liveness)"
 assert_exit "H-105: its worker slot is not freed, so the next worker waits" 73 wl "$r" k4
-kill "$kp"; wait_gone "$kp" || bad "test setup: k3 did not end" "$kp"
+ho_test_kill "$kp"; wait_gone "$kp" || bad "test setup: k3 did not end" "$kp"
 assert_eq "H-090: once its session ends, the old launching record reads as dead" dead "$("$h" session "$r" status k3 | jq -r .liveness)"
 assert_exit "H-105: then the slot is free" 0 wl "$r" k4

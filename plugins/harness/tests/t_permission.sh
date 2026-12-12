@@ -67,6 +67,16 @@ assert_contains "D37-AUTONOMY-1: a failed analysis escalates" "$r" "owner-action
 show2 d
 r=$(HO_FAKE_CLAUDE_EXIT=1 HO_FAKE_CLAUDE_STDOUT='{"acceptable": true}' perm)
 assert_contains "D37-AUTONOMY-1: an analysis that exits non-zero escalates" "$r" "owner-action"
+# Second review of PR #192: a runtime with no no-tools mode (Codex, whose sandbox.reduced-tools
+# still leaves some tools) is never analysed: the prompt escalates and no key is pressed.
+cp "$user/runtimes/synth.json" "$base/synth.orig.json"
+jq 'del(.sandbox["no-tools"]) | .sandbox["reduced-tools"] = ["--sandbox", "read-only"]' "$base/synth.orig.json" > "$user/runtimes/synth.json"
+show2 f
+before=$(enters)
+r=$(HO_FAKE_CLAUDE_STDOUT='{"acceptable": true}' perm)
+assert_contains "PR #192 (second review): a runtime with only reduced tools escalates" "$r" "owner-action"
+assert_eq "PR #192 (second review): with only reduced tools nothing is pressed" "$before" "$(enters)"
+cp "$base/synth.orig.json" "$user/runtimes/synth.json"
 # A runtime with no accept-once key escalates.
 jq 'del(.permission_prompt)' "$user/runtimes/synth.json" > "$base/s.json" && mv "$base/s.json" "$user/runtimes/synth.json"
 show2 e

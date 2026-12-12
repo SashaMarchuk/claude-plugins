@@ -109,7 +109,13 @@ done
 # the engine prints it: config path follows HO_USER_DIR (issue #129 user folder).
 ud="$PWD/my user dir"; mkdir -p "$ud"
 assert_eq "H-127: config path prints the user config in HO_USER_DIR" "$ud/config.json" "$(HO_USER_DIR="$ud/" "$h" config path)"
-assert_eq "H-127: config path without HO_USER_DIR uses the default under HOME" "$HOME/.claude/harness/config.json" "$(env -u HO_USER_DIR "$h" config path)"
+# home#186 E4: the default is ~/.claude/harness when that folder exists, else ~/.config/harness,
+# so a person with no ~/.claude folder (a Codex-only machine) never gets one.
+fh="$PWD/fresh-home"; mkdir -p "$fh"
+assert_eq "home#186 E4: config path without HO_USER_DIR and no ~/.claude/harness uses ~/.config/harness" "$fh/.config/harness/config.json" "$(env -u HO_USER_DIR HOME="$fh" "$h" config path)"
+assert_eq "home#186 E4: no ~/.claude folder is made by reading the path" no "$([ -e "$fh/.claude" ] && echo yes || echo no)"
+mkdir -p "$fh/.claude/harness"
+assert_eq "H-127 home#186 E4: config path without HO_USER_DIR keeps an existing ~/.claude/harness" "$fh/.claude/harness/config.json" "$(env -u HO_USER_DIR HOME="$fh" "$h" config path)"
 assert_exit "H-127: config path refuses a relative HO_USER_DIR (exit 65)" 65 env HO_USER_DIR=rel "$h" config path
 assert_eq "H-127: /harness:config names no fixed user config path" "" "$(grep -n '~/.claude/harness' "$HO_PLUGIN_ROOT/commands/config.md" || true)"
 assert_contains "H-127: /harness:config reads the user config the engine names" "$(cat "$HO_PLUGIN_ROOT/commands/config.md")" "config path"

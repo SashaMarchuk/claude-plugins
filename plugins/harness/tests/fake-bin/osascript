@@ -52,6 +52,26 @@ quoted_after() { # quoted_after <prefix>: the first "..." value that follows <pr
   printf '%s\n' "$script" | sed -n "s/.*$1\"\\([^\"]*\\)\".*/\\1/p" | head -n 1
 }
 case $script in
+  *'-- ho adopt by tty'*)
+    # The lookup by terminal device after a failed open (home#186): the one live session whose
+    # tty (<h>.tty, set at open) is the given one, untagged, gets the three tags.
+    case $script in *'if (tty) is not ho_tty then return "moved"'*'if v is not missing value and v is not "" then return "taken"'*) ;; *) exit 2 ;; esac
+    want=$(quoted_after 'set ho_tty to ')
+    hits=""
+    while IFS= read -r x; do
+      ft_known "$x" && [ "$(cat "$(ft_file "$x").tty" 2>/dev/null || true)" = "$want" ] && hits="$hits $x"
+    done < "$ft_dir/order"
+    n=$(printf '%s\n' $hits | grep -c . || true)
+    [ "$n" -eq 1 ] || { echo "none $n"; exit 0; }
+    u=${hits# }; fu=$(ft_file "$u")
+    ls "$fu".var.* >/dev/null 2>&1 && { echo taken; exit 0; }
+    for v in user.ho_run user.ho_session user.ho_session_id; do
+      val=$(quoted_after "set variable named \"$v\" to ")
+      [ -z "$val" ] || { printf '%s\n' "$val" > "$fu.var.$v"; ft_log "osascript tag $u $v $val"; }
+    done
+    ft_log "osascript adopt $u"
+    printf '%s %s\n' "$(cat "$fu.window")" "$u"
+    ;;
   *'count windows'*)
     ft_log "osascript probe"
     echo 0
@@ -85,6 +105,7 @@ case $script in
     ft_start "$h" "$cmd"
     f=$(ft_file "$h")
     printf '%s\n' "$w" > "$f.window"
+    printf '/dev/tty%s\n' "$h" > "$f.tty"
     pos=$(( $(printf '%s' "$before" | grep -c . || true) + 1 ))
     last=$h
     # HO_FAKE_ITERM_INSERT=1: another session (the person's) opens in the same window between
@@ -95,6 +116,7 @@ case $script in
       awk -v h="$h" -v x="$x" '$0 == h { print x } { print }' "$ft_dir/order" > "$ft_dir/order.tmp"
       mv "$ft_dir/order.tmp" "$ft_dir/order"
       printf '%s\n' "$w" > "$(ft_file "$x").window"
+      printf '/dev/tty%s\n' "$x" > "$(ft_file "$x").tty"
       ft_start "$x" "sleep 30"
       ft_log "osascript insert $x in $w"
       last=$x

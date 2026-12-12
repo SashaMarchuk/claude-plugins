@@ -54,7 +54,7 @@ assert_eq "Rebuild run: that marker reads as not set" 1 "$rc"
 # ---- the ledger lock: a dead holder and a stale takeover folder still let a line in ----
 lock="$r2/ledger.jsonl.lock"
 mkdir -p "$lock" "$lock.takeover"
-sleep 30 & dead=$!; kill "$dead"; wait "$dead" 2>/dev/null || true
+sleep 30 & dead=$!; ho_test_kill "$dead"; wait "$dead" 2>/dev/null || true
 echo "$dead" > "$lock/pid"
 touch -t 200001010000 "$lock.takeover"
 "$h" state "$r2" decision "after a stale takeover" "test" >/dev/null 2>&1 || true

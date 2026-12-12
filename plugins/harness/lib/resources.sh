@@ -67,7 +67,7 @@ EOF_ARGV
   ( exec "${argv[@]}" > "$out" 2>/dev/null ) &
   pid=$!
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$out"; echo unclear; return 0; fi
+  if kill -0 "$pid" 2>/dev/null; then ho_signal TERM "$pid" || true; wait "$pid" 2>/dev/null; rm -f "$out"; echo unclear; return 0; fi
   wait "$pid" || rc=$?
   if [ "$rc" -ne 0 ]; then rm -f "$out"; echo unclear; return 0; fi
   case $(jq -r "$(printf '%s' "$def" | jq -r .jq)" "$out" 2>/dev/null | head -n 1) in

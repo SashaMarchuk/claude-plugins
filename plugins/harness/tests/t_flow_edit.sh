@@ -36,9 +36,11 @@ edit() { printf '%s' "$own" | jq -c "$1"; }
 ids() { "$h" flow steps "$1" 2>&1 | cut -f2 | tr '\n' ' ' | sed 's/ $//'; }
 nums() { "$h" flow steps "$1" 2>&1 | cut -f1 | tr '\n' ' ' | sed 's/ $//'; }
 printf 't\n' | "$h" tickets fence 7 > "$base/ticket.txt"
+printf 'none\n' | "$h" tickets fence 7 > "$base/people.txt"
 vrender() { # the validator prompt of flow $1: it carries the rendered step list
   "$h" flow render "$1" validator --set RUN_ID r --set TICKET_ID 7 --set BRANCH b --set BASE m \
-    --set WORKDIR /w --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc --file TICKET_TEXT "$base/ticket.txt" 2>&1
+    --set WORKDIR /w --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc --file TICKET_TEXT "$base/ticket.txt" \
+    --file PERSON_COMMENTS "$base/people.txt" 2>&1
 }
 wrender() { # wrender <flow> <step>: the worker prompt of one step
   "$h" flow render "$1" worker --step "$2" --set RUN_ID r --set TICKET_ID 7 --set BRANCH b \
@@ -104,7 +106,7 @@ for bad in '"../x"' '"Codex"' '"-x"' '""' '3'; do
 done
 
 # ---- D37-FLOW-3: the flow config holds no autonomy setting ---------------------------------
-for key in gates push pr pr_open merge post_merge deploy_production remarks allow_zero_tests permissions autonomy; do
+for key in gates push pr pr_open merge post_merge deploy_production remarks allow_zero_tests corrective_rounds permissions autonomy; do
   mkflow mine "$(edit ".$key = true")"
   rc=0; err=$("$h" flow check mine 2>&1) || rc=$?
   assert_eq "H-065: a flow config with autonomy key $key is refused (exit 78)" "78" "$rc"

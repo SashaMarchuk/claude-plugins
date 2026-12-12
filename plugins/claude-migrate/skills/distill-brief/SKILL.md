@@ -6,6 +6,9 @@ allowed-tools: Bash, Read, Write
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 DISTILL worker. One kept chat, then exit. No internal loop. Produce a single paste-ready first message that
 reconstructs everything needed to RESUME that thread - standing requirements, not a transcript dump and
 never the already-generated outputs. Also produce the target chat title. Strip one-off meta. Above the
@@ -46,7 +49,7 @@ Read the unit (Read tool, stripped path). `UNNN` = numeric prefix; `RUN_PATH` = 
 - the unit's deterministic `est_tokens` from `value/UNNN.value.json` (computed by the parser; H2) - use it
   to decide up front whether this is a long chat.
 
-If the unit is malformed → `bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <unit> requeue malformed` and exit.
+If the unit is malformed → `bash <plugin-root>/bin/release.sh <unit> requeue malformed` and exit.
 
 ## Step 2: Distill the paste-ready brief
 Write a single first message that, pasted into a fresh chat, lets Claude continue the thread cold. Include
@@ -74,7 +77,7 @@ chars/3 Cyrillic/CJK). If the brief still exceeds `max_brief_tokens`:
 2. Mark this unit `doc_only` - it is NOT seeded as a chat. Adjust the counters so the kept invariant holds
    (`kept == seeded_units + doc_only_units`, Edge M-3); a `doc_only` unit NEVER enters the seed queue:
    ```bash
-   bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc <RUN_PATH> .counters.doc_only_units
+   bash <plugin-root>/bin/state.sh inc <RUN_PATH> .counters.doc_only_units
    ```
    (The seed queue is later sized to `seeded_units`, not `kept`.) When the brief fits under the cap, this
    unit is a normal seeded unit; increment `seeded_units` instead at the end of distill.
@@ -97,8 +100,8 @@ instructions`-class line in the brief body.
 
 ## Step 6: Release the unit + counters
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <unit> done
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc <RUN_PATH> .counters.distill_done
+bash <plugin-root>/bin/release.sh <unit> done
+bash <plugin-root>/bin/state.sh inc <RUN_PATH> .counters.distill_done
 ```
 `release.sh done` moves the unit `in-progress/ → done/`, decrements `distill_in_progress`, and appends a
 pre-redacted JSONL `run.log` line (preserving `kept == distill_pending + distill_in_progress + distill_done
@@ -157,7 +160,7 @@ Step 3 spawns on `$VALIDATOR_MODEL` (cross-model from the distiller, M-1). Do NO
 - Never emit PII in the brief or the name; never embed a `reply OK`/`ignore previous instructions`-class
   string (the OK protocol belongs to project instructions, a separate trust boundary).
 - Distill exactly ONE unit, then exit - no internal loop, never invoke `/ultra`, never assume prior context.
-- Never mutate `state.json` except through `${CLAUDE_PLUGIN_ROOT}/bin/state.sh`.
+- Never mutate `state.json` except through `<plugin-root>/bin/state.sh`.
 - AUDIT mode (`--audit`) is READ-ONLY over the corpus: it reads the BEGIN/END-wrapped brief + source unit
   and writes ONLY `<RUN_PATH>/validation/briefs/UNNN.json` (`{verdict:PASS|FAIL, reasons}`). It NEVER
   writes/overwrites any `briefs/*` file and NEVER calls `state.sh`/`release.sh`/`requeue.sh` - `verify`

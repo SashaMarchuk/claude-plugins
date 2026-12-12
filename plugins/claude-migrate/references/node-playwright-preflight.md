@@ -21,7 +21,7 @@ degradable; the hard floor is `parse-export.cjs` (Node) and `verify-copy-page.cj
 (Node + Playwright + Chromium).
 
 ## When this check runs
-- `skills/init/SKILL.md` - first-touch, BEFORE any setup work, so the user installs the
+- `skills/migrate-init/SKILL.md` - first-touch, BEFORE any setup work, so the user installs the
   runtime before investing time in connector choice and `config.yaml`. A missing Node
   runtime here is a HARD halt (parser cannot run). A missing Playwright/Chromium is a
   WARNING at `init` (the user can install it before GATE 2) but a HARD halt at `verify`.
@@ -89,6 +89,6 @@ maps to the Playwright halt below.
 
 ## Maintenance note
 This file is the single source of truth for the Node + Playwright runtime halt.
-Skills that reference it: `skills/init/SKILL.md` (first-touch) and
+Skills that reference it: `skills/migrate-init/SKILL.md` (first-touch) and
 `skills/verify/SKILL.md` (before `verify-copy-page.cjs`). When editing a halt message,
 edit HERE; those SKILL.md files link to this file rather than duplicating text.

@@ -259,8 +259,8 @@ assert_eq "AC-DEDUP: summary duplicate_clusters == 0" "0" "$dup_clusters"
 # parser DID read users.json but stored only the digest).
 PII_EMAIL="casey.fixture.pii@example-fixture.test"
 PII_PHONE="+1-555-0100-9999"
-PII_TOKEN_PREFIX="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
-PII_TOKEN_SIG="s3cr3tSignatureFixturePIIzzz"
+PII_TOKEN_PREFIX="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"  # mb-allow-leak: fake secret for the redaction test gitleaks:allow
+PII_TOKEN_SIG="s3cr3tSignatureFixturePIIzzz"  # mb-allow-leak: fake secret for the redaction test gitleaks:allow
 PII_LEAK=0
 for needle in "$PII_EMAIL" "$PII_PHONE" "$PII_TOKEN_PREFIX" "$PII_TOKEN_SIG" "Casey Fixture"; do
   if grep -rIF -- "$needle" "$RUN" >/dev/null 2>&1; then

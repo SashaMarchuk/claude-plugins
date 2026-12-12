@@ -5,10 +5,13 @@ allowed-tools: Bash, Read, Write
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Universal SOURCE executor. NOT hardcoded to any source type (export folder, live browser, or a future provider). Reads the run's `source-connector.md` contract and follows ITS instructions for the requested operation, then prints the result on stdout. Runs exactly one operation per invocation and exits - no internal loop, no pipeline orchestration, no state mutation. The active source is a markdown CONTRACT copied into the run dir; this skill never branches on which source it is.
 
 # Preflight
-This skill reads files and shells out to whatever the run's `source-connector.md` tells it to (commonly `node ${CLAUDE_PLUGIN_ROOT}/bin/parse-export.cjs` for the export source, or MCP browser tools for the live source). It does not check plugin-level dependencies; the `init`/`run`/`verify` skills own the `ultra` and Node/Playwright preflights. If a required tool the contract names is absent, emit a clear diagnostic and exit non-zero - never improvise an alternative.
+This skill reads files and shells out to whatever the run's `source-connector.md` tells it to (commonly `node <plugin-root>/bin/parse-export.cjs` for the export source, or MCP browser tools for the live source). It does not check plugin-level dependencies; the `init`/`run`/`verify` skills own the `ultra` and Node/Playwright preflights. If a required tool the contract names is absent, emit a clear diagnostic and exit non-zero - never improvise an alternative.
 
 # Invocation
   /claude-migrate:source <run-path> <operation> [args...]
@@ -30,7 +33,7 @@ Read `$ARGUMENTS`. Trim any `<<U_BEGIN>>` / `<<U_END>>` wrappers and any leading
 
 ## Step 2: Locate the source connector contract
 Resolve `<run-path>/source-connector.md`. If missing:
-- Print: "No source-connector.md found at <run-path>. Run `/claude-migrate:init <run>` to copy a source template, or copy `${CLAUDE_PLUGIN_ROOT}/templates/sources/<mode>.md` to `<run-path>/source-connector.md`."
+- Print: "No source-connector.md found at <run-path>. Run `/claude-migrate:init <run>` to copy a source template, or copy `<plugin-root>/templates/sources/<mode>.md` to `<run-path>/source-connector.md`."
 - Exit 2.
 
 ## Step 3: Parse the connector contract
@@ -70,7 +73,7 @@ Follow the matched section's instructions literally, using only the tools in `al
 `UNNN`/`PNN` assignment is THIS skill's job (deterministic sorted order), so the same source always yields the same keys (Universality M1; the contract returns uuids, never positional indices).
 
 ## Step 5: Redaction enforcement (safety net)
-Before printing ANY result, apply the contract's `forbidden_fields` list AND the canonical regex set in `${CLAUDE_PLUGIN_ROOT}/references/pii-policy.md` to the output: replace hits with the matching `[REDACTED:*]` marker. For the live source this is in ADDITION to the connector's mandatory secret-strip pass (cookies, localStorage/sessionStorage, JWT/Bearer, CSRF hidden fields, Authorization) - returning raw HTML is non-conformant and MUST be refused. This redaction is independent of any worker-level check; it runs on every operation's output, every time.
+Before printing ANY result, apply the contract's `forbidden_fields` list AND the canonical regex set in `<plugin-root>/references/pii-policy.md` to the output: replace hits with the matching `[REDACTED:*]` marker. For the live source this is in ADDITION to the connector's mandatory secret-strip pass (cookies, localStorage/sessionStorage, JWT/Bearer, CSRF hidden fields, Authorization) - returning raw HTML is non-conformant and MUST be refused. This redaction is independent of any worker-level check; it runs on every operation's output, every time.
 
 ## Step 6: Output contract
 Print the operation's result on stdout in the exact shape Step 4 lists (JSON, except `citation_anchor` which is a plain string). On failure, write a one-line diagnostic to stderr and exit non-zero. Do not print progress prose, banners, or commentary on stdout - callers (`extract`, `bin/adapter.sh`) parse stdout directly.
@@ -80,7 +83,7 @@ Print the operation's result on stdout in the exact shape Step 4 lists (JSON, ex
 - NEVER branch on which source this is. All source-specific behavior lives in `source-connector.md`; this skill is source-agnostic.
 - NEVER read, copy, write, or log `users.json` content or any cleartext account email - `account_check` returns a hash only (PII rule §7.5).
 - NEVER return raw HTML from the live source; the mandatory secret-strip pass must run before any write/print.
-- NEVER emit secrets, tokens, cookies, or PII on stdout or to any file; apply `references/pii-policy.md` redaction to every output.
+- NEVER emit secrets, tokens, cookies, or PII on stdout or to any file; apply `<plugin-root>/references/pii-policy.md` redaction to every output.
 - NEVER mutate `state.json` or move work-queue items - this skill only reads the source and prints a result. State and counters belong to `bin/state.sh` and the caller.
 - `UNNN`/`PNN` keys are a deterministic function of sorted uuids - never derive them from iteration order, file order, or positional index (M1).
 - If `source-connector.md` is missing → exit 2; if a required section is absent/malformed → exit 3 with the section named.

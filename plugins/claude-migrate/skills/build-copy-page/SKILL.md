@@ -5,12 +5,15 @@ allowed-tools: Bash, Read, Write, Glob
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 COPY-PAGE assembler. Runs ONCE at the `build-page` step (serial), AFTER `synthesize-project` and BEFORE any automation. Emits the dependable, zero-tooling deliverable: a self-contained HTML page the user opens locally to copy each migrated chat's brief (and each project's instructions) into the NEW account by hand. ALWAYS runs in BOTH `auto` and `copy-page` output modes - it is the reliable floor on which the optional browser sink is layered. One pass, then exit. No gates, no AskUserQuestion.
 
 # Preflight
 - Invoked by `run` only when `current_step == build-page`. Assumes `briefs/UNNN.brief.md` + `briefs/UNNN.name.txt` exist for every kept (non-`doc_only`) chat and `project/<PNN__slug>/instructions-{migration,steady}.md` exist for every kept project.
 - Node + Playwright are NOT needed to BUILD the page (they are needed only later by `verify-copy-page.cjs`). Do not block on them here.
-- Never mutate `state.json` outside `bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh`.
+- Never mutate `state.json` outside `bash <plugin-root>/bin/state.sh`.
 
 # Invocation
   /claude-migrate:build-copy-page <RUN_PATH>
@@ -22,9 +25,9 @@ Where `<RUN_PATH>` is `<cwd>/.planning/claude-migrate/<run>/`. The argument is q
 ## Step 1: Resolve inputs and thresholds
 ```bash
 RUN_PATH="$1"
-RUN=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .run)
-INLINE_CARD_LIMIT=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .profile.inline_card_limit)   # default 60
-INLINE_BYTE_LIMIT=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .profile.inline_byte_limit)   # default 1500000
+RUN=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .run)
+INLINE_CARD_LIMIT=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .profile.inline_card_limit)   # default 60
+INLINE_BYTE_LIMIT=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .profile.inline_byte_limit)   # default 1500000
 ```
 Read the bucket role -> display-label map from `<RUN_PATH>/config.yaml` (the four closed roles `GROUPED | STANDALONE | REFERENCE | DROP` each carry a human display label; DROP cards are NOT shown). Never hardcode a domain/group label; section headings use the config display labels only.
 
@@ -73,7 +76,7 @@ Compute card count `N` and total payload bytes `B`:
 - Otherwise -> LAZY: the `#data` blob omits `body` for every card; cards `fetch("payloads/<id>.json")` on demand. Both branches share the SAME page template and the SAME DOM contract; only the data shape differs.
 
 ## Step 5: Assemble out/index.html from the shipped template
-Read `${CLAUDE_PLUGIN_ROOT}/templates/copy-page.html.template` and produce `<RUN_PATH>/out/index.html` satisfying the PINNED §5.6 DOM/JS contract EXACTLY (this is what `verify-copy-page.cjs` depends on):
+Read `<plugin-root>/templates/copy-page.html.template` and produce `<RUN_PATH>/out/index.html` satisfying the PINNED §5.6 DOM/JS contract EXACTLY (this is what `verify-copy-page.cjs` depends on):
 
 - **Data block:** `<script id="data" type="application/json">…</script>`. Serialize the card array as JSON, then escape every closing-script sequence case-insensitively before injecting: replace `/<\/(script)/gi` with `<\/$1` (H-4). The page parses it via `JSON.parse(document.getElementById("data").textContent)` into `var DATA`. NEVER assign user content via `innerHTML`.
 - **Persistence key:** substitute `RUN` into `var KEY = "claudeMig.copied." + RUN + ".v1"`; localStorage stores `{id: epoch}` via `getMarks`/`setMarks`.
@@ -92,7 +95,7 @@ Write atomically (mktemp in `out/`, then mv).
 ## Step 6: Write out/README.md
 Produce `<RUN_PATH>/out/README.md` with:
 - A one-line purpose and the explicit instruction to serve the page over HTTP, NOT `file://` (clipboard fails under `file://`): "Run `python3 -m http.server` in this `out/` directory, then open the printed `http://localhost:8000/` URL."
-- The seed -> await-first-turn (bounded) -> rename law and the create-then-strip lifecycle, VERBATIM from `${CLAUDE_PLUGIN_ROOT}/references/auto-title-gotcha.md` (do not paraphrase; that file is the single source of truth).
+- The seed -> await-first-turn (bounded) -> rename law and the create-then-strip lifecycle, VERBATIM from `<plugin-root>/references/auto-title-gotcha.md` (do not paraphrase; that file is the single source of truth).
 - A short ordered manual-migration checklist: (1) create each project in the NEW account and paste its migration instructions; (2) for each chat card, open a new chat (in the matching project for GROUPED cards, standalone otherwise), paste the brief, send, wait for the first reply, then rename the chat to the card's name; (3) when all of a project's chats are seeded, paste that project's STEADY instructions to remove the OK-protocol line.
 
 ## Step 7: Write out/.gitignore
@@ -111,6 +114,6 @@ Do NOT advance `current_step` - `run` transitions to `verify-gate`. Print a conc
 - `out/payloads/<id>.json` `body` is byte-exact with the brief/instruction file - never trim, re-wrap, or re-encode it. The page's copied text must equal it byte-for-byte.
 - Choose inline vs lazy strictly by `inline_card_limit` AND `inline_byte_limit`; both branches share one template and one DOM contract (H-2).
 - Sections use `config.yaml` bucket display labels only - never a hardcoded domain, persona, group, menu, or client term. DROP cards are never rendered.
-- `out/README.md` MUST instruct `python3 -m http.server` (file:// clipboard caveat, H-5) and carry the seed->await->rename + create-then-strip protocol verbatim from `references/`.
+- `out/README.md` MUST instruct `python3 -m http.server` (file:// clipboard caveat, H-5) and carry the seed->await->rename + create-then-strip protocol verbatim from `<plugin-root>/references/`.
 - End every project's copy-page flow with a steady-state swap card so no project is left in migration mode (§7.1).
 - Write all outputs atomically via mktemp-in-same-dir then mv; never `$TMPDIR`. Never mutate `state.json` outside `bin/state.sh`. Never read a prior run's directory.

@@ -6,6 +6,9 @@ allowed-tools: Bash, Read, Write
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Verify one findings file. Never re-runs queries — checks internal consistency and cross-references against the topic spec and run-level schema dictionary.
 
 # Invocation
@@ -39,7 +42,7 @@ For each anchor in the findings file:
   `<RUN_PATH>/state/schemas.json`'s enumerate list AND the `<hex>` must be
   resolvable. Connector defines the resolver:
   ```bash
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <RUN_PATH> resolve_refs '{"anchor": "<the-anchor>"}'
+  bash <plugin-root>/bin/adapter.sh <RUN_PATH> resolve_refs '{"anchor": "<the-anchor>"}'
   ```
   Empty result OR error → FAIL with `fabricated-anchor: <anchor>`.
 - `[FILE:<path>:<line>]` — `path` must exist within the run's allowed
@@ -120,7 +123,7 @@ For every field name referenced in the findings' Queries executed section:
   NOT in schemas.json but IS in the topic's `Fields used`, call:
 
   ```bash
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <RUN_PATH> sample_schema <unit> 500
+  bash <plugin-root>/bin/adapter.sh <RUN_PATH> sample_schema <unit> 500
   ```
 
   with TWO determinism constraints the adapter MUST honor:

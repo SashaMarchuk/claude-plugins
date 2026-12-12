@@ -384,7 +384,7 @@ runtime/logic gaps only an adversarial pass reaches.
   worktree); factored into one shared helper used by both callers.
 - **F9: pretrust writes to the active account's `.claude.json`** (config-dir-aware), not always `$HOME`.
 - **F10: limits fail CLOSED** to UNKNOWN when `limits[]` percents are null/non-numeric.
-- **F11: guidance globs are repo-contained** — a `../` glob is flagged, not surfaced as authoritative.
+- **F11: guidance globs are repo-contained** — a `../` glob is flagged, not surfaced as authoritative. <!-- mb-allow-escape: example -->
 - **F12: run ids/tmux sessions/launcher dirs are project-scoped** (hash prefix) — two projects can't collide.
 - **F13: grill floor accepts synonym headers** (Goal / In scope / Definition of Done).
 - Tests 30 → 38 (H-30 decision layer, H-31..H-38 the fixes).

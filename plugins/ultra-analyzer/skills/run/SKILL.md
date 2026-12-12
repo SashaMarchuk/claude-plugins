@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write, Skill
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Pipeline controller. Reads state.json, determines next step, executes it, updates state. Stops at gates or on error. Never skips steps.
 
 # Invocation
@@ -22,10 +25,10 @@ If `run-name` omitted, look for `.planning/ultra-analyzer/<single-run>/` — if 
 
 ## Step 2: Read current state + profile
 ```bash
-CURRENT_STEP=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get $RUN_PATH .current_step)
-STATUS=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get $RUN_PATH .status)
-ULTRA_TIER=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get $RUN_PATH .profile.ultra_gate_tier)   # e.g. "--large"
-SYNTH_MODEL=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get $RUN_PATH .profile.synthesizer_model) # e.g. "opus"
+CURRENT_STEP=$(bash <plugin-root>/bin/state.sh get $RUN_PATH .current_step)
+STATUS=$(bash <plugin-root>/bin/state.sh get $RUN_PATH .status)
+ULTRA_TIER=$(bash <plugin-root>/bin/state.sh get $RUN_PATH .profile.ultra_gate_tier)   # e.g. "--large"
+SYNTH_MODEL=$(bash <plugin-root>/bin/state.sh get $RUN_PATH .profile.synthesizer_model) # e.g. "opus"
 ```
 The tier drives gate rigor. User can change mid-run with `/ultra-analyzer:set-profile`.
 
@@ -40,7 +43,7 @@ The tier drives gate rigor. User can change mid-run with `/ultra-analyzer:set-pr
 ### current_step == "pre-discover-gate"
 **This is GATE 1.** Invoke /ultra to validate config + seeds + connector.
 
-**Preflight: verify /ultra is installed.** Before invoking, confirm the `ultra` skill is available. Follow the detection + halt-message rules in `${CLAUDE_PLUGIN_ROOT}/references/ultra-dep-preflight.md` — that file is the single source of truth for the halt text; read it and print it verbatim to the user if the `ultra` skill is not available.
+**Preflight: verify /ultra is installed.** Before invoking, confirm the `ultra` skill is available. Follow the detection + halt-message rules in `<plugin-root>/references/ultra-dep-preflight.md` — that file is the single source of truth for the halt text; read it and print it verbatim to the user if the `ultra` skill is not available.
 
 Gate 1 cannot be bypassed. Failing the preflight sets `status = blocked` and does NOT advance state.
 
@@ -66,7 +69,7 @@ If successful, checkpoint, advance `current_step = "analyze"`, and tell user:
 ```
 ✓ Discover complete. N topics generated.
 Next: open 1-5 terminals and run:
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-terminal.sh <RUN_PATH>
+  bash <plugin-root>/bin/launch-terminal.sh <RUN_PATH>
 Or run /ultra-analyzer:run to start a single-terminal worker inline.
 ```
 
@@ -91,14 +94,14 @@ args: $ULTRA_TIER --task=analyzer-gate2-<run-name> Review findings corpus before
 - **PASS** → checkpoint, advance `current_step = "synthesize"`.
 - **FAIL with revise-list** → for each flagged topic basename, call:
   ```bash
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/requeue.sh $RUN_PATH <topic-basename> <reason-slug>
+  bash <plugin-root>/bin/requeue.sh $RUN_PATH <topic-basename> <reason-slug>
   ```
   This moves the topic from `done/` back to `pending/` with a retry tag, archives the prior findings + verdict under `state/requeue-archive/`, and decrements `counters.topics_done` and `counters.findings_passed` to keep state consistent. Do NOT advance. Set status = blocked. User must re-run workers, then re-run Gate 2.
 
 ### current_step == "synthesize"
 Invoke with the model declared by the active profile (usually Opus for large/xl, Sonnet for small/medium):
 ```
-claude --plugin-dir ${CLAUDE_PLUGIN_ROOT} --model $SYNTH_MODEL --print "/ultra-analyzer:synthesize-report <RUN_PATH>"
+claude --plugin-dir <plugin-root> --model $SYNTH_MODEL --print "/ultra-analyzer:synthesize-report <RUN_PATH>"
 ```
 Wait. Verify `synthesis/REPORT.md` exists and is non-trivial (>2KB). If ok, checkpoint, advance `current_step = "done"`, status = passed.
 
@@ -111,7 +114,7 @@ Print last error from run.log. Exit non-zero.
 ## Step 4: Always checkpoint
 After every state transition, run:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh checkpoint $RUN_PATH
+bash <plugin-root>/bin/state.sh checkpoint $RUN_PATH
 ```
 
 # Hard rules

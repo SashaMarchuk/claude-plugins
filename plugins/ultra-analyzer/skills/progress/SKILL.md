@@ -5,6 +5,9 @@ allowed-tools: Bash, Read
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Read-only. Display state.json nicely. No mutations.
 
 # Invocation
@@ -52,7 +55,7 @@ Next action:
 | pre-discover-gate | pending | /ultra-analyzer:run (will invoke /ultra Gate 1) |
 | pre-discover-gate | blocked | Edit config/seeds per remediation in validation/gate1-*.md, then /ultra-analyzer:run |
 | discover | running | Wait for discover to complete, then /ultra-analyzer:run |
-| analyze | running | Open terminals: bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-terminal.sh <RUN_PATH> |
+| analyze | running | Open terminals: bash <plugin-root>/bin/launch-terminal.sh <RUN_PATH> |
 | analyze | blocked | Low PASS rate. Inspect validation/findings/*.json for patterns. Fix worker or seeds. |
 | pre-synthesize-gate | pending | /ultra-analyzer:run (will invoke /ultra Gate 2) |
 | pre-synthesize-gate | blocked | Revise flagged topics per validation/gate2-*.md, re-run workers, then /ultra-analyzer:run |

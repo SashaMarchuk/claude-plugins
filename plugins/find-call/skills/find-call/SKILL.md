@@ -1,10 +1,12 @@
 ---
 name: find-call
-description: Pulls deep, cited context from the user's past Google Calendar meetings when they want to investigate, summarize, recall, or extract decisions/action-items from a past call. Reads the canonical "Meeting Resources" block (Transcription, Meeting Notes, Video, Parent Folder) that notes/transcription bots auto-append to event descriptions, plus optional transcripts (Sembly or any connected notetaker) in parallel; spawns sonnet sub-agents per matched call when transcript-depth is warranted. Uses whatever calendar/doc/transcript tools are available by default, configurable per source via ~/.claude/find-call/config.json. Resolves teammate names against the shared ~/.claude/shared/identity.json roster (same file /clickup and /g-event use). Read-only — never modifies Calendar/Drive/transcripts. Use when the user says things like "find the call about X", "summarize my call with <name>", "what did I commit to in the Y meeting", "recap the Z call", "what did <name> say about <topic>", "did we decide anything in the <project> meeting", "pull context from the <project> call", or otherwise references a past meeting with investigative intent. DO NOT trigger on: casual narration ("btw, in our call yesterday I told Tom..."), scheduling phrases ("set up a call with X" — that's /g-event), or generic summaries unrelated to a specific past call.
+description: "Pulls deep, cited context from the user's past Google Calendar meetings when they want to investigate, summarize, recall, or extract decisions/action-items from a past call. Reads the \"Meeting Resources\" block that notes bots append to events, plus optional transcripts (Sembly or any connected notetaker), and resolves teammate names against the shared identity roster. Read-only: never modifies Calendar/Drive/transcripts. Use when the user says things like \"find the call about X\", \"summarize my call with <name>\", \"what did I commit to in the Y meeting\", \"recap the Z call\", \"what did <name> say about <topic>\", \"did we decide anything in the <project> meeting\", \"pull context from the <project> call\", or otherwise references a past meeting with investigative intent. DO NOT trigger on: casual narration (\"btw, in our call yesterday I told Tom...\"), scheduling phrases (\"set up a call with X\" is /g-event), or generic summaries unrelated to a specific past call."
 user-invocable: false
 ---
 
 # /find-call — Call Investigation Skill
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
 
 You are helping the user pull deep, cited context from their past calls. Many calendars — especially those using a notes/transcription bot (e.g. notes.bot, Sembly, Fireflies, Otter) — have an automatically-appended **"Meeting Resources"** block in the calendar event description. The canonical block has up to 4 named links: **Transcription** (sometimes with sub-links like `This Call` and `Project Calls`), **Meeting Notes**, **Video**, **Parent Folder**.
 
@@ -266,7 +268,7 @@ On Yes → append to `references/aliases.md` (plugin-local) with `learned: <ISO 
 - **Never load a transcript directly into main context.** Always go through a sub-agent that returns ≤1500 tokens of cited summary.
 - **Never invent action items, decisions, or quotes.** If the source doesn't say it, you don't say it.
 - **Never auto-pick a match when scores are close** (top/second ratio ≤ 1.5×) — disambiguate via AskUserQuestion.
-- **Never write to `~/.claude/shared/identity.json`** (or `g-event/config.json` — including the legacy `gevent/config.json` — or `clickup/config.json`). This skill is a read-only consumer of shared/other-plugin state; `/clickup` and `/g-event` own those writes. The ONLY file this skill ever writes is its own `~/.claude/find-call/config.json`, and ONLY via the `--config` wizard through `scripts/config_io.py`.
+- **Never write to `~/.claude/shared/identity.json`** (or `g-event/config.json` — including the legacy `gevent/config.json` — or `clickup/config.json`). This skill is a read-only consumer of shared/other-plugin state; `/clickup` and `/g-event` own those writes. The ONLY file this skill ever writes is its own `~/.claude/find-call/config.json`, and ONLY via the `--config` wizard through `<plugin-root>/scripts/config_io.py`.
 
 ## Examples
 

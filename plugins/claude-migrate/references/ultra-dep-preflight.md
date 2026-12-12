@@ -2,7 +2,7 @@
 
 ## Purpose
 `claude-migrate` hard-depends on the companion `ultra` plugin. It invokes
-`/ultra:run` at three machine validation gates inside `skills/run/SKILL.md`
+`/ultra:run` at three machine validation gates inside `skills/migrate-run/SKILL.md`
 (GATE 1 pre-split, GATE 2 verify, GATE 3 pre-apply). Without `ultra` installed,
 runs cannot pass any gate and the migration cannot complete.
 
@@ -60,8 +60,8 @@ on success, clears the block and continues from the recorded `current_step`.
 
 ## Maintenance note
 This file is the single source of truth for the `ultra` dependency-preflight halt.
-Skills that reference it: `skills/init/SKILL.md` (first-touch pointer, before any
-setup work), `skills/run/SKILL.md` (GATE 1 pre-split), `skills/resume/SKILL.md`
-(re-check on resume), `skills/help/SKILL.md` (first-touch pointer). When editing the
+Skills that reference it: `skills/migrate-init/SKILL.md` (first-touch pointer, before any
+setup work), `skills/migrate-run/SKILL.md` (GATE 1 pre-split), `skills/resume/SKILL.md`
+(re-check on resume), `skills/migrate-help/SKILL.md` (first-touch pointer). When editing the
 halt message, edit HERE; those SKILL.md files link to this file rather than
 duplicating text.

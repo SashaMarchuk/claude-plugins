@@ -11,6 +11,7 @@
       "./plugins/clickup/skills",
       "./plugins/find-call/skills",
       "./plugins/g-event/skills",
+      "./plugins/harness/skills",
       "./plugins/home-todo/skills",
       "./plugins/ig-dm-export-analyzer/skills",
       "./plugins/interview-handoff/skills",

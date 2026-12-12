@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write, Skill
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 SPLIT worker. One serial pass over the source: enumerate units, normalize each chat, materialize the
 per-project skeleton, seed the preflight queue, then exit. No internal loop, no scoring, no grouping -
 value/bucket decisions belong to `preflight-value` and `confirm`. This step is SERIAL by contract (single
@@ -12,12 +15,12 @@ parse); never fan out. Reads only the source the run points at; writes only unde
 
 # Preflight
 - The `ultra` plugin must be installed. If it is not, print the verbatim halt from
-  `${CLAUDE_PLUGIN_ROOT}/references/ultra-dep-preflight.md`, set `status=blocked`, and do NOT advance.
+  `<plugin-root>/references/ultra-dep-preflight.md`, set `status=blocked`, and do NOT advance.
 - GATE 1 (`pre-split-gate`) MUST already be `PASS` - `state.sh` refuses to set `current_step=split`
   otherwise (exit 8). This skill is reached only after `run` advanced the step, so the gate is satisfied;
   do not re-run the gate here.
 - The active SOURCE contract lives at `<RUN_PATH>/source-connector.md`. All source reads go through the
-  universal `source` skill via `bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <RUN_PATH> <op> [args]` - this
+  universal `source` skill via `bash <plugin-root>/bin/adapter.sh <RUN_PATH> <op> [args]` - this
   skill knows NOTHING about the specific source format.
 
 # Invocation
@@ -36,8 +39,8 @@ not resolve to a directory containing `state.json`, exit non-zero without writin
 ## Step 1: Resolve run path + read state
 ```bash
 RUN_PATH="<stripped absolute run path>"
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .current_step   # MUST be "split"
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .input.mode     # export | live
+bash <plugin-root>/bin/state.sh get "$RUN_PATH" .current_step   # MUST be "split"
+bash <plugin-root>/bin/state.sh get "$RUN_PATH" .input.mode     # export | live
 ```
 If `current_step != split`, exit non-zero - the controller is out of order. Read `<RUN_PATH>/config.yaml`
 only for non-branching settings; the pipeline NEVER branches on `input.mode` - mode lives entirely in
@@ -45,19 +48,19 @@ only for non-branching settings; the pipeline NEVER branches on `input.mode` - m
 
 ## Step 2: Enumerate units (deterministic UNNN assignment)
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh "$RUN_PATH" enumerate
+bash <plugin-root>/bin/adapter.sh "$RUN_PATH" enumerate
 ```
 `enumerate` returns a JSON array of unit **uuids** (NOT positional indices). The `source` skill sorts the
 uuids ascending and assigns `UNNN` by that order (M1) - identical across export/live and across
 re-extractions. Record `chats_total = len(uuids)`:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .counters.chats_total <N>
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .counters.chats_total <N>
 ```
 
 ## Step 3: Extract + normalize each unit (serial)
 For each uuid, in sorted order, with its assigned `UNNN`:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh "$RUN_PATH" extract_unit '<uuid>'
+bash <plugin-root>/bin/adapter.sh "$RUN_PATH" extract_unit '<uuid>'
 ```
 `extract_unit` returns the normalized shape
 `{idx,uuid,name,created_at,messages:[{sender,text}],attachments_text,image_refs,raw_token_est}` per the
@@ -74,12 +77,12 @@ location is its state - a file in `units/pending/` IS a pending unit.
 secret-strip pass (cookies, localStorage/sessionStorage, JWT/Bearer, CSRF hidden fields, Authorization →
 `[REDACTED:*]`) after every extraction and BEFORE returning. A raw-HTML return is non-conformant: if any
 unit body still contains a token/cookie/auth pattern from
-`${CLAUDE_PLUGIN_ROOT}/references/pii-policy.md`, REFUSE the unit - do not write it, exit non-zero, and let
+`<plugin-root>/references/pii-policy.md`, REFUSE the unit - do not write it, exit non-zero, and let
 `health`/the controller surface the connector defect. The controller does not accept un-stripped content.
 
 ## Step 4: Extract the per-project skeleton
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh "$RUN_PATH" extract_projects
+bash <plugin-root>/bin/adapter.sh "$RUN_PATH" extract_projects
 ```
 Returns `[{pid_uuid,name,prompt_template,knowledge_docs:[{filename,content}],is_starter}]`, sorted by uuid
 → `PNN`. For each project (sorted), keyed by stable `PNN__slug`:
@@ -92,15 +95,15 @@ Returns `[{pid_uuid,name,prompt_template,knowledge_docs:[{filename,content}],is_
 
 Record the project counters:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .counters.projects_total <P>
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .counters.projects_pending <P>
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .counters.projects_total <P>
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .counters.projects_pending <P>
 ```
 (Invariant `projects_total == projects_pending + projects_created` holds; `projects_created` stays 0.)
 
 ## Step 5: Capture the chat→project reference (no FK = standalone)
 For each uuid:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh "$RUN_PATH" unit_project_ref '<uuid>'
+bash <plugin-root>/bin/adapter.sh "$RUN_PATH" unit_project_ref '<uuid>'
 ```
 The connector owns whether a real join key exists. Export returns `null` (export has no FK). A non-null
 `project_uuid` is a CANDIDATE only - it is recorded for `confirm` to surface, never auto-applied. The
@@ -110,20 +113,20 @@ NOT emit `GROUPED`.
 
 ## Step 6: Capture the source-account hash (sanity only - never PII)
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh "$RUN_PATH" account_check
+bash <plugin-root>/bin/adapter.sh "$RUN_PATH" account_check
 ```
 Returns `{verified_account_email_hash}` (SHA-256). Persist it as the hash only:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .input.source_account_email_hash '"<hash>"'
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .input.source_account_email_hash '"<hash>"'
 ```
 NEVER write, copy, or log the clear email/phone. `users.json` is read by the connector for `account_check`
 ONLY - it is never copied into `source/` or any output (PII guard, per
-`${CLAUDE_PLUGIN_ROOT}/references/pii-policy.md`).
+`<plugin-root>/references/pii-policy.md`).
 
 ## Step 7: Seed the preflight queue counters
 The preflight queue is sized to `chats_total`: every unit in `units/pending/` is pending preflight.
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .counters.preflight_pending <N>
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .counters.preflight_pending <N>
 ```
 (`preflight_in_progress`, `preflight_done`, `preflight_failed` stay 0; the sum invariant
 `chats_total == preflight_pending + preflight_in_progress + preflight_done + preflight_failed` holds.)
@@ -131,7 +134,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .counters.preflight_pend
 
 ## Step 8: Checkpoint + report
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh checkpoint "$RUN_PATH"
+bash <plugin-root>/bin/state.sh checkpoint "$RUN_PATH"
 ```
 Print a concise summary: `N units written to units/pending/`, `P projects staged (S starters dropped)`,
 `source hash captured`. Do NOT advance `current_step` - that is the controller's job. Exit cleanly so `run`
@@ -147,5 +150,5 @@ can advance to `preflight`.
 - Never write per-project `instructions-*.md` here (synthesize owns them) and never create a project with
   zero assigned kept chats.
 - Never read prior runs or any directory outside the pointed-at source and this `<run>/` (isolation).
-- Never mutate `state.json` except through `${CLAUDE_PLUGIN_ROOT}/bin/state.sh`.
+- Never mutate `state.json` except through `<plugin-root>/bin/state.sh`.
 - Never use a flat `project/instructions-*.md` - every project artifact is keyed by `PNN__slug` (C1).

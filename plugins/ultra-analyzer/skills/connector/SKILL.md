@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write, Glob, Grep, WebFetch, WebSearch
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Universal source connector executor. NOT hardcoded to any source type. Reads the run's `connector.md` spec and follows its instructions for the requested operation.
 
 # Invocation
@@ -18,11 +21,11 @@ Called primarily by `bin/adapter.sh` (dispatch from pipeline stages). Can also b
 
 ## Step 1: Locate connector spec
 Resolve `<run-path>/connector.md`. If missing:
-- Print: "No connector.md found at <run-path>. Run `/ultra-analyzer:connector-init <run-path>` to generate one interactively, or copy a template from `${CLAUDE_PLUGIN_ROOT}/templates/connectors/<type>.md` to `<run-path>/connector.md`."
+- Print: "No connector.md found at <run-path>. Run `/ultra-analyzer:connector-init <run-path>` to generate one interactively, or copy a template from `<plugin-root>/templates/connectors/<type>.md` to `<run-path>/connector.md`."
 - Exit 2.
 
 ## Step 2: Parse the connector spec
-`connector.md` is a markdown file with the following required sections (see `${CLAUDE_PLUGIN_ROOT}/templates/connectors/` for examples):
+`connector.md` is a markdown file with the following required sections (see `<plugin-root>/templates/connectors/` for examples):
 
 ```markdown
 # Connector: <short-name>

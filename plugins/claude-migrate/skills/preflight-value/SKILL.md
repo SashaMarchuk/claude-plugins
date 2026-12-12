@@ -6,6 +6,9 @@ allowed-tools: Bash, Read, Write
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 VALUE-SCAN worker. One chat unit, then exit. No internal loop. Emit a cheap, categorical judgment of
 whether a chat is worth migrating; never decide grouping, never compute cost. The deterministic
 `est_tokens` is the parser's job (H2), the GROUPED-vs-STANDALONE decision is the user's at `confirm` (C2),
@@ -32,7 +35,7 @@ human/assistant turns (canonical text only - `thinking`/`tool_use`/`tool_result`
 
 `UNNN` = the numeric prefix of the basename. `RUN_PATH` = the ancestor of the `units/in-progress/` dir.
 
-If the file is malformed or unreadable → `bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <unit> requeue malformed`
+If the file is malformed or unreadable → `bash <plugin-root>/bin/release.sh <unit> requeue malformed`
 and exit.
 
 ## Step 2: Score the chat (categorical only)
@@ -77,8 +80,8 @@ field separately - do not touch or overwrite it; only set the categorical keys a
 The unit advances to `done` regardless of `bucket` (a DROP is a successful score, not a failure; DROP units
 are moved to `units/dropped/` later at the filter-gate, never here):
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <unit> done
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc <RUN_PATH> .counters.preflight_done
+bash <plugin-root>/bin/release.sh <unit> done
+bash <plugin-root>/bin/state.sh inc <RUN_PATH> .counters.preflight_done
 ```
 `release.sh done` moves the unit `in-progress/ → done/`, decrements `preflight_in_progress`, and appends a
 pre-redacted JSONL line to `run.log`. The `kept`/`dropped` counters are NOT touched here - they are set at
@@ -99,4 +102,4 @@ One unit scored, then exit. No loop, no next unit, no gate.
 - NEVER trust the title as identity - score from content; an empty body with a meaningful name is a
   low-confidence KEEP candidate, not an automatic DROP.
 - Score exactly ONE unit, then exit - no internal loop, never invoke `/ultra`, never assume prior context.
-- Never mutate `state.json` except through `${CLAUDE_PLUGIN_ROOT}/bin/state.sh`.
+- Never mutate `state.json` except through `<plugin-root>/bin/state.sh`.

@@ -1,10 +1,14 @@
 ---
-name: progress
+name: migrate-progress
 description: (beta) Read-only status dashboard for a migration run. Reads state.json plus the queue dirs and prints the current pipeline step, counters, gate verdicts, and the single next action. Never mutates anything. Use when the user types /claude-migrate:progress, or says "where is my migration", "status of the migration run", "what step am I on", "how many chats are done".
 allowed-tools: Bash, Read
+user-invocable: false
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Read-only. Render `state.json` plus a live scan of the work-queue directories into a compact, scannable status block, then state the single next action. This skill NEVER writes to `state.json`, the queue dirs, or anything else. It is safe to run at any moment, including mid-wave while workers are claiming units.
 
 # Invocation
@@ -77,9 +81,9 @@ Show only the queues that apply to the run: the `seed`/`projects` lines and the 
 | pre-split-gate | running/pending | `/claude-migrate:run <run>` - it invokes /ultra Gate 1 (export readable, counts sane, connectors coherent, users.json not copied). |
 | pre-split-gate | blocked | Gate 1 FAIL. Read `<RUN_PATH>/validation/gate1-*.md`, fix config/connectors/source, then `/claude-migrate:run <run>`. |
 | split | running | Parsing the source. When done, `/claude-migrate:run <run>` advances to preflight. |
-| preflight | running | Open up to `profile.parallelism` terminals: `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <RUN_PATH> preflight`. Re-run progress to watch the queue drain. |
+| preflight | running | Open up to `profile.parallelism` terminals: `bash <plugin-root>/bin/launch-worker.sh <RUN_PATH> preflight`. Re-run progress to watch the queue drain. |
 | filter-gate | blocked | Confirm what migrates: `/claude-migrate:confirm <run>` (KEEP/REFERENCE/DROP split, naming, onboarding, memories, cost). |
-| distill | running | Open terminals: `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <RUN_PATH> distill`. Watch distill counters drain. |
+| distill | running | Open terminals: `bash <plugin-root>/bin/launch-worker.sh <RUN_PATH> distill`. Watch distill counters drain. |
 | synthesize | running | Building per-project instructions. Then `/claude-migrate:run <run>`. |
 | build-page | running | Assembling the copy page. Then `/claude-migrate:run <run>`. |
 | verify-gate | running/pending | `/claude-migrate:run <run>` - it runs /ultra Gate 2 plus the headless byte-exact copy-page verify. |

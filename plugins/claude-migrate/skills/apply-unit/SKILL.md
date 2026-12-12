@@ -1,10 +1,13 @@
 ---
 name: apply-unit
-description: (beta) Seed ONE chat into the destination account in-session via the SINK: create-project-if-needed, open a new chat, paste the brief, await the first turn (bounded by ok_wait_ms), then rename. Write-ahead seed/UNNN.json is the sole resume authority; apply/UNNN.result.json is a report. Resume-aware. Invoked via the Skill tool by run/resume during the `apply` step. Self-contained - no conversation history assumed.
+description: "(beta) Seed ONE chat into the destination account in-session via the SINK: create-project-if-needed, open a new chat, paste the brief, await the first turn (bounded by ok_wait_ms), then rename. Write-ahead seed/UNNN.json is the sole resume authority; apply/UNNN.result.json is a report. Resume-aware. Invoked via the Skill tool by run/resume during the `apply` step. Self-contained - no conversation history assumed."
 allowed-tools: Bash, Read, Write, Skill
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 SINK worker for ONE chat, run IN the user's interactive session so it holds the MCP browser connection
 (UX H-6). It seeds a single unit then exits; the serial loop lives in `run`/`resume`. The non-negotiable
 order is `seed → await first turn → rename` (the claude.ai auto-title fires after the first reply, so
@@ -16,10 +19,10 @@ renaming earlier loses the name). Write-ahead state makes a crash recoverable wi
 - GATE 3 (`pre-apply`) MUST be `PASS` and `output.mode == "browser"` with `output.browser.authed == true`.
   This skill is reached only after `run` advanced to `apply`, so these hold; do not re-run the gate.
 - All UI operations go through the universal `sink` skill via
-  `bash ${CLAUDE_PLUGIN_ROOT}/bin/sink-adapter.sh <RUN_PATH> <op> [args]`. This skill knows NOTHING about
+  `bash <plugin-root>/bin/sink-adapter.sh <RUN_PATH> <op> [args]`. This skill knows NOTHING about
   claude.ai selectors - they live in `<RUN_PATH>/selectors.json` and are read by the `sink` connector.
-- The await/rename law is the single source in `${CLAUDE_PLUGIN_ROOT}/references/auto-title-gotcha.md`;
-  the login/identity guard is `${CLAUDE_PLUGIN_ROOT}/references/login-policy.md`.
+- The await/rename law is the single source in `<plugin-root>/references/auto-title-gotcha.md`;
+  the login/identity guard is `<plugin-root>/references/login-policy.md`.
 
 # Invocation
   /claude-migrate:apply-unit <absolute-path-to-claimed-seed-item>
@@ -57,7 +60,7 @@ global lock). `create_project` PROBES the destination for an existing project of
 ADOPTS it if found (idempotent across re-runs), else creates it and sets the MIGRATION instruction variant
 (`instructions_mode=migration`):
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/sink-adapter.sh "$RUN_PATH" create_project \
+bash <plugin-root>/bin/sink-adapter.sh "$RUN_PATH" create_project \
   '{"name":"<project name>","instructions_migration":"<path to instructions-migration.md>"}'
 ```
 On `adopted:false` (a real create), increment `projects_created` (preserving
@@ -66,7 +69,7 @@ project - the chat is top-level.
 
 ## Step 2.5: Dedupe probe (ONLY when resuming an `opened` item) - C-2
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/sink-adapter.sh "$RUN_PATH" dedupe_probe \
+bash <plugin-root>/bin/sink-adapter.sh "$RUN_PATH" dedupe_probe \
   '{"brief_opening_normalized":"<normalized first line of the brief>","project_handle":"<handle or null>"}'
 ```
 - `{exists:true, dest_chat_url}` → ADOPT it: atomically set `status=seeded` + `dest_chat_url`; do NOT
@@ -79,7 +82,7 @@ Read the brief body from `brief_path`.
    precede any submit so a crash leaves an `opened` (re-probe) marker, never a silent duplicate.
 2. Open the chat: in-project new chat for `GROUPED`, top-level new chat for `STANDALONE`/`REFERENCE`:
    ```bash
-   bash ${CLAUDE_PLUGIN_ROOT}/bin/sink-adapter.sh "$RUN_PATH" seed_unit \
+   bash <plugin-root>/bin/sink-adapter.sh "$RUN_PATH" seed_unit \
      '{"brief":"<brief body>","target_name":"<target_name>","project_handle":"<handle or null>"}'
    ```
    `seed_unit` PASTES the brief (never types char-by-char) and submits; it verifies the project is in
@@ -92,7 +95,7 @@ Read the brief body from `brief_path`.
 
 ## Step 4: Await the first turn (bounded - C-1)
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/sink-adapter.sh "$RUN_PATH" finalize_unit \
+bash <plugin-root>/bin/sink-adapter.sh "$RUN_PATH" finalize_unit \
   '{"dest_chat_url":"<url>","target_name":"<target_name>"}'
 ```
 The await condition is **"first assistant turn rendered"**, bounded by `ok_wait_ms` (default 45000) - the
@@ -112,14 +115,14 @@ is a no-op there.)
 Write `<RUN_PATH>/apply/UNNN.result.json` (REPORT ONLY - not resume authority) summarizing
 `{idx, bucket, dest_chat_url, ok_protocol_miss, attempts, status}`. Then:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" "<seed file>.status" '"done"'   # via the seed-file writer
-bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <item> done
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc <RUN_PATH> .counters.seed_done
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" "<seed file>.status" '"done"'   # via the seed-file writer
+bash <plugin-root>/bin/release.sh <item> done
+bash <plugin-root>/bin/state.sh inc <RUN_PATH> .counters.seed_done
 ```
 `release.sh done` moves `seed/in-progress/UNNN.json → seed/done/`, decrements `seed_in_progress`, and
 appends a pre-redacted JSONL `run.log` line (preserving `seeded_units == seed_pending + seed_in_progress +
 seed_done + seed_failed`). A `rate_limited` outcome → release back to `pending` (re-claimable, backoff),
-NEVER `failed` (M-7). All `last_error`/`reason` strings pass the `references/pii-policy.md` `[REDACTED:*]`
+NEVER `failed` (M-7). All `last_error`/`reason` strings pass the `<plugin-root>/references/pii-policy.md` `[REDACTED:*]`
 set before any write.
 
 ## Step 7: Exit cleanly
@@ -136,10 +139,10 @@ and the kept==0 message are NOT this skill's job - they belong to the controller
   confirmation only. Non-bare-OK reply → `ok_protocol_miss=true`, STILL rename. Timeout → stay `seeded`
   (never `failed`).
 - Run IN-SESSION (never `--print`); seed exactly ONE unit, then exit - the serial loop lives in run/resume.
-- NEVER automate login or credentials/2FA/captcha (`references/login-policy.md`); a not-authed/lost browser
+- NEVER automate login or credentials/2FA/captcha (`<plugin-root>/references/login-policy.md`); a not-authed/lost browser
   surfaces to the controller's block/breaker, not here.
 - `rate_limited` → back to `pending` with backoff, NEVER `failed`.
 - DROP never enters the seed queue; `doc_only` units are never seeded (counted under `doc_only_units`).
 - All `last_error`/`reason` strings are `[REDACTED:*]`-filtered before any write to `run.log`/`*.json`;
   per-attempt screenshots stay OFF unless `capture_screenshots` is on (C-3).
-- Never mutate `state.json` except through `${CLAUDE_PLUGIN_ROOT}/bin/state.sh`.
+- Never mutate `state.json` except through `<plugin-root>/bin/state.sh`.

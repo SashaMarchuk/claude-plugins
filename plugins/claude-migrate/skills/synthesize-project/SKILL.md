@@ -6,12 +6,15 @@ allowed-tools: Bash, Read, Write, Glob
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 PROJECT SYNTHESIS builder. Runs ONCE at the `synthesize` step (serial), AFTER `confirm` has captured the chat-to-project assignment map. For EACH destination project that has at least one kept chat assigned to it, emit two Custom-Instruction variants and copy its knowledge docs. Read the confirmed assignment map; never re-derive it. A project with zero kept chats is logged and skipped - never created. One pass, then exit. No internal loop, no gates, no AskUserQuestion.
 
 # Preflight
 - This skill is invoked by `run` only after `current_step == synthesize`. It assumes `bin/parse-export.cjs` (via `extract`) has already written the per-project source artifacts under `<RUN_PATH>/project/<PNN__slug>/` and that `confirm` has persisted `decisions.project_assignment`.
 - Node + Playwright are NOT required for this step (no browser). The `ultra` dependency is enforced upstream by `init`/`run`; do not re-check it here.
-- Never mutate `state.json` outside `bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh`.
+- Never mutate `state.json` outside `bash <plugin-root>/bin/state.sh`.
 
 # Invocation
   /claude-migrate:synthesize-project <RUN_PATH>
@@ -24,9 +27,9 @@ Where `<RUN_PATH>` is the absolute path `<cwd>/.planning/claude-migrate/<run>/`.
 Read, do not mutate:
 ```bash
 RUN_PATH="$1"
-ASSIGN=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .decisions.project_assignment)   # { "UNNN": "PNN__slug" | null }
-ONBOARD=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .decisions.onboarding_ok_protocol) # ok-then-strip | strip-myself | none
-PROJECTS_TOTAL=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .counters.projects_total)
+ASSIGN=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .decisions.project_assignment)   # { "UNNN": "PNN__slug" | null }
+ONBOARD=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .decisions.onboarding_ok_protocol) # ok-then-strip | strip-myself | none
+PROJECTS_TOTAL=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .counters.projects_total)
 ```
 Enumerate source projects deterministically (sorted-uuid `PNN` order, M1):
 ```bash
@@ -73,8 +76,8 @@ WORKING="$PROMPT"
 ```
 
 Pick the template by `onboarding_ok_protocol`:
-- `onboarding_ok_protocol == "ok-then-strip"` -> migration variant carries the OK-protocol section, so fill `${CLAUDE_PLUGIN_ROOT}/templates/instructions/project-instructions-migration.md`.
-- `onboarding_ok_protocol == "strip-myself"` or `"none"` -> the migration variant has NO OK-protocol clause, so it equals the steady variant; fill `${CLAUDE_PLUGIN_ROOT}/templates/instructions/project-instructions-steady.md` for BOTH files (still emit both so downstream invariants hold).
+- `onboarding_ok_protocol == "ok-then-strip"` -> migration variant carries the OK-protocol section, so fill `<plugin-root>/templates/instructions/project-instructions-migration.md`.
+- `onboarding_ok_protocol == "strip-myself"` or `"none"` -> the migration variant has NO OK-protocol clause, so it equals the steady variant; fill `<plugin-root>/templates/instructions/project-instructions-steady.md` for BOTH files (still emit both so downstream invariants hold).
 
 Fill the chosen template into `instructions-migration.md`:
 1. Read the shipped template file verbatim.
@@ -85,7 +88,7 @@ Fill the chosen template into `instructions-migration.md`:
 The migration template's section order is OK-protocol onboarding BEFORE `## Working instructions` - preserve it exactly; never reorder. The OK-protocol section (domain-neutral, the create-then-strip first-message contract) is the single behavioral difference between the two variants, and it ships only in the migration template. Never embed a domain, persona, menu, client, or group name - those come only from the source `prompt_template` text the user wrote (carried in `$WORKING`).
 
 ## Step 5: Build instructions-steady.md
-Fill `${CLAUDE_PLUGIN_ROOT}/templates/instructions/project-instructions-steady.md` into `<RUN_PATH>/project/<PNN__slug>/instructions-steady.md` for EVERY kept project, regardless of `onboarding_ok_protocol`. Use the SAME `$NAME` and `$WORKING` values resolved in Step 4, and the SAME fill procedure: strip the leading copy-first banner line and the `<!-- ... -->` fill-rules comment block, then substitute `{{PROJECT_NAME}}` and `{{WORKING_INSTRUCTIONS}}` literally. The steady template has only `## Working instructions` (no OK-protocol section) - it is the steady-state Custom Instructions after seeding completes. This is the file `finalize_run` swaps to (browser) or the trailing "swap to steady-state" card points at (copy-page). Both files MUST exist for every kept project - the `projects_created == projects_finalized` invariant and GATE 3 depend on both variants existing.
+Fill `<plugin-root>/templates/instructions/project-instructions-steady.md` into `<RUN_PATH>/project/<PNN__slug>/instructions-steady.md` for EVERY kept project, regardless of `onboarding_ok_protocol`. Use the SAME `$NAME` and `$WORKING` values resolved in Step 4, and the SAME fill procedure: strip the leading copy-first banner line and the `<!-- ... -->` fill-rules comment block, then substitute `{{PROJECT_NAME}}` and `{{WORKING_INSTRUCTIONS}}` literally. The steady template has only `## Working instructions` (no OK-protocol section) - it is the steady-state Custom Instructions after seeding completes. This is the file `finalize_run` swaps to (browser) or the trailing "swap to steady-state" card points at (copy-page). Both files MUST exist for every kept project - the `projects_created == projects_finalized` invariant and GATE 3 depend on both variants existing.
 
 Fill + write atomically (mktemp in the SAME dir, then mv). The `fill_template` helper drops the banner + fill-rules comment and substitutes the two tokens with a LITERAL `index`/`substr` splice (never `sub`/`gsub`), so values containing `&`, `\`, or `/` are inserted byte-for-byte and never interpreted as regex or replacement-field metacharacters. The two values are passed via FILES (read with `getline`), not `-v` - BSD/macOS awk rejects an embedded newline in a `-v` assignment, and a multi-line `prompt_template` is common:
 ```bash
@@ -113,7 +116,7 @@ fill_template() {
     }
   ' "$1" > "$2"
 }
-TPL="${CLAUDE_PLUGIN_ROOT}/templates/instructions"
+TPL="<plugin-root>/templates/instructions"
 # Migration variant: OK-protocol template only when ok-then-strip; else the steady template.
 [ "$ONBOARD" = "ok-then-strip" ] && mig_tpl="$TPL/project-instructions-migration.md" || mig_tpl="$TPL/project-instructions-steady.md"
 
@@ -135,8 +138,8 @@ mkdir -p "$RUN_PATH/project/$pnn/knowledge"
 After both instruction files are written and `knowledge/` is verified, release the per-project lock and bump the created counter once per kept project:
 ```bash
 rmdir "$lockd" 2>/dev/null; trap - EXIT
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc "$RUN_PATH" .counters.projects_created
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh dec "$RUN_PATH" .counters.projects_pending
+bash <plugin-root>/bin/state.sh inc "$RUN_PATH" .counters.projects_created
+bash <plugin-root>/bin/state.sh dec "$RUN_PATH" .counters.projects_pending
 ```
 `projects_created` here counts destination projects whose instruction artifacts are READY (the browser sink's `create_project`/`finalize_run` later sets `projects_finalized`; copy-page mode treats the trailing swap card as the finalize equivalent). Preserve the §3.3 invariant `projects_total == projects_pending + projects_created`.
 

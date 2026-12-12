@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write, Glob
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Persist a human-readable pause memo. Useful when taking a break mid-run, switching to a different project, or handing off to a colleague.
 
 # Invocation
@@ -15,7 +18,7 @@ Persist a human-readable pause memo. Useful when taking a break mid-run, switchi
 ## Step 1: Locate run (standard rules)
 
 ## Step 2: Snapshot state
-- Call `bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh checkpoint <run-path>` to create a state.json snapshot.
+- Call `bash <plugin-root>/bin/state.sh checkpoint <run-path>` to create a state.json snapshot.
 - Capture timestamp.
 
 ## Step 3: Gather context

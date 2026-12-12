@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write, Glob, Skill
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 TOPIC ANALYZER worker. One topic, then exit. No internal loop.
 
 # Invocation
@@ -31,7 +34,7 @@ If malformed → `release.sh <topic> requeue malformed` and exit.
 
 ## Step 2: Resolve run path and adapter
 RUN_PATH = ancestor of the in-progress/ dir.
-Read `<RUN_PATH>/config.yaml` for source.type. All source operations go through `bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <RUN_PATH> <op> <args>`.
+Read `<RUN_PATH>/config.yaml` for source.type. All source operations go through `bash <plugin-root>/bin/adapter.sh <RUN_PATH> <op> <args>`.
 
 ## Step 3: Forbidden-field preflight
 For each Query in the topic:
@@ -50,7 +53,7 @@ For each Query in the topic:
 ## Step 4: Execute queries
 For each query:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <RUN_PATH> execute_query '<query-spec>'
+bash <plugin-root>/bin/adapter.sh <RUN_PATH> execute_query '<query-spec>'
 ```
 Respect per-complexity budget from the topic:
 - S: max 3 queries, max 500 docs, max 5 min
@@ -64,7 +67,7 @@ If adapter errors twice consecutively on the same query → release requeue with
 ## Step 5: Resolve references
 If the query result contains cross-references (IDs, paths, URLs), call:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <RUN_PATH> resolve_refs '<raw-result-json>'
+bash <plugin-root>/bin/adapter.sh <RUN_PATH> resolve_refs '<raw-result-json>'
 ```
 Workers must never perform ref-chasing themselves — adapter handles it.
 
@@ -136,7 +139,7 @@ if [[ "$VALIDATOR_MODEL" == "$model" ]]; then
   echo "[analyze-unit] WARN: profile declared validator_model == worker_model ($model); falling back to $VALIDATOR_MODEL" >&2
 fi
 
-claude --plugin-dir ${CLAUDE_PLUGIN_ROOT} --model "$VALIDATOR_MODEL" --print "/ultra-analyzer:validate-finding <RUN_PATH>/findings/TNNN.md"
+claude --plugin-dir <plugin-root> --model "$VALIDATOR_MODEL" --print "/ultra-analyzer:validate-finding <RUN_PATH>/findings/TNNN.md"
 ```
 
 Wait for the validator to write `<RUN_PATH>/validation/findings/TNNN.json` with PASS or FAIL.
@@ -146,19 +149,19 @@ Read validator verdict. Extract retry count from topic filename (count of `__ret
 
 - **PASS**:
   ```bash
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <topic> done
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc <RUN_PATH> .counters.findings_passed
+  bash <plugin-root>/bin/release.sh <topic> done
+  bash <plugin-root>/bin/state.sh inc <RUN_PATH> .counters.findings_passed
   ```
 - **FAIL**:
   - If retry count < 3:
     ```bash
-    bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <topic> requeue <reason-from-validator>
+    bash <plugin-root>/bin/release.sh <topic> requeue <reason-from-validator>
     ```
     (findings_passed NOT incremented; topic returns to pending/ for another attempt)
   - If retry count >= 3:
     ```bash
-    bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh <topic> failed
-    bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh inc <RUN_PATH> .counters.findings_failed
+    bash <plugin-root>/bin/release.sh <topic> failed
+    bash <plugin-root>/bin/state.sh inc <RUN_PATH> .counters.findings_failed
     ```
 
 ## Step 10: Append to run.log

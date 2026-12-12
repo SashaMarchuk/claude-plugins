@@ -1,14 +1,18 @@
 ---
-name: help
-description: (beta) The claude-migrate command guide: the zero-to-migrated onboarding flow, the full command map, and per-step recovery for a stuck or blocked run. Use when the user types /claude-migrate:help, or says "how do I migrate my Claude account", "where do I start with claude-migrate", "what commands does claude-migrate have", "how do I unblock the migration", "I'm stuck on the migration".
+name: migrate-help
+description: "(beta) The claude-migrate command guide: the zero-to-migrated onboarding flow, the full command map, and per-step recovery for a stuck or blocked run. Use when the user types /claude-migrate:help, or says \"how do I migrate my Claude account\", \"where do I start with claude-migrate\", \"what commands does claude-migrate have\", \"how do I unblock the migration\", \"I'm stuck on the migration\"."
 allowed-tools: Read
+user-invocable: false
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Present a clear, task-oriented help screen. If `$ARGUMENTS` names a command or a state, focus on that; otherwise show the full onboarding flow plus the command map. List ONLY commands that actually ship in this plugin. The reader is usually confused or blocked - lead them to the single next action.
 
 # Preflight: the `ultra` plugin must be installed
-claude-migrate runs its three machine-gates via `/ultra:run`. Before printing the guide, check whether the `ultra` skill is available in this session (it appears in the session's listed skills on Claude Code v2.1.110+, where it auto-installs via this plugin's `plugin.json` `dependencies`). If it is NOT available, Read `${CLAUDE_PLUGIN_ROOT}/references/ultra-dep-preflight.md` and prepend its verbatim halt message to the help output - this catches a user who installed claude-migrate without `ultra` and came to `help` to find out why nothing runs. Otherwise this preflight is a no-op.
+claude-migrate runs its three machine-gates via `/ultra:run`. Before printing the guide, check whether the `ultra` skill is available in this session (it appears in the session's listed skills on Claude Code v2.1.110+, where it auto-installs via this plugin's `plugin.json` `dependencies`). If it is NOT available, Read `<plugin-root>/references/ultra-dep-preflight.md` and prepend its verbatim halt message to the help output - this catches a user who installed claude-migrate without `ultra` and came to `help` to find out why nothing runs. Otherwise this preflight is a no-op.
 
 # Invocation
   /claude-migrate:help [<command|state>]
@@ -46,7 +50,7 @@ claude-migrate moves your Claude.ai chats and projects into a NEW Claude account
 
 3. Fan out the value scan (when run tells you to):
      open up to <parallelism> terminals and in each run
-       bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <run-name-path> preflight
+       bash <plugin-root>/bin/launch-worker.sh <run-name-path> preflight
      Watch it drain with /claude-migrate:progress <run-name>.
 
 4. /claude-migrate:confirm <run-name>
@@ -55,7 +59,7 @@ claude-migrate moves your Claude.ai chats and projects into a NEW Claude account
      You also assign kept chats to projects (grouped) or leave them standalone.
 
 5. Fan out the distill pass (when run tells you to):
-       bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <run-name-path> distill
+       bash <plugin-root>/bin/launch-worker.sh <run-name-path> distill
      run then synthesizes per-project instructions and builds the copy page,
      runs /ultra Gate 2 + a headless byte-exact verify, and reaches READY.
 
@@ -85,7 +89,7 @@ Monitor + recover:
 - `/claude-migrate:health [<run-name>]` - diagnose stale locks / orphans / counter drift / corrupt state; PROPOSES repairs, never auto-applies.
 - `/claude-migrate:help [<command|state>]` - this guide.
 
-(There is no separate worker slash command: the parallel `preflight`/`distill` workers run via `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <run-path> <step>`. The `source`, `sink`, `extract`, `preflight-value`, `distill-brief`, `synthesize-project`, `build-copy-page`, and `apply-unit` skills are internal - the pipeline invokes them for you.)
+(There is no separate worker slash command: the parallel `preflight`/`distill` workers run via `bash <plugin-root>/bin/launch-worker.sh <run-path> <step>`. The `source`, `sink`, `extract`, `preflight-value`, `distill-brief`, `synthesize-project`, `build-copy-page`, and `apply-unit` skills are internal - the pipeline invokes them for you.)
 
 ### State-by-state recovery
 | Step | Status | What to do |
@@ -94,9 +98,9 @@ Monitor + recover:
 | pre-split-gate | running | `/claude-migrate:run <run>` - runs /ultra Gate 1. |
 | pre-split-gate | blocked | Gate 1 FAIL. Read `<run>/validation/gate1-*.md`; fix config / connectors / source; re-run. |
 | split | running | Parsing the source. When done, `/claude-migrate:run <run>`. |
-| preflight | running | Open terminals: `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <run-path> preflight`. Monitor with `/claude-migrate:progress`. |
+| preflight | running | Open terminals: `bash <plugin-root>/bin/launch-worker.sh <run-path> preflight`. Monitor with `/claude-migrate:progress`. |
 | filter-gate | blocked | `/claude-migrate:confirm <run>` - confirm KEEP/REFERENCE/DROP, naming, onboarding, memories, cost. |
-| distill | running | Open terminals: `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <run-path> distill`. |
+| distill | running | Open terminals: `bash <plugin-root>/bin/launch-worker.sh <run-path> distill`. |
 | synthesize | running | Building per-project instructions. Then `/claude-migrate:run <run>`. |
 | build-page | running | Assembling the copy page (always built). Then `/claude-migrate:run <run>`. |
 | verify-gate | running | `/claude-migrate:run <run>` - /ultra Gate 2 + headless byte-exact verify. |
@@ -113,7 +117,7 @@ Monitor + recover:
 
 ### Common first-time issues
 1. "ultra plugin not available" -> claude-migrate depends on `ultra` (auto-installs on Claude Code v2.1.110+). See the halt note above; install `ultra` from the same marketplace and restart your session.
-2. "Node / Playwright missing" -> the byte-exact copy-page verify and the browser sink need a local Node + Playwright runtime. See `${CLAUDE_PLUGIN_ROOT}/references/node-playwright-preflight.md`.
+2. "Node / Playwright missing" -> the byte-exact copy-page verify and the browser sink need a local Node + Playwright runtime. See `<plugin-root>/references/node-playwright-preflight.md`.
 3. "claim lock timeout" -> a stale lock dir from a killed worker. Diagnose with `/claude-migrate:health <run>` (it proposes the exact `rmdir`); or just `/claude-migrate:resume <run>`, which auto-heals orphans.
 4. "no units after split" -> the source `enumerate` returned empty, or the export path is wrong. Re-check G-INPUT and the source path, then re-run.
 5. "run says blocked but nothing prompted me" -> by design `run` never prompts; it BLOCKS and names a command. Run the command it printed (usually `/claude-migrate:confirm <run>` or `/claude-migrate:resume <run>`).

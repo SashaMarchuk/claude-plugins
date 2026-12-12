@@ -6,6 +6,9 @@ allowed-tools: Bash, Read, Write, Glob
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 TOPIC DISCOVERY. Runs ONCE per run. Expand hand-authored seeds into 15-120
 self-contained topic files (the exact band depends on the active profile —
 small=15-25, medium=25-45, large=45-70, xl=70-120) that workers can
@@ -18,7 +21,7 @@ execute without conversation history.
 1. `<run-path>/config.yaml` — source type, connection details, forbidden_fields, budget tiers.
 2. `<run-path>/seeds.md` — hand-authored P1/P2/P3 investigation seeds. The magic ingredient. Refuse to run if seeds contain only template placeholders.
 3. `<run-path>/state.json` — abort if `topics/pending/` already contains `T*.md` files.
-4. Connector operations via `bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <run-path> <op> <args>`:
+4. Connector operations via `bash <plugin-root>/bin/adapter.sh <run-path> <op> <args>`:
    - `enumerate` — list of unit identifiers
    - `sample_schema` — schema for each enumerated unit
    - `forbidden_fields` — adapter-supplied forbidden list (merged with config.yaml forbidden_fields)
@@ -32,14 +35,14 @@ Cheap check: count non-comment, non-heading lines under `## P1 seeds` section. I
 
 ## Step 2: Enumerate source units
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <run-path> enumerate
+bash <plugin-root>/bin/adapter.sh <run-path> enumerate
 ```
 Receive JSON list. Verify non-empty.
 
 ## Step 3: Sample schemas
 For each unit (or top-K heaviest if config sets `schema_sample_limit`):
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <run-path> sample_schema <unit-id> <sample-size>
+bash <plugin-root>/bin/adapter.sh <run-path> sample_schema <unit-id> <sample-size>
 ```
 Keep a schema dictionary in memory (or write to `<run-path>/state/schemas.json` for auditability).
 
@@ -118,8 +121,8 @@ Write `<run-path>/state/manifest.json`:
 
 ## Step 9: Update state.json
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set <run-path> .counters.topics_total <N>
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set <run-path> .counters.topics_pending <N>
+bash <plugin-root>/bin/state.sh set <run-path> .counters.topics_total <N>
+bash <plugin-root>/bin/state.sh set <run-path> .counters.topics_pending <N>
 ```
 
 ## Step 10: Print summary and exit
@@ -127,7 +130,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set <run-path> .counters.topics_pending 
 ✓ Generated N topics (P1: A, P2: B, P3: C)
   Redundancy pairs: K
   Coverage: <list of units with topic counts>
-Next: open terminals and run `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-terminal.sh <run-path>`
+Next: open terminals and run `bash <plugin-root>/bin/launch-terminal.sh <run-path>`
 ```
 
 # Hard rules

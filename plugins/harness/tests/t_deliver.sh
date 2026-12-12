@@ -307,8 +307,8 @@ set_runtime claude-code
 # ---- B1: the id is checked as one whole value; a newline cannot carry a path ---------------
 start v1
 screen v1 idle-empty
-rc=0; deliver v1 --id "../../esc
-ho-good1" --text hello >/dev/null 2>&1 || rc=$?
+bad_id=$'../../esc\nho-good1'  # mb-allow-escape: path-traversal test fixture
+rc=0; deliver v1 --id "$bad_id" --text hello >/dev/null 2>&1 || rc=$?
 assert_eq "B1, H-137: an id with a newline and a path is refused (65)" "65" "$rc"
 assert_eq "B1, H-137: no file is written outside the run's messages folder" "" "$(find "$proj/.harness" -name '*esc*' | head -n 1)"
 assert_eq "B1: nothing is typed for a refused id" "0" "$(inbytes v1)"

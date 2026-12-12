@@ -5,7 +5,10 @@ allowed-tools: Bash, Read, Write, Glob, Grep
 ---
 
 # Role
-Socratic interview → generates `<run-path>/connector.md` tailored to the user's source. Use when templates in `${CLAUDE_PLUGIN_ROOT}/templates/connectors/` don't match.
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
+Socratic interview → generates `<run-path>/connector.md` tailored to the user's source. Use when templates in `<plugin-root>/templates/connectors/` don't match.
 
 # Invocation
   /ultra-analyzer:connector-init <run-path>
@@ -85,12 +88,12 @@ Based on answers, write `<run-path>/connector.md` with:
 - Source type, auth mechanism, budget constraints declared upfront
 - A "Known limitations" section listing any answers that were uncertain
 
-Reference the templates in `${CLAUDE_PLUGIN_ROOT}/templates/connectors/` as style guides — follow their section structure and specificity level.
+Reference the templates in `<plugin-root>/templates/connectors/` as style guides — follow their section structure and specificity level.
 
 ## Step 4: Smoke-test
 Immediately after writing, attempt `enumerate`:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <run-path> enumerate
+bash <plugin-root>/bin/adapter.sh <run-path> enumerate
 ```
 If it returns a non-empty list → connector is viable. If it errors, show the error and offer to revise the spec.
 

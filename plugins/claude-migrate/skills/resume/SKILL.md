@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write, Skill, AskUserQuestion
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 The recovery entry point. State lives entirely in `state.json` + the filesystem work queues, so resume is deterministic: re-read state, repair the few crash-fragile spots, and hand back to `run`. It is idempotent - running it twice is safe. It is a standalone skill, distinct from `run`: the dir is `skills/resume/`, the frontmatter `name` is `resume`, the suffix is `/claude-migrate:resume`, and `commands/resume.md`'s Skill-tool target is the string `resume` (Repo H-3). It NEVER forces a state change that the controller would refuse - a FAILED gate stays failed until the user fixes the cause.
 
 # Invocation
@@ -55,7 +58,7 @@ Crashed workers leave units in `units/in-progress/` (preflight/distill) and seed
 ```bash
 for f in "$RUN_PATH"/units/in-progress/*.md; do
   [[ -e "$f" ]] || continue
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh "$f" requeue resumed-orphan
+  bash <plugin-root>/bin/release.sh "$f" requeue resumed-orphan
 done
 ```
 For `seed/in-progress/` items, do NOT blindly requeue - they may be mid-apply and require the per-seed inspection in Step 4 first. If a live `apply` worker may still be running in this session, do NOT requeue its in-progress units; only requeue after confirming no apply is active.
@@ -77,13 +80,13 @@ If `status == blocked` AND `blocked_reason` is a user gate (`filter-gate`, `auto
 ```
 Run /claude-migrate:confirm <run-name> to clear the <blocked_reason> gate.
 ```
-Invoke skill `claude-migrate:confirm` with argument `<run-name>` via the Skill tool. (For `login`/`browser-lost`, `confirm` re-probes the browser per `references/login-policy.md`.) Do NOT clear a `FAIL` machine-gate or skip it - resume never magically advances past a failed gate.
+Invoke skill `claude-migrate:confirm` with argument `<run-name>` via the Skill tool. (For `login`/`browser-lost`, `confirm` re-probes the browser per `<plugin-root>/references/login-policy.md`.) Do NOT clear a `FAIL` machine-gate or skip it - resume never magically advances past a failed gate.
 
 ## Step 6: A dropped-in export (live-mode handoff)
 If `input.mode == "live"` and the run was parked waiting for an export ZIP, and the user has now placed the unzipped export, set `input.mode=export` + `input.export_path`, stage `source/` (NEVER `users.json`), swap `source-connector.md` to the export template, and continue. This is the preferred live path (trigger the official export, drop it, resume).
 
 ## Step 7: Hand to the controller
-If the run is not blocked on a user gate, invoke skill `claude-migrate:run` with argument `<run-name>` via the Skill tool. It picks up from `current_step`.
+If the run is not blocked on a user gate, invoke skill `claude-migrate:migrate-run` with argument `<run-name>` via the Skill tool. It picks up from `current_step`.
 
 # Hard rules
 - The dir name, frontmatter `name`, invocation suffix, and command target are ALL the string `resume` (Repo H-3) - `resume` is a standalone skill, not an alias of `run`.

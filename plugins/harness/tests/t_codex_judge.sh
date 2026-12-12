@@ -47,11 +47,11 @@ t1s=$(ticket "Codex judge leaks")
 label alice "$t1s" ready
 leak=$(jq -cn --arg h "$HOME" '{ready: false, questions: [
   "Which login page is meant?",
-  "Is this the key: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789?",
+  "Is this the key: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789?",  # mb-allow-leak: fake secret for the redaction test
   "The file \($h)/.zshenv says what?",
   "Should it read ~/.codex/auth.json?",
   "Is Zx8kQ2mN7pL4vR9tY3wB6cJ1 the value?",
-  "Is AKIAIOSFODNN7EXAMPLE the account?",
+  "Is AKIAIOSFODNN7EXAMPLE the account?",  # mb-allow-leak: fake secret for the redaction test
   "Is k3j9x2m8q7w4z1v6b5n0p2r8 the value?",
   "Is 550e8400-e29b-41d4-a716-446655440000 the id?"], brief: ""}')
 out=$(HO_FAKE_CODEX_STDOUT="$leak" tick 2>&1)
@@ -72,7 +72,7 @@ assert_contains "PR #192 (second review): a hash that the ticket itself names do
   "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1b.json")" "Fix it."
 t1c=$(ticket "Codex judge brief secret")
 label alice "$t1c" ready
-out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nFix it.\n## Checks\nUse token: sk-proj-abcdEFGH1234ijklMNOP5678 there."}')" tick 2>&1)
+out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nFix it.\n## Checks\nUse token: sk-proj-abcdEFGH1234ijklMNOP5678 there."}')" tick 2>&1)  # mb-allow-leak: fake secret for the redaction test gitleaks:allow
 assert_eq "PR #192 (second review): a brief with a secret-like line is dropped whole" "0" \
   "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t1c.json" | grep -c 'sk-proj\|Fix it' || true)"
 assert_contains "PR #192 (second review): a ticket whose brief was dropped still starts" "$out" "start $t1c"

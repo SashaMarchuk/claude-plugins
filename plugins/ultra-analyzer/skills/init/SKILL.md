@@ -5,10 +5,13 @@ allowed-tools: Bash, Read, Write
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Initialize a new analyzer run. Runs ONCE per analysis. No pipeline execution here — this is pure bootstrap. The connector (how to actually reach your data) is NOT hardcoded at init; it's set up in Step 5 using a template or the interactive connector-init skill.
 
 # Preflight: /ultra plugin must be installed
-Before any work, confirm the `ultra` skill is available in this session. If it is not, STOP and print the halt message from `${CLAUDE_PLUGIN_ROOT}/references/ultra-dep-preflight.md` verbatim — do NOT create files or edit state. This prevents the user from investing 5–15 min editing `config.yaml` / `seeds.md` only to hit the Gate 1 halt later. On Claude Code v2.1.110+ the dependency is auto-installed via `plugin.json` `dependencies`, so this preflight is normally a no-op.
+Before any work, confirm the `ultra` skill is available in this session. If it is not, STOP and print the halt message from `<plugin-root>/references/ultra-dep-preflight.md` verbatim — do NOT create files or edit state. This prevents the user from investing 5–15 min editing `config.yaml` / `seeds.md` only to hit the Gate 1 halt later. On Claude Code v2.1.110+ the dependency is auto-installed via `plugin.json` `dependencies`, so this preflight is normally a no-op.
 
 # Invocation
   /ultra-analyzer:init <run-name> [connector-hint]
@@ -27,7 +30,7 @@ Where:
 ## Step 2: Bootstrap directory + state
 Run:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh init <run-name> <connector-hint>
+bash <plugin-root>/bin/state.sh init <run-name> <connector-hint>
 ```
 This creates `.planning/ultra-analyzer/<run-name>/` with:
 - `state.json` — status=pending, current_step=init, profile=large (default)
@@ -37,10 +40,10 @@ This creates `.planning/ultra-analyzer/<run-name>/` with:
 If state.sh exits code 2 (run already exists), abort with a clear message: use a different run-name or delete the existing run.
 
 ## Step 3: Write config.yaml template
-Copy `${CLAUDE_PLUGIN_ROOT}/templates/config.yaml.template` to `.planning/ultra-analyzer/<run-name>/config.yaml`. Substitute `{{RUN_NAME}}` with the run name.
+Copy `<plugin-root>/templates/config.yaml.template` to `.planning/ultra-analyzer/<run-name>/config.yaml`. Substitute `{{RUN_NAME}}` with the run name.
 
 ## Step 4: Write seeds.md template
-Copy `${CLAUDE_PLUGIN_ROOT}/templates/seeds.md.template` to `.planning/ultra-analyzer/<run-name>/seeds.md`. Substitute `{{RUN_NAME}}`.
+Copy `<plugin-root>/templates/seeds.md.template` to `.planning/ultra-analyzer/<run-name>/seeds.md`. Substitute `{{RUN_NAME}}`.
 
 ## Step 5: Connector bootstrap (present options, do NOT write connector.md automatically)
 Do NOT copy a connector template without user direction — guessing wrong wastes time.
@@ -51,12 +54,12 @@ Print the options:
 Choose a connector setup path:
 
 A) Copy a shipped template (edit it for your exact source):
-     cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/mongo.md      <run>/connector.md
-     cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/fs.md         <run>/connector.md
-     cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/http-api.md   <run>/connector.md
-     cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/browser.md    <run>/connector.md
-     cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/sqlite.md     <run>/connector.md
-     cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/jsonl.md      <run>/connector.md
+     cp <plugin-root>/templates/connectors/mongo.md      <run>/connector.md
+     cp <plugin-root>/templates/connectors/fs.md         <run>/connector.md
+     cp <plugin-root>/templates/connectors/http-api.md   <run>/connector.md
+     cp <plugin-root>/templates/connectors/browser.md    <run>/connector.md
+     cp <plugin-root>/templates/connectors/sqlite.md     <run>/connector.md
+     cp <plugin-root>/templates/connectors/jsonl.md      <run>/connector.md
 
 B) Interactive interview → generate custom connector.md:
      /ultra-analyzer:connector-init .planning/ultra-analyzer/<run-name>

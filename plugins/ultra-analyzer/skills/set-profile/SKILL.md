@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Write
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Write `profile` field in state.json. Emit new profile summary.
 
 # Invocation
@@ -103,7 +106,7 @@ so the fallback is never silently invoked.
 
 ## Step 3: Write the profile
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set <run-path> .profile <profile-json-object>
+bash <plugin-root>/bin/state.sh set <run-path> .profile <profile-json-object>
 ```
 
 ## Step 4: Print confirmation

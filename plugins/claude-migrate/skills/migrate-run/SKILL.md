@@ -1,15 +1,18 @@
 ---
-name: run
+name: migrate-run
 description: (beta) THE migration pipeline controller. Reads state.json, dispatches exactly ONE step by current_step, invokes /ultra:run at the three machine-gates, enforces gate verdicts, and BLOCKS (never prompts) when a human decision is due. Called by the init/confirm/resume skills and the run.md command via the Skill tool. Self-contained - no conversation history assumed.
 allowed-tools: Bash, Read, Write, Skill
 user-invocable: false
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Non-interactive pipeline controller. Reads `state.json`, determines the next step from `current_step`, executes that ONE step, updates state, checkpoints, and either advances or BLOCKS. It runs the three `/ultra:run` machine-gates itself (those are non-interactive). It NEVER calls `AskUserQuestion`: when the next step needs a human decision (`filter-gate`, the user-gate portion of `pre-apply-gate`, or any blocked gate), it sets `status=blocked` + `blocked_reason` and returns the exact `/claude-migrate:confirm <run>` command for the human to run. It is idempotent and resume-safe: re-invoking it after a gate or a worker wave picks up from `current_step`. Reached via the Skill tool ONLY (from `run.md`, `init`, `confirm`, `resume`) - never via `--print`.
 
 # Preflight: /ultra must be installed for the machine-gates
-Before invoking any `/ultra:run` gate, confirm the `ultra` skill is available. If it is not, print the halt message from `${CLAUDE_PLUGIN_ROOT}/references/ultra-dep-preflight.md` verbatim, set `status=blocked` + `blocked_reason=ultra-missing`, and do NOT advance. Auto-installed on Claude Code v2.1.110+.
+Before invoking any `/ultra:run` gate, confirm the `ultra` skill is available. If it is not, print the halt message from `<plugin-root>/references/ultra-dep-preflight.md` verbatim, set `status=blocked` + `blocked_reason=ultra-missing`, and do NOT advance. Auto-installed on Claude Code v2.1.110+.
 
 # Invocation
   /claude-migrate:run [<run-name>]
@@ -26,13 +29,13 @@ If `<run-name>` is omitted, list `.planning/claude-migrate/` - if exactly one ru
 
 ## Step 2: Read current state + profile
 ```bash
-CURRENT_STEP=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .current_step)
-STATUS=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .status)
-OUT_MODE=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .output.mode)            # auto | copy-page
-ULTRA_TIER=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .profile.ultra_gate_tier) # e.g. --large
-DISTILL_MODEL=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .profile.distill_model) # sonnet
-SYNTH_MODEL=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .profile.synth_model)     # opus
-PARALLELISM=$(bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh get "$RUN_PATH" .profile.parallelism)
+CURRENT_STEP=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .current_step)
+STATUS=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .status)
+OUT_MODE=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .output.mode)            # auto | copy-page
+ULTRA_TIER=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .profile.ultra_gate_tier) # e.g. --large
+DISTILL_MODEL=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .profile.distill_model) # sonnet
+SYNTH_MODEL=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .profile.synth_model)     # opus
+PARALLELISM=$(bash <plugin-root>/bin/state.sh get "$RUN_PATH" .profile.parallelism)
 ```
 
 ## Step 3: Dispatch by current_step
@@ -41,7 +44,7 @@ Execute exactly the branch matching `CURRENT_STEP`. After a successful transitio
 ### current_step == "init"
 The two `init` gates (G-INPUT/G-OUTPUT) are already answered. Verify `input.mode` and `output.mode` are set. Advance:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .current_step pre-split-gate
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .current_step pre-split-gate
 ```
 Fall through to the `pre-split-gate` branch.
 
@@ -52,8 +55,8 @@ Fall through to the `pre-split-gate` branch.
 ```
 Parse the verdict and record it:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" '.gates."pre-split".verdict' <PASS|FAIL>
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" '.gates."pre-split".report' "<RUN_PATH>/validation/gate1-<timestamp>.md"
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" '.gates."pre-split".verdict' <PASS|FAIL>
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" '.gates."pre-split".report' "<RUN_PATH>/validation/gate1-<timestamp>.md"
 ```
 - **PASS** → advance `current_step = split` (state.sh refuses `split` unless the gate is PASS - exit 8), checkpoint, and tell the user "Gate 1 PASS. Run `/claude-migrate:run <run-name>` to parse the export." (Or fall through to `split` if invoked from a chained context.)
 - **FAIL** → `status=blocked`, summarize the remediation, do NOT advance. User edits inputs/connectors and re-runs.
@@ -65,7 +68,7 @@ Verify `units/pending/` is non-empty and `counters.chats_total > 0`. If zero uni
 ```
 Split complete: N chats parsed.
 Open up to $PARALLELISM terminals and run in each:
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <RUN_PATH> preflight
+  bash <plugin-root>/bin/launch-worker.sh <RUN_PATH> preflight
 Or run /claude-migrate:run <run-name> to score inline (slower).
 ```
 
@@ -76,15 +79,15 @@ Two modes, both ALWAYS structural (`--no-preflight` only swaps the scoring engin
 
 When the preflight queue has drained, run the deterministic dedup post-pass SERIALLY over all `value/*.json` (representative = lowest idx; M2) - never inside a parallel worker. Then advance to the user gate:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .current_step filter-gate
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .current_step filter-gate
 ```
 Fall through to `filter-gate`.
 
 ### current_step == "filter-gate"  (INTERACTIVE - BLOCK, do NOT prompt)
 This is a USER gate. `run` MUST NOT call `AskUserQuestion`. Set the block and hand back:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .status blocked
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .blocked_reason filter-gate
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .status blocked
+bash <plugin-root>/bin/state.sh set "$RUN_PATH" .blocked_reason filter-gate
 ```
 Print exactly:
 ```
@@ -97,7 +100,7 @@ Then STOP. `confirm` runs the G-FILTER/G-NAMING/G-ONBOARD/G-MEMORIES/G-COST roun
 ### current_step == "distill"
 Verify `gates.filter.user_confirmed == true` (else BLOCK back to `filter-gate`). Fan out the distill workers (parallel, sonnet) over the KEPT units:
 1. **Multi-terminal:** poll `counters.distill_pending + distill_in_progress`; when 0, done.
-2. **Inline:** `bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-worker.sh <RUN_PATH> distill` as a blocking subprocess.
+2. **Inline:** `bash <plugin-root>/bin/launch-worker.sh <RUN_PATH> distill` as a blocking subprocess.
 
 Each worker writes `briefs/UNNN.brief.md` + `briefs/UNNN.name.txt`; an over-`max_brief_tokens` chat becomes a `doc_only` overflow (counter, never enters the seed queue). When the queue drains, checkpoint and advance `current_step = synthesize`.
 
@@ -117,7 +120,7 @@ Invoke `build-copy-page` via the Skill tool (serial). It ALWAYS runs - the copy 
 
 Record both verdicts to `gates.verify`. On a /ultra revise-list, requeue each flagged brief:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/requeue.sh "$RUN_PATH" <UNNN> <reason-slug>
+bash <plugin-root>/bin/requeue.sh "$RUN_PATH" <UNNN> <reason-slug>
 ```
 then `status=blocked`, do NOT advance - user re-runs distill workers and re-runs Gate 2.
 - **BOTH PASS** → `gates.verify.verdict=PASS`, checkpoint, advance `current_step = ready`.
@@ -132,8 +135,8 @@ The copy page is byte-exact-verified and is the dependable deliverable.
   If `counters.kept == 0`, print the prominent "0 chats kept - nothing to migrate; review the DROP list in units/dropped/" message instead (Edge M-6) - never a silent empty success.
 - If `OUT_MODE == "auto"` → the browser accelerator needs a human ack + login. BLOCK (do NOT prompt):
   ```bash
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .status blocked
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh set "$RUN_PATH" .blocked_reason auto-reoffer
+  bash <plugin-root>/bin/state.sh set "$RUN_PATH" .status blocked
+  bash <plugin-root>/bin/state.sh set "$RUN_PATH" .blocked_reason auto-reoffer
   ```
   Print:
   ```
@@ -155,7 +158,7 @@ Record to `gates.pre-apply`.
 ### current_step == "apply"  (browser/auto only)
 In-session SERIAL apply (UX H-6) - `run` holds the MCP browser connection; there are NO `--print` subprocesses here. First run the project-creation prelude SERIALLY (each `create_project` probes-then-adopts under `project/<PNN__slug>/.create.lock.d`). Then iterate the seed queue serially, paced by `seed_delay_ms`:
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/launch-seed.sh "$RUN_PATH"   # advisory: prints the per-unit claim/seed/await/rename plan + pacing
+bash <plugin-root>/bin/launch-seed.sh "$RUN_PATH"   # advisory: prints the per-unit claim/seed/await/rename plan + pacing
 ```
 For each unit, invoke `apply-unit` via the **Skill tool** (it holds the in-session browser). Honor the circuit breaker: >= `breaker_threshold` consecutive `error_class in {transport,auth}` failures → stop claiming, `status=blocked` + `blocked_reason=browser-lost`, re-probe, and BLOCK back to `confirm` for G-BROWSER. `error_class=rate_limited` → unit back to `pending` with backoff, never `failed` (M-7). When the seed queue drains, checkpoint and advance `current_step = finalize`.
 
@@ -170,7 +173,7 @@ Print the last error from `run.log`. Exit non-zero.
 
 ## Step 4: Always checkpoint after a transition
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/bin/state.sh checkpoint "$RUN_PATH"
+bash <plugin-root>/bin/state.sh checkpoint "$RUN_PATH"
 ```
 
 # Hard rules

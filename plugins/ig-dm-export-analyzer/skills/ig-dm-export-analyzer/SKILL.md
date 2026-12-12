@@ -1,9 +1,12 @@
 ---
-name: run
+name: ig-dm-export-analyzer
 description: Turn an Instagram "Download Your Information" (DYI) data export into clean, analysable per-conversation chat JSON — fixes Meta's mojibake encoding bug, filters by date range and excluded threads, transcribes voice notes and video audio tracks via a configurable speech-to-text provider (Soniox, local whisper.cpp, or none), and assembles one JSON file per conversation plus a filterable index.json rollup, with every machine transcription unmistakably labeled as such. Use when the user types /ig-dm-export-analyzer:run, or says they are working with an Instagram DM archive, an ig/instagram DYI export, messages_1.json thread folders, transcribing Instagram voice messages, or building a searchable/filterable chat corpus from Instagram direct messages.
+user-invocable: false
 ---
 
 # Instagram DM export analyzer
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
 
 Config-driven pipeline that converts an Instagram DYI export into a clean chat
 corpus. Tested end-to-end on a real multi-thousand-message export with zero STT
@@ -29,7 +32,7 @@ if the config is YAML (a `.json` config with the same keys needs neither).
 ## Run it
 
 ```bash
-PLUGIN="${CLAUDE_PLUGIN_ROOT}"
+PLUGIN="<plugin-root>"
 
 cp "$PLUGIN/templates/config.example.yaml" ./my-run.yaml   # edit paths + date range
 python3 "$PLUGIN/scripts/run_pipeline.py" ./my-run.yaml

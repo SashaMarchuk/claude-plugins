@@ -83,7 +83,7 @@ case "$cmd" in
   init)
     run_name="${1:?run-name required}"
     # Sanitize run-name - strict allowlist to block path traversal
-    # (e.g. `../../tmp/evil`) and shell-meta injection.
+    # (e.g. `../../tmp/evil`) and shell-meta injection.  mb-allow-escape: example of a rejected name
     [[ "$run_name" =~ ^[A-Za-z0-9_-]+$ ]] || {
       echo "ERROR: run-name must match ^[A-Za-z0-9_-]+$ (got: $run_name)" >&2
       exit 6
@@ -256,7 +256,7 @@ GITIGNORE
     # only --argjson values reach jq.
     path_arr=$(_path_to_json_array "$json_path") || { rm -f "$tmp"; exit 9; }
     # Enforce .current_step HARD ENUM (§3.1). The enum mirrors the pipeline
-    # state machine documented in skills/run/SKILL.md. Any other value -> exit 7.
+    # state machine documented in skills/migrate-run/SKILL.md. Any other value -> exit 7.
     if [[ "$json_path" == ".current_step" ]]; then
       # Strip surrounding quotes if value is JSON-encoded (e.g. '"split"').
       step_val="${value#\"}"; step_val="${step_val%\"}"

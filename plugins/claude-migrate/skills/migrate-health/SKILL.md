@@ -1,10 +1,14 @@
 ---
-name: health
+name: migrate-health
 description: (beta) Diagnose a stuck migration run and PROPOSE (never auto-apply) repairs. Checks corrupt state.json, stale lock dirs, orphaned in-progress units, the §3.3 counter-sum invariants, and seed/project drift. Prints every finding with a severity and a copy-paste repair command the user runs themselves. Use when the user types /claude-migrate:health, or says "my migration is stuck", "the run looks frozen", "lock timeout", "counters look wrong", "diagnose the migration".
 allowed-tools: Bash, Read
+user-invocable: false
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Diagnostic only. Run a battery of read-only checks against one run's `state.json` plus its work-queue dirs, then report each finding with a SEVERITY and a suggested repair COMMAND. This skill PROPOSES repairs; it NEVER applies them. The user copy-pastes the command they choose. There is no `--fix` auto-apply mode by design - a migration moves real chats into a real account, so every mutation stays under human control.
 
 # Invocation
@@ -53,7 +57,7 @@ For BOTH queues - `$RUN_PATH/units/in-progress/` and `$RUN_PATH/seed/in-progress
 - SEVERITY=WARN. PROPOSE the requeue back to `pending/` with a retry tag (this is exactly what `/claude-migrate:resume` does automatically):
   ```bash
   # units queue:
-  bash ${CLAUDE_PLUGIN_ROOT}/bin/release.sh "<orphan-item-path>" requeue orphaned
+  bash <plugin-root>/bin/release.sh "<orphan-item-path>" requeue orphaned
   # seed queue item: resume re-derives its status from seed/UNNN.json; prefer:
   /claude-migrate:resume <run-name>
   ```
@@ -97,7 +101,7 @@ A mismatch -> SEVERITY=WARN. PROPOSE the single `state.sh set` that reconciles e
 - `$RUN_PATH/config.yaml` and `$RUN_PATH/selectors.json` exist?
 - Missing -> SEVERITY=CRITICAL. PROPOSE: copy the matching template, e.g.
   ```bash
-  cp ${CLAUDE_PLUGIN_ROOT}/templates/sources/export-file.md "$RUN_PATH/source-connector.md"
+  cp <plugin-root>/templates/sources/export-file.md "$RUN_PATH/source-connector.md"
   ```
   or re-author via `/claude-migrate:config <run-name>`.
 

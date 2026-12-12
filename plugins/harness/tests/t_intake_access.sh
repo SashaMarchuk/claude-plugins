@@ -82,7 +82,7 @@ assert_contains "H-008 a bot with its own write access sets ready: taken" "$out"
 
 # H-009: a login of an unexpected shape never reaches the API path and counts as read-only.
 t7=$(ticket "Odd login")
-label '../../x' "$t7" ready
+label '../../x' "$t7" ready  # mb-allow-escape: path-traversal test fixture
 out=$(tick)
 assert_contains "H-009 a login of an unexpected shape counts as read-only" "$out" "needs-review $t7"
 assert_eq "H-009 the odd login never reached an API path" "" "$(grep -F 'collaborators/../' "$HO_FAKE_GH_DIR/calls.log" || true)"

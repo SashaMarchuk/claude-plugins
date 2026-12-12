@@ -1136,6 +1136,27 @@ nb_case nb-both 1 "the own name in the bottom rule too" "$(named9 ho-worker-nb-b
 nb_case nb-two 0 "two rule characters after the name, a plain bottom rule of the same width" "$(rep9 $((W9 - 20))) ho-worker-nb-two ──" "$(rep9 $W9)"
 nb_case nb-draft 1 "the own name in the top rule and text in the box" "$(named9 ho-worker-nb-draft)" "$(rep9 $W9)" "owner text"
 assert_contains "named top rule: text in a named box is a draft" "$out" "input line holds text typed by the user"
+# home#231: a terminal can keep a half-drawn frame from the session's start on screen: a named
+# rule, then the prompt prefix with the mode line on it, never closed, and the session's output
+# under it. With the session's own named box below, it is no second input line and its busy mark
+# is history. A rule typed inside a draft is no such evidence: those screens stay a draft.
+st_case() { # <name> <expected-rc> <label> <lines...>
+  local nm=$1 want=$2 label=$3
+  shift 3
+  start "$nm"
+  { printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$@"; } > "$(fout "$nm")"
+  out=$(deliver "$nm" --text "run tests" 2>&1) && rc=0 || rc=$?
+  if [ "$want" = 0 ]; then
+    assert_eq "home#231: $label: delivered (exit 0)" "0" "$rc"
+  else
+    assert_eq "home#231: $label: 0 bytes typed (exit 1)" "1 0" "$rc $(inbytes "$nm")"
+  fi
+}
+st_case st-stale 0 "a stale start frame above the live named box" "$(named9 ho-worker-st-stale)" "> ⏵⏵ bypass permissions on · esc to interrupt ──" " " "The session finished its last step." "$(named9 ho-worker-st-stale)" "$IC> " "$(rep9 $W9)"
+st_case st-typed 1 "text, a typed plain rule and a bare prompt line in the box" "$(named9 ho-worker-st-typed)" "$IC> owner text" "$(rep9 $W9)" "> " "$(rep9 $W9)"
+st_case st-named 1 "text and the named rule typed right under it" "$(named9 ho-worker-st-named)" "$IC> owner text" "$(named9 ho-worker-st-named)" "> " "$(rep9 $W9)"
+st_case st-blank 1 "text, a blank line and the named rule typed in the box" "$(named9 ho-worker-st-blank)" "$IC> owner text" " " "$(named9 ho-worker-st-blank)" "> " "$(rep9 $W9)"
+st_case st-plain 1 "an unclosed frame above a plain-ruled box" "$(rep9 $W9)" "> ⏵⏵ mode line ──" " " "output" "$(rep9 $W9)" "$IC> " "$(rep9 $W9)"
 # A hold above a named box is still a hold.
 nhold() { sed '$d' "$sf/$1.txt"; printf '%s\n%s> \n%s\n' "$(named9 "ho-worker-$2")" "$IC" "$(rep9 $W9)"; }
 HC_HOLD=1 hold_case nb-hold "a limit notice above a named box" nhold limit-notice-plain nb-hold

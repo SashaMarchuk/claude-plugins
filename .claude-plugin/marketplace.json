@@ -1,132 +1,84 @@
 {
-  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "metadata": {
+    "description": "Sasha Marchuk's plugins: opinionated tooling for ticket management, automation and everyday engineering workflows, for Claude Code, Codex and other agents."
+  },
   "name": "sashamarchuk-plugins",
-  "description": "Sasha Marchuk's Claude Code plugins — opinionated tooling for ticket management, automation, and everyday engineering workflows.",
   "owner": {
-    "name": "Sasha Marchuk",
-    "email": "sasha.marchuk@speedandfunction.com"
+    "email": "sasha.marchuk@speedandfunction.com",
+    "name": "Sasha Marchuk"
   },
   "plugins": [
     {
-      "name": "clickup",
-      "description": "Universal /clickup skill for creating and managing ClickUp tickets with enforced quality standards — Connextra user stories, evidence-only descriptions, fuzzy list aliases, first-name teammate resolution, duplicate detection, idempotent create, and a two-step onboarding wizard. Works over any ClickUp transport (ClickUp MCP, the clickup-cli binary, or the raw REST API) through one configurable connection layer — on first use it investigates what's available, asks which transport to use, and remembers the choice (/clickup:connect); nothing about the transport is hardcoded.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/clickup",
-      "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/clickup"
-    },
-    {
-      "name": "ultra",
-      "description": "Provides /ultra:run (and /ultra:resume) — multi-agent swarm with adversarial validation, structured debates, devil's advocate, and anti-AI-slop checks. Always invoked as /ultra:run (never bare /ultra). Supports tiers (--small/--medium/--large/--xl), multi-terminal coordination, and wrapping other skills.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/ultra",
       "category": "development",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/ultra"
-    },
-    {
-      "name": "ultra-analyzer",
-      "description": "(beta) Rigorous pipeline analyzer. Discover → Analyze → Validate → Synthesize, with resume-able state and /ultra:run validation gates at critical boundaries. Source-agnostic: MongoDB, filesystem, PDF corpora, web scrapes, logs, JSON/CSV. Requires the `ultra` plugin from this same marketplace.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/ultra-analyzer",
-      "category": "development",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/ultra-analyzer"
-    },
-    {
-      "name": "g-event",
-      "description": "Universal /g-event skill for scheduling, updating, and cancelling Google Calendar events with Google Meet — always attaches a configurable notes bot, conflict detection, past-time guard, two-step onboarding (identity + calendar defaults). Reads teammates from ~/.claude/shared/identity.json, the same file the `clickup` plugin uses, so names resolve the same way in both.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/g-event",
-      "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/g-event"
-    },
-    {
+      "description": "(beta) Migrate Claude.ai chats and projects to a new Claude account. Parse export or extract live -> deterministic value scan -> you confirm -> distill resume briefs -> re-create projects + seed chats. Always emits a byte-exact copy page (zero tooling); optional confirmation-gated browser automation (seed -> await OK -> rename -> strip). Requires the `ultra` plugin and a local Node + Playwright runtime for byte-exact verification.",
       "name": "claude-migrate",
-      "description": "(beta) Universal Claude-to-Claude account migrator. Parse a Claude.ai data export (or extract live from the old account) -> deterministically score each chat's value -> you confirm what migrates -> distill every kept chat into one paste-ready first message -> re-create projects and seed chats in the new account. Always builds a byte-exact, self-contained copy page (zero tooling, the reliable floor); when a pre-authenticated browser is reachable it also runs confirmation-gated automation (seed -> await OK -> rename, then strips the onboarding instruction). Resume-able state machine with /ultra gates. Requires the `ultra` plugin from this same marketplace.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/claude-migrate",
-      "category": "development",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/claude-migrate"
+      "source": "./plugins/claude-migrate"
     },
     {
+      "category": "productivity",
+      "description": "Universal /clickup skill for creating and managing ClickUp tickets with enforced quality standards — Connextra user stories, evidence-only descriptions, fuzzy list aliases, first-name teammate resolution, duplicate detection, idempotent create, and a two-step onboarding wizard. Works over any ClickUp transport (ClickUp MCP, the clickup-cli binary, or the raw REST API) through one configurable connection layer: on first use it investigates what's available, asks which transport to use, and remembers the choice (/clickup:connect) — nothing about the transport is hardcoded.",
+      "name": "clickup",
+      "source": "./plugins/clickup"
+    },
+    {
+      "category": "productivity",
+      "description": "(beta) Universal /find-call skill — pull deep, cited context from your past Google Calendar meetings. Reads the notes-bot \"Meeting Resources\" block (Transcription, Meeting Notes, Video, Parent Folder) plus optional transcripts (Sembly or any connected notetaker) in parallel, spawns sonnet sub-agents per matched call for transcript-depth, and resolves teammate names against the shared ~/.claude/shared/identity.json roster (same file /clickup and /g-event use). Uses whatever calendar/doc/transcript tools are available by default — set a preferred provider per source with /find-call:config (always with fallback, so data is retrieved by any working method) and inspect resolution with /find-call:status. Investigation is read-only — never modifies Calendar, Drive, or transcripts.",
       "name": "find-call",
-      "description": "(beta) Universal /find-call skill — pull deep, cited context from your past Google Calendar meetings. Searches Calendar + optional transcripts (Sembly or any connected notetaker) in parallel, reads the notes-bot \"Meeting Resources\" block (Transcription, Meeting Notes, Video, Parent Folder), disambiguates matches, and spawns sonnet sub-agents per call for transcript-depth. Uses whatever calendar/doc/transcript tools are available by default — set a preferred provider per source via `/find-call:config` (always with fallback, so the data is retrieved by any working method) and inspect resolution via `/find-call:status`. Resolves teammate names against ~/.claude/shared/identity.json, the same roster `clickup` and `g-event` use. Investigation is read-only — never modifies Calendar, Drive, or transcripts.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/find-call",
-      "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/find-call"
+      "source": "./plugins/find-call"
     },
     {
-      "name": "log-time",
-      "description": "(beta) Universal /log-time skill — reconstruct what you actually worked on and produce a paste-ready time-log for Redmine (or any tracker your config describes) by cross-checking the evidence sources you configure: calendar, task tracker, Claude Code session history, meeting transcripts, spreadsheets, or any custom source you can describe in plain text. Behavior is driven by a free-form markdown config (~/.claude/log-time/config.md) written by a four-step, fully skippable onboarding wizard (/log-time:onboard) and editable any time via /log-time:config; a first run with no config routes straight into onboarding. Evidence-only by default: no fabricated hours and no assumed daily target. Pairs well with the find-call plugin for transcript-depth call context. Read-only against every source — writes only its own config and per-run artifacts.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/log-time",
       "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/log-time"
+      "description": "Universal /g-event skill for scheduling, updating, and cancelling Google Calendar events with Google Meet. Reads teammates from ~/.claude/shared/identity.json (same file /clickup uses). Two-step onboarding (identity + calendar defaults), always-include attendees (e.g. notes bot), conflict detection, past-time guard, and atomic config writes.",
+      "name": "g-event",
+      "source": "./plugins/g-event"
     },
     {
-      "name": "harness",
-      "displayName": "Harness Orchestrator",
+      "category": "development",
       "description": "(beta) Harness Orchestrator runs agent sessions in real terminals (tmux or iTerm2) to work through your ticket queue unattended, end to end: GitHub-issue or local-file tickets with a readiness grill, configurable flows (GSD by default), an independent validator, and an engine-checked merge under an autonomy profile. Deterministic bash engine with rate-limit pausing, graceful stops and a safe terminal lifecycle.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/harness",
-      "category": "development",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/harness"
+      "name": "harness",
+      "source": "./plugins/harness"
     },
     {
-      "name": "task-launch",
-      "description": "Open ONE fresh coding session for ONE in-progress task (default: Claude Code in a new iTerm2 tab — launcher and coding tool configurable), in the right folder, seeded with the task's context + related call transcripts (loaded fresh via the configured transcript loader) + any verbatim pass-through material + a rule to report back to the tracker when done. /task-launch:run --all launches every in-progress task in one pass — parallel per-task analysis, ONE consolidated confirmation, still one terminal per task — and the default launch mode (all vs one) is configurable. Runs standalone or right after morning-brief; tracker-agnostic and config-driven via ~/.claude/task-launch/config.json (set up with /task-launch:onboard, inspect with /task-launch:status). One task = one session; always a fresh session; the launcher only opens sessions — the report-back is a rule each child session follows — and never runs or monitors them (that's the harness).",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/task-launch",
       "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/task-launch"
-    },
-    {
-      "name": "ig-dm-export-analyzer",
-      "description": "(beta) Turn an Instagram \"Download Your Information\" export into a clean, analysable chat corpus — one JSON file per conversation plus a filterable index.json rollup. Repairs Meta's UTF-8-as-Latin-1 mojibake, merges message_N.json pagination, filters strictly by date range and excluded threads, resolves media across split text/media archives, and transcribes voice notes and video audio tracks through a configurable speech-to-text provider (Soniox cloud, local whisper.cpp, or none). Every machine transcription is labeled four independent ways so it can never be mistaken for something the person typed, and a self-consistency verifier reconciles the output against the raw export. Fully config-driven: a new export is a new config file, not a code change.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/ig-dm-export-analyzer",
-      "category": "development",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/ig-dm-export-analyzer"
-    },
-    {
-      "name": "interview-handoff",
-      "description": "Prepares an interview you take somewhere else, then collects the result back. /interview-handoff:run grills you until the design tree is exhausted, then writes a handoff package into your project: the questions, a short context document, and a prompt. A separate interviewer runs the session against those files; the plugin never conducts it. /interview-handoff:collect reads whatever that session produced, matches every answer to its question, classifies it, flags anything that contradicts an earlier answer, and offers the next round built only from what is still open. Source-agnostic: where the result comes from and where the analysis lands are yours to configure.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/interview-handoff",
-      "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/interview-handoff"
-    },
-    {
+      "description": "(beta) Say \"add to home repo ...\" and the TODO is saved at once as a GitHub issue in your home repo (label todo, optional Due: YYYY-MM-DD line), then you get the link. Questions come only after the save. The same record works from chat assistants (ChatGPT, Claude apps) with GitHub access; the paste-ready instructions are in references/chat-assistants.md.",
       "name": "home-todo",
-      "description": "(beta) Say \"add to home repo ...\" and the TODO is saved at once as a GitHub issue in your home repo (label todo, optional Due: YYYY-MM-DD line), then you get the link. Questions only after the save. Chat assistants (ChatGPT, Claude apps) can write the same record from a paste-ready instruction block.",
-      "author": {
-        "name": "Sasha Marchuk"
-      },
-      "source": "./plugins/home-todo",
+      "source": "./plugins/home-todo"
+    },
+    {
+      "category": "development",
+      "description": "(beta) Turn an Instagram \"Download Your Information\" export into a clean, analysable chat corpus — one JSON file per conversation plus a filterable index.json rollup. Repairs Meta's UTF-8-as-Latin-1 mojibake, merges message_N.json pagination, filters strictly by date range and excluded threads, resolves media across split text/media archives, and transcribes voice notes and video audio tracks through a configurable speech-to-text provider (Soniox cloud, local whisper.cpp, or none). Every machine transcription is labeled four independent ways so it can never be mistaken for something the person typed, and a self-consistency verifier reconciles the output against the raw export. Fully config-driven: a new export is a new config file, not a code change.",
+      "name": "ig-dm-export-analyzer",
+      "source": "./plugins/ig-dm-export-analyzer"
+    },
+    {
       "category": "productivity",
-      "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/home-todo"
+      "description": "(beta) Prepares an interview you take somewhere else, then collects the result back. /interview-handoff:run grills you until the design tree is exhausted, then writes a handoff package into your project: the questions, a short context document, and a prompt. A separate interviewer runs the session against those files. /interview-handoff:collect reads whatever that session produced, matches every answer to its question, classifies it, flags anything that contradicts an earlier answer, and offers the next round built only from what is still open. Source-agnostic: where the result comes from and where the analysis lands are yours to configure.",
+      "name": "interview-handoff",
+      "source": "./plugins/interview-handoff"
+    },
+    {
+      "category": "productivity",
+      "description": "(beta) Universal /log-time skill — reconstruct what you actually worked on and produce a paste-ready time-log for Redmine (or any tracker your config describes) by cross-checking the evidence sources you configure: calendar, task tracker, Claude Code session history, meeting transcripts, spreadsheets, or any custom source you can describe in plain text. Behavior is driven by a free-form markdown config (~/.claude/log-time/config.md) written by a four-step, fully skippable onboarding wizard (/log-time:onboard) and editable any time via /log-time:config; a first run with no config routes straight into onboarding — the skill never builds a log unconfigured. Evidence-only by default: no fabricated hours and no assumed daily target. Pairs well with the find-call plugin for transcript-depth call context. Read-only against every source — writes only its own config and per-run artifacts.",
+      "name": "log-time",
+      "source": "./plugins/log-time"
+    },
+    {
+      "category": "productivity",
+      "description": "Open ONE fresh coding session for ONE in-progress task (default: Claude Code in a new iTerm2 tab — launcher and coding tool configurable), in the right folder, seeded with the task's context + related call transcripts (loaded fresh via the configured transcript loader inside that session) + any pass-through material + a rule to report back to the tracker when done. /task-launch:run --all launches every in-progress task in one pass — parallel per-task analysis, ONE consolidated confirmation, still one terminal per task — and the default launch mode (all vs one) is configurable. Runs standalone or right after morning-brief. Tracker-agnostic and config-driven via ~/.claude/task-launch/config.json — set up with /task-launch:onboard, inspect with /task-launch:status. One task = one session; always a fresh session; the launcher only opens sessions (the report-back is a rule each child session follows) — it never runs or monitors them (that's the harness).",
+      "name": "task-launch",
+      "source": "./plugins/task-launch"
+    },
+    {
+      "category": "development",
+      "description": "Provides /ultra:run (and /ultra:resume) — multi-agent swarm with adversarial validation, structured debates, devil's advocate, and anti-AI-slop checks. Always invoked as /ultra:run (never bare /ultra). Supports tiers (--small/--medium/--large/--xl), multi-terminal coordination, and wrapping other skills.",
+      "name": "ultra",
+      "source": "./plugins/ultra"
+    },
+    {
+      "category": "development",
+      "description": "Rigorous pipeline analyzer. Discover → Analyze → Validate → Synthesize, with resume-able state and /ultra:run validation gates at critical boundaries. Source-agnostic: MongoDB, filesystem, PDF corpora, web scrapes, logs, JSON/CSV. Requires the `ultra` plugin from the same marketplace (auto-installed via plugin `dependencies`).",
+      "name": "ultra-analyzer",
+      "source": "./plugins/ultra-analyzer"
     }
   ]
 }

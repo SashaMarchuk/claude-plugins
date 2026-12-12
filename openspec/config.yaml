@@ -1,32 +1,9 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
-
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+context: |
+  Sasha Marchuk's plugins (sashamarchuk-plugins): an agent-skill marketplace built on marketplace-base, for Claude Code and Codex.
+  Base requirements live in openspec/specs/mb-*/ with IDs `MB-<CAP>-NNN`; they are base-owned, do not edit them.
+  Requirements of this marketplace: `### Requirement: <PREFIX>-NNN Title` in openspec/specs/<capability>/,
+  with a prefix other than MB. IDs are never reused; a new ID is the highest number used + 1.
+  Change ids of this marketplace must not start with `mbase-` (that prefix is reserved for the base).
+  Agents: read AGENTS.md first. The `mb` CLI is the only tool; OpenSpec is never needed at runtime.

@@ -1,20 +1,152 @@
 {
-  "name": "sashamarchuk-plugins",
   "interface": {
     "displayName": "Sasha Marchuk's plugins"
   },
+  "name": "sashamarchuk-plugins",
   "plugins": [
     {
-      "name": "harness",
-      "source": {
-        "source": "local",
-        "path": "./plugins/harness"
-      },
+      "category": "development",
+      "name": "claude-migrate",
       "policy": {
-        "installation": "AVAILABLE",
-        "authentication": "ON_INSTALL"
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
       },
-      "category": "Coding"
+      "source": {
+        "path": "./plugins/claude-migrate",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "clickup",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/clickup",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "find-call",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/find-call",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "g-event",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/g-event",
+        "source": "local"
+      }
+    },
+    {
+      "category": "development",
+      "name": "harness",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/harness",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "home-todo",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/home-todo",
+        "source": "local"
+      }
+    },
+    {
+      "category": "development",
+      "name": "ig-dm-export-analyzer",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/ig-dm-export-analyzer",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "interview-handoff",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/interview-handoff",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "log-time",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/log-time",
+        "source": "local"
+      }
+    },
+    {
+      "category": "productivity",
+      "name": "task-launch",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/task-launch",
+        "source": "local"
+      }
+    },
+    {
+      "category": "development",
+      "name": "ultra",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/ultra",
+        "source": "local"
+      }
+    },
+    {
+      "category": "development",
+      "name": "ultra-analyzer",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./plugins/ultra-analyzer",
+        "source": "local"
+      }
     }
   ]
 }

@@ -11,3 +11,9 @@ node_modules/
 
 # Working audit reports — generated artifacts, not repo deliverables
 .audits/
+
+# mb:gitignore:begin
+.mb/leak-denylist.txt
+.sashamarchuk-plugins/config.local.json
+dist/
+# mb:gitignore:end

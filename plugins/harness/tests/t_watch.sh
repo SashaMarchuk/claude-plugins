@@ -114,6 +114,29 @@ assert_eq "D37-SESSIONS-4: the used-up cap writes one owner-action line" 1 "$(ev
 "$h" watch "$r" restart > /dev/null 2>&1 || true
 assert_eq "D37-SESSIONS-4: the cap stays used up, with no second owner-action line" "3 1" "$(events "$r" orchestrator-restart) $(events "$r" owner-action)"
 
+# ---- home#231: no resume of an ID from another runtime or of a start that failed ----
+# A run started on Codex and resumed on Claude Code: the old ID does not exist in Claude Code.
+r=$("$h" run new)
+orch "$r" cx
+die "$r" cx
+jq '.runtime = "codex"' "$r/sessions/cx.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/cx.json"
+cxsid=$(jq -r .session_id "$r/sessions/cx.json")
+printf 'The engine is "/old/build/bin/harness".\n' > "$r/handoff.md"
+"$h" watch "$r" restart > /dev/null 2>&1 || true
+assert_eq "home#231: an ID from another runtime is not resumed" 0 "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | grep -cF -- "$cxsid" || true)"
+assert_eq "home#231: the skipped resume is recorded with its reason" 1 "$(jq -c 'select(.kind == "orchestrator-resume-skipped" and (.reason | test("ran on codex")))' "$r/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_eq "home#231: a new orchestrator starts from the handoff" "handoff 0" "$(jq -r 'select(.kind == "orchestrator-restart") | "\(.how) \(.rc)"' "$r/ledger.jsonl")"
+assert_contains "home#231: the handoff names this engine again" "$(cat "$r/handoff.md")" "$h"
+# A start that failed (the launcher gave up on every model) is not resumed again.
+newest=$(jq -r 'select(.kind == "orchestrator-restart") | .name' "$r/ledger.jsonl" | tail -n 1)
+die "$r" "$newest"
+: > "$r/sessions/$newest.failed"
+nsid=$(jq -r .session_id "$r/sessions/$newest.json")
+sleep 1
+"$h" watch "$r" restart > /dev/null 2>&1 || true
+assert_eq "home#231: an ID whose start failed is not resumed" 0 "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | grep -cF -- "$nsid" || true)"
+assert_eq "home#231: the second restart also starts from the handoff" "handoff 0" "$(jq -r 'select(.kind == "orchestrator-restart") | "\(.how) \(.rc)"' "$r/ledger.jsonl" | tail -n 1)"
+
 # ---- D37-SESSIONS-4: a soft stop does not hold back the restart; a refused launch is deferred ----
 r=$("$h" run new)
 orch "$r" lead

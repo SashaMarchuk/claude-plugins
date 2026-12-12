@@ -292,7 +292,7 @@ ho_watch_restart() {
   base="$(printf '%s' "$name" | sed -E 's/-r[0-9]+$//')"
   new="$base-r$(date +%s)"
   # home#231: a session ID is resumed only on the runtime it ran on, and only when its last
-  # start did not fail. After a runtime switch (a run started on Codex, resumed on Claude Code)
+  # start did not fail. After a runtime switch (a run started on one runtime, resumed on another)
   # the old ID does not exist in the new runtime, and a start that failed fails again: the
   # restart went round its hourly cap and the run stopped with no orchestrator.
   # A headless turn that ended and a session after a usage limit are resumed as before.

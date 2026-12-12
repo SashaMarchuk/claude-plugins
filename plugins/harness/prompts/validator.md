@@ -75,7 +75,6 @@ The second line is the risk of merging this change without a person:
   - adds or changes a dependency or the lock file;
   - touches money (payments, billing, prices);
   - touches credentials, secrets, access or permissions;
-  - starts, stops or signals processes;
   - deletes or migrates data that cannot be restored;
   - changes production or deploy settings;
   - changes CI or workflow files (what runs the checks);

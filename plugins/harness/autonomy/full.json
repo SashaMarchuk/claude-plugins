@@ -10,5 +10,6 @@
   "post_merge": true,
   "deploy_production": false,
   "remarks": "note",
-  "allow_zero_tests": false
+  "allow_zero_tests": false,
+  "corrective_rounds": 3
 }

@@ -65,10 +65,10 @@ ho_stop_force_close() {
   pid=$(ho_session_current_pid "$rec" 2>/dev/null) || pid=""
   if [ -n "$pid" ] && ho_session_identity "$pid" "$sid"; then
     ho_ledger_append hard-stop-kill stop_id "$id" name "$name" session_id "$sid" pid "$pid"
-    kill -TERM "$pid" 2>/dev/null || true
+    ho_signal TERM "$pid" || true
     n=0
     while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
-    ! kill -0 "$pid" 2>/dev/null || ! ho_session_identity "$pid" "$sid" || kill -KILL "$pid" 2>/dev/null || true
+    ! kill -0 "$pid" 2>/dev/null || ! ho_session_identity "$pid" "$sid" || ho_signal KILL "$pid" || true
     n=0
     while [ "$(ho_live_sid_state "$pid" "$sid")" != gone ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
     if [ "$(ho_live_sid_state "$pid" "$sid")" != gone ]; then

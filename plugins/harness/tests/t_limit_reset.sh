@@ -43,8 +43,10 @@ reading() {
 start w1
 limit_screen w1
 # The PR-5 checks below need the wait still open: two watch cycles, a delivery and a launch take
-# about 3 s at idle, so the reset leaves room for them, and a check says when it did not.
-reset_at=$(( $(date +%s) + 10 ))
+# about 3 s at idle, so the reset leaves room for them, and a check says when it did not. Under
+# the load of a full suite beside another one, the first cycle alone took more than 10 s, the
+# reset had passed when the wait opened, and the wait fell back to 900 s (home#186); 30 s of room.
+reset_at=$(( $(date +%s) + 30 ))
 reading 100 "$reset_at"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 
@@ -69,7 +71,7 @@ assert_eq "setup: the PR-5 checks ran before the reset time" yes "$([ "$(date +%
 assert_eq "PR-8: no continue before the reset time" 0 "$(n limit-continue)"
 
 # ---- D28c: at the reset the session continues with no owner action --------------------------
-i=0; while [ "$(date +%s)" -le "$reset_at" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ "$(date +%s)" -le "$reset_at" ] && [ "$i" -lt 350 ]; do sleep 0.1; i=$((i + 1)); done
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "D28c: the wait ends at the reset time with result reset" 1 \
   "$(jq -s '[.[] | select(.kind == "wait-end" and .reason == "limit" and .result == "reset")] | length' "$ledger")"

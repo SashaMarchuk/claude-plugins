@@ -28,9 +28,12 @@ for p in safe gated draft-pr full; do
     "$(jq -r 'if .merge != "classifier" then "yes" else "no" end' "$dir/$p.json")"
   assert_eq "H-039: ready-made profile $p names no stage environment" 0 "$(grep -ci stage "$dir/$p.json" || true)"
   assert_eq "D12: ready-made profile $p holds every profile field" \
-    "allow_zero_tests deploy_production gates merge post_merge pr pr_open push remarks" \
+    "allow_zero_tests corrective_rounds deploy_production gates merge post_merge pr pr_open push remarks" \
     "$(jq -r 'del(.schemaVersion, .name, .description) | keys | join(" ")' "$dir/$p.json")"
 done
+# home#216 item 3: automatic corrective rounds only in full; 0 elsewhere is today's behaviour.
+assert_eq "item 3: corrective_rounds per ready-made profile" "draft-pr 0 full 3 gated 0 safe 0" \
+  "$(for p in draft-pr full gated safe; do printf '%s %s ' "$p" "$(jq -r .corrective_rounds "$dir/$p.json")"; done | sed 's/ $//')"
 
 # ---- H-040: a new project with no choice uses safe -------------------------------------------
 pcfg '{"schemaVersion":2}'
@@ -150,6 +153,12 @@ custom "$(printf '%s' "$base" | jq -c 'del(.remarks)')"
 assert_exit "H-038 custom: a custom profile with a missing field is refused" 78 "$h" autonomy show
 custom "$(printf '%s' "$base" | jq -c '.mergee = "always"')"
 assert_exit "D12 custom: an unknown field is refused, never ignored" 78 "$h" autonomy show
+for v in -1 1.5 '"3"' 11; do
+  custom "$(printf '%s' "$base" | jq -c --argjson v "$v" '.corrective_rounds = $v')"
+  assert_exit "item 3 custom: corrective_rounds $v is refused (a whole number 0 to 10)" 78 "$h" autonomy show
+done
+custom "$base"
+assert_eq "item 3 custom: a custom profile without corrective_rounds is valid" custom "$("$h" autonomy show | jq -r .name)"
 custom "$(printf '%s' "$base" | jq -c '.gates = {"plan": "maybe"}')"
 assert_exit "D12 custom: a gate value other than auto or human is refused" 78 "$h" autonomy show
 custom "$(printf '%s' "$base" | jq -c '.merge = "classifier" | .push = true')"

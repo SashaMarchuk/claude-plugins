@@ -377,7 +377,7 @@ confirmed_before=$(ledger_has merge-confirmed)
 "$h" loop "$run" merge p >/dev/null 2>"$PWD/err" & hp=$!
 n=0; while [ ! -s "$PWD/gsleep.pid" ] && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 [ -s "$PWD/gsleep.pid" ] || bad "test setup: the gate did not start" ""
-kill -TERM "$hp"
+ho_test_kill -TERM "$hp"
 rc=0; wait "$hp" || rc=$?
 assert_eq "H-046 signal: a merge stopped by TERM exits 75" 75 "$rc"
 # The gate's processes end after the merge returned; wait for that end (a generous cap, issue #109).
@@ -391,7 +391,7 @@ assert_eq "H-046 signal: the merge lock is released" "no" "$([ -e "$run/merge.lo
 for f in gate.pid gsleep.pid; do
   p=$(cat "$PWD/$f" 2>/dev/null || echo 0)
   if [ "$p" != 0 ] && ! ps -o pid= -p "$p" >/dev/null 2>&1; then ok "H-103 signal: the gate process ($f) is stopped"; else
-    bad "H-103 signal: the gate process ($f) is stopped" "pid $p"; [ "$p" = 0 ] || kill -KILL "$p" 2>/dev/null || true; fi
+    bad "H-103 signal: the gate process ($f) is stopped" "pid $p"; ho_test_kill -KILL "$p"; fi
 done
 user_gate
 assert_eq "H-046 signal: a retry after the stop merges" 0 "$(merge_rc p)"
@@ -421,7 +421,7 @@ cur=$(tip)
 for f in --repo --base --worktree; do
   "$h" loop "$run" integration "$f" >/dev/null 2>&1 & hp=$!
   n=0; while kill -0 "$hp" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-  if kill -0 "$hp" 2>/dev/null; then kill -KILL "$hp" 2>/dev/null || true; wait "$hp" 2>/dev/null || true; rc=hang
+  if kill -0 "$hp" 2>/dev/null; then ho_test_kill -KILL "$hp"; wait "$hp" 2>/dev/null || true; rc=hang
   else rc=0; wait "$hp" || rc=$?; fi
   assert_eq "Rebuild integration: $f with no value is a usage error (exit 64)" 64 "$rc"
 done
@@ -461,7 +461,7 @@ PATH="$PWD/tshim:$PATH" "$h" loop "$run" merge v >/dev/null 2>"$PWD/err" & hp=$!
 n=0; while [ ! -e "$PWD/stalling" ] && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 [ -e "$PWD/stalling" ] || bad "test setup: the merge-confirmed line did not start" ""
 # The shim holds the line until the signal is sent: the signal lands inside it, at any load.
-kill -TERM "$hp"
+ho_test_kill -TERM "$hp"
 rm -f "$PWD/stall-hold"
 rc=0; wait "$hp" || rc=$?
 assert_eq "H-046 signal: TERM during the merge-confirmed line lets the merge finish (exit 0)" 0 "$rc"
@@ -516,7 +516,7 @@ for sig in TERM HUP; do
   set +m
   n=0; while [ ! -e "$PWD/stalling" ] && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
   [ -e "$PWD/stalling" ] || bad "test setup: the merge-confirmed line did not start ($sig)" ""
-  kill "-$sig" -- "-$hp" 2>/dev/null || true
+  ho_test_kill_group "$sig" "$hp"
   rm -f "$PWD/stall-hold"
   rc=0; wait "$hp" || rc=$?
   assert_eq "B2: $sig to the whole group during the merge-confirmed line lets the merge finish (exit 0)" 0 "$rc"
@@ -547,7 +547,7 @@ HO_T_SLOW_WT=1 PATH="$PWD/shim:$PATH" "$h" loop "$run" merge x1 >/dev/null 2>"$P
 n=0; while [ ! -e "$PWD/wt-adding" ] && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 [ -e "$PWD/wt-adding" ] || bad "test setup: the gate worktree was not being made" ""
 # The shim holds the worktree step until the signal is sent: the signal lands inside it.
-kill -TERM "$hp"
+ho_test_kill -TERM "$hp"
 rm -f "$PWD/wt-hold"
 n=0; while kill -0 "$hp" 2>/dev/null && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n + 1)); done
 if kill -0 "$hp" 2>/dev/null; then waited=yes; : > "$PWD/gate2.release"; else waited=no; fi
@@ -555,7 +555,7 @@ rc=0; wait "$hp" || rc=$?
 assert_eq "H-046 signal: a signal while the gate worktree is made stops the merge (exit 75)" 75 "$rc"
 assert_eq "H-046 signal: the gate never starts after that signal" "no" "$([ -e "$PWD/gate2.pid" ] && echo yes || echo no)"
 assert_eq "H-046 signal: the stop does not wait for the gate (it ended with the gate never released)" no "$waited"
-p=$(cat "$PWD/gate2.pid" 2>/dev/null || echo 0); [ "$p" = 0 ] || kill -KILL "$p" 2>/dev/null || true
+p=$(cat "$PWD/gate2.pid" 2>/dev/null || echo 0); ho_test_kill -KILL "$p"
 assert_eq "H-046 signal: the branch is back at its tip" "$cur" "$(tip)"
 user_gate
 
@@ -578,7 +578,7 @@ cur=$(tip)
 # leaves a commit that is provably this merge; it is rolled back, never left for a person.
 mkdir -p "$PWD/hooks3"
 printf '#!/bin/sh
-kill -TERM "$PPID"
+[ "$PPID" -gt 1 ] && kill -TERM "$PPID" # kill-guard: the parent of this hook, above 1
 sleep 1
 ' > "$PWD/hooks3/post-merge"; chmod +x "$PWD/hooks3/post-merge"
 git -C "$proj" config core.hooksPath "$PWD/hooks3"

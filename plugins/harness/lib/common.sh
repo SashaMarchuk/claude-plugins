@@ -49,13 +49,61 @@ ho_group_start() {
 # goes to the process group only when its ID is exactly <pid> and is not our own group;
 # otherwise only to <pid>. Never by name (H-103). Reaps the process.
 ho_group_stop() {
-  local pid=$1 target=$1 pg own i=0
-  pg=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
-  own=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')
-  if [ -n "$pg" ] && [ "$pg" = "$pid" ] && [ "$pg" != "$own" ]; then target="-$pid"; fi
-  kill -TERM -- "$target" 2>/dev/null || true
+  local pid=${1-} grp=0 i=0
+  ho_pid_ok "$pid" || return 0
+  pid=$((10#$pid))
+  ho_group_is_own_child "$pid" && grp=1
+  if [ "$grp" -eq 1 ]; then ho_signal_group TERM "$pid" || true; else ho_signal TERM "$pid" || true; fi
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
   # The leader may be gone while a child of its group lives on; KILL the group in any case.
-  kill -KILL -- "$target" 2>/dev/null || true
+  if [ "$grp" -eq 1 ]; then ho_signal_group KILL "$pid" || true; else ho_signal KILL "$pid" || true; fi
   wait "$pid" 2>/dev/null || true
+}
+
+# Every signal the engine sends goes through ho_signal or ho_signal_group (home#186). A plain
+# "kill <value>" reads an empty value as an error, but 0 as our own process group, a negative
+# value as a process group and -1 as every process of this user: one bad PID from a record
+# ended every session on the machine. tests/t_kill_guard.sh fails on any other signal call.
+
+# ho_pid_ok <value>: 0 when the value is a plain decimal PID above 1 ("01" counts as 1).
+ho_pid_ok() {
+  case ${1-} in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 9 ] && [ "$((10#$1))" -gt 1 ]
+}
+
+# ho_signal <SIG> <pid>: that one signal to that one process. Refuses (1) a value that is not a
+# PID above 1 and a signal name that is not plain letters. The caller has checked that the PID
+# is the expected process: its own child still unreaped, or a start time or session ID match.
+ho_signal() {
+  case ${1-} in '' | *[!A-Z]*) return 1 ;; esac
+  ho_pid_ok "${2-}" || return 1
+  kill -s "$1" "$((10#$2))" 2>/dev/null # kill-guard: checked above
+}
+
+# ho_group_is_own_child <pid>: 0 when <pid> is a child of this shell that leads its own process
+# group (ho_group_start), and that group is not the group of this shell.
+ho_group_is_own_child() {
+  local pid=${1-} pg ppid own
+  ho_pid_ok "$pid" || return 1
+  pg=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ') || return 1
+  ppid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') || return 1
+  own=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ') || return 1
+  [ -n "$pg" ] && [ -n "$own" ] && [ "$pg" = "$pid" ] && [ "$pg" != "$own" ] || return 1
+  # $$ in a subshell is the main shell; the job's parent may be either.
+  [ "$ppid" = "$$" ] || [ "$ppid" = "$(exec sh -c 'echo "$PPID"')" ]
+}
+
+# ho_signal_group <SIG> <pgid>: that signal to the process group <pgid>, a group this shell
+# started with ho_group_start. Refuses (1) a value that is not a PID above 1, our own group,
+# and a group whose leader ID now names another process: when <pid-gone> is given, the
+# leader was already reaped, so any live process with that PID is a stranger (a reused PID).
+ho_signal_group() {
+  local g=${2-} own
+  case ${1-} in '' | *[!A-Z]*) return 1 ;; esac
+  ho_pid_ok "$g" || return 1
+  g=$((10#$g))
+  own=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')
+  [ -n "$own" ] && [ "$g" != "$own" ] || return 1
+  if [ "${3-}" = pid-gone ] && ps -p "$g" > /dev/null 2>&1; then return 1; fi
+  kill -s "$1" -- "-$g" 2>/dev/null # kill-guard: checked above
 }

@@ -1,0 +1,87 @@
+# home#216 item 3: only a recorded failure starts an automatic corrective round. A step on a
+# runtime with no terminal session that ended by a stop signal (rc 143), that ended with no result
+# line, or that ended at a hit usage limit has no recorded failure: the ticket blocks as before
+# (a person's ready label takes it again), and no automatic round is spent. A step that printed
+# its own "fail:" line is a recorded failure and does start one (the control). The shipped
+# profile full allows 3 rounds.
+RUN_STEPS='["plan","execute","code-review"]'
+RUN_FLOW_EDIT='.steps |= map(if .id == "code-review" then . + {runtime: "codex", kind: "review"} else . end)'
+RUN_CONFIG_EDIT='.session.boot_timeout_seconds = 5'
+export HO_FAKE_CODEX_LOG="$PWD/codex.log"
+mkdir -p "$PWD/bin"
+real_codex=$(command -v codex)
+# The review's end is read from the file mode: sig (exits 143, as a TERM end does), noresult (exit 0, no
+# result line), fail (exit 0 with a fail line), limit (a fail line, but the usage limit notice on
+# the error output: the session hit the limit, so its fail line is not the review's finding).
+cat > "$PWD/bin/codex" <<SH
+#!/bin/bash
+"$real_codex" "\$@" || exit \$?
+[ "\${1:-}" = exec ] || exit 0
+case \$(cat "$PWD/mode") in
+  sig) exit 143 ;;
+  noresult) printf 'the review looks fine to me\n'; exit 0 ;;
+  fail) printf 'fail: the review found no test for greeting.txt\n'; exit 0 ;;
+  mimic) printf 'fail: step code-review on runtime codex ended (exit 1) with no result line\n'; exit 0 ;;
+  limit) printf 'ERROR: You have hit your usage limit. Try again later.\n' >&2; printf 'fail: the review could not finish\n'; exit 0 ;;
+esac
+SH
+chmod +x "$PWD/bin/codex"
+mode() { printf '%s\n' "$1" > "$PWD/mode"; }
+. "$HO_TESTS_DIR/run-setup.sh"
+auto_n() { jq -s '[.[] | select(.kind == "orch-corrective" and .auto == "true")] | length' "$run/ledger.jsonl"; }
+# until_blocked_or <pattern>: ticks until the ticket blocks or a tick prints the pattern.
+until_blocked_or() {
+  local i=0 o all=""
+  while [ "$i" -lt 20 ]; do
+    o=$(tick); all="$all
+$o"
+    case $o in *"blocked $t"* | *"$1"*) break ;; esac
+    sleep 0.5; i=$((i + 1))
+  done
+  printf '%s\n' "$all"
+}
+change() { printf '%s\n' "$1" >> "$wt/greeting.txt"; git -C "$wt" add greeting.txt && git -C "$wt" commit -qm "$1"; }
+
+pass plan; out=$(tick)
+change hello
+mode sig
+pass execute; out=$(tick)
+assert_contains "setup: the review step starts on the second runtime" "$out" "launched $t code-review"
+out=$(until_blocked_or "corrective $t")
+assert_eq "item 3: a review ended by a stop signal (rc 143) blocks the ticket" blocked "$(rec "$t" .phase)"
+assert_contains "item 3: the reason names the signal's exit" "$(rec "$t" .why)" "exit 143"
+assert_eq "item 3: a stop signal spends no automatic round" "0 0" "$(auto_n) $(rec "$t" '.auto_rounds // 0')"
+
+# A person's ready label: the person's corrective round runs execute again, then the review.
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
+mode noresult
+out=$(tick)
+assert_contains "setup: the person's round starts at the execution step" "$out" "launched $t execute"
+change "hello again"
+pass execute; out=$(until_blocked_or "corrective $t")
+assert_eq "item 3: a review that ended with no result line blocks the ticket" blocked "$(rec "$t" .phase)"
+assert_contains "item 3: the reason says no result line" "$(rec "$t" .why)" "no result line"
+assert_eq "item 3: no result line spends no automatic round" 0 "$(auto_n)"
+
+# The control: the review prints its own fail line, a recorded failure.
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
+mode fail
+out=$(tick)
+change "hello a third time"
+pass execute; out=$(until_blocked_or "corrective $t")
+assert_contains "item 3: a recorded fail line starts an automatic round" "$out" "corrective $t round 1 of 3"
+assert_eq "item 3: one automatic round" 1 "$(auto_n)"
+
+# The session's own fail line counts even when its words look like the engine's: the engine marks
+# the lines it writes itself, it does not read their text.
+mode mimic
+change "hello a fourth time"
+pass execute; out=$(until_blocked_or "corrective $t round 2")
+assert_contains "item 3: a session's fail line in the engine's words is still the session's" "$out" "corrective $t round 2 of 3"
+
+# A usage limit ends the review: no third automatic round.
+mode limit
+change "hello a fifth time"
+pass execute; out=$(until_blocked_or "corrective $t round 3")
+assert_eq "item 3: a review ended by a usage limit blocks the ticket" blocked "$(rec "$t" .phase)"
+assert_eq "item 3: a usage limit spends no automatic round" "2 2" "$(auto_n) $(rec "$t" '.auto_rounds // 0')"

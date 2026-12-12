@@ -1,27 +1,116 @@
 {
   "schemaVersion": 2,
-  "_comment": "Runtime profile for Codex (D30, D31, D37-RUNTIME-2). Interactive Codex sessions are not in the beta, so every step on Codex runs without a terminal through codex exec. A review step runs with the read-only sandbox and returns its verdict like any other runtime. Execution on Codex runs only where a flow names it, and stays experimental and untested until a comparison run gives the same result. Placeholders as in claude-code.json. Checked against codex exec --help: exec, resume, -m, --sandbox and the bypass flag. Not yet exercised by a real run: skill_call, session_log, limits and skill_paths. agent_paths follows where the GSD installer writes Codex agents (<CODEX_HOME>/agents/<name>.toml); not yet exercised by a real run.",
+  "_comment": "Runtime profile for Codex (D30, D31, D37-RUNTIME-2). Placeholders as in claude-code.json, plus {runtime_session_id} and {text}. Interactive sessions run the Codex terminal UI (argv); a step that can run without a terminal, such as the readiness check, uses codex exec (noninteractive). Codex chooses its own session ID when a session starts and has no flag to set it, so the engine passes its liveness hooks as -c config values (hooks_argv), each with the harness session ID as its last argument: that ID is on the command line (the process proof), and the SessionStart hook, which Codex runs when the session takes its first prompt, writes the Codex session ID next to it in the run's hook log, with the launch attempt's process ID, so a model chain's later attempt (a new Codex process with its own ID) is never read as an earlier one. Transcript, resume and messages use that Codex ID (lib/liveness.sh ho_live_runtime_sid). Hooks passed this way need --dangerously-bypass-hook-trust, or Codex asks to review them. check_for_update_on_startup=false keeps the update dialog off the screen. Checked on a real Codex 0.171.0 terminal UI in tmux (2026-12-09): launch with a prompt, the hooks and their stdin, the rollout transcript, codex queue to an idle and to a busy session, /quit, Ctrl-U and resume. Not yet exercised by a real run: skill_call, session_log, limits and skill_paths. agent_paths follows where the GSD installer writes Codex agents (<CODEX_HOME>/agents/<name>.toml); not yet exercised by a real run.",
   "title": "Codex",
   "command": "codex",
   "modes": [
+    "interactive",
     "noninteractive"
   ],
-  "noninteractive": {
-    "argv": [
-      "exec"
+  "_comment_review_mode": "A review step (kind review) on Codex runs without a terminal, through codex exec with the read-only sandbox, as before Codex had a terminal mode (lib/runtime.sh).",
+  "review_mode": "noninteractive",
+  "_comment_argv": "Interactive launch. argv.hook_trust is added right after new or resume unless the user config sets session.bypass_hook_trust to false, or the session's folders hold project Codex hooks (project_hooks below): hooks passed as -c launch arguments need --dangerously-bypass-hook-trust, or Codex asks a person to review them on every launch. argv.effort and noninteractive.effort pass the role's reasoning effort (models.json, models.roles in the user config) as a TOML string; a role with no effort passes nothing (home#186 D1). argv.tier and noninteractive.tier pass the role's service tier (D86: models.roles.<role>.codex.tier in the user config only; default is normal speed, priority is fast, per model in models_cache.json service_tiers); with none set, Codex's own config decides. Checked against codex --help 0.171.0, not yet by a real run.",
+  "argv": {
+    "new": [
+      "--no-alt-screen",
+      "-c",
+      "check_for_update_on_startup=false"
     ],
     "resume": [
-      "exec",
       "resume",
-      "{session_id}"
+      "{runtime_session_id}",
+      "--no-alt-screen",
+      "-c",
+      "check_for_update_on_startup=false"
+    ],
+    "hook_trust": [
+      "--dangerously-bypass-hook-trust"
     ],
     "model": [
       "-m",
       "{model}"
     ],
+    "effort": [
+      "-c",
+      "model_reasoning_effort=\"{effort}\""
+    ],
+    "tier": [
+      "-c",
+      "service_tier=\"{tier}\""
+    ],
+    "title": [],
     "prompt": [
       "{prompt}"
     ]
+  },
+  "_comment_hooks_argv": "The liveness hooks as launch arguments (H-089, H-142): for each event in events that the run records (SessionStart always), each item of each is passed with {event} and {command} filled in; {command} is the plugin hook command from session_hooks with the harness session ID added, as a TOML string. Codex has no PostToolUseFailure, StopFailure or Notification event: a failed tool call ends with PostToolUse.",
+  "hooks_argv": {
+    "each": [
+      "-c",
+      "hooks.{event}=[{hooks=[{type=\"command\",command={command},timeout=2}]}]"
+    ],
+    "events": [
+      "SessionStart",
+      "PreToolUse",
+      "PostToolUse",
+      "Stop",
+      "SessionEnd"
+    ]
+  },
+  "session_hooks": "hooks/hooks.json",
+  "_comment_noninteractive": "codex exec refuses a folder outside a git repository unless --skip-git-repo-check is set; the readiness judge and the path vote run in an empty folder outside the project, so the flag is in argv and resume (home#186 A1; codex exec --help and codex exec resume --help, 0.171.0).",
+  "noninteractive": {
+    "argv": [
+      "exec",
+      "--skip-git-repo-check"
+    ],
+    "resume": [
+      "exec",
+      "resume",
+      "--skip-git-repo-check"
+    ],
+    "model": [
+      "-m",
+      "{model}"
+    ],
+    "effort": [
+      "-c",
+      "model_reasoning_effort=\"{effort}\""
+    ],
+    "tier": [
+      "-c",
+      "service_tier=\"{tier}\""
+    ],
+    "prompt": [
+      "{prompt}"
+    ]
+  },
+  "_comment_headless": "session.mode headless (no terminal at all): every session runs through codex exec, the orchestrator and the context watcher included. A session ends when its turn ends; the engine resumes it with codex exec resume <thread id> <prompt> (resume_target goes right before the prompt, so every flag comes before the two positional arguments). codex exec resume has no --sandbox flag, so its permission and read-only flags come from resume_permissions and resume_sandbox. The thread ID comes from the SessionStart hook (codex exec runs -c hooks.* values when --dangerously-bypass-hook-trust is given; without it, it runs none and says nothing), else from the banner Codex prints to its error output when it starts: the line that starts with session_id_prefix between the two header_mark lines. A detached launcher inherits its caller's variables (a terminal gives a fresh shell), so the variables that start with scrub_env_prefixes are removed first: a run started from inside a Codex session must not hand that session's CODEX_ marks to its sessions; CODEX_HOME, the account folder, is set by the launcher itself. Checked on a real Codex 0.171.0 (2026-12-09): the banner, hooks in exec, exec resume keeps the thread ID and appends to the same rollout file.",
+  "headless": {
+    "session_id_prefix": "session id: ",
+    "header_mark": "--------",
+    "header_lines": 40,
+    "scrub_env_prefixes": [
+      "CODEX_"
+    ],
+    "resume_target": [
+      "{runtime_session_id}"
+    ],
+    "resume_permissions": {
+      "bypass": [
+        "--dangerously-bypass-approvals-and-sandbox"
+      ],
+      "auto": [
+        "-c",
+        "sandbox_mode=\"workspace-write\""
+      ]
+    },
+    "resume_sandbox": {
+      "read-only": [
+        "-c",
+        "sandbox_mode=\"read-only\""
+      ]
+    }
   },
   "permissions": {
     "bypass": [
@@ -36,6 +125,53 @@
     "read-only": [
       "--sandbox",
       "read-only"
+    ],
+    "reduced-tools": [
+      "--sandbox",
+      "read-only",
+      "--ignore-user-config",
+      "--ignore-rules",
+      "-c",
+      "web_search=\"disabled\""
+    ]
+  },
+  "_comment_sandbox_features": "Second review of PR #192: the tool features sandbox.reduced-tools switches off, by name. An unknown name stops codex exec (exit 1, Unknown feature flag), so only the names the installed Codex lists (list: codex features list, read once per run and kept in <run>/runtime-features/codex.txt) are passed, each as flag. A name in required (the shell and the JavaScript exec tool) that the installed Codex does not list stops the judge and the vote: the intake takes no ticket and writes one owner action naming it (fail closed). Any other unknown name is left out.",
+  "sandbox_features": {
+    "list": [
+      "features",
+      "list"
+    ],
+    "flag": [
+      "--disable",
+      "{feature}"
+    ],
+    "off": [
+      "shell_tool",
+      "unified_exec",
+      "code_mode_host",
+      "apps",
+      "plugins",
+      "remote_plugin",
+      "multi_agent",
+      "multi_agent_v2",
+      "image_generation",
+      "browser_use",
+      "browser_use_external",
+      "computer_use",
+      "in_app_browser",
+      "memories",
+      "view_image",
+      "skill_search",
+      "tool_suggest",
+      "goals",
+      "sleep_tool",
+      "chronicle",
+      "hooks"
+    ],
+    "required": [
+      "shell_tool",
+      "unified_exec",
+      "code_mode_host"
     ]
   },
   "skill_call": "${skill}",
@@ -44,13 +180,43 @@
     "default": "{home}/.codex"
   },
   "_comment_credential_env": "Issue #119: the variables that hold a login credential. A launcher always removes them, and only the role's account command may set them again (its output is read at launch and never written to a file), so a stale key in a terminal never chooses the account and no secret is written to disk. The start check removes them too.",
-  "credential_env": ["OPENAI_API_KEY", "CODEX_API_KEY"],
+  "credential_env": [
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY"
+  ],
   "_comment_account_env": "Issue #119: the variables that choose the account folder. A launch sets each one to the caller's value, or removes it when the caller has none, so the terminal's inherited environment never picks the account; with an account command they are removed and the command sets them. Folder paths only, never secrets: the value is written into the launcher.",
   "account_env": [
     "CODEX_HOME"
   ],
   "session_log": "{config_dir}/sessions/<date>/rollout-<time>-<session id>.jsonl",
-  "limits": "The /status screen of an interactive Codex session shows the plan's usage limits; codex exec does not report them.",
+  "limits": "Read from the account's rollout files (rate_limits below); a hit limit is read from the session's rollout or error output (limit_hit below).",
+  "_comment_rate_limits": "The limits reader (lib/limits.sh): Codex writes the account's usage into every rollout file, as token_count events whose payload.rate_limits has limit_id codex and a primary (and sometimes a secondary) window: used_percent, window_minutes, resets_at (epoch). Lines with another limit_id (premium) have a null primary and are skipped. The reader takes the newest newest_files rollout files changed in the last days days under the session's CODEX_HOME, the last reading of each, skips a window whose resets_at has passed, and keeps the highest used percent per window over those files (concurrent sessions write stale values). A window is named by its length in minutes (names); another length is named <n>m. Checked against the rollouts of a real Codex 0.171.0 run (2026-12-08): only the weekly window (10080) on that plan.",
+  "rate_limits": {
+    "dir": "sessions",
+    "name": "rollout-*.jsonl",
+    "days": 7,
+    "newest_files": 5,
+    "line_mark": "\"token_count\"",
+    "event_path": ["payload", "type"],
+    "event": "token_count",
+    "limits_path": ["payload", "rate_limits"],
+    "id_key": "limit_id",
+    "id": "codex",
+    "windows": ["primary", "secondary"],
+    "used": "used_percent",
+    "minutes": "window_minutes",
+    "resets": "resets_at",
+    "names": {"300": "five_hour", "10080": "seven_day"}
+  },
+  "_comment_limit_hit": "A hit limit (lib/limits.sh): the session's own rollout holds a task_complete event whose payload.error.codex_error_info is usage_limit_exceeded, with the notice text in payload.error.message; a codex exec session prints the same notice to its error output (<name>.out.err). The notice gives the reset time in local time, as in 'try again at Dec 10th, 2026 6:18 PM.'; reset_pattern reads it when no reading gives the reset. The apostrophe in the real text is a curly one, so the match text starts after it.",
+  "limit_hit": {
+    "line_marks": ["usage_limit_exceeded"],
+    "code_path": ["payload", "error", "codex_error_info"],
+    "codes": ["usage_limit_exceeded"],
+    "message_path": ["payload", "error", "message"],
+    "text": "hit your usage limit",
+    "reset_pattern": "try again at (?<mon>[A-Z][a-z]{2})[a-z]* (?<day>[0-9]{1,2})(st|nd|rd|th)?, (?<year>[0-9]{4}),? (?<time>[0-9]{1,2}:[0-9]{2}) ?(?<ampm>[AaPp][Mm])"
+  },
   "capabilities": {
     "hooks": true,
     "session_messages": false
@@ -71,12 +237,103 @@
   },
   "skill_paths": [
     "{config_dir}/skills/{skill}/SKILL.md",
+    "{home}/.agents/skills/{skill}/SKILL.md",
     "{config_dir}/prompts/{skill}.md"
   ],
   "agent_paths": [
     "{config_dir}/agents/{agent}.toml"
   ],
   "install": "install Codex with: npm install -g @openai/codex, then log in with: codex login",
-  "install_command": ["npm", "install", "-g", "@openai/codex"],
-  "exit_command": "/quit"
+  "install_command": [
+    "npm",
+    "install",
+    "-g",
+    "@openai/codex"
+  ],
+  "_comment_delivery": "Instruction delivery (H-101, home#186): message.argv queues the instruction into the session with codex queue, which the running terminal UI takes as its next prompt, at once when idle or when the running turn ends (a rollout turn with turn_trigger queue). Checked on a real Codex 0.171.0 terminal UI in tmux (2026-12-09): while a turn runs, the instruction is a row of queue_1.sqlite under the session's Codex folder (table queued_items, its thread_id and payload_json), the screen shows nothing of it and the rollout holds nothing of it; the row is removed and the prompt appears in the rollout when the turn ends, also after an 18-minute turn of sub-agent waits. codex queue has no list or status command, so the engine reads that row read-only (queue_store): a row of the session that holds the id proves it queued, and the delivery is accepted and never sent again; proof later reads delivered. {runtime_session_id} is the Codex session ID, {text} the instruction itself; root_env is set to the session's own Codex folder from its record. The screen has no frame around the input line (input_frame none) and its prompt looks the same idle and busy, so idle is proven by the hook log only (idle_proof hooks)",
+  "message": {
+    "argv": [
+      "codex",
+      "queue",
+      "--thread",
+      "{runtime_session_id}",
+      "--message",
+      "{text}"
+    ],
+    "root_env": "CODEX_HOME",
+    "queue_store": {
+      "sqlite": "queue_1.sqlite",
+      "table": "queued_items",
+      "thread_column": "thread_id",
+      "payload_column": "payload_json"
+    }
+  },
+  "_comment_screen": "placeholders: the dim text Codex shows on an empty input line. A capture with no colour (iTerm2) shows it as plain text, so an input line that holds exactly that text reads as empty there, never as a person's draft (home#186; the first is seen on every idle and busy Codex 0.171.0 screen, tmux and iTerm2, at every width down to about 27 columns; the second is the only other placeholder text in the 0.171.0 binary, not seen on a screen. 0.171.0 has no rotating example placeholders).",
+  "screen": {
+    "prompt_prefixes": [
+      "› "
+    ],
+    "busy_marks": [
+      "esc to interrupt"
+    ],
+    "suggestion_sgr": "2",
+    "placeholders": [
+      "Ask Codex to do anything",
+      "Ask a follow-up question"
+    ],
+    "input_frame": "none",
+    "idle_proof": "hooks",
+    "status_separator": " · ",
+    "cut_mark": "…",
+    "link_osc": "8"
+  },
+  "_comment_clear_input": "21 is Ctrl-U, which clears the input line. Checked on a real Codex 0.171.0 session: a typed /quit cleared to the empty prompt.",
+  "clear_input": {
+    "bytes": [
+      21
+    ]
+  },
+  "transcript": {
+    "_comment": "Codex writes one rollout file per session: <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl. A prompt is a response_item whose payload has role user and content items of type input_text; a reply has role assistant.",
+    "root_env": "CODEX_HOME",
+    "root_default": "{home}/.codex",
+    "glob": "sessions/*/*/*/rollout-*-{session_id}.jsonl",
+    "kind_path": [
+      "payload",
+      "role"
+    ],
+    "content_path": [
+      "payload",
+      "content"
+    ],
+    "text_types": [
+      "input_text",
+      "output_text",
+      "text"
+    ],
+    "user_types": [
+      "user"
+    ],
+    "reply_types": [
+      "assistant"
+    ]
+  },
+  "screen_file": "codex.screen.json",
+  "_comment_hooks_settings": "The hook files a Codex session loads, read (never written) by the start check of D42l. Hooks set inline in config.toml are not checked for time limits; a project's config.toml with hooks is found by project_hooks below.",
+  "hooks_settings": [
+    "{config_dir}/hooks.json",
+    "{project}/.codex/hooks.json"
+  ],
+  "_comment_project_hooks": "Review of PR #192: the project's own Codex hook files, relative to each project folder a session may load them from (its working folder, each folder above it up to its git worktree root, and the project). --dangerously-bypass-hook-trust would run them unreviewed, and a collaborator can commit them, so a session whose folders have one never gets the bypass (argv.hook_trust). There is no approval by digest: a hook may call a repository script that no digest of the hook file covers. A .toml file counts when it names hooks. Codex then shows its hook review, which the harness never answers (an owner action).",
+  "_comment_project_config": "Review of PR #192: Codex loads the project's own .codex/config.toml once the project is trusted, and its mcp_servers (and notify, hooks, model providers and the like) start commands outside the model's sandbox, which a collaborator can commit. No session starts in a folder whose chain holds such a file with anything but plain settings: every line must be blank, a comment or key = plain value with a key from safe_keys (lib/sessions.sh ho_project_config_unsafe; exit 77, one owner action). Fail closed: a table, a dotted or quoted key, an array or an inline table refuses the launch.",
+  "project_config": {
+    "files": [".codex/config.toml"],
+    "safe_keys": ["service_tier", "model", "model_reasoning_effort", "model_reasoning_summary", "model_verbosity"]
+  },
+  "project_hooks": [
+    ".codex/hooks.json",
+    ".codex/config.toml"
+  ],
+  "exit_command": "/quit",
+  "_comment_sandbox": "Codex has no no-tools mode (second review of PR #192), so this profile declares none: the readiness judge posts its D65 note, and the permission-prompt analysis refuses Codex (fail closed). The judge and the path vote run with sandbox.reduced-tools instead: the read-only sandbox, --ignore-user-config, --ignore-rules, every tool feature that can read a file or reach out switched off (sandbox_features below: shell_tool and unified_exec: the shell; code_mode_host: the JavaScript exec tool, which then fails closed; apps and plugins: the account's connectors such as mail and chat; browser, computer use, images, memories, skills) and web search disabled. Probed on a real Codex 0.171.0 (gpt-6-luna, 2026-12-10): with the read-only sandbox alone the model read a planted file outside its folder with cat, and named the account's apps and web search among its tools; with these flags the shell and the exec tool were refused (a router error, seen in the event stream) and the file was not read, and the model named no apps or web search (its own report). The collaboration tools (spawn_agent and the like) stay listed even with multi_agent off; no helper was seen to start, and whether a helper keeps these flags is not tested. An unknown feature name stops codex exec (exit 1, Unknown feature flag), so only the names the installed Codex lists are passed (sandbox_features). This is a deny list bound to that version: a new tool that is on by default in a later Codex is not switched off, so the judge's output still passes the secret filter (lib/intake.sh) before anything is posted."
 }

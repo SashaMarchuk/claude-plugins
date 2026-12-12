@@ -19,6 +19,231 @@ if [ -n "${HO_FAKE_CODEX_SLEEP:-}" ]; then
   end=$(( $(date +%s) + HO_FAKE_CODEX_SLEEP ))
   while [ "$(date +%s)" -lt "$end" ]; do sleep 0.2; done
 fi
+# "features list" prints a feature table as the real CLI does (name, stage, state), one line per
+# name of HO_FAKE_CODEX_FEATURES (space-separated; default: every name the shipped profile
+# switches off, as on Codex 0.171.0). HO_FAKE_CODEX_FEATURES_EXIT=<n> makes it exit n instead.
+if [ "${1:-}" = features ] && [ "${2:-}" = list ]; then
+  [ -z "${HO_FAKE_CODEX_FEATURES_EXIT:-}" ] || exit "$HO_FAKE_CODEX_FEATURES_EXIT"
+  for f in ${HO_FAKE_CODEX_FEATURES-shell_tool unified_exec code_mode_host apps plugins remote_plugin multi_agent multi_agent_v2 image_generation browser_use browser_use_external computer_use in_app_browser memories view_image skill_search tool_suggest goals sleep_tool chronicle hooks}; do
+    printf '%-40s stable             true\n' "$f"
+  done
+  exit 0
+fi
+# ---- codex exec ----
+# As the real CLI, it refuses a folder outside a git repository unless --skip-git-repo-check is
+# given (home#186 A1). HO_FAKE_CODEX_STDOUT is printed, HO_FAKE_CODEX_STDERR goes to stderr,
+# and it exits HO_FAKE_CODEX_EXIT (default 0).
+# HO_FAKE_CODEX_EXEC_SESSION=1 makes codex exec act as a whole headless session, as the real
+# Codex 0.171.0 does (session.mode headless): its error output opens with the banner (between
+# two "--------" lines, with "session id: <thread id>"), then echoes the prompt; it keeps a
+# rollout like the terminal UI (the prompt as a user record, then a reply); with
+# --dangerously-bypass-hook-trust it runs the -c hooks.* commands (SessionStart, then Stop),
+# without it none. "exec resume ... <thread id> <prompt>" resumes that thread: the same ID and
+# rollout file. The thread ID is HO_FAKE_CODEX_TID, else new. HO_FAKE_CODEX_EXEC_HOLD=<s>: the
+# turn runs that long (between SessionStart and Stop); HO_FAKE_CODEX_EXEC_UNTIL=<file>: it ends
+# early once that file exists. HO_FAKE_CODEX_EXEC_LIMIT=1: the turn ends at a hit usage limit
+# (the real notice on the error output, exit 1; HO_FAKE_CODEX_EXEC_RESET=<epoch> adds the
+# usage reading at 100% with that reset to the rollout). HO_FAKE_CODEX_EXEC_BANNER_ID=<id>: a line
+# "session id: <id>" in the prompt echo, after the banner (a planted one).
+if [ "${1:-}" = exec ] && [ "${HO_FAKE_CODEX_EXEC_SESSION:-}" = 1 ]; then
+  # HO_FAKE_CODEX_EXEC_ON_START_RESUME=<shell command>: run once, when an exec resume starts
+  # (a test's stand-in for another delivery that queues an instruction while a turn starts).
+  if [ "${2:-}" = resume ] && [ -n "${HO_FAKE_CODEX_EXEC_ON_START_RESUME:-}" ]; then sh -c "$HO_FAKE_CODEX_EXEC_ON_START_RESUME" || true; fi
+  resume=0; [ "${2:-}" != resume ] || resume=1
+  last="" prev2="" bypass=0 hooks="" pv=""
+  for a in "$@"; do
+    [ "$a" != --dangerously-bypass-hook-trust ] || bypass=1
+    if [ "$pv" = -c ]; then case $a in hooks.*=*) hooks="$hooks$a
+" ;; esac; fi
+    pv=$a; prev2=$last; last=$a
+  done
+  prompt=$last
+  if [ "$resume" = 1 ]; then tid=$prev2; else tid=${HO_FAKE_CODEX_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}; fi
+  home=${CODEX_HOME:-$HOME/.codex}
+  tr=""
+  for f in "$home"/sessions/*/*/*/rollout-*-"$tid".jsonl; do [ -f "$f" ] && tr=$f; done
+  if [ -z "$tr" ]; then
+    [ "$resume" = 0 ] || { echo "Error: thread $tid not found" >&2; exit 1; }
+    tr="$home/sessions/2026/01/01/rollout-2026-01-01T00-00-00-$tid.jsonl"
+    mkdir -p "$(dirname "$tr")"
+  fi
+  {
+    echo "Reading additional input from stdin..."
+    echo "OpenAI Codex v0.0.0 (fake)"
+    echo "--------"
+    echo "workdir: $PWD"
+    echo "session id: $tid"
+    echo "--------"
+    echo "user"
+    printf '%s\n' "$prompt"
+    [ -z "${HO_FAKE_CODEX_EXEC_BANNER_ID:-}" ] || echo "session id: $HO_FAKE_CODEX_EXEC_BANNER_ID"
+  } >&2
+  fx_hook() {
+    local ev=$1 line cmd
+    [ "$bypass" = 1 ] || return 0
+    while IFS= read -r line; do
+      case $line in "hooks.$ev="*) ;; *) continue ;; esac
+      cmd=${line#*command=\"}
+      cmd=${cmd%%\",timeout*}
+      cmd=$(printf '%s' "$cmd" | sed 's/\\"/"/g; s/\\\\/\\/g')
+      jq -cn --arg s "$tid" --arg t "$tr" --arg e "$ev" --arg c "$PWD" --arg src "$([ "$resume" = 1 ] && echo resume || echo startup)" \
+        '{session_id: $s, transcript_path: $t, cwd: $c, hook_event_name: $e, source: $src}' | sh -c "$cmd" || true
+    done <<EOF_H
+$hooks
+EOF_H
+  }
+  : >> "$tr"
+  fx_hook SessionStart
+  jq -cn --arg c "$prompt" '{type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $c}]}}' >> "$tr"
+  if [ -n "${HO_FAKE_CODEX_EXEC_HOLD:-}" ]; then
+    end=$(( $(date +%s) + HO_FAKE_CODEX_EXEC_HOLD ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+      [ -z "${HO_FAKE_CODEX_EXEC_UNTIL:-}" ] || [ ! -e "$HO_FAKE_CODEX_EXEC_UNTIL" ] || break
+      sleep 0.1
+    done
+  fi
+  if [ "${HO_FAKE_CODEX_EXEC_LIMIT:-}" = 1 ]; then
+    # HO_FAKE_CODEX_EXEC_RESET=<epoch>: the usage reading at 100% with that reset, as Codex
+    # writes it into the rollout.
+    [ -z "${HO_FAKE_CODEX_EXEC_RESET:-}" ] || jq -cn --argjson r "$HO_FAKE_CODEX_EXEC_RESET" '{type: "event_msg",
+      payload: {type: "token_count", rate_limits: {limit_id: "codex", primary: {used_percent: 100, window_minutes: 10080, resets_at: $r}, secondary: null}}}' >> "$tr"
+    # The error event Codex writes into the rollout at the hit (runtime data limit_hit).
+    jq -cn --arg t "$$-$(date +%s)" '{timestamp: $t, type: "event_msg", payload: {type: "error", error: {codex_error_info: "usage_limit_exceeded", message: "You have hit your usage limit."}}}' >> "$tr"
+    printf 'ERROR: You\xe2\x80\x99ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2099 6:18 PM.\n' >&2
+    fx_hook Stop
+    exit 1
+  fi
+  jq -cn '{type: "response_item", payload: {type: "message", role: "assistant", content: [{type: "output_text", text: "done"}]}}' >> "$tr"
+  printf 'codex\n%s\n' "${HO_FAKE_CODEX_STDOUT:-done}" >&2
+  printf '%s\n' "${HO_FAKE_CODEX_STDOUT:-done}"
+  fx_hook Stop
+  exit "${HO_FAKE_CODEX_EXIT:-0}"
+fi
+if [ "${1:-}" = exec ]; then
+  skip=0
+  for a in "$@"; do [ "$a" != --skip-git-repo-check ] || skip=1; done
+  if [ "$skip" = 0 ] && ! git rev-parse --git-dir >/dev/null 2>&1; then
+    echo "Not inside a trusted directory and --skip-git-repo-check was not specified." >&2
+    exit 1
+  fi
+  [ -z "${HO_FAKE_CODEX_STDERR:-}" ] || printf '%s\n' "$HO_FAKE_CODEX_STDERR" >&2
+  [ -z "${HO_FAKE_CODEX_STDOUT:-}" ] || printf '%s\n' "$HO_FAKE_CODEX_STDOUT"
+  exit "${HO_FAKE_CODEX_EXIT:-0}"
+fi
+# ---- the terminal UI (an argument --no-alt-screen, as the harness launches it) ----
+# It keeps a rollout transcript like Codex: ${CODEX_HOME:-$HOME/.codex}/sessions/2026/01/01/
+# rollout-2026-01-01T00-00-00-<id>.jsonl, with each prompt as a response_item of role user. The
+# session ID is new (HO_FAKE_CODEX_TID, else made here), or the one after "resume". It runs the
+# hook commands given as -c hooks.<Event>=[...command="..."...] values with the event as JSON on
+# stdin, as Codex does: SessionStart and Stop once it has a prompt, Stop after each typed line,
+# SessionEnd on a whole typed "/quit" line, which ends it. Its screen is an idle Codex screen.
+# It ends by itself after HO_FAKE_CODEX_HOLD_MAX seconds (default 60). HO_FAKE_CODEX_NO_HOOKS=1
+# runs no hook. HO_FAKE_CODEX_FAIL_MODEL=<m>: started with "-m <m>", it takes its prompt as
+# session HO_FAKE_CODEX_FAIL_TID (SessionStart runs), then exits 1 at once (a model that fails
+# to start, so the launcher tries the next model).
+fc_has() { local a; for a in "$@"; do [ "$a" = --no-alt-screen ] && return 0; done; return 1; }
+if [ "${1:-}" = queue ]; then
+  thread="" msg=""
+  while [ $# -gt 0 ]; do
+    case $1 in --thread) thread=$2; shift 2 ;; --message) msg=$2; shift 2 ;; *) shift ;; esac
+  done
+  printf 'queue home=%s\n' "${CODEX_HOME:-}" >> "$log"
+  case ${HO_FAKE_CODEX_QUEUE:-deliver} in
+    fail) exit 1 ;;
+    silent) exit 0 ;;
+    store)
+      # A busy session (home#186): as the real Codex, the message waits as a row of
+      # $CODEX_HOME/queue_1.sqlite and the rollout gets nothing until the turn ends. Only with
+      # CODEX_HOME set, so a test never writes into a real Codex folder.
+      [ -n "${CODEX_HOME:-}" ] || { echo "fake codex: queue store needs CODEX_HOME" >&2; exit 2; }
+      p=$(jq -cn --arg c "$msg" '{UserInput: {content: [{type: "text", text: $c, text_elements: []}]}}' | sed "s/'/''/g")
+      /usr/bin/sqlite3 "$CODEX_HOME/queue_1.sqlite" "create table if not exists queued_items (id text primary key not null,
+        thread_id text not null, payload_json text not null, queue_order integer not null,
+        created_at_ms integer not null, updated_at_ms integer not null);
+        insert into queued_items values ('q-$$-$RANDOM', '$thread', '$p',
+        (select count(*) from queued_items where thread_id = '$thread'), 0, 0);" || exit 1
+      echo "Queued message for thread $thread."
+      exit 0 ;;
+  esac
+  for f in "${CODEX_HOME:-$HOME/.codex}"/sessions/*/*/*/rollout-*-"$thread".jsonl; do
+    [ -f "$f" ] || exit 1
+    jq -cn --arg c "$msg" '{type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $c}]}}' >> "$f"
+    exit 0
+  done
+  exit 1
+fi
+if fc_has "$@"; then
+  tid=${HO_FAKE_CODEX_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}
+  [ "${1:-}" != resume ] || tid=$2
+  failing=0
+  if [ -n "${HO_FAKE_CODEX_FAIL_MODEL:-}" ]; then
+    prev=""
+    for a in "$@"; do
+      [ "$prev" != -m ] || [ "$a" != "$HO_FAKE_CODEX_FAIL_MODEL" ] || failing=1
+      prev=$a
+    done
+    [ "$failing" = 0 ] || tid=${HO_FAKE_CODEX_FAIL_TID:-$(uuidgen 2>/dev/null | tr 'A-F' 'a-f')}
+  fi
+  home=${CODEX_HOME:-$HOME/.codex}
+  tr="$home/sessions/2026/01/01/rollout-2026-01-01T00-00-00-$tid.jsonl"
+  mkdir -p "$(dirname "$tr")"
+  hooks=""
+  prev="" prompt=""
+  for a in "$@"; do
+    if [ "$prev" = -c ]; then
+      case $a in hooks.*=*) hooks="$hooks$a
+" ;; esac
+    fi
+    prev=$a
+  done
+  last=""
+  for a in "$@"; do last=$a; done
+  case $last in -* | "$tid" | resume | *=*) ;; *) [ "${1:-}" = resume ] || prompt=$last ;; esac
+  fc_hook() {
+    local ev=$1 line cmd
+    [ "${HO_FAKE_CODEX_NO_HOOKS:-}" != 1 ] || return 0
+    while IFS= read -r line; do
+      case $line in "hooks.$ev="*) ;; *) continue ;; esac
+      cmd=${line#*command=\"}
+      cmd=${cmd%%\",timeout*}
+      cmd=$(printf '%s' "$cmd" | sed 's/\\"/"/g; s/\\\\/\\/g')
+      jq -cn --arg s "$tid" --arg t "$tr" --arg e "$ev" --arg c "$PWD" \
+        '{session_id: $s, transcript_path: $t, cwd: $c, hook_event_name: $e, source: "startup", tool_name: "Bash", tool_use_id: "exec-1"}' | sh -c "$cmd" || true
+    done <<EOF_H
+$hooks
+EOF_H
+  }
+  rec() { jq -cn --arg c "$1" '{type: "response_item", payload: {type: "message", role: "user", content: [{type: "input_text", text: $c}]}}' >> "$tr"; }
+  if [ -n "$prompt" ]; then
+    : >> "$tr"
+    fc_hook SessionStart
+    rec "$prompt"
+    fc_hook Stop
+  fi
+  [ "$failing" = 0 ] || exit 1
+  e=$(printf '\033')
+  printf '%s\n' "${e}[1m›${e}[0m ${e}[2mAsk Codex to do anything${e}[0m" "" "  fake-model · $PWD" "  ← for agents · ? for shortcuts"
+  in="${HO_FAKE_TERM_DIR:-$HOME/fake-term}/$(printf '%s' "${HO_FAKE_TERM_HANDLE:-none}" | tr -c 'A-Za-z0-9-' '_').in"
+  end=$((SECONDS + ${HO_FAKE_CODEX_HOLD_MAX:-60}))
+  done_lines=0
+  while [ "$SECONDS" -lt "$end" ]; do
+    if [ -f "$in" ]; then
+      n=0
+      while IFS= read -r l; do
+        n=$((n + 1))
+        [ "$n" -gt "$done_lines" ] || continue
+        done_lines=$n
+        l=$(printf '%s' "$l" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
+        [ -n "$l" ] || continue
+        if [ "$l" = /quit ]; then fc_hook SessionEnd; exit 0; fi
+        rec "$l"
+        fc_hook Stop
+      done < "$in"
+    fi
+    sleep 0.1
+  done
+  exit 0
+fi
 if [ "${1:-}" = login ] && [ "${2:-}" = status ]; then
   if [ "${HO_FAKE_CODEX_LOGGED_OUT:-}" = 1 ]; then echo "Not logged in"; exit 1; fi
   echo "Logged in using a test account"

@@ -55,9 +55,13 @@ HO_FLOW_SCHEMA=2
 HO_FLOW_ROLES="worker validator"
 # Every placeholder a template may use. The engine fills the first six itself.
 HO_FLOW_ENGINE_TOKENS="FLOW_NAME FLOW_STEP_LIST STEP_ID STEP_TITLE STEP_TEXT AGENT_LANGUAGE HARNESS"
-HO_FLOW_CALLER_TOKENS="RUN_ID TICKET_ID TICKET_TEXT BRANCH BASE WORKDIR STEP_RESULT_FILE VERDICT_FILE LANE SHA"
+HO_FLOW_CALLER_TOKENS="RUN_ID TICKET_ID TICKET_TEXT PERSON_COMMENTS BRANCH BASE WORKDIR STEP_RESULT_FILE VERDICT_FILE LANE SHA"
 # The caller values that may span lines. Every other caller value is one line of text.
-HO_FLOW_MULTILINE_TOKENS="TICKET_TEXT"
+HO_FLOW_MULTILINE_TOKENS="TICKET_TEXT PERSON_COMMENTS"
+# The caller values that hold ticket text: each must be exactly what the untrusted fence of
+# ticket TICKET_ID prints (H-018). PERSON_COMMENTS is "harness intake <run> text <id> --people"
+# without its header line: the comments of people, the validator's scope decisions (home#216).
+HO_FLOW_FENCED_TOKENS="TICKET_TEXT PERSON_COMMENTS"
 
 ho_flows_dir() { printf '%s\n' "${HO_FLOWS_DIR:-$HO_ROOT/flows}"; }
 
@@ -125,7 +129,7 @@ ho_flow_locate() {
 }
 
 # Top-level keys of the autonomy profile (D12, D37-FLOW-8 (b)). A flow config never holds them.
-HO_FLOW_AUTONOMY_KEYS='["gates","push","pr","pr_open","merge","post_merge","deploy_production","remarks","allow_zero_tests","permissions","autonomy"]'
+HO_FLOW_AUTONOMY_KEYS='["gates","push","pr","pr_open","merge","post_merge","deploy_production","remarks","allow_zero_tests","corrective_rounds","permissions","autonomy"]'
 
 # The keys a step may hold. Any other key is refused by name, so a typo such as "enable" never
 # passes as a step that stays on.
@@ -382,19 +386,20 @@ ho_flow_render() {
   # The value must be byte for byte what `harness tickets fence <TICKET_ID>` prints. To
   # check this, take the inner lines, undo the prefix the fence puts on marker lines, fence
   # them again and compare. Any other marker line, a CR or a missing last newline differs.
-  if [ -f "$tmpd/TICKET_TEXT" ]; then
-    local tid=""
-    [ -f "$tmpd/TICKET_ID" ] && tid=$(cat "$tmpd/TICKET_ID")
+  local tid="" ftok
+  [ -f "$tmpd/TICKET_ID" ] && tid=$(cat "$tmpd/TICKET_ID")
+  for ftok in $HO_FLOW_FENCED_TOKENS; do
+    [ -f "$tmpd/$ftok" ] || continue
     if [ -z "$tid" ] ||
-      ! LC_ALL=C sed -e '1d' -e '$d' "$tmpd/TICKET_TEXT" |
+      ! LC_ALL=C sed -e '1d' -e '$d' "$tmpd/$ftok" |
         LC_ALL=C awk -v mark="$HO_TK_FENCE_MARK" '
           tolower($0) ~ mark && substr($0, 1, 14) == "[ticket-text] " { print substr($0, 15); next }
           { print }' | ho_tk_fence "$tid" > "$tmpd/.fenced" ||
-      ! cmp -s "$tmpd/TICKET_TEXT" "$tmpd/.fenced"; then
-      printf 'harness: TICKET_TEXT must be exactly the output of harness tickets fence TICKET_ID\n' >&2
+      ! cmp -s "$tmpd/$ftok" "$tmpd/.fenced"; then
+      printf 'harness: %s must be exactly the output of harness tickets fence TICKET_ID\n' "$ftok" >&2
       exit "$HO_EXIT_DATA"
     fi
-  fi
+  done
   if [ "$role" = worker ] && [ -z "$step" ]; then
     printf 'harness: the worker role needs --step <id>\n' >&2
     exit "$HO_EXIT_USAGE"

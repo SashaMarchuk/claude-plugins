@@ -75,10 +75,7 @@ ho_perm_judge() {
     done < "$HO_ROOT/templates/permission-prompt.md"
   )
   argv=()
-  while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$sid" --arg p "$prompt" '
-    [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
-    + .sandbox["no-tools"] + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
-    | .[] | ., "\u0000"' "$prof")
+  while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$sid" "" "" "$prompt" 0)
   [ "${#argv[@]}" -gt 1 ] || return 2
   out=$(mktemp "${TMPDIR:-/tmp}/ho-perm.XXXXXX") || return 2
   cwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-perm-cwd.XXXXXX") || { rm -f "$out"; return 2; }

@@ -68,13 +68,18 @@ ho_test_cleanup() {
     [ -f "$f" ] || continue
     case $f in *.json) p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true) ;; *) p=$(awk '{print $1}' "$f") ;; esac
     case $p in '' | *[!0-9]*) continue ;; esac
-    kill "$p" 2>/dev/null || true
+    ho_test_kill "$p"
+    stopped="${stopped-} $p"
   done
+  wait_pids_gone ${stopped-}
 }
 trap ho_test_cleanup EXIT
 
 select_config "$proj"
 t=$(cd "$proj" && "$h" tickets add "Add a greeting" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+# RUN_PREMADE=1: "run new" makes the run first, and "run start" starts that run (home#186, item H).
+premade=""
+[ -z "${RUN_PREMADE:-}" ] || premade=$("$h" run new 2>>"$base/err")
 out=$("$h" run start 2>"$base/err") || true
 run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
 [ -n "$run" ] && [ -f "$run/run.json" ] || { cat "$base/err" >&2; echo "run-setup: run start failed" >&2; exit 1; }

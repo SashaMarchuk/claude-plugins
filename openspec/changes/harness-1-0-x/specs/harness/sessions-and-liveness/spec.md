@@ -260,3 +260,42 @@ Source: owner instruction 2026-11-30; A/B check of 2026-11-30
 #### Scenario: The last step of a shared session ends
 - **WHEN** the last step of a group of steps that share one worker session ends
 - **THEN** that is the end of the session's task, and the session closes as H-081 states
+
+### Requirement: H-172 A session ended by a stop signal is not a model failure
+A session that ends within the boot grace by a stop signal (HUP, INT, KILL or TERM: exit 129, 130, 137 or 143) SHALL end as a normal end, with one log line `session ended by signal <name> (rc <n>); no model fallback`, and SHALL NOT start the next model. Any other failing exit within the boot grace SHALL still hand over.
+Decided: design.md D84-6 (agent decision, home D90)
+Source: home#216, item 9
+
+#### Scenario: A TERM within the boot grace
+- **WHEN** a session ends with exit 143 within the boot grace
+- **THEN** no other model starts, no `FATAL: every model in the chain failed to start` line is written, and the log says the session ended by signal TERM
+
+#### Scenario: A crash within the boot grace
+- **WHEN** a session ends with exit 139 within the boot grace
+- **THEN** the next model of the chain starts, as before
+
+### Requirement: H-173 A session's PATH holds no other harness build
+The PATH the engine gives its sessions SHALL drop every folder with an executable `harness` whose plugin manifest is named `harness`, unless it is the running engine's own bin folder, and SHALL put nothing in front. The role prompts SHALL call the engine by the absolute path of its own `bin/harness`.
+Decided: design.md D84-6 (agent decision, home D90)
+Source: home#216, item 10
+
+#### Scenario: A bare call in a role prompt
+- **WHEN** a role prompt holds a bare `harness <verb>` call
+- **THEN** a test of the harness fails
+
+#### Scenario: A stale harness build on PATH
+- **WHEN** the caller's PATH holds the bin folder of another harness build, the engine's own bin folder and a person's own tool named `harness` with no harness manifest
+- **THEN** the session's PATH keeps the engine's own folder and the person's tool, and drops only the other build
+
+#### Scenario: A role prompt calls the engine
+- **WHEN** the orchestrator or the context watcher prompt names an engine command
+- **THEN** the call names the running engine's `bin/harness` by its absolute path
+
+### Requirement: H-174 The path voters run outside the project
+Each path voter SHALL run in an empty folder of its own outside the project, as the readiness judge does, so the runtime cannot load a project config that entered the checkout after the launch guard.
+Decided: design.md D84-6 (agent decision, home D90)
+Source: home#216; review of claude-plugins PR #192
+
+#### Scenario: A vote runs
+- **WHEN** the harness runs the path vote for a ticket
+- **THEN** each voter's working folder is a new empty folder outside the project, and it is removed after the vote

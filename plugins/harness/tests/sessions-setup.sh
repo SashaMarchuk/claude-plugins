@@ -29,6 +29,9 @@ export HO_FAKE_CLAUDE_IDLE=1 HO_FAKE_CLAUDE_STOP_HOOK=${HO_FAKE_CLAUDE_STOP_HOOK
 # trust_root: the person has trusted the project folder once in the runtime (the runtime's
 # own state file in the scratch HOME). Pre-trust of a working folder needs that consent.
 trust_root() { jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$HOME/.claude.json"; }
+# trust_in <folder>: the project is trusted in the state file of an account's folder, as a person
+# does once per account; the launch pre-trusts there (home#186, item I).
+trust_in() { mkdir -p "$1" && jq -n --arg p "$proj" '.projects[$p].hasTrustDialogAccepted = true' > "$1/.claude.json"; }
 trust_root
 select_config "$proj"
 run=$("$h" run new)
@@ -52,15 +55,18 @@ wait_gone() {
 }
 ho_test_cleanup() {
   local f p
-  for f in "$HO_FAKE_TERM_DIR"/*.pid "$base"/proj/.harness/runs/*/sessions/*.json "$base"/extra.pids; do
+  # A run tick (or a restart) starts the run's watch loop in a session of its own; its PID file
+  # holds "<pid> <start time>", so only the first word is a PID (home#186: leaked watch loops).
+  for f in "$HO_FAKE_TERM_DIR"/*.pid "$base"/proj/.harness/runs/*/sessions/*.json "$base"/extra.pids "$base"/proj/.harness/runs/*/watch/watch.pid; do
     [ -f "$f" ] || continue
     case $f in
+      */watch/watch.pid) p=$(awk 'NR == 1 { print $1 }' "$f" 2>/dev/null || true) ;;
       *.json) p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true) ;;
       *) p=$(cat "$f") ;;
     esac
     for p in $p; do
       case $p in '' | *[!0-9]*) continue ;; esac
-      kill "$p" 2>/dev/null || true
+      ho_test_kill "$p"
     done
   done
 }

@@ -15,7 +15,7 @@ log="$base/steps.log"
   exec "$fake" --session-id "$sid" > /dev/null 2>&1) &
 fp=$!
 echo "$fp" > "$base/fake.pid"
-trap 'kill "$(cat "$base/fake.pid")" 2>/dev/null || true' EXIT
+trap 'ho_test_kill "$(cat "$base/fake.pid" 2>/dev/null || true)"' EXIT
 tr="$base/cfg/projects/$(printf '%s' "$base/cwd" | tr -c 'A-Za-z0-9' '-')/$sid.jsonl"
 cnt() { grep -c "^$1\$" "$log" 2>/dev/null || true; }
 # wait_for <tenths> <cmd...>: wait until the command succeeds.

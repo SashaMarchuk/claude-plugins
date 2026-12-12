@@ -80,7 +80,7 @@ assert_eq "H-046: still nothing merged" 0 "$(ledger_n merge-confirmed)"
 # commit's validator is replaced twice before the ticket blocks.
 vdie() { # <name>: that validator session ends with no verdict
   local p; p=$(jq -r '.pid // empty' "$run/sessions/$1.json")
-  [ -z "$p" ] || kill "$p" 2>/dev/null || true
+  [ -z "$p" ] || ho_test_kill "$p"
   "$h" lifecycle "$run" done "$1" >/dev/null 2>&1 || true
 }
 vn=$(printf '%s\n' "$out" | sed -n "s/^launched $t validator //p")

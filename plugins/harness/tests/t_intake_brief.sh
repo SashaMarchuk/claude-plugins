@@ -49,6 +49,25 @@ assert_contains "H-014 the working brief holds the inferred checks" "$wb" "## Ch
 assert_eq "D8 D37-INTAKE-4 the description stays as picked up" "$orig" "$(body "$before")"
 assert_contains "H-014 the judge is asked for the brief with inferred checks" "$(cat "$HO_FAKE_CLAUDE_LOG")" "Name the checks you infer"
 
+# home#186 (M6, #75): a ticket set ready again gets its brief rebuilt from the description and the
+# people's comments, never from an earlier brief (a stale one sent work to a closed ticket).
+say() { printf '%s\n' "$3" > "$base/say.md"; as "$1" issue comment "$2" --repo fake/repo --body-file "$base/say.md" >/dev/null; }
+say alice "$before" "Also handle the request timeout in this ticket."
+jtick >/dev/null
+as alice issue edit "$before" --repo fake/repo --remove-label harness:in-progress >/dev/null
+label alice "$before" ready
+: > "$HO_FAKE_CLAUDE_LOG"
+out=$(jtick)
+assert_contains "home#186 the ticket set ready again is picked up again" "$out" "start $before"
+jp=$(cat "$HO_FAKE_CLAUDE_LOG")
+assert_contains "home#186 the new readiness check reads the person's newest comment" "$jp" "Also handle the request timeout in this ticket."
+assert_eq "home#186 the new readiness check does not read the earlier brief" "" "$(printf '%s' "$jp" | grep -F '(inferred)' || true)"
+assert_contains "home#186 the earlier brief is named as left out" "$jp" "an earlier working brief of the harness, left out"
+assert_contains "home#186 the judge is told that the newest comment of a person holds" "$jp" "the later one holds"
+st=$("$h" intake "$run" text "$before")
+assert_eq "home#186 the session text keeps only the newest working brief" 1 "$(printf '%s\n' "$st" | grep -c '(inferred)' || true)"
+assert_contains "home#186 the session text names the older brief as left out" "$st" "an earlier working brief of the harness, left out"
+
 # H-014 tickets.normalize body: the description is replaced; no brief comment.
 setcfg '.tickets.normalize = "body"'
 t3=$(ticket "Rewrite me" "" "Make the report export CSV.")

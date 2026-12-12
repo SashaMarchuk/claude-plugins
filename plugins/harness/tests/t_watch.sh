@@ -15,14 +15,15 @@ SH
 chmod +x "$base/bin/curl"
 export PATH="$base/bin:$PATH" FAKE_HTTP_STATE="$base/http" FAKE_HTTP_LOG="$base/http.log"
 pcfg="$proj/.harness/config.json"
-jq '.watch = {service_url: "https://service.invalid/", internet_url: "https://net.invalid/", back_wait_seconds: 0}
-    | .delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+jq '.watch = {service_url: "https://service.invalid/", internet_url: "https://net.invalid/", back_wait_seconds: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
+# Delivery safety settings are read from the user config only (a project value is refused).
+jq '.delivery = {wait_seconds: 2, message_timeout_seconds: 1}' "$user/config.json" > "$base/c.json" && mv "$base/c.json" "$user/config.json"
 events() { jq -c "select(.kind == \"$2\")" "$1/ledger.jsonl" | wc -l | tr -d ' '; }
 orch() { "$h" session "$1" launch --role orchestrator --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" > /dev/null; }
 die() {
   local p i=0
   p=$(jq -r .pid "$1/sessions/$2.json")
-  kill "$p" 2>/dev/null || true
+  ho_test_kill "$p"
   wait_gone "$p" || true
   while [ "$("$h" session "$1" status "$2" | jq -r .liveness)" != dead ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 }
@@ -90,6 +91,16 @@ die "$r" boss
 assert_eq "D23: the watch script restarts a dead orchestrator" 1 "$(events "$r" orchestrator-restart)"
 newest=$(jq -r 'select(.kind == "orchestrator-restart") | .name' "$r/ledger.jsonl" | tail -n 1)
 assert_contains "D23: the restart resumes the session by its ID" "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | tail -n 1)" "$(jq -r .session_id "$r/sessions/$newest.json")"
+# home#186 (M6): a session resumed by its ID gets no new instruction, so the resumed orchestrator
+# sat idle after "run resume". The watch script sends it one continue instruction.
+assert_eq "M6: the resumed orchestrator gets a continue instruction" "$newest" \
+  "$(jq -r 'select(.kind == "orchestrator-continue") | .name' "$r/ledger.jsonl" | head -n 1)"
+# Here the fake session keeps no transcript, so delivery proves nothing and types nothing; the
+# next cycles try again, at most HO_WATCH_CONTINUE_TRIES times in all.
+HO_WATCH_CONTINUE_TRIES=2 "$h" watch "$r" cycle > /dev/null 2>&1 || true
+HO_WATCH_CONTINUE_TRIES=2 "$h" watch "$r" cycle > /dev/null 2>&1 || true
+assert_eq "M6: an instruction that was not delivered is tried again, within the limit" "1 2" \
+  "$(jq -r --arg n "$newest" 'select(.kind == "orchestrator-continue" and .name == $n) | .try' "$r/ledger.jsonl" | tr '\n' ' ' | sed 's/ $//')"
 assert_exit "D37-SESSIONS-4: a live orchestrator is left alone" 0 "$h" watch "$r" restart
 assert_eq "D37-SESSIONS-4: the live check started nothing" 1 "$(events "$r" orchestrator-restart)"
 for i in 1 2 3; do
@@ -102,6 +113,29 @@ assert_eq "H-098: at most 3 restarts in an hour" 3 "$(events "$r" orchestrator-r
 assert_eq "D37-SESSIONS-4: the used-up cap writes one owner-action line" 1 "$(events "$r" owner-action)"
 "$h" watch "$r" restart > /dev/null 2>&1 || true
 assert_eq "D37-SESSIONS-4: the cap stays used up, with no second owner-action line" "3 1" "$(events "$r" orchestrator-restart) $(events "$r" owner-action)"
+
+# ---- home#231: no resume of an ID from another runtime or of a start that failed ----
+# A run started on Codex and resumed on Claude Code: the old ID does not exist in Claude Code.
+r=$("$h" run new)
+orch "$r" cx
+die "$r" cx
+jq '.runtime = "codex"' "$r/sessions/cx.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/cx.json"
+cxsid=$(jq -r .session_id "$r/sessions/cx.json")
+printf 'The engine is "/old/build/bin/harness".\n' > "$r/handoff.md"
+"$h" watch "$r" restart > /dev/null 2>&1 || true
+assert_eq "home#231: an ID from another runtime is not resumed" 0 "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | grep -cF -- "$cxsid" || true)"
+assert_eq "home#231: the skipped resume is recorded with its reason" 1 "$(jq -c 'select(.kind == "orchestrator-resume-skipped" and (.reason | test("ran on codex")))' "$r/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_eq "home#231: a new orchestrator starts from the handoff" "handoff 0" "$(jq -r 'select(.kind == "orchestrator-restart") | "\(.how) \(.rc)"' "$r/ledger.jsonl")"
+assert_contains "home#231: the handoff names this engine again" "$(cat "$r/handoff.md")" "$h"
+# A start that failed (the launcher gave up on every model) is not resumed again.
+newest=$(jq -r 'select(.kind == "orchestrator-restart") | .name' "$r/ledger.jsonl" | tail -n 1)
+die "$r" "$newest"
+: > "$r/sessions/$newest.failed"
+nsid=$(jq -r .session_id "$r/sessions/$newest.json")
+sleep 1
+"$h" watch "$r" restart > /dev/null 2>&1 || true
+assert_eq "home#231: an ID whose start failed is not resumed" 0 "$(grep -F -- "--resume" "$HO_FAKE_CLAUDE_LOG" | grep -cF -- "$nsid" || true)"
+assert_eq "home#231: the second restart also starts from the handoff" "handoff 0" "$(jq -r 'select(.kind == "orchestrator-restart") | "\(.how) \(.rc)"' "$r/ledger.jsonl" | tail -n 1)"
 
 # ---- D37-SESSIONS-4: a soft stop does not hold back the restart; a refused launch is deferred ----
 r=$("$h" run new)
@@ -245,7 +279,7 @@ echo "$lp" >> "$base/extra.pids"
 i=0; while [ "$(events "$r" close-in-progress)" -lt 1 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 assert_eq "close once: the watch script's pass finds the watcher's close under way and types nothing" "yes 0" \
   "$([ "$i" -lt 100 ] && echo yes || echo no) $(calls | grep -c -E "send-text $(rec watcher .handle "$r") /exit$" || true)"
-kill "$sp" 2>/dev/null || true
+ho_test_kill "$sp"
 i=0; while alive "$lp" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 assert_eq "close once: a later pass closes the watcher once the other closer is gone" closed "$(rec watcher .status "$r")"
 assert_eq "close once: its process has ended, the exit command typed once" "yes 1" \
@@ -296,3 +330,14 @@ fi
 assert_eq "H-082, D80: the orchestrator and the context watcher close" "yes yes" \
   "$(wait_gone "$po" && echo yes || echo no) $(wait_gone "$pw" && echo yes || echo no)"
 unset HO_FAKE_CAFFEINATE_HOLD HO_TICKETS_SOURCE HO_TICKETS_DIR
+
+# ---- home#186 (item G): a fresh run and a fresh user folder: no "No such file" noise ----------
+# The loop removes its own watch.pid before its end reads the PID files, and a fresh user folder
+# has no awake/ folder: a read of a missing file must stay silent (bash reports a failed "<"
+# before a later "2>/dev/null" applies).
+fu="$base/fresh-user"; mkdir -p "$fu"; cp "$user/config.json" "$fu/config.json"
+rf=$(HO_USER_DIR=$fu "$h" run new)
+FAKE_HTTP_STATE="$base/http-up"; printf 'up\n' > "$FAKE_HTTP_STATE"
+err=$(HO_USER_DIR=$fu "$h" watch "$rf" loop --cycles 1 2>&1 >/dev/null || true)
+assert_eq "item G: one loop on a fresh run and user folder writes no missing-file error" "" "$(printf '%s\n' "$err" | grep 'No such file' || true)"
+assert_eq "item G: the loop removed its PID file at its end" no "$([ -e "$rf/watch/watch.pid" ] && echo yes || echo no)"

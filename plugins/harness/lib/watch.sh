@@ -29,6 +29,15 @@
 # that hour, and nothing restarts until the hour has passed or the next run or resume. Nothing
 # restarts during an outage or after the run ended.
 #
+# Headless (session.mode headless): an orchestrator that runs through the runtime's
+# non-interactive command ends when its turn ends. A turn that ended cleanly (exit 0, no limit
+# hit) while the run goes on is continued the same restart way, by its ID with the continue
+# prompt (lib/sessions.sh), recorded with after "turn-end": such continues do not use the
+# hourly restart cap, but have their own, watch.continues_per_hour (6); past it a turn end
+# counts as a restart. A turn that failed is a restart as before, and nothing restarts during a
+# limit wait. Each cycle also starts the next turn of a headless session whose instructions wait
+# in its queue (lib/deliver.sh ho_deliver_queue_drain), before the orchestrator is looked at.
+#
 # Supervision (D32): "watch <run> loop" writes <run>/watch/watch.pid ("<pid> <start time>");
 # the orchestrator and the context watcher call "watch <run> pid-check" (0 alive, 1 not) and
 # start the loop again when it is not running. Nothing is installed into the operating system.
@@ -105,15 +114,15 @@ ho_watch_outage_check() {
   echo "$st"
 }
 
-# ho_watch_orch: the newest orchestrator record of the run.
+# ho_watch_orch: the newest orchestrator record of the run (ho_session_newest_of: a restart in the
+# same second as its predecessor has the same .created; the open record wins the tie).
 ho_watch_orch() {
-  local f best="" bt="" c
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  local f best
+  best=$(for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
     jq -e 'type == "object" and .role == "orchestrator"' "$f" >/dev/null 2>&1 || continue
-    c=$(jq -r '.created // ""' "$f")
-    if [ -z "$best" ] || [[ "$c" > "$bt" ]]; then best=$f; bt=$c; fi
-  done
+    printf '%s\n' "$f"
+  done | ho_session_newest_of)
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
@@ -180,16 +189,60 @@ ho_watch_back_check() {
   echo "service is back: message $sent to $name (rc $rc)"
 }
 
-# ho_watch_restarts_last_hour: restarts recorded in the last hour.
+# ho_watch_restarts_last_hour: restarts recorded in the last hour. The one restart after a limit
+# reset is not counted.
 ho_watch_restarts_last_hour() {
   ho_ledger_events | jq -s --argjson now "$(date +%s)" \
-    '[.[] | select(.kind == "orchestrator-restart") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
+    '[.[] | select(.kind == "orchestrator-restart" and ((.after // "") | IN("limit", "turn-end") | not)) | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
 }
 
-# watch <run> restart [--idle]: the one restart command (D23, D37-SESSIONS-4).
+# ho_watch_continues_last_hour: headless turn-end continues recorded in the last hour.
+ho_watch_continues_last_hour() {
+  ho_ledger_events | jq -s --argjson now "$(date +%s)" \
+    '[.[] | select(.kind == "orchestrator-restart" and .after == "turn-end") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
+}
+
+# ho_watch_turn_ended <record>: 0 when the record is a headless session whose turn ended cleanly:
+# exit code 0 and no limit hit in its files.
+ho_watch_turn_ended() {
+  [ "$(jq -r '.headless // false' "$1" 2>/dev/null)" = true ] || return 1
+  [ "$(head -n 1 "${1%.json}.exit" 2>/dev/null | tr -d ' \r')" = 0 ] || return 1
+  ! ho_limits_session_hit "$(jq -r .name "$1")" >/dev/null 2>&1
+}
+
+# ho_watch_limit_files <record>: 0 when the session's runtime says a hit limit in its own files
+# (runtime data limit_hit). Only then does the restart hold back during a limit wait and restart
+# once after it (C2); for any other runtime the restart works as before.
+ho_watch_limit_files() {
+  local p
+  p=$(ho_rt_file "$(jq -r '.runtime // ""' "$1" 2>/dev/null)" 2>/dev/null) || return 1
+  jq -e '.limit_hit | type == "object"' "$p" >/dev/null 2>&1
+}
+
+# ho_watch_limit_restart_due <orchestrator record>: 0 when the orchestrator died before the newest
+# limit wait of its account ended with the reset, and no restart after that reset was made yet
+# (C2 of the 1.0.4 evaluation): that one restart does not count against the hourly cap. A wait a
+# STOP ended gives none.
+ho_watch_limit_restart_due() {
+  local rec=$1 a dead
+  ho_watch_limit_files "$rec" || return 1
+  a=$(ho_limits_session_account "$(jq -r .name "$rec")")
+  dead=$(jq -r '.dead_at // ""' "$rec" 2>/dev/null) || dead=""
+  ho_ledger_events | jq -se --arg a "$a" --arg dead "$dead" '
+    [.[] | select((.kind == "wait-end" and .reason == "limit" and .account == $a) or (.kind == "orchestrator-restart" and .after == "limit"))]
+    | last | . != null and .kind == "wait-end" and .result == "reset" and ($dead == "" or $dead <= .ts)' >/dev/null 2>&1
+}
+
+# watch <run> restart [--idle] [--after-limit]: the one restart command (D23, D37-SESSIONS-4).
+# For an orchestrator whose runtime says a hit limit in its files (ho_watch_limit_files): while a
+# limit wait of its account holds, nothing is restarted and nothing is written (C2). --after-limit is the one restart after the
+# reset: it skips the hourly cap and is recorded with after "limit".
 ho_watch_restart() {
-  local idle=0 lock rec name live sid cwd cap n rc=0 how=resume new
-  [ "${1-}" = --idle ] && idle=1
+  local idle=0 after="" lock rec name live sid cwd cap n rc=0 how=resume new u base nort ort
+  while [ $# -gt 0 ]; do
+    case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end ;; esac
+    shift
+  done
   ho_run_ended && { echo "harness: the run has ended; the orchestrator is not restarted" >&2; return 75; }
   ho_watch_outage_open && { echo "the service is down; no restart during an outage"; return 0; }
   mkdir -p "$(ho_watch_dir)"
@@ -202,15 +255,21 @@ ho_watch_restart() {
   trap "rm -rf '$lock'" RETURN
   rec=$(ho_watch_orch) || { echo "harness: the run has no orchestrator record" >&2; return 65; }
   name=$(jq -r .name "$rec"); sid=$(jq -r '.session_id // ""' "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
+  if ho_watch_limit_files "$rec" && u=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
+    echo "orchestrator $name waits for the limit reset at $(jq -rn --argjson u "$u" '$u | todate'); not restarted"
+    return 0
+  fi
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
   case $live in
     working | starting) [ "$idle" -eq 1 ] || { echo "orchestrator $name is alive; nothing to do"; return 0; } ;;
     dead | closed) ;;
     *) echo "orchestrator $name reads $live; not restarted"; return 0 ;;
   esac
+  # A headless turn end past its own hourly cap counts as a restart.
+  if [ "$after" = turn-end ] && [ "$(ho_watch_continues_last_hour)" -ge "$(ho_cfg_int '.watch.continues_per_hour' 6)" ]; then after=""; fi
   cap=$(ho_cfg_int '.watch.restarts_per_hour' 3)
   n=$(ho_watch_restarts_last_hour)
-  if [ "$n" -ge "$cap" ]; then
+  if [ -z "$after" ] && [ "$n" -ge "$cap" ]; then
     if [ "$(ho_ledger_events | jq -s --argjson now "$(date +%s)" '[.[] | select(.kind == "orchestrator-down") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length')" -eq 0 ]; then
       ho_ledger_append orchestrator-down name "$name" restarts "$n"
       ho_ledger_append owner-action title "orchestrator is down" \
@@ -230,12 +289,32 @@ ho_watch_restart() {
     esac
   fi
   ho_watch_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
-  new="$(printf '%s' "$name" | sed -E 's/-r[0-9]+$//')-r$(date +%s)"
-  if ho_session_uuid_ok "$sid" 2>/dev/null; then
+  base="$(printf '%s' "$name" | sed -E 's/-r[0-9]+$//')"
+  new="$base-r$(date +%s)"
+  # home#231: a session ID is resumed only on the runtime it ran on, and only when its last
+  # start did not fail. After a runtime switch (a run started on one runtime, resumed on another)
+  # the old ID does not exist in the new runtime, and a start that failed fails again: the
+  # restart went round its hourly cap and the run stopped with no orchestrator.
+  # A headless turn that ended and a session after a usage limit are resumed as before.
+  nort=$(ho_cfg '.runtime.main' '' 2>/dev/null) || nort=""
+  ort=$(jq -r '.runtime // ""' "$rec")
+  if ! ho_session_uuid_ok "$sid" 2>/dev/null; then rc=65
+  elif [ -n "$nort" ] && [ -n "$ort" ] && [ "$ort" != "$nort" ]; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" \
+      reason "it ran on $ort; the orchestrator now runs on $nort"
+  elif [ -z "$after" ] && [ "$(jq -r '.headless // false' "$rec")" != true ] \
+    && { [ -e "$HO_RUN_DIR/sessions/$name.failed" ] || [ "$(jq -r '.status // ""' "$rec")" = boot-failed ]; }; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its last start failed"
+  else
     ho_watch_h session "$HO_RUN_DIR" launch --role orchestrator --name "$new" --cwd "$cwd" --resume "$sid" >/dev/null 2>&1 || rc=$?
-  else rc=65; fi
+  fi
   if [ "$rc" -ne 0 ] && [ -s "$HO_RUN_DIR/handoff.md" ]; then
     how=handoff; rc=0
+    # The handoff names the engine by its path; a run resumed on another build (or another
+    # runtime's plugin copy) gets it written again for this engine.
+    ho_orch_prompt orchestrator "$HO_RUN_DIR/handoff.md" 2>/dev/null || true
+    # A resume launch that failed keeps its record under the new name; the new session needs its own.
+    [ ! -e "$HO_RUN_DIR/sessions/$new.json" ] || new="$base-r$(( $(date +%s) + 1 ))"
     ho_watch_h session "$HO_RUN_DIR" launch --role orchestrator --name "$new" --cwd "$cwd" --prompt "$HO_RUN_DIR/handoff.md" >/dev/null 2>&1 || rc=$?
   fi
   case $rc in 73 | 74 | 75 | 76)
@@ -244,15 +323,68 @@ ho_watch_restart() {
     echo "orchestrator restart deferred (rc $rc)"
     return 0 ;;
   esac
-  ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc"
-  echo "orchestrator restarted as $new ($how, rc $rc)"
+  # home#186 (M6): a session resumed by its ID gets no new instruction, and one that was told to
+  # park before the stop waited 17 minutes after "run resume". It gets one continue instruction
+  # (ho_watch_continue_pending, in this and the next cycles).
+  # A headless session resumes with the engine's continue prompt already (lib/sessions.sh).
+  if [ "$rc" -eq 0 ] && [ "$how" = resume ] && [ "$(jq -r '.headless // false' "$HO_RUN_DIR/sessions/$new.json" 2>/dev/null)" != true ]; then
+    ho_watch_save "$(ho_watch_state | jq -c --arg n "$new" '.continue_pending = $n | .continue_tries = 0')"
+  fi
+  if [ -n "$after" ]; then
+    ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc" after "$after"
+  else
+    ho_ledger_append orchestrator-restart name "$new" from "$name" how "$how" rc "$rc"
+  fi
+  case $after in
+    limit) echo "orchestrator restarted as $new ($how, rc $rc, after the limit reset)" ;;
+    turn-end) echo "orchestrator continued as $new ($how, rc $rc, after its headless turn ended)" ;;
+    *) echo "orchestrator restarted as $new ($how, rc $rc)" ;;
+  esac
+}
+
+# ho_watch_continue_pending: the continue instruction of an orchestrator resumed by its ID. It goes
+# through "session deliver" with its proof; a session that is busy or not yet idle gets nothing
+# typed, and the next cycle tries again, at most HO_WATCH_CONTINUE_TRIES times (a busy session
+# is at work, so no owner action follows). One orchestrator-continue ledger line per try.
+HO_WATCH_CONTINUE_TRIES=${HO_WATCH_CONTINUE_TRIES:-5}
+ho_watch_continue_pending() {
+  local s n tries rc=0
+  s=$(ho_watch_state); n=$(jq -r '.continue_pending // ""' <<<"$s"); [ -n "$n" ] || return 0
+  tries=$(jq -r '.continue_tries // 0' <<<"$s")
+  if [ "$tries" -ge "$HO_WATCH_CONTINUE_TRIES" ] || [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" = closed ]; then
+    ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+    return 0
+  fi
+  # Each try has its own instruction ID, and only a try that delivery proved not sent is tried
+  # again (as the limit-reset continue, ho_limits_continue_outcome): an unknown outcome may have
+  # reached the session, so it ends the tries with one owner action and is never sent twice
+  # (review of PR #192).
+  local err id outcome seq
+  # Unique within the run: the number of earlier tries of this session, whatever its pending round.
+  seq=$(ho_ledger_events | jq -s --arg n "$n" '[.[] | select(.kind == "orchestrator-continue" and .name == $n)] | length + 1' 2>/dev/null) || seq=""
+  case $seq in '' | *[!0-9]*) seq=0 ;; esac
+  id="ho-cont-$(printf '%s' "$n" | cksum | awk '{ print $1 }')-$seq-$(date +%s)"
+  err=$(ho_watch_h session "$HO_RUN_DIR" deliver "$n" --id "$id" --text "The harness restarted this session after the run stopped or the session ended. Continue the run loop now: run tick, then wait, as your instructions say." 2>&1 >/dev/null) || rc=$?
+  outcome=$(ho_limits_continue_outcome "$id" "$rc")
+  ho_ledger_append orchestrator-continue name "$n" rc "$rc" try "$((tries + 1))" id "$id" outcome "$outcome" error "$(printf '%s' "$err" | tail -n 1 | cut -c1-200)"
+  case $outcome in
+    delivered)
+      ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+      echo "orchestrator $n continued" ;;
+    not-sent) ho_watch_save "$(jq -c '.continue_tries += 1' <<<"$s")" ;;
+    *)
+      ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+      ho_ledger_append owner-action title "orchestrator $n did not confirm the continue instruction" \
+        why "the outcome of continue instruction $id is unknown (exit $rc); it is not sent again" \
+        command "harness session $HO_RUN_DIR proof $n $id" verify "proof prints delivered and the orchestrator works, or the owner sends the instruction by hand" ;;
+  esac
 }
 
 # watch <run> pid-check: 0 when the watch loop of this run runs.
 ho_watch_pid_check() {
   local f pid start
   f="$(ho_watch_dir)/watch.pid"
-  read -r pid start < "$f" 2>/dev/null || { echo "the watch script is not running"; return 1; }
+  read -r pid start 2>/dev/null < "$f" || { echo "the watch script is not running"; return 1; }
   case $pid in '' | *[!0-9]*) echo "the watch script is not running"; return 1 ;; esac
   [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ] && { echo "the watch script runs as $pid"; return 0; }
   echo "the watch script is not running; start it with: harness watch <run-dir> loop"
@@ -272,7 +404,10 @@ ho_watch_limit_looks() {
   ho_limits_end_due
   for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
-    [ "$(jq -r 'if type == "object" then (.status // "") else "" end' "$f" 2>/dev/null)" = running ] || continue
+    # A headless session whose turn ended at the limit is looked at too: its continue
+    # instruction after the reset is its next turn (lib/deliver.sh), so recovery spends no attempt.
+    # A headless orchestrator comes back the one restart way instead (after "limit").
+    [ "$(jq -r 'if type == "object" then (if .status == "running" or (.status == "dead" and .headless == true and .role != "orchestrator") then "yes" else "" end) else "" end' "$f" 2>/dev/null)" = yes ] || continue
     ho_watch_h limits "$HO_RUN_DIR" look "$(basename "$f" .json)" 2>/dev/null \
       | sed -n -E "s/^(wait|continued|not-continued|stopped)/limits $(basename "$f" .json) &/p" || true
   done
@@ -310,12 +445,18 @@ ho_watch_cycle() {
   ho_watch_back_check
   ho_watch_limit_looks
   ho_watch_permission_check
+  ho_deliver_queue_drain 2>/dev/null || true
   local rec live
   rec=$(ho_watch_orch) || return 0
   live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
   # A record closed by a deferred restart still needs one.
   if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$(jq -r .name "$rec")" 'select(.kind == "orchestrator-restart-deferred" and .from == $n)' >/dev/null 2>&1; then live=dead; fi
-  [ "$live" != dead ] || ho_watch_restart || true
+  if [ "$live" = dead ]; then
+    if ho_watch_limit_restart_due "$rec"; then ho_watch_restart --after-limit || true
+    elif ho_watch_turn_ended "$rec"; then ho_watch_restart --turn-end || true
+    else ho_watch_restart || true; fi
+  fi
+  ho_watch_continue_pending || true
   # H-108: a usage reading every watch.sample_seconds (300) while the run is active.
   local s now every
   s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.sample_seconds' 300)
@@ -367,7 +508,7 @@ ho_awake_controlling() {
     i=$((i + 1))
   done
   f="${HO_USER_DIR:-$HOME/.claude/harness}/awake/controlling-$p-$(ho_proc_start "$p" | cksum | cut -d' ' -f1)"
-  if read -r holder hstart < "$f" 2>/dev/null && [ -n "$holder" ] && [ "$(ho_proc_start "$holder")" = "$hstart" ]; then
+  if read -r holder hstart 2>/dev/null < "$f" && [ -n "$holder" ] && [ "$(ho_proc_start "$holder")" = "$hstart" ]; then
     return 0
   fi
   holder=$(ho_awake_hold "$p" controlling-session controlling_session) || return 0
@@ -391,10 +532,10 @@ ho_watch_end() {
   local what f pid start
   for what in watch awake; do
     f="$(ho_watch_dir)/$what.pid"
-    read -r pid start < "$f" 2>/dev/null || continue
+    read -r pid start 2>/dev/null < "$f" || continue
     case $pid in '' | *[!0-9]*) rm -f "$f"; continue ;; esac
     if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then
-      kill -TERM "$pid" 2>/dev/null || true
+      ho_signal TERM "$pid" || true
       ho_ledger_append watch-ended part "$what" pid "$pid" reason "$1"
     fi
     rm -f "$f"
@@ -454,7 +595,9 @@ usage: harness watch <run-dir> <verb>
   cycle [--now]         one pass of the loop
   outage-check [--now]  one outage check when due; prints up or down
   back-check            the "service is back" steps after an outage
-  restart [--idle]      the one orchestrator restart command (3 per hour)
+  restart [--idle] [--after-limit]
+                        the one orchestrator restart command (3 per hour; the one restart
+                        after a limit reset is not counted)
   pid-check             exit 0 when the watch script of this run runs
   permission-check      one alert per session that waits on a permission prompt (home#173)
 USAGE
@@ -468,7 +611,9 @@ ho_watch_main() {
   local verb=$2 rc=0
   shift 2
   case $verb in
-    loop) ho_watch_loop "$@" || rc=$? ;;
+    # The loop is the engine's own: its ledger lines, and those of the commands it runs, read
+    # "engine" (home#216 item 7), also when it inherited the identity of the session that started it.
+    loop) export HO_ACTOR=engine; ho_watch_loop "$@" || rc=$? ;;
     cycle) ho_watch_cycle "$@" || rc=$? ;;
     outage-check) ho_watch_outage_check "$@" || rc=$? ;;
     back-check) ho_watch_back_check || rc=$? ;;

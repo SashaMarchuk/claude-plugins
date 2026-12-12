@@ -6,7 +6,9 @@
 # is "harness limits record"; it reads the runtime's status line JSON on stdin and keeps one
 # reading per account. Where the windows sit in that JSON is runtime data
 # (runtimes/<name>.json: status_line.windows, .used, .resets; D37-RUNTIME-1). Every window
-# present is kept under the name the account reports; none is named in engine code.
+# present is kept under the name the account reports; none is named in engine code. A runtime
+# with no status line that writes the account's usage into its own session files is read there
+# (rate_limits in runtime data; ho_limits_files_reading below), at each read.
 #
 #   <run>/limits/<account>.json        the newest reading of a session of this run
 #   <user dir>/limits/<account>.json   the newest reading outside a run
@@ -127,7 +129,110 @@ ho_limits_reading() {
       [ -n "$r" ] && best=$r
     fi
   fi
+  # A runtime that writes its usage into its own session files (rate_limits in runtime data):
+  # its windows are read now and merged in; for a window name both give, the higher use counts,
+  # among the windows still in force: a window whose reset has passed never wins over a current
+  # one (review of PR #192: an expired 100% reading hid a current 99% one, which then read as
+  # unknown and no threshold applied).
+  r=$(ho_limits_files_reading "$a" 2>/dev/null) || r=""
+  if [ -n "$r" ] && [ "$r" != null ]; then
+    best=$(jq -cn --argjson a "$best" --argjson b "$r" --argjson now "$(date +%s)" '
+      def live: (.used | type) == "number" and ((.resets_at | type) != "number" or .resets_at > $now);
+      if $a == null then $b
+      else $a | .ts = ([.ts, $b.ts] | max) | .windows = (reduce ($b.windows | to_entries[]) as $e (.windows;
+        if (.[$e.key] | live) and (($e.value | live | not) or .[$e.key].used >= $e.value.used) then . else .[$e.key] = $e.value end)) end')
+  fi
   printf '%s\n' "$best"
+}
+
+# ---- readings from a runtime's own session files (C1 of the 1.0.4 evaluation) -------------------
+# Some runtimes give no status line but write the account's usage into each session file. The
+# runtime data says where and how (rate_limits: dir and name under the runtime's own folder,
+# days, newest_files, line_mark, event_path, event, limits_path, id_key, id, windows, used,
+# minutes, resets, names). The reading is made on each read and never written, so it never
+# hides another runtime's status line reading of the same account label. Only the runtimes in
+# use are read: the main runtime and the runtime of each session of the run.
+
+# ho_limits_file_profiles: the profiles in use that have a rate_limits block.
+ho_limits_file_profiles() {
+  local name f
+  {
+    ho_cfg '.runtime.main' '' 2>/dev/null || true
+    for f in "${HO_RUN_DIR:-/nonexistent}"/sessions/*.json; do
+      [ -f "$f" ] && jq -r 'if type == "object" then (.runtime // empty) else empty end' "$f" 2>/dev/null
+    done
+  } | sort -u | while IFS= read -r name; do
+    case $name in '' | *[!a-z0-9-]*) continue ;; esac
+    f=$(ho_rt_file "$name" 2>/dev/null) || continue
+    jq -e '.rate_limits | type == "object"' "$f" >/dev/null 2>&1 && printf '%s\n' "$f"
+  done
+}
+
+# ho_limits_file_dirs <profile> <account>: the runtime's own folders of that account: the folder
+# each session of the run on that runtime and account recorded (its transcript folder, when the
+# transcript lives in the runtime's own folder, else its account variable), and for the normal
+# login the folder a launch would get. An account command is never run for a reading.
+ho_limits_file_dirs() {
+  local p=$1 a=$2 rt var f
+  rt=$(basename "$p" .json)
+  var=$(jq -r 'if (.transcript.root_env // "") == (.config_dir.env // "-") then .config_dir.env else "" end' "$p" 2>/dev/null) || var=""
+  {
+    for f in "${HO_RUN_DIR:-/nonexistent}"/sessions/*.json; do
+      [ -f "$f" ] || continue
+      jq -r --arg rt "$rt" --arg a "$a" --arg var "$var" --arg env "$(jq -r '.config_dir.env // ""' "$p")" '
+        select(type == "object" and .runtime == $rt and ((.account // "default") == $a))
+        | (if $var != "" then (.transcript_root // empty) else empty end), (.account_env[$env]? // empty) | strings' "$f" 2>/dev/null
+    done
+    [ "$a" != default ] || ho_rt_config_dir "$p" "" 2>/dev/null
+  } | while IFS= read -r f; do case $f in /*) [ -d "$f" ] && printf '%s\n' "${f%/}" ;; esac; done | sort -u
+}
+
+# ho_limits_files_reading <account>: the reading from the session files of every runtime in use,
+# or nothing. Per file the newest line of the account's own limit (id_key == id) with a window
+# object; a window whose reset time has passed says nothing; per window the highest use over the
+# newest files (several sessions of one account write values that lag each other).
+ho_limits_files_reading() {
+  local a=$1 p spec d sub files="" f now n days mark
+  now=$(date +%s)
+  # Both path lists are read one whole line at a time (review of PR #192): a runtime folder or
+  # a user folder with a space in its name stays one path. A list's own exit status never counts
+  # (as before, in a for list): under pipefail it would drop the whole reading. Every file gets
+  # its modification time, and the whole list is sorted once before the newest N are cut with
+  # sed: xargs may split a long list into batches, and batches sorted one by one would pick the
+  # wrong files; sed reads the whole list, so no producer ends with SIGPIPE (review of PR #192).
+  { ho_limits_file_profiles || true; } | while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    spec=$(jq -c '.rate_limits' "$p") || continue
+    n=$(jq -r '.newest_files // 5 | if type == "number" and . >= 1 and . <= 50 then floor else 5 end' <<<"$spec")
+    days=$(jq -r '.days // 7 | if type == "number" and . >= 1 and . <= 31 then floor else 7 end' <<<"$spec")
+    mark=$(jq -r '.line_mark // ""' <<<"$spec")
+    files=$({ ho_limits_file_dirs "$p" "$a" || true; } | while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        sub=$(jq -r '.dir // "" | select(test("\\A[A-Za-z0-9._-]+\\z"))' <<<"$spec")
+        [ -n "$sub" ] && [ -d "$d/$sub" ] || continue
+        find "$d/$sub" -type f -name "$(jq -r '.name // "*.jsonl"' <<<"$spec")" -mtime "-$days" -print0 2>/dev/null
+      done | { if stat -c %Y / >/dev/null 2>&1; then xargs -0 stat -c '%Y %n' --; else xargs -0 stat -f '%m %N' --; fi 2>/dev/null || true; } | sort -rn -k1,1 | sed -n "1,${n}p" | cut -d' ' -f2-) || files=""
+    [ -n "$files" ] || continue
+    while IFS= read -r f; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      { if [ -n "$mark" ]; then grep -F -- "$mark" "$f" 2>/dev/null || true; else cat "$f"; fi; } | tail -n 400 \
+        | jq -R -c --argjson s "$spec" '(try fromjson catch null) | select(type == "object")
+            | select(getpath($s.event_path // []) == ($s.event // null))
+            | getpath($s.limits_path) | select(type == "object" and .[$s.id_key] == $s.id)
+            | [$s.windows[] as $w | .[$w] | select(type == "object")] | select(length > 0)' 2>/dev/null \
+        | tail -n 1 | jq -c --argjson s "$spec" '{s: $s, w: .}' || true
+    done <<EOF_FILES
+$files
+EOF_FILES
+  done | jq -sc --arg a "$a" --argjson now "$now" '
+    [.[] | .s as $s | .w[]
+      | {minutes: .[$s.minutes], used: .[$s.used], resets_at: .[$s.resets], names: ($s.names // {})}
+      | select((.used | type) == "number" and (.resets_at | type) == "number" and .resets_at > $now)
+      | .name = (.names[(.minutes | tostring)] // "\(.minutes)m")
+      | select(.name | test("^[A-Za-z0-9_-]{1,40}$"))]
+    | if length == 0 then null else
+        {schemaVersion: 2, account: $a, ts: $now, source: "session-files",
+         windows: (group_by(.name) | map({key: .[0].name, value: (max_by(.used) | {used, resets_at})}) | from_entries)} end'
 }
 
 # ho_limits_check_config: every window key under limits.thresholds of every config file reads as
@@ -370,6 +475,18 @@ ho_limits_wait_active() {
   printf '%s\n' "$u"
 }
 
+# ho_limits_any_wait_active: the until of an open limit wait of any account that still holds;
+# exit 1 when none holds. The orchestrator's tick takes no ticket while one holds, so the readiness
+# judge and the path vote, which call the model without "session launch", wait too (home#186).
+ho_limits_any_wait_active() {
+  local a u
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    u=$(ho_limits_wait_active "$a") && { printf '%s\n' "$u"; return 0; }
+  done < <(ho_ledger_events | jq -r 'select(.kind == "wait-begin" and .reason == "limit") | .account // empty' 2>/dev/null | sort -u)
+  return 1
+}
+
 # ho_limits_end_due: end every open limit wait whose time has passed (result reset), or every
 # open one while a STOP is in force (result stopped). The watch script calls it each look round,
 # so a wait ends per account even when no session of that account runs.
@@ -397,6 +514,101 @@ ho_limits_until() {
   case $until in '' | *[!0-9]*) until="" ;; esac
   if [ -z "$until" ] || [ "$until" -le "$now" ]; then until=$(( now + $(ho_cfg_int '.limits.unknown_wait_seconds' 900) )); fi
   printf '%s\n' "$until"
+}
+
+# ---- a hit limit read from the session's own files (C1 of the 1.0.4 evaluation) ---------------
+# A runtime whose screen gives no limit notice the screen reader knows, or whose session ends at
+# the limit, says so in its files (runtime data limit_hit): an event in the session's transcript
+# whose code_path holds one of codes, or the notice text in the tail of its error output
+# (<name>.out.err, a session without a terminal). The reset time is the reading's (a window at
+# 100%), else the one the notice gives (reset_pattern, local time), else ho_limits_until.
+
+# ho_limits_session_hit <session>: "<digest> TAB <notice>" for the newest hit in that session's
+# files; exit 1 when there is none.
+ho_limits_session_hit() {
+  local name=$1 rec p spec tr line="" msg="" dg="" err
+  rec="$HO_RUN_DIR/sessions/$name.json"
+  [ -f "$rec" ] || return 1
+  p=$(ho_rt_file "$(jq -r '.runtime // ""' "$rec" 2>/dev/null)" 2>/dev/null) || return 1
+  spec=$(jq -c '.limit_hit // empty | select(type == "object")' "$p" 2>/dev/null) || return 1
+  [ -n "$spec" ] || return 1
+  tr=$(ho_live_transcript "$rec" 2>/dev/null) || tr=""
+  local -a marks=()
+  while IFS= read -r line; do [ -z "$line" ] || marks+=(-e "$line"); done < <(jq -r '.line_marks // [] | .[] | strings' <<<"$spec")
+  line=""
+  # A resumed launch reads only what it added to the transcript (transcript_offset, the size at
+  # its launch), never an earlier launch's hit; a file shorter than that is read whole.
+  local toff size
+  toff=$(jq -r '.transcript_offset // 0 | tostring' "$rec" 2>/dev/null) || toff=0
+  case $toff in '' | *[!0-9]*) toff=0 ;; esac
+  if [ -n "$tr" ] && [ -f "$tr" ] && [ "${#marks[@]}" -gt 0 ]; then
+    size=$(wc -c < "$tr" | tr -d ' ')
+    [ "$size" -ge "$toff" ] 2>/dev/null || toff=0
+    line=$(tail -c +$((toff + 1)) -- "$tr" 2>/dev/null | grep -F "${marks[@]}" 2>/dev/null \
+      | jq -R -c --argjson s "$spec" '(try fromjson catch null) | select(type == "object")
+          | select(getpath($s.code_path) as $c | ($s.codes // []) | index([$c]) != null)' 2>/dev/null | tail -n 1) || line=""
+    if [ -n "$line" ]; then
+      msg=$(jq -r --argjson s "$spec" 'getpath($s.message_path // []) // "" | strings' <<<"$line" 2>/dev/null) || msg=""
+      dg="file:$(printf '%s' "$line" | cksum | awk '{ print $1 }')"
+    fi
+  fi
+  err="${rec%.json}.out.err"
+  if [ -z "$dg" ] && [ -f "$err" ] && [ ! -L "$err" ]; then
+    line=$(tail -n 40 "$err" 2>/dev/null | grep -F -- "$(jq -r '.text // ""' <<<"$spec")" | tail -n 1) || line=""
+    if [ -n "$line" ] && [ -n "$(jq -r '.text // ""' <<<"$spec")" ]; then
+      msg=$line
+      dg="err:$(printf '%s' "$line" | cksum | awk '{ print $1 }')"
+    fi
+  fi
+  [ -n "$dg" ] || return 1
+  printf '%s\t%s\n' "$dg" "$(printf '%s' "$msg" | tr '\t\n' '  ' | cut -c1-300)"
+}
+
+# ho_limits_notice_reset <session> <notice>: the reset time the notice gives, as epoch seconds
+# (local time of this machine, where the session ran); nothing when it gives none.
+ho_limits_notice_reset() {
+  local p pat parts e
+  p=$(ho_rt_file "$(jq -r '.runtime // ""' "$HO_RUN_DIR/sessions/$1.json" 2>/dev/null)" 2>/dev/null) || return 0
+  pat=$(jq -r '.limit_hit.reset_pattern // ""' "$p" 2>/dev/null) || return 0
+  [ -n "$pat" ] || return 0
+  parts=$(jq -rn --arg t "$2" --arg p "$pat" '$t | capture($p) | "\(.mon) \(.day) \(.year) \(.time):00 \(.ampm | ascii_upcase)"' 2>/dev/null) || return 0
+  [ -n "$parts" ] || return 0
+  e=$(LC_ALL=C date -j -f '%b %d %Y %I:%M:%S %p' "$parts" +%s 2>/dev/null) || e=$(LC_ALL=C date -d "$parts" +%s 2>/dev/null) || e=""
+  case $e in '' | *[!0-9]*) return 0 ;; esac
+  printf '%s\n' "$e"
+}
+
+# ho_limits_hit_until <account> <session> <notice>: the reset time to wait for after that hit.
+ho_limits_hit_until() {
+  local now u
+  now=$(date +%s)
+  u=$(ho_limits_reading "$1" | jq -r 'if . == null then "" else
+      ([.windows[] | select((.used | type) == "number" and .used >= 100) | .resets_at | numbers] | max) // "" end' 2>/dev/null) || u=""
+  case $u in '' | *[!0-9]*) u="" ;; esac
+  if [ -z "$u" ] || [ "$u" -le "$now" ]; then u=$(ho_limits_notice_reset "$2" "$3"); fi
+  case $u in '' | *[!0-9]*) u="" ;; esac
+  if [ -z "$u" ] || [ "$u" -le "$now" ]; then u=$(ho_limits_until "$1"); fi
+  printf '%s\n' "$u"
+}
+
+# ho_limits_note_hit <session>: record a hit read from the session's files, once per hit: one
+# limit-hit line, and the account's wait unless one is open. Exit 0 when the files show a hit
+# (new or recorded before), 1 when they show none. A transcript event is one hit in the whole
+# run: a session resumed by its ID reads the same transcript as the session it replaces.
+ho_limits_note_hit() {
+  local name=$1 hit dg msg a
+  hit=$(ho_limits_session_hit "$name") || return 1
+  dg=${hit%%	*}; msg=${hit#*	}
+  a=$(ho_limits_session_account "$name")
+  if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$dg" \
+      'select(.kind == "limit-hit" and .digest == $d and (.session == $n or ($d | startswith("file:"))))' >/dev/null 2>&1; then
+    ho_ledger_append limit-hit session "$name" account "$a" digest "$dg" source files
+    ho_limits_wait_active "$a" >/dev/null || ho_limits_end_due
+    ho_limits_open_until "$a" >/dev/null || ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_hit_until "$a" "$name" "$msg")"
+  elif ! ho_limits_open_until "$a" >/dev/null && ho_limits_stop_ended "$name" && ! ho_stopped 2>/dev/null; then
+    ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_hit_until "$a" "$name" "$msg")"
+  fi
+  return 0
 }
 
 # ho_limits_session_account <session>: the account of a session of this run ("default" for none).
@@ -482,6 +694,9 @@ ho_limits_look() {
         # A STOP ended the wait of this hit and the run was resumed: the session still waits.
         ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
       fi
+    else
+      # A runtime that says it in its files (limit_hit in runtime data).
+      ho_limits_note_hit "$name" || true
     fi
   fi
   if until=$(ho_limits_open_until "$a"); then

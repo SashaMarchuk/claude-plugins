@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.171.0)[0m
+     [2m~/Work/harness-eval/codex/setup-wt[0m
+
+  [1m[38;2;243;139;168mTip:[0m Use the [1m[38;2;243;139;168mdesktop app[0m. Run [38;2;166;227;161mcodex app[39m to open it. It installs automatically if needed.
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mReply with the single word hi. Do not run any command.[39m
+
+
+[2m[49m• [0mhi
+
+[2m  Worked for 3s • 2:35 AM[0m
+
+[1;7m› /quit  [0;7mexit Codex[1m
+[0m
+[1m›[0m /quit
+
+  [38;2;246;226;183mGPT-6-Luna low[39m · [38;2;171;223;167m~/Work/harness-eval/codex/setup-wt[39m · [38;2;148;226;213mReply hi[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

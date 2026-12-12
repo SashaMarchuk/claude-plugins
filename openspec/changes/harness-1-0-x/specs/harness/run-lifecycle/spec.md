@@ -139,3 +139,30 @@ Source: interview 2026-11-24 R20.10 (confirmed restatement), R20.11; D32
 - **WHEN** a continue instruction is due and the service is down
 - **THEN** nothing is sent (H-095), and the count does not advance until the service is back
 - **AND** when the machine sleeps again before the instruction is sent, the count does not advance, and the instruction is due again after the next wake
+
+## ADDED Requirements
+
+### Requirement: H-171 Every ledger line names who wrote it
+Every run ledger line SHALL carry the field `actor`, written last: `engine` for the watch script and the commands it runs, `<role>:<name>` inside a harness session, and `person` for a command run from a shell outside any session. It SHALL be a label for reading only and SHALL change no access.
+Decided: design.md D84-4 (agent decision, home D90)
+Source: home#216, item 7
+
+#### Scenario: A session the engine launches
+- **WHEN** the watch script launches a session
+- **THEN** the session does not inherit the label `engine`, and the engine's label wins over a session identity the engine inherited
+
+#### Scenario: The watch script writes a line
+- **WHEN** the watch script, or a command it runs, appends a ledger line
+- **THEN** the line has `actor` `engine`
+
+#### Scenario: A session writes a line
+- **WHEN** a command run inside the worker session `w-12` appends a ledger line
+- **THEN** the line has `actor` `worker:w-12`
+
+#### Scenario: A person runs a command
+- **WHEN** a person runs an engine command from a shell with no harness session
+- **THEN** the line has `actor` `person`
+
+#### Scenario: An older ledger
+- **WHEN** a report reads a ledger written before this field existed
+- **THEN** it reads the lines without error

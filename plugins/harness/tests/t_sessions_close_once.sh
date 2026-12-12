@@ -58,7 +58,7 @@ assert_eq "close once: the sweep typed nothing into it either" 0 "$(typed_exit c
 jq -cn --arg run "$(basename "$run")" '{ts: (now | todate), run: $run, kind: "resume"}' >> "$run/ledger.jsonl"
 
 # ---- a lock left by a closer that died is taken over ---------------------------------------------
-kill "$sp" 2>/dev/null || true
+ho_test_kill "$sp"
 wait_gone "$sp" || true
 assert_exit "close once: a lock whose closer is gone is taken over and the close goes through" 0 "$h" session "$run" close c2
 assert_eq "close once: the exit command is typed once and the session ends" "1 no closed" "$(typed_exit c2) $(wait_gone "$p"; up "$p") $(rec c2 .status)"

@@ -1,0 +1,45 @@
+[2m│ [0mSee full release notes:[2m                         │[0m
+[2m│ [0;4m[38;2;99;168;248m]8;;https://github.com/openai/codex/releases/latest\https://github.com/openai/codex/releases/latest[0;2m]8;;\ │[0m
+[2m╰─────────────────────────────────────────────────╯[0m
+
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.171.0)[0m
+     [2m/private/tmp/cxprobe/repo[0m
+
+  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mabc123: Run the shell command [38;2;166;227;161msleep 6; ls[38;2;238;238;238m and then reply with the single word done.[39m
+
+
+[2m[49m• [0mI’ll run the command now.
+
+[1m[38;5;2m•[0m [1mRan[0m [38;2;137;180;250msleep[38;2;205;214;244m 6[38;2;148;226;213m;[38;2;205;214;244m [38;2;137;180;250mls[39m
+[2m  └ README.md[0m
+
+[2m• [0mdone
+
+[2m  Worked for 10s • 4:40 AM[0m
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mq77777: reply with the word queued-ok[39m
+
+
+[2m[49m• [0mqueued-ok
+
+[2m  Worked for 1s • 4:41 AM[0m
+
+[48;2;68;68;68m
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mq88888: reply with the word second[39m
+
+
+[2m[49m• [0msecond
+
+[2m  Worked for 1s • 4:42 AM[0m
+
+
+[1m›[0m b22222: Run the shell command `sleep 15` and then reply with the word slept.
+
+
+  [38;2;246;226;183mGPT-6.2-Sol low[39m · [38;2;171;223;167m/private/tmp/cxprobe/repo[39m · [38;2;243;139;168mRun abc123 sleep command[39m
+

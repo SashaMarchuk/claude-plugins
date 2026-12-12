@@ -17,6 +17,9 @@
 #            remarks           "human" | "fix" | "note" (note: remarks are notes for the ticket;
 #                              "passed with remarks" merges like "passed", home#173)
 #            allow_zero_tests  true | false
+#            corrective_rounds 0 to 10: corrective rounds the run starts by itself after a failed
+#                              verdict or step (home#216 item 3); unset is 0 (only a person's
+#                              ready label starts a round). full 3, the other ready-made 0.
 #
 # The engine checks the profile at every step boundary and before push, PR, merge and deploy
 # (S8-08a), not per tool call: `harness autonomy check <run-dir> <action>`. The profile is read
@@ -52,7 +55,7 @@ ho_au_problems() {
     def one($k; $vals): if (.[$k] | IN($vals[])) then empty else "\($k) must be one of \($vals | join(", "))" end;
     if type != "object" then "the profile is not a JSON object" else
       ([keys[] | select(IN("schemaVersion", "name", "description", "gates", "push", "pr", "pr_open",
-          "merge", "post_merge", "deploy_production", "remarks", "allow_zero_tests") | not)
+          "merge", "post_merge", "deploy_production", "remarks", "allow_zero_tests", "corrective_rounds") | not)
         | "unknown field \(.)"]
       + [if (.gates | type) != "object" then "gates must be an object of point: auto | human"
          else (.gates | to_entries[]
@@ -62,6 +65,9 @@ ho_au_problems() {
       + [bool("push"), bool("post_merge"), bool("deploy_production"), bool("allow_zero_tests")]
       + [one("pr"; ["none", "draft", "ready"]), one("merge"; ["never", "always", "classifier"]),
          one("remarks"; ["human", "fix", "note"])]
+      + [if has("corrective_rounds") and ((.corrective_rounds | type) != "number" or .corrective_rounds != (.corrective_rounds | floor)
+             or .corrective_rounds < 0 or .corrective_rounds > 10)
+         then "corrective_rounds must be a whole number from 0 to 10" else empty end]
       + [if (.pr_open | type) == "string" and ((.pr_open | IN("none", "after-validator")) or (.pr_open | test($re)))
          then empty else "pr_open must be none, after-validator or a step id" end]
       + (if $ready == 1 then

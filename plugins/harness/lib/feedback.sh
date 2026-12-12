@@ -64,7 +64,7 @@ HO_FB_MARKER='=== end of the issue text; harness control lines follow ==='
 # ho_fb_root: the private draft folder, made with mode 700 if missing. Fails when it cannot be
 # made, or when it is a link or not a folder.
 ho_fb_root() {
-  local r="${HO_USER_DIR:-$HOME/.claude/harness}/feedback-drafts"
+  local r="${HO_USER_DIR:-$(ho_user_dir_default)}/feedback-drafts"
   [ -L "$r" ] && return 1
   (umask 077 && mkdir -p "$r") 2>/dev/null || return 1
   [ -d "$r" ] && [ ! -L "$r" ] || return 1

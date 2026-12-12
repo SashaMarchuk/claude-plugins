@@ -82,7 +82,7 @@ run_bounded() { # <name> <want> <args...>: the verb must exit with <want> within
   pid=$!
   while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
   if kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
+    ho_test_kill "$pid"
     wait "$pid" 2>/dev/null || true
     bad "$name" "still running after 10 s; killed PID $pid"
     return 0

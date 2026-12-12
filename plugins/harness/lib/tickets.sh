@@ -381,11 +381,47 @@ EOF_WHO
   # shows that the comment was read (H-144).
   local drop=${HO_TK_SHOW_DROP:-'{}'}
   printf '%s' "$drop" | jq -e 'type == "object"' >/dev/null 2>&1 || drop='{}'
+  # HO_TK_SHOW_BRIEFS: the harness's own working briefs and change notices. all (default) shows
+  # them; latest keeps only the newest working brief (an older one may route work to a ticket
+  # that is closed now, home#186 WR-03); none leaves out every brief and change notice, so a
+  # readiness check rebuilds the brief from the description and the people's comments alone.
+  local briefs=${HO_TK_SHOW_BRIEFS:-all}
+  case $briefs in all | latest | none) ;; *) briefs=all ;; esac
   printf '### Ticket %s (state: %s)\n' "$id" "${state:-none}"
-  printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
-    "Title: \(.title)", "", (.body // ""),
-    (.comments | to_entries[] | (.value | who($own; $re)) as $w
-      | if $drop[(.key + 1 | tostring)] != null then
+  # HO_TK_SHOW_PEOPLE=1: only the comments of people, for the validator's scope decisions
+  # (home#216). A comment of another account counts as before: its author, and the author of its
+  # machine line if any, have write access. Of the harness's own account only an answer recorded
+  # with `tickets answer` counts (shown by its author): a solo user works under the same account
+  # as every session, so its plain comments stay context in the ticket text and do not bind.
+  # Reports, briefs and change notices never count, nor the changes the run did not accept. When
+  # the own account cannot be read, no comment is taken.
+  if [ "${HO_TK_SHOW_PEOPLE:-}" = 1 ]; then
+    printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" \
+      "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
+      def mlast: (.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re);
+      [.comments | to_entries[] | (.value.author.login // "") as $l | (.value | mlast) as $m
+        | (if $own == "" or $l == "" then null
+           elif $l != $own then (.value | who($own; $re)) as $w
+             | if ($w | length) > 0 and all($w[]; $ok[.] == true) then $l else null end
+           elif ($m.event // "") == "answer" and ($m.author | type) == "string" and $ok[$m.author] == true then $m.author
+           else null end) as $who
+        | select($who != null and $drop[(.key + 1 | tostring)] == null)
+        | "", "--- comment \(.key + 1) by \($who) ---", .value.body]
+      | if length == 0 then "No comment of a person on this ticket." else .[] end' |
+      ho_tk_fence "$id"
+    return
+  fi
+  printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" --arg briefs "$briefs" "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
+    def ev: if $own != "" and (.author.login // "") == $own
+      then ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re) | if . == null then "" else (.event // "") end)
+      else "" end;
+    ([.comments | to_entries[] | select(.value | ev == "working-brief") | .key] | last) as $lastbrief
+    | "Title: \(.title)", "", (.body // ""),
+    (.comments | to_entries[] | (.value | who($own; $re)) as $w | (.value | ev) as $e
+      | if ($briefs == "none" and ($e == "working-brief" or $e == "change"))
+          or ($briefs == "latest" and $e == "working-brief" and .key != $lastbrief) then
+          "", "--- comment \(.key + 1) by \(.value.author.login): an earlier \(if $e == "change" then "change notice" else "working brief" end) of the harness, left out (the brief is rebuilt from the description and the comments of people) ---"
+        elif $drop[(.key + 1 | tostring)] != null then
           "", "--- comment \(.key + 1) by \(.value.author.login): a change not taken into this work (\($drop[(.key + 1 | tostring)] | tostring)) ---"
         elif all($w[]; $ok[.] == true) then
           "", "--- comment \(.key + 1) by \(.value.author.login) ---", .value.body
@@ -478,15 +514,30 @@ ho_tk_ad_show() {
   # Only comments by a mapped writer reach the text (H-018, D9); the adapter's own reports carry
   # a machine line and stay as harness text.
   ok='[]'
+  # people: the same, minus any comment with a machine line (a harness report, even when its
+  # account maps to a person; home#216).
+  local people='[]' p
   while IFS= read -r c; do
+    p=false
     login=$(ho_tk_identity "$(printf '%s' "$c" | jq -r '.email // empty')")
-    if [ -n "$login" ] && [ "$(ho_tk_access_all "$login")" = writer ]; then ok=$(printf '%s' "$ok" | jq -c '. + [true]')
+    if [ -n "$login" ] && [ "$(ho_tk_access_all "$login")" = writer ]; then
+      ok=$(printf '%s' "$ok" | jq -c '. + [true]')
+      printf '%s' "$c" | jq -e --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'(.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re) != null' >/dev/null 2>&1 || p=true
     elif printf '%s' "$c" | jq -e --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'(.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re) != null and (mline($re).author == null)' >/dev/null 2>&1; then
       ok=$(printf '%s' "$ok" | jq -c '. + [true]')
     else ok=$(printf '%s' "$ok" | jq -c '. + [false]'); fi
+    people=$(printf '%s' "$people" | jq -c --argjson p "$p" '. + [$p]')
   done <<EOF_C
 $(printf '%s' "$json" | jq -c '.comments[]?')
 EOF_C
+  # HO_TK_SHOW_PEOPLE=1: only the comments of mapped writers (the people), never the harness's
+  # own reports (home#216: the validator's scope decisions).
+  if [ "${HO_TK_SHOW_PEOPLE:-}" = 1 ]; then
+    printf '%s' "$json" | jq -r --argjson ok "$people" '
+      [.comments // [] | to_entries[] | select($ok[.key]) | "", "--- comment \(.key + 1) ---", .value.body]
+      | if length == 0 then "No comment of a person on this ticket." else .[] end' | ho_tk_fence "$id"
+    return
+  fi
   printf '%s' "$json" | jq -r --argjson ok "$ok" '
     "Title: \(.title)", "", (.body // ""),
     (.comments // [] | to_entries[] | if $ok[.key] then "", "--- comment \(.key + 1) ---", .value.body
@@ -724,6 +775,11 @@ ho_tk_l_show() {
   local f
   f=$(ho_tk_l_file "$1") || return
   printf '### Ticket %s (state: %s)\n' "$1" "$(ho_tk_l_state "$f")"
+  # A local ticket has no comment of a person: its file is the person's own text (home#216).
+  if [ "${HO_TK_SHOW_PEOPLE:-}" = 1 ]; then
+    printf 'No comment of a person on this ticket.\n' | ho_tk_fence "$1"
+    return
+  fi
   { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; sed '1,/^$/d' "$f"; } | ho_tk_fence "$1"
 }
 

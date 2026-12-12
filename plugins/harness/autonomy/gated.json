@@ -14,5 +14,6 @@
   "post_merge": false,
   "deploy_production": false,
   "remarks": "human",
-  "allow_zero_tests": false
+  "allow_zero_tests": false,
+  "corrective_rounds": 0
 }

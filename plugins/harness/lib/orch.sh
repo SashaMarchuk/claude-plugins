@@ -128,8 +128,15 @@ ho_orch_prompt() {
 ho_orch_watch_start() {
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 && return 0
   mkdir -p "$HO_RUN_DIR/logs"
-  # Detached from this shell: the watch script lives until the run ends (D32).
-  ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop \
+  # Detached from this shell: the watch script lives until the run ends (D32). It runs in a
+  # session of its own (setsid, or perl's POSIX::setsid where the system has no setsid command,
+  # as on macOS), so it outlives the process group of the session that started it, also when
+  # that session ends at a hit limit (C2 of the 1.0.4 evaluation).
+  local -a det=()
+  if command -v setsid >/dev/null 2>&1; then det=(setsid)
+  elif command -v perl >/dev/null 2>&1; then det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 126')
+  fi
+  ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop \
       >> "$HO_RUN_DIR/logs/watch.log" 2>&1 < /dev/null & )
   echo "watch started"
 }
@@ -162,9 +169,18 @@ ho_orch_known() {
   return 1
 }
 
+# ho_orch_never_started <run>: 0 when the run has no integration branch record and no session
+# record: "run new" made it and no start ever ran in it.
+ho_orch_never_started() {
+  local f
+  [ ! -e "$1/integration.json" ] || return 1
+  for f in "$1"/sessions/*.json; do [ -e "$f" ] && return 1; done
+  return 0
+}
+
 ho_orch_start() {
   local -a newargs=()
-  local last rc=0 flow base run st=0
+  local last rc=0 flow base run st=0 premade=""
   while [ $# -gt 0 ]; do
     case $1 in
       --workers | --standby) [ $# -ge 2 ] || { ho_orch_usage; return 64; }; newargs+=("$1" "$2"); shift 2 ;;
@@ -175,7 +191,12 @@ ho_orch_start() {
   export HO_PROJECT_DIR
   # D32, H-088: the next start resumes the last unfinished run without asking; a stop a person
   # set is lifted only by /harness:resume.
-  if last=$(ho_rec_last 2>/dev/null); then
+  # home#186 (item H): a run that "run new" made and that was never started (no integration
+  # branch, no session) is started here, not resumed: a resume sets up nothing.
+  if last=$(ho_rec_last 2>/dev/null) && ho_orch_never_started "$last"; then
+    premade=$last
+    [ ${#newargs[@]} -eq 0 ] || { ho_orch_err "run $(basename "$last") was made by run new with its own settings; start it with no --workers or --standby"; return 64; }
+  elif last=$(ho_rec_last 2>/dev/null); then
     ( ho_run_open "$last" >/dev/null 2>&1 && ho_stopped >/dev/null 2>&1 ) || st=$?
     if [ "$st" -eq 0 ]; then
       ho_orch_err "run $(basename "$last") is stopped; /harness:resume lifts the stop and continues it"
@@ -203,9 +224,11 @@ ho_orch_start() {
   ho_orch_gate_check || return $?
   # H-150 (task 20a.4): a role with no model for the main runtime stops the run at start.
   ho_in_judge_model >/dev/null || return 78
+  ho_in_judge_effort >/dev/null || return 78
   local hints
   hints=$(ho_orch_h flow hints "$flow") || return $?
-  run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?
+  if [ -n "$premade" ]; then run=$premade
+  else run=$(ho_orch_h run new ${newargs[@]+"${newargs[@]}"}) || return $?; fi
   ho_run_open "$run"
   # H-151 (D73): one ledger line with the versions doctor read and any change since the last run
   # start; the next start compares with it. No other record of the machine is kept.
@@ -289,14 +312,17 @@ ho_orch_on_path() {
 # три незалежні агенти.» When the ticket's flow has a "quick" or "full" step, three judges on three
 # models (path_vote.voters, default the roles checker, standard and strong) each read the ticket
 # and answer quick or full; two quick votes make the quick path, anything else the full path.
-# Like the readiness judge (lib/intake.sh), each judge runs with no tools, in an empty folder, on
-# the ticket text as untrusted data, with a time limit (path_vote.timeout_seconds, default 180).
+# Like the readiness judge (lib/intake.sh), each judge runs with no tools, in an empty folder of its
+# own outside the project (so the runtime reads no project config above its working folder, PR #192
+# review), on the ticket text as untrusted data, with a time limit (path_vote.timeout_seconds,
+# default 180).
 # The three run at the same time; the pickup waits for them.
 ho_orch_vote_needed() {
   ho_orch_steps "$1" | awk -F '\t' '$2 == "quick" || $2 == "full" { f = 1 } END { exit !f }'
 }
 ho_orch_vote() {
-  local t=$1 prof voters v m ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full
+  local t=$1 prof voters v m e tr ticket prompt d i=0 quick=0 votes="" pids="" timeout none=0 a path=full c
+  local -a cwds=()
   d="$(ho_orch_dir)/$t/vote"
   rm -rf "$d"; mkdir -p "$d" || return 1
   prof=$(ho_runtime_profile) || return 1
@@ -309,22 +335,34 @@ ho_orch_vote() {
   voters=$(ho_cfg '.path_vote.voters | if type == "array" and length == 3 and (map(strings | select(test("^[a-z0-9][a-z0-9-]{0,30}$"))) | unique | length) == 3 then join(" ") else empty end' '') || voters=""
   [ -n "$voters" ] || voters="checker standard strong"
   ticket=$(ho_orch_text "$t")
+  # The project text the ticket names, read by the harness, as for the readiness judge.
+  local ctx
+  ctx=$(printf '%s\n' "$ticket" | ho_orch_h intake "$HO_RUN_DIR" context 2>/dev/null) || ctx=""
   prompt=$(while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = "@TICKET@" ]; then printf '%s\n' "$ticket"; else printf '%s\n' "$line"; fi
+    if [ "$line" = "@TICKET@" ]; then printf '%s\n' "$ticket"; [ -z "$ctx" ] || printf '\n%s\n' "$ctx"; else printf '%s\n' "$line"; fi
   done < "$HO_ROOT/templates/path-vote-prompt.md")
   for v in $voters; do
     i=$((i + 1))
     m=$(ho_model_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || m=""
     [ "$m" != '*' ] || m=""
+    e=""
+    if jq -e '.noninteractive.effort | type == "array"' "$prof" >/dev/null 2>&1; then
+      e=$(ho_effort_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || e=""
+    fi
+    [ "$e" != - ] || e=""
+    # D86: the voter role's service tier, only where the profile passes one.
+    tr=""
+    if jq -e '.noninteractive.tier | type == "array"' "$prof" >/dev/null 2>&1; then
+      tr=$(ho_tier_resolve "$v" "$(basename "$prof" .json)" 2>/dev/null | head -n 1) || tr=""
+    fi
+    [ "$tr" != - ] || tr=""
     printf '%s\n' "$v${m:+ ($m)}" > "$d/$i.who"
     local -a argv=()
-    while IFS= read -r -d '' a; do argv+=("$a"); done < <(jq -j --arg sid "$(ho_session_new_id)" --arg p "$prompt" --arg none "$none" --arg m "$m" '
-      [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
-      + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
-      + (if $none == "1" then [] else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
-      | .[] | ., "\u0000"' "$prof")
-    mkdir -p "$d/cwd$i"
-    (cd "$d/cwd$i" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
+    while IFS= read -r -d '' a; do argv+=("$a"); done < <(ho_rt_toolless_argv "$prof" "$(ho_session_new_id)" "$m" "$e" "$prompt" "$none" "$tr")
+    c=$(mktemp -d "${TMPDIR:-/tmp}/ho-vote-cwd.XXXXXX") || c=""
+    [ -n "$c" ] || { printf 'none\n' > "$d/$i.rc"; continue; }
+    cwds+=("$c")
+    (cd "$c" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
       pid=$HO_GROUP_PID; k=0
       while kill -0 "$pid" 2>/dev/null && [ "$k" -lt $((timeout * 5)) ]; do sleep 0.2; k=$((k + 1)); done
       if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; echo 124 > "$d/$i.rc"; exit 124; fi
@@ -343,7 +381,7 @@ ho_orch_vote() {
     [ "$a" != quick ] || quick=$((quick + 1))
     votes="$votes${votes:+, }$(cat "$d/$i.who"): $a"
   done
-  rm -rf "$d"/cwd*
+  for c in ${cwds[@]+"${cwds[@]}"}; do rm -rf "$c"; done
   [ "$quick" -lt 2 ] || path=quick
   ho_orch_set "$t" '.path = $p | .path_votes = $v' --arg p "$path" --arg v "$votes"
   ho_ledger_append path-vote ticket "$t" path "$path" votes "$votes"
@@ -381,8 +419,8 @@ ho_orch_session() {
   printf '%s\n' "$best"
 }
 
-ho_orch_text() { # <ticket>: the ticket text exactly as "tickets fence" prints it
-  ho_orch_h intake "$HO_RUN_DIR" text "$1" | sed '1{/^### Ticket /d;}'
+ho_orch_text() { # <ticket> [--people]: the ticket text exactly as "tickets fence" prints it
+  ho_orch_h intake "$HO_RUN_DIR" text "$@" | sed '1{/^### Ticket /d;}'
 }
 
 ho_orch_claim() {
@@ -422,6 +460,9 @@ ho_orch_rearm() {
   case $phase in blocked | done) ;; *) return 0 ;; esac
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+  # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
+  # (item 3): it also starts a new count of automatic corrective rounds.
+  ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = 0'
   q=$(ho_orch_get "$t" questions)
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
@@ -450,12 +491,131 @@ ho_orch_rearm() {
     # shellcheck disable=SC2086 # one step id per word
     next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
   fi
+  # home#186 (finding 4): every step has its result, but the commit they lead to has a verdict
+  # that is not a pass. "complete" would make no new commit and read the same verdict again, so
+  # the ticket returns to its execution step for a corrective round instead.
+  [ "$next" != complete ] || ! ho_orch_failed_verdict "$t" || { ho_orch_corrective "$t" "$phase"; return 0; }
+  # home#186 (M6): the same for a step that did not pass (verify, a review, a UI check): resuming
+  # at that step on the same commit gives the same failures, so the execution step runs first
+  # with the step's findings, then the failed step again.
+  local fst
+  fst=$(ho_orch_get "$t" failed_step)
+  if [ -n "$fst" ] && [ "$next" = "next $fst" ] && ho_orch_failed_step "$t"; then ho_orch_corrective "$t" "$phase" "$fst"; return 0; fi
+  ho_orch_set "$t" 'del(.failed_step, .failed_sha)'
   case $next in
     "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "${next#next }" ;;
     complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why)' ;;
     *) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "$(ho_orch_next_step "$t")" ;;
   esac
   ho_ledger_append orch-rearm ticket "$t" from "$phase" next "${next:-first}"
+}
+
+# ho_orch_failed_verdict <ticket>: 0 when the lane's worktree is still at the judged commit
+# (.sha) and that commit's verdict is there and is neither "passed" nor "passed with remarks".
+# A worktree that moved on (a fix made by hand) is not this case: it gets a new finalize commit.
+ho_orch_failed_verdict() {
+  local sha vf first
+  sha=$(ho_orch_get "$1" sha)
+  [ -n "$sha" ] || return 1
+  vf="$HO_RUN_DIR/verdicts/$(ho_orch_get "$1" lane)/$sha.json"
+  [ -f "$vf" ] && [ ! -L "$vf" ] || return 1
+  [ "$(git -C "$(ho_orch_get "$1" worktree)" rev-parse HEAD 2>/dev/null)" = "$sha" ] || return 1
+  first=$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null) || return 1
+  case $first in passed | "passed with remarks") return 1 ;; esac
+  return 0
+}
+
+# ho_orch_failed_step <ticket>: 0 when the step recorded in .failed_step did not pass on the
+# commit the worktree is still at (.failed_sha), its result is still there and still not a pass,
+# and the step is the execution step or comes after it. A worktree that moved on (a fix made by
+# hand) is not this case: the failed step runs again on the new commit, as before.
+ho_orch_failed_step() {
+  local fst res first
+  fst=$(ho_orch_get "$1" failed_step)
+  res="$(ho_orch_dir)/$1/$fst.result"
+  [ -n "$fst" ] && [ -f "$res" ] && [ ! -L "$res" ] || return 1
+  [ "$(git -C "$(ho_orch_get "$1" worktree)" rev-parse HEAD 2>/dev/null)" = "$(ho_orch_get "$1" failed_sha)" ] || return 1
+  first=$(head -n 1 "$res" | tr -d '\r')
+  case $first in pass | questions | blocked:*) return 1 ;; esac
+  [ "$(ho_orch_step_pos "$1" "$fst")" -ge "$(ho_orch_step_pos "$1" "$(ho_orch_exec_step "$1")")" ]
+}
+
+# ho_orch_corrective <ticket> <from> [failed step]: home#186 (finding 4). A ticket set ready again after a
+# failed verdict goes back to its execution step, as a change-return does (D37-INTAKE-6): the
+# steps from there on run again, the judged commit is stale (a new finalize commit and a fresh
+# validator follow, H-055) and the new commit gets its own validator budget. The execution
+# step's worker gets the verdict's text (.findings, a file in the ticket's folder). Each round
+# starts on a person's ready label, or by itself within the profile's corrective_rounds
+# (ho_orch_auto_round, home#216 item 3); the step, recovery and validator limits apply as before.
+# With a failed step (home#186, M6), the findings are that step's result, and after the
+# execution step passes the failed step runs next (.resume_step): the steps between them keep
+# their results. The step and recovery limits apply to each step as before.
+ho_orch_corrective() {
+  local t=$1 from=$2 fst=${3-} auto=${4:-false} x sha d resume="" tree
+  x=$(ho_orch_exec_step "$t")
+  d="$(ho_orch_dir)/$t"
+  if [ -n "$fst" ]; then
+    sha=$(ho_orch_get "$t" failed_sha)
+    ho_atomic_write "$d/findings.md" < "$d/$fst.result" || return 1
+    [ "$fst" = "$x" ] || resume=$fst
+  else
+    sha=$(ho_orch_get "$t" sha)
+    jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json" 2>/dev/null | ho_atomic_write "$d/findings.md" || return 1
+  fi
+  # The tree the round starts from: the next automatic round needs a different one (home#216).
+  tree=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse -q --verify "$sha^{tree}" 2>/dev/null) || tree=""
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha)
+    | .round_tree = $tree | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
+    | .validator_base = (.validator_runs // 0)
+    | .findings = $f | .findings_from = $ff | .findings_sha = $sha | .corrective = ((.corrective // 0) + 1)
+    | (if $r == "" then del(.resume_step) else .resume_step = $r end)' \
+    --arg s "$x" --arg f "$d/findings.md" --arg ff "${fst:-validator}" --arg sha "$sha" --arg r "$resume" --arg tree "$tree" || return 1
+  ho_ledger_append orch-rearm ticket "$t" from "$from" next "corrective $x"
+  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto"
+}
+
+# ho_orch_auto_round <ticket> <from> <reason> [failed step]: home#216 (item 3). After a failed
+# verdict (ho_orch_failed_verdict) or a failed step from the execution step on
+# (ho_orch_failed_step), the run starts the corrective round itself, as a person's ready label
+# would, while the ticket's automatic rounds (.auto_rounds; a person's ready label resets it) are
+# below the profile's corrective_rounds (unset: 0). No round starts when the commit that failed
+# has the same tree as the commit the last round started from: that round changed no file (trees,
+# not commit ids, because every round gets a new, possibly empty finalize commit). Otherwise the
+# ticket blocks as before, with the reason; the reason names the limit or the unchanged files.
+# The round's steps go through the same gates (autonomy, stop, limits) as every step.
+#
+# Only a recorded failure qualifies (the caller checks it: a step's own fail line, not one the
+# engine wrote, or an exact `failed` verdict), and only while the run goes on: no round starts while a stop is in force or unknown, while a
+# limit wait holds, or in a flow with no execution step to go back to. Each of these blocks the
+# ticket as before.
+ho_orch_auto_round() {
+  local t=$1 from=$2 why=$3 fst=${4-} max n sha tree sst=0
+  max=$(ho_au_profile 2>/dev/null | jq -r '.corrective_rounds // 0' 2>/dev/null) || max=0
+  case $max in '' | *[!0-9]*) max=0 ;; esac
+  if [ "$max" -gt 0 ]; then
+    ho_stopped >/dev/null 2>&1 || sst=$?
+    if [ "$sst" -ne 1 ]; then why="$why; no automatic corrective round while the run is stopped"; max=0
+    elif ho_limits_any_wait_active >/dev/null 2>&1; then why="$why; no automatic corrective round during a limit wait"; max=0
+    elif [ -z "$(ho_orch_exec_step "$t" strict)" ]; then max=0; fi
+  fi
+  if [ "$max" -gt 0 ] && { if [ -n "$fst" ]; then ho_orch_failed_step "$t"; else ho_orch_failed_verdict "$t"; fi; }; then
+    n=$(ho_orch_get "$t" auto_rounds); case $n in '' | *[!0-9]*) n=0 ;; esac
+    if [ -n "$fst" ]; then sha=$(ho_orch_get "$t" failed_sha); else sha=$(ho_orch_get "$t" sha); fi
+    tree=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse -q --verify "$sha^{tree}" 2>/dev/null) || tree=""
+    if [ "$n" -ge "$max" ]; then
+      why="$why; the limit of $max automatic corrective rounds is reached"
+    elif [ -z "$tree" ] || [ "$tree" = "$(ho_orch_get "$t" round_tree)" ]; then
+      why="$why; the last corrective round changed no file"
+    else
+      # What ho_orch_block and ho_orch_rearm do around a person's round.
+      ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+      ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
+      ho_orch_corrective "$t" "$from" "$fst" true || return 1
+      echo "corrective $t round $((n + 1)) of $max"
+      return 0
+    fi
+  fi
+  ho_orch_block "$t" blocked "$why"
 }
 
 # ho_orch_block <ticket> <state blocked|review> <reason>: the ticket leaves the run's work.
@@ -516,10 +676,11 @@ ho_orch_exec_step() {
   local p
   p=$(ho_orch_get "$1" path)
   # home#173: on the quick path the "quick" step (when the flow has one) is the execution step.
-  ho_orch_steps "$1" | awk -F '\t' -v p="$p" '$1 == "" { next } !f { f = $1 }
+  # With "strict", a flow with neither step prints nothing instead of its first step.
+  ho_orch_steps "$1" | awk -F '\t' -v p="$p" -v strict="${2-}" '$1 == "" { next } !f { f = $1 }
     $1 == "quick" && $2 == "quick" && p == "quick" { q = 1 }
     $1 == "execute" && ((p == "quick" && $2 != "full") || (p != "quick" && $2 != "quick")) { x = 1 }
-    END { print (q ? "quick" : (x ? "execute" : f)) }'
+    END { print (q ? "quick" : (x ? "execute" : (strict == "strict" ? "" : f))) }'
 }
 
 # ho_orch_step_pos <ticket> <step>: the step's place in the flow (1 is first), 0 when not found.
@@ -631,8 +792,31 @@ ho_orch_launch_step1() {
   # A step launched again (after an unblock) needs a new name in recovery's -r<n> form; the record
   # keeps the base name, and the newest open session of that base is the step's session.
   [ ! -e "$HO_RUN_DIR/sessions/$name.json" ] || name="$sbase-r$(date +%s)"
+  # home#186 (M6): one lane never has two live workers on one step. A worker of this step that
+  # is still at work (launched by an earlier tick, whose record lost track of it) becomes the
+  # step's session again instead of a second launch.
+  local cur clive
+  cur=$(ho_orch_session "$sbase")
+  # A worker whose task ended (its close may be held while it sits idle), or one whose result for
+  # the step is already written, is not running the step.
+  if [ -n "$cur" ] && [ ! -e "$d/$s.result" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$cur.json" 2>/dev/null)" != closed ] \
+    && ! ho_ledger_events | jq -e --arg n "$cur" 'select(.kind == "session-task-ended" and .name == $n)' >/dev/null 2>&1; then
+    clive=$(ho_orch_h session "$HO_RUN_DIR" status "$cur" 2>/dev/null | jq -r '.liveness // "unknown"') || clive=unknown
+    case $clive in
+      dead | closed) ;;
+      *)
+        ho_orch_set "$t" '.session = $n' --arg n "$sbase"
+        ho_ledger_append orch-step-running ticket "$t" step "$s" session "$cur" liveness "$clive"
+        echo "working $t $s"
+        return 0 ;;
+    esac
+  fi
   # H-037, H-036: the profile's gate on this step first; a human gate waits, a refusal blocks.
-  rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check step --step "$s" --for "$t" >/dev/null 2>&1 || rc=$?
+  # home#186 (finding 5): the engine's reconcile step is not a flow step. It runs as the
+  # execution step does: that step's gate, template, runtime and model.
+  local fs=$s
+  [ "$s" != reconcile ] || fs=$(ho_orch_exec_step "$t")
+  rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check step --step "$fs" --for "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
     0) ;;
     76) echo "wait $t human-gate $s"; return 0 ;;
@@ -654,7 +838,7 @@ ho_orch_launch_step1() {
   prompt="$d/$s.prompt.md"
   rc=0
   ho_orch_text "$t" > "$d/ticket.txt"
-  ho_orch_h flow render "$(ho_orch_get "$t" flow)" worker --step "$s" \
+  ho_orch_h flow render "$(ho_orch_get "$t" flow)" worker --step "$fs" \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
     --set WORKDIR "$wt" --set STEP_RESULT_FILE "$res" > "$prompt" || rc=$?
@@ -673,11 +857,29 @@ ho_orch_launch_step1() {
   done <<EOF
 $(sed 's/^/change /' "$d/notes.pending" 2>/dev/null)
 EOF
+  # home#186 (finding 4): the execution step of a corrective round gets the failed verdict. The
+  # validator read the ticket and the repository, so its text is data in a fence longer than
+  # any backtick run in it.
+  local ff fence
+  ff=$(ho_orch_get "$t" findings)
+  if [ -n "$ff" ] && [ -f "$ff" ] && [ ! -L "$ff" ] && [ "$s" = "$(ho_orch_get "$t" change_step)" ]; then
+    fence=$(awk '{ while (match($0, /`+/)) { if (RLENGTH > m) m = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } } END { n = (m < 3 ? 3 : m + 1); while (n-- > 0) printf "`" }' "$ff")
+    if [ "$(ho_orch_get "$t" findings_from)" = validator ] || [ -z "$(ho_orch_get "$t" findings_from)" ]; then
+      printf '\n## Corrective round: the validator did not pass the last commit\n\n'
+      printf 'The independent validator judged commit %s and did not pass it. Its verdict is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; a fresh validator then judges the new commit.\n\n' "$(ho_orch_get "$t" stale_sha)"
+    else
+      printf '\n## Corrective round: step %s did not pass\n\n' "$(ho_orch_get "$t" findings_from)"
+      printf 'Step %s ran on commit %s and did not pass. Its result is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; step %s then runs again on the new commit.\n\n' \
+        "$(ho_orch_get "$t" findings_from)" "$(ho_orch_get "$t" findings_sha)" "$(ho_orch_get "$t" findings_from)"
+    fi >> "$prompt"
+    { printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
+  fi
+  [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
   local plan rt=""
   local -a rtargs=()
-  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$s" 'select(.id == $s)') || rc=$?
+  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$fs" 'select(.id == $s)') || rc=$?
   [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
   rt=$(printf '%s' "$plan" | jq -r '.runtime')
   rtargs=(--runtime "$rt")
@@ -791,7 +993,10 @@ ho_orch_step_result() {
       ! { [ "$sx" = 0 ] && ho_orch_no_ui "$s" "$first"; } || first=pass
       case $sx:$first in
         0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
-        *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
+        *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
+           # end): it marks it, so it never starts an automatic corrective round (home#216).
+           ho_orch_set "$t" '.fail_by_engine = true' || return 1
+           printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
              "$(tail -n 3 "${srec%.json}.out.err" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | awk -v h="${HOME:-/nonexistent}" '{ n = index($0, h); while (n > 0 && length(h) > 1) { $0 = substr($0, 1, n - 1) "~" substr($0, n + length(h)); n = index($0, h) } print }' | cut -c1-200 | sed 's/^./; error output: &/')" > "$res" ;;
       esac
     fi
@@ -815,6 +1020,17 @@ ho_orch_step_result() {
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
+      # home#186 (M6): a corrective round goes from its execution step straight back to the step
+      # that failed; the steps between keep their results (they count as passed again).
+      local rs
+      rs=$(ho_orch_get "$t" resume_step)
+      if [ -n "$rs" ] && [ "$s" = "$(ho_orch_get "$t" change_step)" ]; then
+        local between
+        between=$(ho_orch_steps "$t" | awk -F '\t' -v a="$s" -v b="$rs" '$1 == b { exit } f && NF { print $1 } $1 == a { f = 1 }' | jq -R . | jq -sc .)
+        ho_orch_set "$t" '.redone = ((.redone // []) + $b | unique) | del(.resume_step)' --argjson b "${between:-[]}"
+        ho_ledger_append orch-corrective-resume ticket "$t" step "$rs"
+        next=$rs
+      fi
       # H-165: the session stays open for the next step when that step shares its key. It closes
       # when a change waits for the boundary (the ticket returns first, D37-INTAKE-6) and while a
       # stop is in force or unknown (H-086; agent decision D37: a step a stop still lets begin
@@ -849,8 +1065,14 @@ ho_orch_step_result() {
       echo "blocked $t step $s asked a question"
       ;;
     fail:* | *)
+      # Only the session's own fail line is a recorded failure (home#216 item 3); a line the
+      # engine wrote for it (.fail_by_engine) is not.
+      local recorded=0
+      case $first in fail:*) [ "$(ho_orch_get "$t" fail_by_engine)" = true ] || recorded=1 ;; esac
       ho_orch_close "$base"
-      ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"
+      ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h | del(.fail_by_engine)' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
+      if [ "$recorded" = 1 ]; then ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
+      else ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"; fi
       ;;
   esac
 }
@@ -876,7 +1098,7 @@ ho_orch_ready() {
   sid=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$w.json" 2>/dev/null)
   HO_SESSION_NAME=$w HO_SESSION_ID=$sid ho_orch_h loop "$HO_RUN_DIR" ready "$lane" --worktree "$wt" --ticket "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
+    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha, .findings, .findings_from, .findings_sha, .resume_step, .failed_step, .failed_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
     75) echo "wait $t stopped ready" ;;
     *) ho_orch_block "$t" blocked "loop ready refused the lane (exit $rc)" ;;
   esac
@@ -900,6 +1122,9 @@ ho_orch_validate() {
         # and the change merges (home#173).
         if [ "$rc" -eq 0 ] && [ "${rout#clean:}" != "$rout" ]; then ho_orch_set "$t" '.phase = "merge"'; echo "verdict $t passed"
         else ho_orch_block "$t" review "the verdict has remarks for a person"; fi ;;
+      # Only an exact `failed` may start an automatic round (home#216); any other line goes to a
+      # person as before.
+      failed) ho_orch_auto_round "$t" validate "the validator verdict is not a pass: ${first:0:200}" ;;
       *) ho_orch_block "$t" blocked "the validator verdict is not a pass: ${first:0:200}" ;;
     esac
     return 0
@@ -928,9 +1153,14 @@ ho_orch_validate() {
   name="v$t"
   [ "$runs" -eq 1 ] || name="v$t-$runs"
   ho_orch_text "$t" > "$d/ticket.txt"
+  # home#216: the comments of people on the ticket, its scope decisions, go to the validator as
+  # part of the acceptance; of the harness's own account only answers recorded with
+  # `tickets answer`.
+  ho_orch_text "$t" --people > "$d/people.txt"
   rc=0
   ho_orch_h flow render "$(ho_orch_get "$t" flow)" validator \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \
+    --file PERSON_COMMENTS "$d/people.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
     --set WORKDIR "$(ho_orch_get "$t" worktree)" --set VERDICT_FILE "$d/verdict.md" \
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
@@ -970,8 +1200,95 @@ ho_orch_merge() {
   case $rc in
     0) ho_orch_set "$t" '.phase = "ship"'; echo "merged $t $lane" ;;
     75) echo "wait $t stopped merge" ;;
+    70) if ho_orch_merge_conflict "$t" "$lane"; then
+          if [ "$(ho_orch_get "$t" reconciled)" != true ]; then ho_orch_reconcile "$t" "$lane"; return 0; fi
+          ho_orch_block "$t" blocked "the engine-checked merge refused the lane again after its reconcile step (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
+        else
+          ho_orch_block "$t" blocked "the engine-checked merge refused the lane (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
+        fi ;;
     *) ho_orch_block "$t" blocked "the engine-checked merge refused the lane (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))" ;;
   esac
+}
+
+# ho_orch_merge_conflict <ticket> <lane>: 0 only on proof that the refused merge was a content
+# conflict and was undone: the merge's own refusal says "git merge failed" and "rolled back to"
+# the recorded tip, its git log has CONFLICT lines, and the integration worktree is at that tip
+# and clean. A git error, a signal, a failed roll back or a branch left for a person is not this.
+ho_orch_merge_conflict() {
+  local sha err tip iwt branch
+  sha=$(jq -r '.sha // ""' "$HO_RUN_DIR/lanes/$2.json" 2>/dev/null) || return 1
+  [ -n "$sha" ] || return 1
+  err=$(tail -n 1 "$(ho_orch_dir)/$1/merge.err" 2>/dev/null) || return 1
+  tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  iwt=$(jq -r '.worktree // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  branch=$(jq -r '.branch // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  [ -n "$tip" ] && [ -n "$iwt" ] && [ -n "$branch" ] || return 1
+  case $err in *"git merge failed (conflict"*"; rolled back to $tip") ;; *) return 1 ;; esac
+  grep -q '^CONFLICT (' "$HO_RUN_DIR/gates/$2-$sha.merge.log" 2>/dev/null || return 1
+  [ "$(git -C "$iwt" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" = "$tip" ] || return 1
+  [ "$(git -C "$iwt" rev-parse HEAD 2>/dev/null)" = "$tip" ] || return 1
+  [ -z "$(git -C "$iwt" status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
+  ! git -C "$iwt" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1
+}
+
+# ho_orch_reconcile <ticket> <lane>: home#186 (finding 5). A merge refused by a conflict with
+# the integration branch gets one reconcile step per pass of the ticket (from its pickup or a
+# person's ready label to the time it leaves the run, .reconciled): a new worker session merges
+# the integration branch, pinned at the tip the merge was refused on, into the lane, resolves the
+# conflicts and runs the checks. The judged commit is stale (H-055): a new finalize commit, a
+# fresh validator and the engine-checked merge with its gate follow. A second conflict blocks.
+ho_orch_reconcile() {
+  local t=$1 lane=$2 sha tip
+  sha=$(ho_orch_get "$t" sha)
+  tip=$(jq -r '.tip' "$HO_RUN_DIR/integration.json")
+  ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .reconciled = true
+    | .reconcile_base = $b | .stale_sha = .sha | .validator_base = (.validator_runs // 0)' --arg b "$tip" || return 1
+  ho_ledger_append orch-reconcile ticket "$t" lane "$lane" sha "$sha" base "$tip"
+  echo "reconcile $t $lane"
+}
+
+# ho_orch_reconcile_prompt <ticket> <result file> <prompt>: the execution step's rendered prompt
+# becomes the reconcile step's: its step section (from "## Your step:" to "## Rules") is replaced
+# by the reconcile instructions, so the worker never reads the execution step's task. A prompt
+# without those two headings gets the instructions first, with a line that they replace the step.
+ho_orch_reconcile_prompt() {
+  local t=$1 res=$2 p=$3 txt
+  txt="$p.reconcile"
+  ho_orch_reconcile_text "$t" "$res" > "$txt" || return 1
+  if grep -q '^## Your step: ' "$p" && grep -q '^## Rules' "$p"; then
+    awk -v f="$txt" 'NR == 1 { sub(/ - step [^ ]+ - /, " - step reconcile - ") }
+      /^## Your step: / && !done { while ((getline l < f) > 0) print l; print ""; skip = 1; done = 1; next }
+      skip && /^## Rules/ { skip = 0 }
+      !skip { print }' "$p" > "$p.tmp" || { rm -f "$txt" "$p.tmp"; return 1; }
+  else
+    { cat "$txt"; printf '\nThe instructions above replace the step described below; do not do that step.\n\n'; cat "$p"; } > "$p.tmp" || { rm -f "$txt" "$p.tmp"; return 1; }
+  fi
+  rm -f "$txt"
+  mv -f "$p.tmp" "$p"
+}
+
+# ho_orch_reconcile_text <ticket> <result file>: the reconcile step's instructions.
+ho_orch_reconcile_text() {
+  local t=$1 sha tip br files
+  sha=$(ho_orch_get "$t" stale_sha); tip=$(ho_orch_get "$t" reconcile_base)
+  br=$(jq -r '.branch' "$HO_RUN_DIR/integration.json")
+  files=$(sed -n 's/^CONFLICT ([^)]*): Merge conflict in \(.*\)$/- \1/p' "$HO_RUN_DIR/gates/$(ho_orch_get "$t" lane)-$sha.merge.log" 2>/dev/null | head -n 50)
+  cat <<EOF_RECONCILE
+## Your step: reconcile with the integration branch (reconcile)
+
+This is the engine's reconcile step, not a step of the flow. Every step of this ticket passed and the validator passed commit $sha. The engine's merge of that commit into the run's integration branch $br stopped on conflicts and was rolled back. Other tickets merged into that branch since this lane began. Do only this:
+
+1. In $(ho_orch_get "$t" worktree), on $(ho_orch_get "$t" branch), merge the integration branch at the pinned commit $tip: \`git merge --no-ff $tip\`. Do not rebase or reset, and do not change the integration branch or any other worktree.
+2. Resolve each conflict so both sides keep working: this ticket's change and the work already on the integration branch. Keep the tests of both sides.
+3. Run the project's tests and checks, as the earlier steps did, and fix what the merge broke.
+4. Commit the merge. $sha and $tip must both be ancestors of HEAD, and the worktree must be clean.
+5. If you cannot resolve the conflicts safely, run \`git merge --abort\` so the worktree is back at $sha, and write \`fail: <reason>\` as the result.
+
+Conflicting files, from the refused merge:
+${files:-- (see the merge log)}
+
+The result goes to $2 as described under Report: \`pass\`, then the merge commit, the files you resolved and the test counts. A fresh validator then judges the new commit, and the engine merges it with its gate. There is no second reconcile step: another conflict blocks the ticket for a person.
+EOF_RECONCILE
 }
 
 # ho_orch_merge_confirmed <ticket> <lane>: the ledger has a merge-confirmed line for the lane's
@@ -1104,7 +1421,9 @@ ho_orch_facts() {
         | if $c != null then {total: ($c.t | tonumber), failed: ($c.f | tonumber)}
           elif .result == "passed" then {total: 0, failed: 0} else null end end' "$HO_RUN_DIR/verify/$lane.jsonl" 2>/dev/null) || tests=null
   ci=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null \
-    | jq -r '(.statusCheckRollup // []) as $c | if ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
+    | jq -r '(.statusCheckRollup // []) as $c
+        | if any($c[]; (.conclusion // .state // "") | ascii_upcase | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) then "failed"
+          elif ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
   paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
   local risk
   risk=$(ho_orch_risk "$t")
@@ -1112,6 +1431,24 @@ ho_orch_facts() {
     --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" \
     '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why}' > "$out"
   printf '%s\n' "$out"
+}
+
+# ho_orch_ci_failed <ticket>: 0 when the newest merge facts say a check of the PR failed (E5 of
+# the 1.0.4 evaluation). A failed check is not "unknown": one owner action per PR head, and the
+# merge is still tried each tick, so a re-run that turns green merges. Pending stays a retry.
+ho_orch_ci_failed() {
+  local t=$1 lane pr sha
+  [ "$(jq -r '.ci // ""' "$(ho_orch_dir)/$t/facts.json" 2>/dev/null)" = failed ] || return 1
+  lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)
+  if ! ho_ledger_events | jq -e --arg t "$t" --arg pr "$pr" --arg sha "$sha" \
+      'select(.kind == "ci-failed" and .ticket == $t and .pr == $pr and .sha == $sha)' >/dev/null 2>&1; then
+    ho_ledger_append ci-failed ticket "$t" pr "$pr" sha "$sha"
+    ho_ledger_append owner-action title "a check failed on PR #$pr of ticket $t" \
+      why "the PR's CI has a failed check, so the harness does not merge it" \
+      command "fix the PR or re-run the check; the harness merges once every check is green" verify "the ticket is done after the merge"
+  fi
+  return 0
 }
 
 # ho_orch_ship_held <ticket> <lane>: 0 (and the ticket left to a person) when ship refused for
@@ -1179,7 +1516,9 @@ ho_orch_ship() {
   case $rc in
     0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
     75) echo "wait $t stopped ship-merge" ;;
-    *) ho_orch_set "$t" '.phase = "wait-merge"'; echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" ;;
+    *) ho_orch_set "$t" '.phase = "wait-merge"'
+       if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+       else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
   esac
 }
 
@@ -1195,7 +1534,8 @@ ho_orch_wait_merge() {
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in
       0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
-      *) echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" ;;
+      *) if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+         else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
     esac
     return 0
   fi
@@ -1277,16 +1617,72 @@ ho_orch_free() {
   [ "$cap" -gt "$n" ] 2>/dev/null && echo $((cap - n)) || echo 0
 }
 
+# ho_orch_close_ended: a close of a session whose task ended (H-081) that was held (a busy turn,
+# a screen that did not read idle) is tried again, at most once a minute per session (the test
+# knob HO_ORCH_CLOSE_RETRY_SECONDS sets the gap), while the
+# run works (home#186: held closes of finished worker sessions stayed open until the run ended).
+# Only worker and validator sessions of this run whose task-ended line is in the ledger and whose
+# record is not closed; such a session is never handed work again. The close itself reads the
+# screen as always and types nothing unless the session is proven idle with an empty input line.
+ho_orch_close_ended() {
+  local names n f
+  names=$(ho_ledger_events | jq -rs --argjson now "$(date +%s)" '
+    (map(select(.kind == "session-task-ended") | .name) | unique) as $ended
+    | [.[] | select(.kind == "session-close-held") | {(.name): (.ts | try fromdateiso8601 catch 0)}] | add // {} | . as $held
+    | $ended[] | select(($held[.] // 0) <= $now - $gap)' --argjson gap "${HO_ORCH_CLOSE_RETRY_SECONDS:-60}" 2>/dev/null) || names=""
+  for n in $names; do
+    ho_session_name_ok "$n" 2>/dev/null || continue
+    f="$HO_RUN_DIR/sessions/$n.json"
+    jq -e --arg r "$HO_RUN_ID" '.run == $r and .status != "closed" and (.role == "worker" or .role == "validator")' "$f" >/dev/null 2>&1 || continue
+    if ho_orch_h session "$HO_RUN_DIR" close "$n" >/dev/null 2>&1; then echo "closed-ended $n"; fi
+  done
+  return 0
+}
+
+# One tick at a time per run (home#186, M6): two ticks that ran at the same moment (the
+# orchestrator's and a second caller's) each moved the same ticket and launched two execution
+# workers on one worktree. A tick takes <run>/orch/.tick.lock (a folder whose file "pid" holds the
+# holder's PID and start time); while a live tick holds it, another prints "tick-busy <pid>" and
+# changes nothing. A lock whose holder is gone (no such process, or the PID now names a process
+# with another start time) is taken over, with one ledger line.
+ho_orch_tick_lock() {
+  local lock="$(ho_orch_dir)/.tick.lock" held hpid hstart n=0
+  while ! mkdir "$lock" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 3 ] || { printf '%s\n' "${hpid:-unknown}"; return 1; }
+    held=$(cat "$lock/pid" 2>/dev/null || true)
+    hpid=${held%% *} hstart=${held#* }
+    case $hpid in '' | *[!0-9]*) hpid="" ;; esac
+    if [ -n "$hpid" ] && [ "$(ho_proc_start "$hpid")" = "$hstart" ]; then printf '%s\n' "$hpid"; return 1; fi
+    # A holder that has made the folder but not yet written its PID: under way, for a minute.
+    if [ -z "$hpid" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then printf 'unknown\n'; return 1; fi
+    rm -rf "$lock" 2>/dev/null || true
+    ho_ledger_append orch-tick-lock-taken-over from "${hpid:-none}"
+  done
+  printf '%s %s\n' "$$" "$(ho_proc_start "$$")" > "$lock/pid"
+}
+
 ho_orch_tick() {
+  local holder rc=0
+  mkdir -p "$(ho_orch_dir)"
+  if ! holder=$(ho_orch_tick_lock); then echo "tick-busy $holder"; return 0; fi
+  ho_orch_tick1 || rc=$?
+  rm -rf "$(ho_orch_dir)/.tick.lock"
+  return "$rc"
+}
+
+ho_orch_tick1() {
   local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
-  mkdir -p "$(ho_orch_dir)"
   ho_orch_watcher
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 || ho_orch_watch_start
   ho_orch_h limits "$HO_RUN_DIR" check >/dev/null 2>&1 || true
-  # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012).
+  # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012). While a limit wait
+  # holds, no ticket is taken: the readiness judge and the path vote would call the model.
   rc=0
-  while IFS= read -r line; do
+  local lwait=""
+  if lwait=$(ho_limits_any_wait_active); then echo "intake limit-wait $lwait"; fi
+  [ -n "$lwait" ] || while IFS= read -r line; do
     case $line in
       "start "* | "resume "*) t=${line#* }; ho_orch_claim "$t" && echo "${line%% *} $t" || echo "error $t claim" ;;
       "") ;;
@@ -1310,10 +1706,11 @@ ho_orch_tick() {
       cat "$mf"
       mv=$(tail -n 1 "$mf")
       n=$((n + 1))
-      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "*) ;; *) break ;; esac
+      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
     done
   done
   rm -f "$mf"
+  ho_orch_close_ended
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true
   lout=$(ho_orch_h lifecycle "$HO_RUN_DIR" check) || true
@@ -1332,7 +1729,7 @@ ho_orch_tick() {
       ( sleep 5
         i=0
         while [ "$i" -lt 12 ]; do
-          env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE HO_PROJECT_DIR="$HO_PROJECT_DIR" \
+          env -u HO_SESSION_NAME -u HO_SESSION_ID -u HO_SESSION_ROLE HO_ACTOR=engine HO_PROJECT_DIR="$HO_PROJECT_DIR" \
             "$HO_ROOT/bin/harness" lifecycle "$HO_RUN_DIR" check
           [ "$(jq -r '.status // ""' "$orec" 2>/dev/null)" != closed ] || break
           i=$((i + 1)); sleep 10
@@ -1416,6 +1813,9 @@ ho_orch_status() {
   ho_orch_h loop "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
   echo "limits:"
   ho_orch_h limits "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
+  # D65: readiness checks that ran without the tool limit (a ledger fact, never a ticket comment).
+  ho_ledger_events | jq -rs '[.[] | select(.kind == "readiness-no-tool-limit")] | select(length > 0)
+    | "checks: \(length) readiness check(s) ran without the tool limit (runtime \(.[-1].runtime // "?") has no no-tools mode)"'
   echo "owner actions:"
   # An owner action with a later "owner-action-resolved" line of the same title no longer holds
   # and is not listed; a newer owner action of that title is listed again.

@@ -1,0 +1,25 @@
+{
+  "_comment": "Recognition data for lib/screen.sh and the delivery screen gate (lib/deliver.sh), from captures of a real Codex 0.171.0 terminal UI in tmux with --no-alt-screen (2026-12-09). The Codex input line has no frame: a prompt line, a blank line, then the status area (the model and folder line, then the shortcuts line, which may end with the startup warnings badge; while the input line holds text, the badge stands alone on that line). Codex draws its dialogs (folder trust, hook review, update) with indented lines, which the shape rules skip, so they are not recognised as a hold; their choice line starts with the prompt mark and their key hint is no status line, so they read as unknown and nothing is typed. Frame data covers the boxed banner Codex prints at start.",
+  "frame_start": "^(╭|╮|╰|╯|│)",
+  "frame_end": "(│)$",
+  "frame_only": "^[╭╮╰╯│─ ]*$",
+  "input_box": "^›( .*)?$",
+  "status_first_line": "^  [^ ].* · ([~/].*|…)$",
+  "_comment_status": "home#186: in a narrow terminal Codex shortens its status area. Captured on Codex 0.171.0 at 120, 100, 80, 60, 55, 50, 45, 40, 35, 28 and 24 columns: the model line's folder (or the whole part after the model) is cut with …; the shortcuts line drops · ? for shortcuts and keeps ← for agents and the warnings badge, which itself shrinks to ⚠ N · f2. Below about 27 columns Codex cuts the placeholder itself, which then reads as a draft (fail closed).",
+  "_comment_status_wraps": "home#186: while the input line holds text Codex hides the shortcuts line and, in a narrow terminal, wraps the model line instead of cutting it (captured at 60, 44 and 36 columns with /quit typed: '  GPT-6-Luna low · ~/Work/harness-eval/' then '  codex/setup-wt · Reply hi'). Up to two such wrap lines count as the first status line.",
+  "status_first_line_wraps": 2,
+  "status_lines": [
+    "^  ← for agents( · \\? for shortcuts)?( +⚠ [0-9]+( warnings?)? · f2( to view)?)?$",
+    "^ +⚠ [0-9]+( warnings?)? · f2( to view)?$"
+  ],
+  "shapes": [
+    {
+      "id": "password",
+      "anchor": ".{0,30}(password:|\\[sudo\\]|passphrase|sudo password|password for [a-z0-9._-]{1,32}:)[: ]{0,2}",
+      "companion": "",
+      "block_above": false,
+      "last_nonblank": true
+    }
+  ],
+  "_warning": "This file holds the text a session shows on its screen. Do not print it, grep it with matching lines, or paste it anywhere: a watch loop that reads session screens can match its own output. Read it with counts only."
+}

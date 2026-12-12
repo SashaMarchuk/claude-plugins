@@ -135,7 +135,7 @@ ho_nt_exec() {
   ( exec "$@" < "$in" > "$out" 2>/dev/null ) &
   pid=$!
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; fi
+  if kill -0 "$pid" 2>/dev/null; then ho_signal TERM "$pid" || true; wait "$pid" 2>/dev/null; return 124; fi
   wait "$pid" || rc=$?
   return "$rc"
 }

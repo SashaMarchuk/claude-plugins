@@ -78,7 +78,20 @@ ho_stop_file() {
   printf '%s/STOP\n' "$(dirname "$(dirname "$HO_RUN_DIR")")"
 }
 
-# ho_ledger_append <kind> [<key> <value>]...: append one line. Never rewrites the file.
+# ho_ledger_actor: who writes a ledger line (home#216 item 7), a label for reading, never for
+# access: "engine" in the engine's own loops (HO_ACTOR, set by the watch script and the detached
+# lifecycle check; it wins over a session identity they inherited), "<role>:<name>" inside a
+# harness session (the launcher's HO_SESSION_*), and "person" for a command run from a shell
+# with neither (a person, or the person's own agent session).
+ho_ledger_actor() {
+  if [ -n "${HO_ACTOR-}" ]; then printf '%s\n' "$HO_ACTOR"
+  elif [ -n "${HO_SESSION_NAME-}" ]; then printf '%s:%s\n' "${HO_SESSION_ROLE:-session}" "$HO_SESSION_NAME"
+  else echo person
+  fi
+}
+
+# ho_ledger_append <kind> [<key> <value>]...: append one line. Never rewrites the file. Every
+# line carries ts, run, kind, the caller's own fields and last actor (ho_ledger_actor).
 ho_ledger_append() {
   local kind=$1 line f="$HO_RUN_DIR/ledger.jsonl"
   local -a args
@@ -89,6 +102,9 @@ ho_ledger_append() {
     args+=(--arg "$1" "$2")
     shift 2
   done
+  # Last, so the line keeps its earlier field order (readers that match "kind" and the first
+  # field together keep working).
+  args+=(--arg actor "$(ho_ledger_actor)")
   line=$(jq -cn "${args[@]}" '$ARGS.named') || { echo "harness: cannot build a ledger line" >&2; exit 1; }
   if [ "${#line}" -gt "$HO_LEDGER_MAX" ]; then
     printf 'harness: ledger line for %s is %s bytes; the limit is %s\n' "$kind" "${#line}" "$HO_LEDGER_MAX" >&2

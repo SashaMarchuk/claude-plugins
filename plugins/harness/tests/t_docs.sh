@@ -77,9 +77,10 @@ assert_contains "H-130: the README names the tested basic flow" "$t" "basic"
 assert_contains "H-130: the README names the tested gsd flow" "$t" "gsd"
 assert_contains "H-130: the README says other flow systems are untested" "$t" "not tested"
 
-# No local paths, e-mail addresses or account names, except the public marketplace source.
+# No local paths, e-mail addresses or account names, except the public marketplace source lines
+# (Claude Code and Codex).
 owner=$(jq -r '.author.url' "$root/.claude-plugin/plugin.json" | sed 's#.*/##')
 assert_eq "T43: the docs hold no local path" "" "$(grep -nE '/(Users|home)/[A-Za-z]|~/[A-Za-z]+/[A-Za-z]' $guide $folder || true)"
 assert_eq "T43: the docs hold no e-mail address" "" "$(grep -nE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' $docs || true)"
 assert_eq "T43: the account name appears only in the marketplace source line" "" \
-  "$(grep -n -- "$owner" $guide $folder | grep -v '/plugin marketplace add' || true)"
+  "$(grep -n -- "$owner" $guide $folder | grep -vE '(/|codex )plugin marketplace add' || true)"

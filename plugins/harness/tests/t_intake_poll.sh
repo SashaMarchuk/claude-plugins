@@ -86,7 +86,7 @@ assert_eq "H-079 an ended run claims no ticket" '["harness:ready"]' "$(labels "$
 # The poll runs in the background and is ended after 20 s, so a poll that never stops fails here.
 "$h" intake "$run2" poll >/dev/null 2>&1 & pp=$!
 i=0; while kill -0 "$pp" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
-kill "$pp" 2>/dev/null || true
+ho_test_kill "$pp"
 rc=0; wait "$pp" || rc=$?
 assert_eq "H-079 an ended run: poll exits 75" "75" "$rc"
 "$h" state "$run2" resume >/dev/null

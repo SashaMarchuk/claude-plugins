@@ -19,19 +19,32 @@
 #     type counts as one). Other notifications, such as the idle notice after a turn, write nothing,
 #     so a turn that ended still reads as ended. It never stores tool input, tool output or failure text. It
 #     never creates a folder.
+#   - A runtime that keeps its own session ID, chosen by the runtime only when the session
+#     starts (Codex), gets the harness session ID as a third argument (runtime data hooks_argv,
+#     lib/sessions.sh): the line then carries that ID as session_id and the runtime's own ID as
+#     runtime_session_id, and SessionStart is always written, because the engine learns the
+#     runtime's ID from it (transcript, resume, messages). The argument must equal the
+#     launcher's HO_SESSION_ID. Without the third argument nothing changes. Such a line also
+#     carries pid, the launch attempt's process ID (the launcher's HO_SESSION_PID), because each
+#     attempt of a model chain is a new runtime process with its own ID (review of PR #192).
 exec >/dev/null 2>&1
 # ho_hook_drain: read the rest of stdin, so a hook that returns early never makes the
 # sender's write fail on a closed pipe.
 ho_hook_drain() { [ -t 0 ] || cat >/dev/null 2>&1 || true; }
 ho_hook_main() {
-  local log=${HO_HOOK_LOG-} ev=${1-} line
+  local log=${HO_HOOK_LOG-} ev=${1-} line own=${3-}
   case $log in /*.jsonl) ;; *) return 0 ;; esac
   [ "${HO_HOOK_VIA-}" != settings ] || [ "${2-}" = run-settings ] || return 0
   case " SessionStart PreToolUse PostToolUse PostToolUseFailure Stop StopFailure SessionEnd Notification " in
     *" $ev "*) ;;
     *) return 0 ;;
   esac
-  if [ -n "${HO_HOOK_EVENTS+x}" ]; then
+  if [ -n "$own" ]; then
+    printf '%s' "$own" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || return 0
+    # It must be the session the launcher started (HO_SESSION_ID), never another one.
+    [ "$own" = "${HO_SESSION_ID-}" ] || return 0
+  fi
+  if [ -n "${HO_HOOK_EVENTS+x}" ] && { [ -z "$own" ] || [ "$ev" != SessionStart ]; }; then
     case " $HO_HOOK_EVENTS " in *" $ev "*) ;; *) return 0 ;; esac
   fi
   [ -d "${log%/*}" ] || return 0
@@ -47,15 +60,20 @@ ho_hook_main() {
   local pick='(now | floor) as $t
     | def s: if type == "string" then .[0:200] else null end;
     {t: $t, ts: ($t | todate), event: $ev, session_id: (.session_id | s)}
+    + (if $own != "" then {session_id: $own, runtime_session_id: (.session_id | s)}
+        + (if $apid != "" then {pid: ($apid | tonumber)} else {} end) else {} end)
     + (if .tool_use_id != null then {tool: (.tool_name | s), tool_use_id: (.tool_use_id | s)} else {} end)
     + (if $ev == "StopFailure" then {error: (if (.error | type) == "string" and (.error | test("^[a-z_]{1,40}$")) then .error else "unknown" end)} else {} end)
     + (if $ev == "Notification" then {notice: (if (.notification_type | type) == "string" and (.notification_type | test("^[a-z_]{1,40}$")) then .notification_type
         elif (.message | type) == "string" and (.message | test("permission"; "i")) then "permission_prompt" else "other" end)} else {} end)
     | select(.event != "Notification" or .notice == "permission_prompt")'
+  local apid=${HO_SESSION_PID-}
+  case $apid in '' | *[!0-9]* | 0*) apid="" ;; esac
+  [ "${#apid}" -le 10 ] || apid=""
   if [ "$mode" = whole ]; then
-    line=$(printf '%s' "$body" | jq -c --arg ev "$ev" "select(type == \"object\") | $pick" 2>/dev/null) || return 0
+    line=$(printf '%s' "$body" | jq -c --arg ev "$ev" --arg own "$own" --arg apid "$apid" "select(type == \"object\") | $pick" 2>/dev/null) || return 0
   else
-    line=$(printf '%s' "$body" | jq -c -n --stream --arg ev "$ev" 'reduce (try inputs catch empty) as $e ({ok: null, v: {}};
+    line=$(printf '%s' "$body" | jq -c -n --stream --arg ev "$ev" --arg own "$own" --arg apid "$apid" 'reduce (try inputs catch empty) as $e ({ok: null, v: {}};
         if .ok == null then .ok = (($e[0][0] | type) == "string") else . end
         | if ($e | length) == 2 and ($e[0] | length) == 1 then .v[$e[0][0] | tostring] = $e[1] else . end)
       | select(.ok == true) | .v | '"$pick" 2>/dev/null) || return 0

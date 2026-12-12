@@ -1,0 +1,45 @@
+[2m╭─────────────────────────────────────────────────╮[0m
+[2m│ [0;1m[38;2;99;168;248m✨ Update available![0m [1m0.171.0 -> 0.174.0[0;2m         │[0m
+[2m│ [0mRun [38;2;99;168;248mnpm install -g @openai/codex[39m to update.[2m     │[0m
+[2m│                                                 │[0m
+[2m│ [0mSee full release notes:[2m                         │[0m
+[2m│ [0;4m[38;2;99;168;248m]8;;https://github.com/openai/codex/releases/latest\https://github.com/openai/codex/releases/latest[0;2m]8;;\ │[0m
+[2m╰─────────────────────────────────────────────────╯[0m
+
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.171.0)[0m
+     [2m/private/tmp/cxprobe/repo[0m
+
+  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mabc123: Run the shell command [38;2;166;227;161msleep 6; ls[38;2;238;238;238m and then reply with the single word done.[39m
+
+
+[2m[49m• [0mI’ll run the command now.
+
+[1m[38;2;231;231;231m•[0m [2mWorking[0m [2m(2s • [0;1mesc[0;2m to interrupt)[0m
+
+
+[1m›[0m [2mAsk Codex to do anything[0m
+
+  [38;2;246;226;183mGPT-6.2-Sol low[39m · [38;2;171;223;167m/private/tmp/cxprobe/repo[39m · [38;2;243;139;168mabc123: Run the shell command sleep 6; ls and then reply wi…[39m
+  [1m←[0m for agents · [1m?[0m for shortcuts
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

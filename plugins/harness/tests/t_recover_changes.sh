@@ -23,7 +23,7 @@ assert_contains "setup: one change became a new ticket" "$out" "change-ticket $t
 assert_contains "setup: one change was accepted" "$out" "change-applied $t"
 
 launch w1 --ticket "$t" >/dev/null
-p=$(rec w1 .pid); kill "$p" 2>/dev/null || true; wait_gone "$p" || true
+p=$(rec w1 .pid); ho_test_kill "$p"; wait_gone "$p" || true
 i=0; while [ "$("$h" session "$run" status w1 | jq -r .liveness)" != dead ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 out=$("$h" recover "$run" tick)
 assert_contains "setup: a new session starts with the context pack" "$out" "new"

@@ -48,6 +48,17 @@ The owner asked on 2026-11-30: «провалідувати що новий пл
 
 The A/B comparison runs again before `1.0.1`, and `1.0.1` must not be worse than `0.6.0`.
 
+### 6. home#216: release `1.0.5` (agent decisions under the owner's instruction home DECISIONS.md D90)
+
+The owner asked the agent to validate the ten proposed harness fixes itself, decide, build them and ship them as one patch release. The spec now states what `1.0.5` does (design.md D84-1 to D84-7):
+- **The validator fails only for the acceptance or a regression (H-166, H-167).** Other findings go under `Outside acceptance`. A person's scope decision on the ticket binds the validator; of the login the harness shares with a solo user, only answers recorded with `tickets answer` count.
+- **`Risk: critical` has concrete triggers (H-168).**
+- **Corrective rounds without a person (H-170).** `autonomy.corrective_rounds`: `full` 3, the other shipped profiles 0.
+- **Every ledger line names who wrote it (H-171).**
+- **Session hardening (H-172 to H-174).** No model fallback after a stop signal, no other harness build on a session's PATH, path voters outside the project.
+
+Deferred as claude-plugins issues: #193, #194, #195.
+
 ## For the owner to veto
 
 These ten points are the agent's choices. Points 1 to 7 change an answer of 2026-11-26. Points 8 to 10 come from the A/B check (group 5); point 8 changes the answer R20.3 of 2026-11-24.
@@ -72,6 +83,7 @@ None. Every capability here is added by `harness-stable-beta`, which is archived
 - `harness/verification`, `harness/sessions-and-liveness`, `harness/distribution-and-setup`, `harness/limits-and-resources`: the re-validated items and the owner decisions.
 - `harness/intake-and-tickets`, `harness/tracker-comments`, `harness/autonomy-and-git`, `harness/flow-and-configuration`, `harness/orchestrator-workflow`, `harness/notifications`, `harness/run-lifecycle`: carried requirements, unchanged.
 - `harness/run-lifecycle` (H-082) and `harness/sessions-and-liveness` (H-135, new H-165): the A/B findings of group 5.
+- `harness/verification` (new H-166 to H-168), `harness/autonomy-and-git` (new H-170), `harness/run-lifecycle` (new H-171), `harness/sessions-and-liveness` (new H-172 to H-174): release `1.0.5`, group 6.
 
 ## Non-goals
 

@@ -238,7 +238,7 @@ ho_watch_limit_restart_due() {
 # limit wait of its account holds, nothing is restarted and nothing is written (C2). --after-limit is the one restart after the
 # reset: it skips the hourly cap and is recorded with after "limit".
 ho_watch_restart() {
-  local idle=0 after="" lock rec name live sid cwd cap n rc=0 how=resume new u
+  local idle=0 after="" lock rec name live sid cwd cap n rc=0 how=resume new u base nort ort
   while [ $# -gt 0 ]; do
     case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end ;; esac
     shift
@@ -289,12 +289,32 @@ ho_watch_restart() {
     esac
   fi
   ho_watch_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
-  new="$(printf '%s' "$name" | sed -E 's/-r[0-9]+$//')-r$(date +%s)"
-  if ho_session_uuid_ok "$sid" 2>/dev/null; then
+  base="$(printf '%s' "$name" | sed -E 's/-r[0-9]+$//')"
+  new="$base-r$(date +%s)"
+  # home#231: a session ID is resumed only on the runtime it ran on, and only when its last
+  # start did not fail. After a runtime switch (a run started on Codex, resumed on Claude Code)
+  # the old ID does not exist in the new runtime, and a start that failed fails again: the
+  # restart went round its hourly cap and the run stopped with no orchestrator.
+  # A headless turn that ended and a session after a usage limit are resumed as before.
+  nort=$(ho_cfg '.runtime.main' '' 2>/dev/null) || nort=""
+  ort=$(jq -r '.runtime // ""' "$rec")
+  if ! ho_session_uuid_ok "$sid" 2>/dev/null; then rc=65
+  elif [ -n "$nort" ] && [ -n "$ort" ] && [ "$ort" != "$nort" ]; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" \
+      reason "it ran on $ort; the orchestrator now runs on $nort"
+  elif [ -z "$after" ] && [ "$(jq -r '.headless // false' "$rec")" != true ] \
+    && { [ -e "$HO_RUN_DIR/sessions/$name.failed" ] || [ "$(jq -r '.status // ""' "$rec")" = boot-failed ]; }; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its last start failed"
+  else
     ho_watch_h session "$HO_RUN_DIR" launch --role orchestrator --name "$new" --cwd "$cwd" --resume "$sid" >/dev/null 2>&1 || rc=$?
-  else rc=65; fi
+  fi
   if [ "$rc" -ne 0 ] && [ -s "$HO_RUN_DIR/handoff.md" ]; then
     how=handoff; rc=0
+    # The handoff names the engine by its path; a run resumed on another build (or another
+    # runtime's plugin copy) gets it written again for this engine.
+    ho_orch_prompt orchestrator "$HO_RUN_DIR/handoff.md" 2>/dev/null || true
+    # A resume launch that failed keeps its record under the new name; the new session needs its own.
+    [ ! -e "$HO_RUN_DIR/sessions/$new.json" ] || new="$base-r$(( $(date +%s) + 1 ))"
     ho_watch_h session "$HO_RUN_DIR" launch --role orchestrator --name "$new" --cwd "$cwd" --prompt "$HO_RUN_DIR/handoff.md" >/dev/null 2>&1 || rc=$?
   fi
   case $rc in 73 | 74 | 75 | 76)

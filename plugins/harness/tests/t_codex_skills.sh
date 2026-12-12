@@ -43,3 +43,19 @@ assert_eq "home#186 A3: /harness:config no longer says a machine without Claude 
   "$(printf '%s' "$cfg" | grep -n 'Claude Code is missing or logged out cannot run' || true)"
 assert_contains "home#186 A3: /harness:config offers Codex for every step" "$cfg" "Codex for every step"
 assert_contains "home#186 A3: INSTALL has a Codex only section" "$(cat "$HO_PLUGIN_ROOT/docs/INSTALL.md")" "## Codex only"
+# home#234: skills linked by hand from codex/skills/ before 1.0.8 keep working. Each old folder holds
+# a short skill with the same name that sends the agent to the moved skill; the plugin (with its
+# engine) is three folders above it, as before.
+for n in harness-config harness-doctor harness-resume harness-run harness-status harness-stop; do
+  old="$HO_PLUGIN_ROOT/codex/skills/$n/SKILL.md"
+  assert_eq "home#234: the old path codex/skills/$n still has a SKILL.md" yes "$([ -f "$old" ] && echo yes || echo no)"
+  assert_eq "home#234: the old skill $n keeps its name" "name: $n" "$(sed -n 2p "$old" 2>/dev/null)"
+  assert_contains "home#234: the old skill $n sends the agent to the moved skill" "$(cat "$old" 2>/dev/null)" "<plugin-root>/skills/$n/SKILL.md"
+  assert_eq "home#234: three folders above the old skill $n is the plugin with its engine" yes \
+    "$([ -x "$(cd "$HO_PLUGIN_ROOT/codex/skills/$n/../../.." && pwd)/bin/harness" ] && echo yes || echo no)"
+  assert_eq "home#234: the moved skill $n exists" yes "$([ -f "$HO_PLUGIN_ROOT/skills/$n/SKILL.md" ] && echo yes || echo no)"
+done
+# A linked folder resolves the same way: link the old folder, as docs/INSTALL.md once said.
+lk="$HOME/linked-skills"; mkdir -p "$lk"; ln -s "$HO_PLUGIN_ROOT/codex/skills/harness-run" "$lk/harness-run"
+assert_eq "home#234: an old ln -s of codex/skills/harness-run still reaches the moved skill" yes \
+  "$([ -f "$(cd -P "$lk/harness-run/../../.." && pwd)/skills/harness-run/SKILL.md" ] && echo yes || echo no)"

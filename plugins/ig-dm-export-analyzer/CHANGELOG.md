@@ -1,5 +1,9 @@
 # Changelog — ig-dm-export-analyzer
 
+## 0.1.1 — skill renamed for a unique name; command unchanged (home#234)
+- The skill `run` is renamed `ig-dm-export-analyzer` (skill names must be unique across the marketplace). `/ig-dm-export-analyzer:run` keeps working through a new command that fronts the skill. The skill names the plugin folder `<plugin-root>` instead of the Claude-only plugin-root variable.
+- Migration: `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update ig-dm-export-analyzer`.
+
 ## 0.1.0 — 2026-08-03
 
 First public release (beta).

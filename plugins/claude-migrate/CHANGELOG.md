@@ -1,5 +1,10 @@
 # /claude-migrate changelog
 
+## 0.1.1 — skills portable to every agent (home#234)
+- Skills name the plugin folder `<plugin-root>` (two folders above each `SKILL.md`) instead of the Claude-only plugin-root variable.
+- Skill names are unique across the marketplace: `health`, `help`, `init`, `progress` and `run` are now `migrate-health`, `migrate-help`, `migrate-init`, `migrate-progress` and `migrate-run`. Every `/claude-migrate:<command>` is unchanged: the commands front the renamed skills.
+- Migration: `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update claude-migrate`. Run folders are unchanged.
+
 ## 0.1.0 - 2026-06-02
 
 First beta release. Universal Claude-to-Claude account migrator.

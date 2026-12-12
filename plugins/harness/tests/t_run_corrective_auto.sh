@@ -82,3 +82,17 @@ verdict "v$t-7" 'failed\n1. the third line must say Fin.\n'
 out=$(tick)
 assert_contains "item 3: at the limit the ticket blocks" "$out" "blocked $t"
 assert_contains "item 3: the block reason names the limit" "$(rec "$t" .why)" "the limit of 3 automatic corrective rounds is reached"
+
+# Only an exact `failed` first line starts an automatic round. A verdict whose first line is
+# none of the three (here `FAILED:`) blocks the ticket for a person, as before.
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
+out=$(tick)
+printf 'Hello!\nGoodbye\nFin\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "fin"
+pass execute; out=$(tick)
+pass code-review; out=$(tick)
+n=$(jq -s '[.[] | select(.kind == "orch-corrective" and .auto == "true")] | length' "$run/ledger.jsonl")
+verdict "v$t-8" 'FAILED: the ending is wrong.\n'
+out=$(tick)
+assert_contains "item 3: a malformed verdict line blocks the ticket" "$out" "blocked $t"
+assert_eq "item 3: a malformed verdict line starts no automatic round" "$n" \
+  "$(jq -s '[.[] | select(.kind == "orch-corrective" and .auto == "true")] | length' "$run/ledger.jsonl")"

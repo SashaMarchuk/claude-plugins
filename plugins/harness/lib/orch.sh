@@ -584,8 +584,8 @@ ho_orch_corrective() {
 # ticket blocks as before, with the reason; the reason names the limit or the unchanged files.
 # The round's steps go through the same gates (autonomy, stop, limits) as every step.
 #
-# Only a recorded failure qualifies (the caller checks a step's own result: ho_orch_step_recorded),
-# and only while the run goes on: no round starts while a stop is in force or unknown, while a
+# Only a recorded failure qualifies (the caller checks it: a step's own fail line, not one the
+# engine wrote, or an exact `failed` verdict), and only while the run goes on: no round starts while a stop is in force or unknown, while a
 # limit wait holds, or in a flow with no execution step to go back to. Each of these blocks the
 # ticket as before.
 ho_orch_auto_round() {
@@ -993,7 +993,10 @@ ho_orch_step_result() {
       ! { [ "$sx" = 0 ] && ho_orch_no_ui "$s" "$first"; } || first=pass
       case $sx:$first in
         0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
-        *) printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
+        *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
+           # end): it marks it, so it never starts an automatic corrective round (home#216).
+           ho_orch_set "$t" '.fail_by_engine = true' || return 1
+           printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
              "$(tail -n 3 "${srec%.json}.out.err" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | awk -v h="${HOME:-/nonexistent}" '{ n = index($0, h); while (n > 0 && length(h) > 1) { $0 = substr($0, 1, n - 1) "~" substr($0, n + length(h)); n = index($0, h) } print }' | cut -c1-200 | sed 's/^./; error output: &/')" > "$res" ;;
       esac
     fi
@@ -1062,31 +1065,16 @@ ho_orch_step_result() {
       echo "blocked $t step $s asked a question"
       ;;
     fail:* | *)
+      # Only the session's own fail line is a recorded failure (home#216 item 3); a line the
+      # engine wrote for it (.fail_by_engine) is not.
       local recorded=0
-      ! ho_orch_step_recorded "$first" "$srec" || recorded=1
+      case $first in fail:*) [ "$(ho_orch_get "$t" fail_by_engine)" = true ] || recorded=1 ;; esac
       ho_orch_close "$base"
-      ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
+      ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h | del(.fail_by_engine)' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
       if [ "$recorded" = 1 ]; then ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
       else ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"; fi
       ;;
   esac
-}
-
-# ho_orch_step_recorded <first line> <session record>: 0 when a step that did not pass recorded
-# its failure itself (home#216 item 3): its first line is a fail line, its session did not end by
-# a stop signal (HUP, INT, KILL, TERM: exit 129, 130, 137, 143), and its newest usage limit hit,
-# if any (a limit-hit line; the tick's limit check writes it before this), was followed by a
-# delivered continue instruction (limit-continue, rc 0). Only such a failure starts an automatic
-# corrective round; any other end blocks the ticket as before. The fail line the engine writes
-# for a step with no result line (ho_orch_step_result) is not one.
-ho_orch_step_recorded() {
-  local first=$1 srec=$2
-  case $first in "fail: step "*" on runtime "*") with no result line"*) return 1 ;; fail:*) ;; *) return 1 ;; esac
-  case $(head -n 1 "${srec%.json}.exit" 2>/dev/null | tr -d ' \r') in 129 | 130 | 137 | 143) return 1 ;; esac
-  ! ho_ledger_events | jq -se --arg n "$(basename "$srec" .json)" '
-    [.[] | select((.kind == "limit-hit" or .kind == "limit-continue") and .session == $n)] as $e
-    | ([$e | to_entries[] | select(.value.kind == "limit-hit") | .key] | last) as $h
-    | $h != null and (any($e[$h + 1:][]; .kind == "limit-continue" and (.rc | tostring) == "0") | not)' >/dev/null 2>&1
 }
 
 # ready: the finalize commit and "loop ready" (Rebuild: the finalize commit is the only
@@ -1134,7 +1122,10 @@ ho_orch_validate() {
         # and the change merges (home#173).
         if [ "$rc" -eq 0 ] && [ "${rout#clean:}" != "$rout" ]; then ho_orch_set "$t" '.phase = "merge"'; echo "verdict $t passed"
         else ho_orch_block "$t" review "the verdict has remarks for a person"; fi ;;
-      *) ho_orch_auto_round "$t" validate "the validator verdict is not a pass: ${first:0:200}" ;;
+      # Only an exact `failed` may start an automatic round (home#216); any other line goes to a
+      # person as before.
+      failed) ho_orch_auto_round "$t" validate "the validator verdict is not a pass: ${first:0:200}" ;;
+      *) ho_orch_block "$t" blocked "the validator verdict is not a pass: ${first:0:200}" ;;
     esac
     return 0
   fi

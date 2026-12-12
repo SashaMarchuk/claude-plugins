@@ -21,6 +21,7 @@ case \$(cat "$PWD/mode") in
   sig) exit 143 ;;
   noresult) printf 'the review looks fine to me\n'; exit 0 ;;
   fail) printf 'fail: the review found no test for greeting.txt\n'; exit 0 ;;
+  mimic) printf 'fail: step code-review on runtime codex ended (exit 1) with no result line\n'; exit 0 ;;
   limit) printf 'ERROR: You have hit your usage limit. Try again later.\n' >&2; printf 'fail: the review could not finish\n'; exit 0 ;;
 esac
 SH
@@ -71,9 +72,16 @@ pass execute; out=$(until_blocked_or "corrective $t")
 assert_contains "item 3: a recorded fail line starts an automatic round" "$out" "corrective $t round 1 of 3"
 assert_eq "item 3: one automatic round" 1 "$(auto_n)"
 
-# A usage limit ends the review: no second automatic round.
-mode limit
+# The session's own fail line counts even when its words look like the engine's: the engine marks
+# the lines it writes itself, it does not read their text.
+mode mimic
 change "hello a fourth time"
 pass execute; out=$(until_blocked_or "corrective $t round 2")
+assert_contains "item 3: a session's fail line in the engine's words is still the session's" "$out" "corrective $t round 2 of 3"
+
+# A usage limit ends the review: no third automatic round.
+mode limit
+change "hello a fifth time"
+pass execute; out=$(until_blocked_or "corrective $t round 3")
 assert_eq "item 3: a review ended by a usage limit blocks the ticket" blocked "$(rec "$t" .phase)"
-assert_eq "item 3: a usage limit spends no automatic round" "1 1" "$(auto_n) $(rec "$t" '.auto_rounds // 0')"
+assert_eq "item 3: a usage limit spends no automatic round" "2 2" "$(auto_n) $(rec "$t" '.auto_rounds // 0')"

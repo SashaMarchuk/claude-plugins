@@ -125,7 +125,7 @@ Source: home#216, item 3
 - **THEN** the ticket blocks, and the reason names the limit of automatic corrective rounds
 
 #### Scenario: Only a recorded failure starts an automatic round
-- **WHEN** a step did not pass without its own `fail:` result line, its session ended by a stop signal (exit 129, 130, 137 or 143), its last usage-limit hit was not followed by a delivered continue, the run is stopped or in a limit wait, or the flow has no execute step
+- **WHEN** a step's fail line is one the engine wrote itself (no result line, a non-zero exit or a signal end; the engine marks it in the ticket's record), a verdict's first line is not exactly `failed`, the run is stopped or a limit wait holds, or the flow has no execute step
 - **THEN** no automatic round starts, and the ticket goes the way it went before this field (recovery, limit wait or block for a person)
 
 #### Scenario: The last round changed no file

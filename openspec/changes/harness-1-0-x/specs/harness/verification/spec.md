@@ -190,8 +190,7 @@ Decided: design.md D44; kept by re-validation B3
 
 #### Scenario: The reviewer never starts
 - **WHEN** no sign of a start comes from the reviewer within the first limit
-- **THEN** the harness writes one line in the ticket thread and goes on without that review, once the review-comments step of H-061 is built
-- **AND** until then the merge does not go on: the ticket moves to needs-review with one owner action (H-169, design.md D84-5)
+- **THEN** the harness writes one line in the ticket thread and goes on without that review
 
 #### Scenario: The reviewer starts but does not finish
 - **WHEN** the reviewer showed a start but was not done within the total limit
@@ -257,7 +256,7 @@ Source: home#216, M6 evaluation
 - **THEN** the verdict's first line is `passed with remarks`, and H-058 governs it
 
 ### Requirement: H-167 A person's scope decision on the ticket binds the validator
-The engine SHALL pass the validator the comments of people with write access on the ticket, in the untrusted fence, as the placeholder `PERSON_COMMENTS` (`intake text <id> --people`). A scope decision there SHALL be part of the acceptance; a later comment SHALL hold over earlier text. A comment of the login the harness shares with a solo user SHALL count only when no session of that ticket was alive.
+The engine SHALL pass the validator the comments of people with write access on the ticket, in the untrusted fence, as the placeholder `PERSON_COMMENTS` (`intake text <id> --people`). A scope decision there SHALL be part of the acceptance; a later comment SHALL hold over earlier text. Of the harness's own login only answers recorded with `tickets answer` SHALL count.
 Decided: design.md D84-1 (agent decision, home D90)
 Source: home#216, M6 evaluation
 
@@ -273,17 +272,13 @@ Source: home#216, M6 evaluation
 - **WHEN** a person with write access comments that a case moves to a later ticket
 - **THEN** the validator receives that comment under `PERSON_COMMENTS` and does not fail the ticket for that case
 
-#### Scenario: A comment of the shared account while a session of the ticket is alive
-- **WHEN** a comment of the harness's own account was written between a session-launch line of that ticket, in the ledger of any run of the project, and that session's close, launch-failed or boot-failed line
-- **THEN** the comment is not passed to the validator
+#### Scenario: A plain comment of the shared account
+- **WHEN** a comment of the harness's own account has no machine line
+- **THEN** it is not passed to the validator; it stays in the ticket text as context
 
-#### Scenario: A comment of the shared account while the ticket waits for a person
-- **WHEN** a plain comment of the harness's own account (no machine line), or an answer recorded by `tickets answer`, was written while no session of that ticket was alive
-- **THEN** it is passed to the validator as the person's comment
-
-#### Scenario: A session end that is not recorded
-- **WHEN** a session of the ticket has a launch line and no end line in any run ledger of the project
-- **THEN** its window stays open, and a comment of the shared account after its launch stays out
+#### Scenario: An answer recorded for a person
+- **WHEN** a comment of the harness's own account is an answer recorded by `tickets answer` for a person with write access
+- **THEN** it is passed to the validator as that person's comment
 
 #### Scenario: A harness report on the ticket
 - **WHEN** a comment of the harness's own account is a report, a working brief or a change notice, or a change the run did not accept
@@ -294,7 +289,7 @@ Source: home#216, M6 evaluation
 - **THEN** the placeholder says there is no comment of a person: the ticket file is the person's own text
 
 ### Requirement: H-168 The validator's Risk line has concrete triggers
-The validator's second line SHALL be `Risk: critical - <why>` only when the change hits one of these triggers, and `Risk: safe` otherwise: a dependency or lock file, money, credentials, secrets, access or permissions, process start, stop or signal, data that cannot be restored, production or deploy settings, CI or workflow files, deleted or weakened tests, or an interface that already shipped.
+The validator's second line SHALL be `Risk: critical - <why>` only when the change hits one of these triggers, and `Risk: safe` otherwise: a dependency or lock file, money, credentials, secrets, access or permissions, data that cannot be restored, production or deploy settings, CI or workflow files, deleted or weakened tests, or an interface that already shipped.
 Decided: design.md D84-2 (agent decision, home D90)
 Source: home#216, M6 evaluation
 
@@ -313,56 +308,3 @@ Source: home#216, M6 evaluation
 #### Scenario: A test is weakened
 - **WHEN** the change removes an assertion or skips a test
 - **THEN** the Risk line is `Risk: critical`
-
-### Requirement: H-169 Until the review-comments step exists, the merge waits for the reviewer's clean result on the PR head
-With `external_review.reviewer` naming an entry of `review/review-bots.json` and external review `react` or `ask`, `ship merge` SHALL merge only on that reviewer's clean done sign for the PR head. Findings, an unclear result, or no first or done sign within its limit SHALL move the ticket to needs-review with one owner action. This holds until the review-comments step (task 1.5) exists.
-Decided: design.md D84-5 (agent decision, home D90; deviation from H-146)
-Source: home#216; D69, task 1.4
-
-#### Scenario: The limits
-- **WHEN** the settings name no limits
-- **THEN** the wait starts at the first merge attempt on a head, and its limits are 60 seconds for the first sign (`external_review.wait.first_signal_seconds`) and 20 minutes for the done sign (`external_review.wait.total_minutes`)
-
-#### Scenario: A reviewer with no entry
-- **WHEN** `external_review.reviewer` names a reviewer that has no entry in `review/review-bots.json`
-- **THEN** it is treated as a reviewer that posts a check run: the merge waits for every check of the head, as before
-
-#### Scenario: The object form of the setting
-- **WHEN** `external_review` is an object `{mode, reviewer, wait}` or the string form
-- **THEN** both are read, both are recorded as `external_review.mode` for the approval compare, and a change of the reviewer is a raise
-
-#### Scenario: An approved ignore from an earlier release
-- **WHEN** an approved config already says `"external_review": "ignore"` and its record, from a release before `1.0.5`, has no `external_review.mode`
-- **THEN** the compare reads the record as `react` (the rule's `absent`), so the run start asks for the person's yes once
-
-#### Scenario: A clean result on the head
-- **WHEN** the reviewer's newest state block on the PR names the head commit, its status is completed and it has no findings
-- **THEN** the merge goes on and the ledger has one `review-done` line
-
-#### Scenario: The reviewer reports findings
-- **WHEN** the reviewer's state block for the head reports findings, or the reviewer left a review on the head
-- **THEN** the merge does not happen, and the ticket moves to needs-review with one ticket line and one owner action
-
-#### Scenario: The reviewer never starts
-- **WHEN** no sign of the reviewer names the head within the first-sign limit
-- **THEN** the merge does not happen, and the ticket moves to needs-review with one owner action
-
-#### Scenario: The PR cannot be read
-- **WHEN** the PR's comments and reviews cannot be read
-- **THEN** that read counts as no sign: the merge is tried again, and the hold comes only after the first-sign limit
-
-#### Scenario: The reviewer is still at work
-- **WHEN** the reviewer's state block for the head is not completed and the total limit has not passed
-- **THEN** the merge attempt ends with "no merge yet" and is tried again later; past the total limit, the ticket moves to needs-review with one owner action
-
-#### Scenario: An unclear result
-- **WHEN** the reviewer's state block for the head is completed but does not say whether there are findings
-- **THEN** the merge does not happen, and the ticket moves to needs-review with one owner action
-
-#### Scenario: No reviewer
-- **WHEN** `external_review.reviewer` is `none`
-- **THEN** the merge does not wait; a non-zero `external_review.wait.no_reviewer_seconds` writes one `review-wait-not-built` ledger line and waits for nothing
-
-#### Scenario: External review is ignored
-- **WHEN** external review is set to `ignore`
-- **THEN** the merge does not wait for any reviewer

@@ -45,5 +45,5 @@ Write your step result to @STEP_RESULT_FILE@. The first line is exactly one of:
 - `questions` - only in the classification step: the ticket needs clarifying questions.
 
 Then add the evidence: what you did, the commands you ran and their results.
-After you write the file, end your turn.
+Write the file last, after every check the step needs. After you write the file, end your turn.
 If this step cannot write files (a read-only review), print the same lines as your final answer instead; the engine takes them as the step result.

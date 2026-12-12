@@ -60,6 +60,12 @@ pass verify
 out=$(tick)
 assert_contains "H-089 a result written in a running turn waits for the turn's end" "$out" "working $t verify"
 assert_eq "H-089 the step is not taken yet" "" "$(printf '%s\n' "$out" | grep "step-done $t verify" || true)"
+# home#231: a worker wrote "pass", asked its advisor, and rewrote the file to "questions" 87 s
+# later in the same turn; the engine had taken "pass" after 30 s and skipped the grill step. A
+# result a minute old is still held while the turn runs.
+perl -e '$t = time - 60; utime($t, $t, $ARGV[0]) or exit 1' "$run/orch/$t/verify.result"
+out=$(tick)
+assert_eq "home#231 a minute-old result is still held while the turn runs" "" "$(printf '%s\n' "$out" | grep "step-done $t verify" || true)"
 jq -cn --arg s "$sid" --argjson t "$now" '{t: $t, ts: ($t | todate), event: "PostToolUse", session_id: $s, tool: "Bash", tool_use_id: "toolu_cadence"}' >> "$run/hooks.jsonl"
 jq -cn --arg s "$sid" --argjson t "$now" '{t: $t, ts: ($t | todate), event: "Stop", session_id: $s}' >> "$run/hooks.jsonl"
 w=$("$h" run wait "$run" 20)

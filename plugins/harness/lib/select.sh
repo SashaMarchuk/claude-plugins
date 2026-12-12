@@ -136,8 +136,6 @@ ho_sel_effective() {
 # ho_sel_record <config-file>: the record of the approved profile, {profile, fields, effective,
 # digest}. profile and fields are the values the committed file gives; effective is the
 # profile the run would use (H-036: a committed config never raises it without a yes here).
-# external_review in its string form is recorded as external_review.mode, the form the engine
-# reads (home#216, D69).
 ho_sel_record() {
   local f=$1 prof pj body eff
   prof=$(jq -r '.autonomy.profile // (.guardrails.never_push | if . == true then "safe" elif . == false then "draft-pr" else empty end) // empty' "$f" 2>/dev/null) || return 78
@@ -153,8 +151,6 @@ ho_sel_record() {
        fields: (reduce ($r[0].fields | keys[]) as $k ({};
          . + {($k): (if ($k | startswith("autonomy.")) and $k != "autonomy.always_human_paths"
                      then (($p // {})[$k | ltrimstr("autonomy.")])
-                     elif $k == "external_review.mode" and ($c.external_review | type) == "string"
-                     then $c.external_review
                      else ($c | try getpath($k | split(".")) catch null) end)})),
        effective: $e}' "$f" 2>/dev/null) || return 78
   printf '%s' "$body" | jq -c --arg d "$(printf '%s' "$body" | ho_sel_digest)" '. + {digest: $d}'

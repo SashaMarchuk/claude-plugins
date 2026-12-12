@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "_comment": "The ranking of recorded fields (design D37-FLOW-8 (b)). The local selector records, for the selected committed config, the value of each field below. At every run start the engine compares the committed config with that record. A change this file ranks as a raise, or cannot place, stops the run; a lowering is accepted and updates the record. kinds: order (a later value in 'order' is a raise), gates (a human gate that becomes auto is a raise), add (a new list entry is a raise), remove (a dropped list entry is a raise), lower (a smaller number is a raise), higher (a bigger number is a raise), from (any change away from 'safe' is a raise), same (any change is a raise: the ticket tracker, H-027; the reviewer, D69). A field the committed config stops setting, or starts setting, is a raise too: a looser value from another layer could apply then. A rule with an absent value reads an unset value as that value, so a field added in a later release does not stop every approved record (home#216). The order of permission modes is data (D37-AUTONOMY-2).",
+  "_comment": "The ranking of recorded fields (design D37-FLOW-8 (b)). The local selector records, for the selected committed config, the value of each field below. At every run start the engine compares the committed config with that record. A change this file ranks as a raise, or cannot place, stops the run; a lowering is accepted and updates the record. kinds: order (a later value in 'order' is a raise), gates (a human gate that becomes auto is a raise), add (a new list entry is a raise), remove (a dropped list entry is a raise), lower (a smaller number is a raise), higher (a bigger number is a raise), from (any change away from 'safe' is a raise), same (any change is a raise: the ticket tracker, H-027). A field the committed config stops setting, or starts setting, is a raise too: a looser value from another layer could apply then. A rule with an absent value reads an unset value as that value, so a field added in a later release does not stop every approved record (home#216). The order of permission modes is data (D37-AUTONOMY-2).",
   "fields": {
     "autonomy.gates": {"kind": "gates"},
     "autonomy.push": {"kind": "order", "order": [false, true]},
@@ -19,8 +19,8 @@
     "tickets.source": {"kind": "same"},
     "tickets.repo": {"kind": "same"},
     "external_review_bots": {"kind": "add"},
-    "external_review.mode": {"kind": "order", "order": ["ask", "react", "ignore"], "absent": "react"},
-    "external_review.reviewer": {"kind": "same", "absent": "none"},
+    "external_review.mode": {"kind": "order", "order": ["ask", "react", "ignore"]},
+    "external_review.reviewer": {"kind": "from", "safe": "auto"},
     "external_review.wait.first_signal_seconds": {"kind": "lower"},
     "external_review.wait.no_reviewer_seconds": {"kind": "lower"},
     "external_review.wait.security_minutes": {"kind": "lower"},

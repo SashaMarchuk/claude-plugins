@@ -24,7 +24,7 @@ In Claude Code:
 
 ## Install in any agent
 
-Every plugin installs in Claude Code, Codex, GitHub Copilot CLI, Antigravity, Gemini CLI, Pi and any agent that reads Agent Skills. Commands (`/plugin:command`) work in Claude Code; in the other agents ask for the task in plain words and the matching skill fires. Plugins that keep scripts outside their skill folders (harness, claude-migrate, ultra-analyzer and others) need a whole-plugin install (the Claude Code, Codex, Copilot CLI or Antigravity lines), not a single-skill copy.
+Every plugin installs in Claude Code, Codex, GitHub Copilot CLI, Antigravity, Gemini CLI, Pi and any agent that reads Agent Skills. Commands (`/plugin:command`) work in Claude Code; in the other agents ask for the task in plain words and the matching skill fires. Plugins that keep scripts or templates outside their skill folders (claude-migrate, find-call, g-event, harness, ig-dm-export-analyzer, task-launch, ultra-analyzer) need a whole-plugin install (the Claude Code, Codex, Copilot CLI or Antigravity lines), not a single-skill copy.
 
 <!-- mb:install:begin -->
 **Claude Code**

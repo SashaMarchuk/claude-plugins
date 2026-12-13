@@ -545,7 +545,7 @@ EOF_PFX2
   # with text, or with a text line under its empty input line, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
-    local c j ctop live=1 stale st0 sl
+    local c j ctop live=1 stale st0 sl si
     c=0
     while [ "$c" -lt $((cand - 1)) ]; do
       ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
@@ -561,10 +561,16 @@ EOF_PFX3
       sl=${P[C[c] + 1]}
       sl=${sl#"${sl%%[! ]*}"}
       sl=${sl%"${sl##*[! ]}"}
-      # The closing line starts and ends with rule characters and is as wide as the opening rule
-      # (PR #208 review: a rule of another width under an empty first line is text).
+      # The closing line starts and ends with rule characters and is as wide as the opening rule;
+      # any text between its rule characters starts like a line of the live status area (the
+      # runtime draws its status into a kept box's rule). A rule of another width, or other text
+      # in it, is a person's text (PR #208 review).
+      si=$sl
+      while case $si in "$rc"*) true ;; *) false ;; esac; do si=${si#"$rc"}; done
+      while case $si in *"$rc") true ;; *) false ;; esac; do si=${si%"$rc"}; done
       if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc") true ;; *) false ;; esac \
-        && [ "$(ho_deliver_cols "$sl")" = "$(ho_deliver_cols "$ctop")" ]; then
+        && [ "$(ho_deliver_cols "$sl")" = "$(ho_deliver_cols "$ctop")" ] \
+        && { [ -z "$si" ] || ho_deliver_like_status "$si"; }; then
         stale=3
       else
         ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2

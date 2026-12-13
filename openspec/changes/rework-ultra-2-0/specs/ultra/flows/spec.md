@@ -50,18 +50,18 @@ The `high` level SHALL run a council of 5, 2 blind validators and 2 devil's advo
 - **THEN** the plan line shows 9 agents on strong, plus up to 3 debates
 
 ### Requirement: ULTRA-032 Extra high level
-The `xhigh` level SHALL run a council of 7, 3 blind validators and 2 devil's advocates, all on strong, with debate on auto and a separate judge.
+The `xhigh` level SHALL run a council of 7, 3 blind validators and 2 devil's advocates, all on strong, with debate on auto.
 
 #### Scenario: Extra high run
 - **WHEN** a user runs `--xhigh`
-- **THEN** the plan line shows 12 agents on strong, plus up to 3 debates with a judge
+- **THEN** the plan line shows 12 agents on strong, plus up to 3 debates
 
 ### Requirement: ULTRA-007 A flow is an ordered list of modules
-A flow SHALL be a name, an ordered list of steps (module, count, fast or strong) and two switches, debate (auto, off) and outside view (on, off; off in every built-in level). The four levels SHALL be built-in flows in this form.
+A flow SHALL be a name, an ordered list of steps (module, count, fast or strong) and a debate switch (auto, off); a module MAY appear more than once. The four levels SHALL be built-in flows in this form.
 
 #### Scenario: Level read as a flow
 - **WHEN** Ultra resolves the `high` level
-- **THEN** it resolves to a named ordered list of steps with counts and model levels plus the two switches
+- **THEN** it resolves to a named ordered list of steps with counts and model levels plus the debate switch
 
 ### Requirement: ULTRA-008 Modules can run in any order
 The council, blind validation and devil's advocate modules SHALL run in the order the flow gives. The council and the devil's advocate SHALL read the brief and the current position file; blind validation follows ULTRA-009.
@@ -113,7 +113,7 @@ A module (council, blind validation, devil's advocate, debate, outside view) swi
 - **THEN** no devil's advocate runs and the plan line says it is off by settings
 
 ### Requirement: ULTRA-035 Module switches live in Ultra's settings
-Ultra SHALL read its module switches and saved answers from its settings in the marketplace settings layers; every module ships allowed, off forbids it in every flow, and the outside view still runs only on request. When the settings cannot be read, Ultra SHALL use the shipped defaults and say so, and SHALL NOT stop.
+Ultra SHALL read its module switches and saved answers from its settings in the marketplace settings layers; every module ships allowed, off forbids it in every flow, and the outside view still runs only on request. When the settings resolver cannot run, Ultra SHALL use the shipped defaults and say so instead of stopping; a policy that forbids a run still stops it.
 
 #### Scenario: User switches debate off
 - **WHEN** a user asks the agent to switch Ultra's debate off for all projects
@@ -127,7 +127,7 @@ When debate is on auto, the parent SHALL start a debate per disputed point after
 - **THEN** no debate runs and the report says none was needed
 
 ### Requirement: ULTRA-014 Debate shape and outcome
-A debate SHALL have one side for and one against (two each at `xhigh`), on strong, exchanging evidence and a reply that states what each side gives up; the parent SHALL judge, or a separate strong judge at `xhigh`. The outcome SHALL be clear for, clear against or close, and a close outcome SHALL be reported without a winner.
+A debate SHALL have one side for and one against, on strong, exchanging evidence and a reply that states what each side gives up, and the parent SHALL judge. The outcome SHALL be clear for, clear against or close, and a close outcome SHALL be reported without a winner.
 
 #### Scenario: Evenly matched debate
 - **WHEN** neither side's evidence outweighs the other's

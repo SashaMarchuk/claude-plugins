@@ -15,7 +15,7 @@ In CLIs that have commands, `ultra:run` and `ultra:resume` SHALL stay as thin al
 - **THEN** the `ultra` skill runs that request
 
 ### Requirement: ULTRA-092 Per-CLI tips load on demand
-Tips for one CLI SHALL live in `references/hosts/<cli>.md` and SHALL be read only when the skill runs in that CLI.
+Tips for one CLI SHALL live in `references/hosts/<cli>.md`, carry the CLI version they were tested with, and SHALL be read only when the skill runs in that CLI.
 
 #### Scenario: Codex run
 - **WHEN** Ultra runs in Codex

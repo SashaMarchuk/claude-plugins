@@ -11,7 +11,7 @@
 - [ ] 1.2 Workers and modules: contract, independence modes, CLI naming, council, blind validation, devil's advocate, debate, outside view (ULTRA-005, 008..010, 013..016, 020..030, 033, 034, 036, 037)
 - [ ] 1.3 Evidence, closing check, report, verdict line (ULTRA-070..075, 078..081)
 - [ ] 1.4 Callers `ultra-analyzer` and `antropic-chat-migrate` (ULTRA-098)
-- [ ] 1.5 Per-CLI tips files with tested headless commands (ULTRA-092, 099)
+- [ ] 1.5 Per-CLI tips files with tested headless commands (ULTRA-092, 094, 099)
 - [ ] 1.6 Tests (size cap, spec-ID map) and evals replaced
 
 ## 2. Release

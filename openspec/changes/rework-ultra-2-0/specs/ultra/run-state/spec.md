@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: ULTRA-050 One folder per run
-Each run SHALL get its own new folder under `.planning/ultra/` in the project, named from the date, the time and a short slug (the caller's run name when given); when the folder already exists Ultra SHALL pick another name, so two runs never share a folder.
+Each run SHALL get its own new folder under `.planning/ultra/` in the project, named from the date, the time and a short slug (the caller's run name when given); when the folder already exists Ultra SHALL pick another name, so two runs never share a folder. Ultra SHALL test that it can write there before the first write, and when it cannot it SHALL use the folder the session started in and say so.
 
 #### Scenario: Two runs at once
 - **WHEN** two runs with the same request start in one project within the same minute
@@ -78,7 +78,7 @@ Before the first worker starts, Ultra SHALL print one line with the level or flo
 - **THEN** one plan line appears before any worker starts
 
 ### Requirement: ULTRA-061 Earlier runs checked once
-Before a run, Ultra SHALL read the request of each earlier run whose state file carries a 2.x version, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
+Before a run, Ultra SHALL read the request of the 20 newest earlier runs whose state file carries a 2.x version, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
 
 #### Scenario: Same question last week
 - **WHEN** an earlier run in the project answered the same question and a user is present

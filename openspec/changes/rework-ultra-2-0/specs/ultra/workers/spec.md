@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: ULTRA-020 The parent runs the flow and starts real workers
-The agent that runs the skill SHALL run the flow itself and, except in one-context mode (ULTRA-027), SHALL start each worker as a separate agent with its own context; it SHALL NOT hand the whole flow to one sub-agent or write a worker's part itself while claiming independence.
+The agent that runs the skill SHALL run the flow itself and, except in one-context mode (ULTRA-027), SHALL start each worker as a separate agent with a fresh context that does not inherit the parent's history; it SHALL NOT hand the whole flow to one sub-agent or write a worker's part itself while claiming independence.
 
 #### Scenario: Council of three
 - **WHEN** a step needs a council of 3
@@ -43,7 +43,7 @@ After each step the parent SHALL check that every worker's file exists and is no
 - **THEN** the parent restarts it once, and if the file is still missing the report names the missing voice
 
 ### Requirement: ULTRA-026 Independence fallback order
-Ultra SHALL start workers as sub-agents when the CLI can; otherwise as separate headless processes of the same CLI, whose output the parent writes to each worker's file; and only as a last resort one role after another in one context.
+Ultra SHALL start workers as sub-agents when the CLI can; otherwise as separate headless processes of the same CLI, whose output the parent writes to each worker's file; and only as a last resort one role after another in one context. When a mode's start command fails with a usage error, Ultra SHALL drop to the next mode and say so.
 
 #### Scenario: CLI without sub-agents
 - **WHEN** the CLI has no sub-agent tool but has a headless mode
@@ -78,7 +78,7 @@ When the devil's advocate runs after a step that ended in full agreement, its br
 - **THEN** the devil's advocate brief asks it to test that shared conclusion and its newest key fact
 
 ### Requirement: ULTRA-036 Which CLI the run is in
-Ultra SHALL name the CLI it runs in from the agent's own knowledge of its environment, checked by a simple probe where one exists; when the CLI is unknown, it SHALL read no tips file, choose the independence mode by the tools it has, and say so in the plan line.
+Ultra SHALL name the CLI it runs in from its own instructions and tool names, confirmed by an environment probe where one exists; when the CLI is unknown, it SHALL read no tips file, choose the independence mode by the tools it has, and say so in the plan line.
 
 #### Scenario: Unknown CLI
 - **WHEN** Ultra runs in a CLI it cannot identify

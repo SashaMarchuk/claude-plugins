@@ -15,7 +15,7 @@ The strong level SHALL use the session's own model; Ultra SHALL NOT pick a stron
 - **THEN** its workers run on the session model
 
 ### Requirement: ULTRA-042 Fast level picked from what the CLI offers
-For the fast level Ultra SHALL try, in order: the CLI's own lighter model tier; a lighter model chosen from the model list the session can see; the session model. It SHALL need no web access and no table that someone must keep current.
+Within the chosen independence mode, for the fast level Ultra SHALL try, in order: the user's saved fast model for this CLI; the CLI's own lighter tier; a lighter model of the session's provider from the list the session can see; the session model. It SHALL need no web access and no maintained table, and SHALL NOT change mode to get a cheaper model.
 
 #### Scenario: CLI with a native light tier
 - **WHEN** a fast step runs in a CLI whose sub-agent tool accepts a lighter tier
@@ -40,7 +40,7 @@ Ultra SHALL ask the user to choose the fast model only when a user is present an
 - **THEN** Ultra asks once which model is the fast one and saves it in the user settings for that CLI
 
 ### Requirement: ULTRA-045 The level is named at every start
-Every worker start SHALL state the model level asked for.
+Every worker start SHALL state the model level asked for, and the plan line SHALL show the model argument actually passed or "session model", never a guessed name.
 
 #### Scenario: Fast worker start
 - **WHEN** the parent starts a fast council member

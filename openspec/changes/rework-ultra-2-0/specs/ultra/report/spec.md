@@ -64,7 +64,7 @@ The report SHALL contain the answer, the evidence counts, the open points, the o
 - **THEN** the report has each section, and the outside view section is absent because it did not run
 
 ### Requirement: ULTRA-081 Result contract for callers
-When the call has `--verdict`, the report SHALL begin with one line `Verdict: PASS` or `Verdict: FAIL` decided by confirmed problems only, followed by any missing voice or one-context mode; every run SHALL end its answer with the path of its report.
+When the call has `--verdict`, the report SHALL begin with one line `Verdict: PASS` or `Verdict: FAIL` decided by confirmed problems only, followed by the confirmed problems and any missing voice or one-context mode; every run SHALL keep its report in its own run folder and end its answer with that report's path, which a caller may copy.
 
 #### Scenario: Gate call from another skill
 - **WHEN** a skill calls Ultra with `--verdict` on a gate

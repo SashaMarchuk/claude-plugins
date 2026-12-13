@@ -8,7 +8,7 @@ The owner wants users and projects to save their own flows under a code name and
 - A configure-flow skill for Ultra that lists, shows, creates and removes saved flows. Module switches stay in plain settings (2.0).
 - Each saved flow is stored whole, so layers never mix its fields. Project flows live in the committed project settings.
 - The skill is named `ultra-flow`. Each of the five CLIs is checked with a real local run before release, as in 2.0.
-- The run-time clash check needs a per-layer read from the marketplace-base resolver, added in the base convention PR.
+- Name clashes are refused when a flow is saved; the save reads each layer through the resolver.
 - Depends on a marketplace-base convention for optional per-plugin configure-flow skills.
 
 ## Capabilities

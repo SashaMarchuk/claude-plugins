@@ -22,7 +22,7 @@ Tips for one CLI SHALL live in `references/hosts/<cli>.md` and SHALL be read onl
 - **THEN** it reads the Codex tips file and no other CLI's tips file
 
 ### Requirement: ULTRA-093 Every supported CLI verified live before release
-Ultra SHALL support Claude Code, Codex, Antigravity, Pi and OpenCode, and 2.0.0 SHALL NOT be released until a real local run in each of the five has passed, with its independence mode and resolved models recorded in the changelog.
+Ultra SHALL support Claude Code, Codex, Antigravity, Pi and OpenCode, and 2.0.0 SHALL NOT be released until a real local run in each of the five has passed, with its independence mode and resolved models recorded in the changelog; other CLIs the marketplace installs into SHALL be listed as not verified.
 
 #### Scenario: Release notes
 - **WHEN** 2.0.0 is released
@@ -50,14 +50,14 @@ Throughout the 2.x line, Ultra SHALL accept `--small`, `--large`, `--xl` and `--
 - **THEN** Ultra runs the high level and prints that `--large` is now `--high`
 
 ### Requirement: ULTRA-097 Removed options are ignored with a notice
-Ultra SHALL ignore `--agents`, `--focus`, `--mode`, `--terminal`, `--ask=critical`, `--ask=all`, `--i-know-the-cost` and a wrapped-skill prefix, print one line naming each ignored option, and continue; `--task=<name>` SHALL remain and name the run.
+Ultra SHALL ignore `--agents`, `--focus`, `--mode`, `--terminal`, `--ask=critical`, `--ask=all` and `--i-know-the-cost`, print one line naming each ignored option, and continue; a leading `/name` token SHALL be read as part of the request; `--task=<name>` SHALL remain and name the run.
 
 #### Scenario: Terminal flag
 - **WHEN** a call carries `--terminal=2`
 - **THEN** Ultra prints that `--terminal` is ignored and runs the request
 
 ### Requirement: ULTRA-098 Callers in this repo updated in the same release
-`ultra-analyzer` and `antropic-chat-migrate` SHALL, in the same release, call Ultra with a new level flag and `--fresh`, read the verdict line of ULTRA-081, and check for the `ultra` skill by name; a test SHALL check that the skill name they call exists in the Ultra plugin.
+`ultra-analyzer` and `antropic-chat-migrate` SHALL, in the same release, call Ultra with a new level flag and `--fresh`, pass `--verdict` and read the verdict line of ULTRA-081, and check for the `ultra` skill by name; a test SHALL check that the skill name they call exists in the Ultra plugin.
 
 #### Scenario: Analyzer gate
 - **WHEN** `ultra-analyzer` runs a gate after the release
@@ -71,7 +71,7 @@ Skill text and comments SHALL NOT name a vendor or a single CLI as a requirement
 - **THEN** only model-name hints are found
 
 ### Requirement: ULTRA-089 Ultra starts only when asked for
-Ultra SHALL start only when a user or a caller names it, and SHALL NOT start by itself on a loosely matching request.
+Ultra's description SHALL say that it runs only when a user or a caller names it, such as "run ultra on this plan", and Ultra SHALL NOT start by itself on a loosely matching request.
 
 #### Scenario: Ordinary question
 - **WHEN** a user asks an ordinary question without naming Ultra

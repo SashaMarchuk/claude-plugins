@@ -5,9 +5,9 @@ Ultra 1.5 grew to about 1,400 lines of rules: four tiers with model names writte
 ## What Changes
 
 - **BREAKING** Ultra only analyses and checks. The execution phase, `--mode` and task-type detection go.
-- **BREAKING** Levels `low`, `medium` (default), `high`, `xhigh` replace `--small/--medium/--large/--xl`. Old tier flags are mapped for one release.
+- **BREAKING** Levels `low`, `medium` (default), `high`, `xhigh` replace `--small/--medium/--large/--xl`. Old tier flags are mapped throughout 2.x.
 - **BREAKING** A run is a flow: an ordered list of modules (council, blind validation, devil's advocate) with counts and a model level. Debate starts by itself on real disagreement. An optional outside view can only raise concerns.
-- **BREAKING** Removed: multi-terminal coordination, `--task`, `--terminal`, `--agents`, `--focus`, `--ask=critical|all`, wrapped skills, symlink and lock rules, numeric scores, the cost gate, the global lessons store.
+- **BREAKING** Removed: multi-terminal coordination (`--terminal`; `--task` stays as the run name), `--agents`, `--focus`, `--ask=critical|all`, wrapped skills, symlink and lock rules, numeric scores, the cost gate, the global lessons store.
 - Every worker follows one contract: first a real tool call, findings to its own file, evidence on every claim. An empty worker is restarted once.
 - Independence fallback: sub-agents, then separate processes, then one context with a warning.
 - Two internal model levels, fast and strong, picked from what the CLI offers, with no model table to maintain.

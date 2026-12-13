@@ -5,7 +5,7 @@ Ultra SHALL use two internal model levels, fast and strong, and SHALL NOT show t
 
 #### Scenario: Plan line wording
 - **WHEN** Ultra prints its plan
-- **THEN** the level is shown as low, medium, high or xhigh, and fast or strong appear only per step
+- **THEN** the level is shown as low, medium, high or extra high, and fast or strong appear only per step
 
 ### Requirement: ULTRA-041 Strong is the session model
 The strong level SHALL use the session's own model; Ultra SHALL NOT pick a stronger or more costly model than the session's on its own, and when the session model is the CLI's light tier the plan line SHALL say so.
@@ -33,7 +33,7 @@ Model names MAY appear in the skill and its tips files as examples of what fast 
 - **THEN** Ultra still resolves the fast level by the order of ULTRA-042
 
 ### Requirement: ULTRA-044 Ask only where the choice is unclear
-Ultra SHALL ask the user to choose the fast model only when a user is present and the CLI offers no lighter tier and no model list with a model described as smaller, faster or cheaper; it SHALL ask once per CLI and save the answer in the user settings under that CLI's name.
+Ultra SHALL ask the user to choose the fast model only when a user is present and the CLI offers no lighter tier and no model list with a model described as smaller, faster or cheaper; it SHALL ask once per CLI and save the answer in the user settings under `models.fast.<cli>`; when no user is present, or the save fails, it SHALL use the session model and say how to set the value.
 
 #### Scenario: Router CLI with many models
 - **WHEN** a user runs Ultra for the first time in a CLI connected to a router with no clear lighter model

@@ -1,24 +1,22 @@
 ## 0. Before build
 
 - [ ] 0.1 Plan validated in at least three independent passes (owner, D123)
-- [ ] 0.2 The marketplace-base move (PR #201) merged; build branch from main
+- [ ] 0.2 Spec merged to main; the marketplace-base move (PR #201) merged
 - [ ] 0.3 Owner access for live runs: Antigravity login, router top-up for OpenCode, Pi login
+- [ ] 0.4 Build branch `ultra-2.0` from main
 
-## 1. Build
+## 1. Build (slices on the build branch)
 
-- [ ] 1.1 Skill core: flows, levels, modules, debate, outside view (ultra/flows)
-- [ ] 1.2 Worker contract, independence modes, CLI naming (ultra/workers)
-- [ ] 1.3 Fast and strong levels, settings defaults (ultra/models, ULTRA-035)
-- [ ] 1.4 Run folder, state, resume, earlier runs (ultra/run-state)
-- [ ] 1.5 Evidence, closing check, report, verdict line (ultra/report)
-- [ ] 1.6 Per-CLI tips files with tested headless commands (ULTRA-092)
-- [ ] 1.7 Callers `ultra-analyzer` and `antropic-chat-migrate` (ULTRA-098)
-- [ ] 1.8 Tests and evals replaced to match the new behaviour
-- [ ] 1.9 Changelog, version 2.0.0, plugin description (ULTRA-095)
+- [ ] 1.1 Frame: SKILL.md, levels, flags, settings files, run folder and state, resume, aliases, version 2.0.0 (ULTRA-001..004, 007, 011, 012, 017, 019, 031..032, 035, 040..045, 050..063, 089..091, 095..097)
+- [ ] 1.2 Workers and modules: contract, independence modes, CLI naming, council, blind validation, devil's advocate, debate, outside view (ULTRA-005, 008..010, 013..016, 020..030, 033, 034, 036, 037)
+- [ ] 1.3 Evidence, closing check, report, verdict line (ULTRA-070..075, 078..081)
+- [ ] 1.4 Callers `ultra-analyzer` and `antropic-chat-migrate` (ULTRA-098)
+- [ ] 1.5 Per-CLI tips files with tested headless commands (ULTRA-092, 099)
+- [ ] 1.6 Tests (size cap, spec-ID map) and evals replaced
 
 ## 2. Release
 
 - [ ] 2.1 Live run in each of the five CLIs (ULTRA-093)
-- [ ] 2.2 Review, merge, tag
+- [ ] 2.2 Changelog, Codex review, merge, tag
 - [ ] 2.3 Smoke run on a real small review
 - [ ] 2.4 `openspec archive rework-ultra-2-0 --yes`

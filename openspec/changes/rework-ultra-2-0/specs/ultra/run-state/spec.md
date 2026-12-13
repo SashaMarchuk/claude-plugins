@@ -8,14 +8,14 @@ Each run SHALL get its own new folder under `.planning/ultra/` in the project, n
 - **THEN** each writes to its own folder
 
 ### Requirement: ULTRA-051 What the run folder holds
-The run folder SHALL hold the brief, the state file, one folder per step with one file per worker, the position file and the report.
+The run folder SHALL hold the brief, the state file, one folder per step with one findings file and one start-prompt file per worker, the position file and the report.
 
 #### Scenario: Finished run
 - **WHEN** a run ends
-- **THEN** its folder holds the brief, the state file, the step folders, the position file and the report
+- **THEN** its folder holds the brief, the state file, the step folders with each worker's findings and start prompt, the position file and the report
 
 ### Requirement: ULTRA-052 State file content
-The state file SHALL hold the request, the resolved plan, and per step a status (pending, running, done), its worker file paths, the model level asked for and the run mode used.
+The state file SHALL hold the Ultra version, the request, the resolved plan including the fixed closing steps, and per step a status (pending, running, done), its worker file paths, the model level asked for and the run mode used.
 
 #### Scenario: After the first step
 - **WHEN** the first step is done
@@ -29,14 +29,14 @@ A step SHALL count as done only when its status is done and its worker files exi
 - **THEN** the step is treated as not done
 
 ### Requirement: ULTRA-054 One writer for the state file
-Only the parent SHALL write the state file, and each worker SHALL write only its own file.
+Only the parent SHALL write the state file, and each worker SHALL write only its own file, which in separate-process mode the parent writes from the process output.
 
 #### Scenario: Worker finishes
 - **WHEN** a worker finishes
 - **THEN** it writes its own file and leaves the state file to the parent
 
 ### Requirement: ULTRA-055 Resume from any supported CLI
-Ultra SHALL resume a run when called with `--resume`, optionally followed by a run name, in any supported CLI: it reads the state file, keeps every non-empty worker file, runs only the missing workers of the first step that is not done, and continues with the stored plan, not the current flags or settings.
+Ultra SHALL resume a run when called with `--resume`, optionally followed by a run name, in any supported CLI: it reads the state file, keeps every non-empty worker file, runs only the missing workers of the first step that is not done, resolves the model levels again in the current CLI, and continues with the stored plan; resuming a finished run SHALL show its report.
 
 #### Scenario: Run stopped in one CLI, resumed in another
 - **WHEN** a run stopped during step 3 in one CLI, with 2 of its 3 worker files written, and the user resumes it in another CLI
@@ -57,7 +57,7 @@ Before restarting workers of a step marked running, Ultra SHALL ask when a user 
 - **THEN** it stops and says another session may still be working
 
 ### Requirement: ULTRA-058 When a user is present
-A user SHALL count as present only when the run was started by a person's own request in an interactive session where the agent can ask and wait; a run started by another skill, agent or script, or in a non-interactive mode, SHALL count as no user present, and in doubt no user is present.
+A user SHALL count as present only when the request came in a person's own message and the agent has a tool to ask that person and wait for the answer; a run started by another skill, agent or script, or in a non-interactive mode, SHALL count as no user present, and in doubt no user is present.
 
 #### Scenario: Called by another skill
 - **WHEN** another skill calls Ultra
@@ -78,7 +78,7 @@ Before the first worker starts, Ultra SHALL print one line with the level or flo
 - **THEN** one plan line appears before any worker starts
 
 ### Requirement: ULTRA-061 Earlier runs checked once
-Before a run, Ultra SHALL read the request of each earlier 2.x run in the project, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
+Before a run, Ultra SHALL read the request of each earlier run whose state file carries a 2.x version, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
 
 #### Scenario: Same question last week
 - **WHEN** an earlier run in the project answered the same question and a user is present

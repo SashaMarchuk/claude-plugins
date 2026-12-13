@@ -47,17 +47,17 @@ The `high` level SHALL run a council of 5, 2 blind validators and 2 devil's advo
 
 #### Scenario: High run
 - **WHEN** a user runs `--high`
-- **THEN** the plan line shows 9 agents on strong, plus debaters if a debate runs
+- **THEN** the plan line shows 9 agents on strong, plus up to 3 debates
 
 ### Requirement: ULTRA-032 Extra high level
 The `xhigh` level SHALL run a council of 7, 3 blind validators and 2 devil's advocates, all on strong, with debate on auto and a separate judge.
 
 #### Scenario: Extra high run
 - **WHEN** a user runs `--xhigh`
-- **THEN** the plan line shows 12 agents on strong, plus debaters and a judge if a debate runs
+- **THEN** the plan line shows 12 agents on strong, plus up to 3 debates with a judge
 
 ### Requirement: ULTRA-007 A flow is an ordered list of modules
-A flow SHALL be a name, an ordered list of steps (module, count, fast or strong) and two switches, debate (auto, off) and outside view (on, off). The four levels SHALL be built-in flows in this form.
+A flow SHALL be a name, an ordered list of steps (module, count, fast or strong) and two switches, debate (auto, off) and outside view (on, off; off in every built-in level). The four levels SHALL be built-in flows in this form.
 
 #### Scenario: Level read as a flow
 - **WHEN** Ultra resolves the `high` level
@@ -99,28 +99,28 @@ After each step the parent SHALL update the position file with what is agreed, w
 - **THEN** the position file lists the agreed points, the disputed points and the changes from the step
 
 ### Requirement: ULTRA-011 Inline flow flag
-Ultra SHALL accept an ordered flow in the call with the module names `council`, `blind` and `devil`, such as `--flow=devil,council:3,blind`; a step without a count or model level SHALL take the chosen level's value, and the level SHALL be `medium` when none is given.
+Ultra SHALL accept an ordered flow in the call as `module[:count][:fast|strong]` items with the modules `council`, `blind` and `devil`, such as `--flow=devil,council:3:fast,blind`; a missing count or level SHALL take the chosen level's value (`medium` when none is given), and an unknown module SHALL stop the run with the valid names.
 
 #### Scenario: Inline flow without counts
 - **WHEN** a user runs `--high --flow=blind,council`
 - **THEN** Ultra runs 2 blind validators and then a council of 5, all on strong
 
 ### Requirement: ULTRA-012 Modules switched off by the user stay off
-A module (council, blind validation, devil's advocate, debate, outside view) switched off in Ultra's settings SHALL be removed from every flow at plan time, and the plan line SHALL name it; when neither blind validation nor the devil's advocate is left, Ultra SHALL stop and say so.
+A module (council, blind validation, devil's advocate, debate, outside view) switched off in Ultra's settings SHALL be removed from every flow at plan time, and the plan line SHALL name it; when a flow, built-in or inline, has neither blind validation nor the devil's advocate left, Ultra SHALL stop and say so.
 
 #### Scenario: Devil's advocate switched off
 - **WHEN** the user's settings switch the devil's advocate off and the user runs `--high`
 - **THEN** no devil's advocate runs and the plan line says it is off by settings
 
 ### Requirement: ULTRA-035 Module switches live in Ultra's settings
-Ultra SHALL read its module switches and saved answers from its settings in the marketplace settings layers, with on as the shipped default for every module; a user SHALL be able to change a switch by asking the agent or by editing the settings file.
+Ultra SHALL read its module switches and saved answers from its settings in the marketplace settings layers; every module ships allowed, off forbids it in every flow, and the outside view still runs only on request. When the settings cannot be read, Ultra SHALL use the shipped defaults and say so, and SHALL NOT stop.
 
 #### Scenario: User switches debate off
 - **WHEN** a user asks the agent to switch Ultra's debate off for all projects
 - **THEN** the switch is saved in the user settings layer and later runs have no debate
 
 ### Requirement: ULTRA-013 Debate only on real disagreement
-When debate is on auto, the parent SHALL start a debate per disputed point after a step that leaves one; a disputed point is conflicting conclusions between workers, or an objection the position has not answered with evidence. It SHALL NOT start a debate when nothing is disputed.
+When debate is on auto, the parent SHALL start a debate per disputed point after a step that leaves one, at most three debates per run with the rest listed as open points; a disputed point is conflicting conclusions between workers, or an objection the position has not answered with evidence. It SHALL NOT start a debate when nothing is disputed.
 
 #### Scenario: Agents agree
 - **WHEN** every worker reaches the same conclusion and every objection is answered with evidence
@@ -141,7 +141,7 @@ The outside view SHALL be one strong agent that gets only the request and the dr
 - **THEN** the report shows the concern in its own section with the parent's one-line answer, and a finding changes only if the parent confirmed the concern with evidence
 
 ### Requirement: ULTRA-016 Outside view only on request
-The outside view SHALL run only when the call has `--outside-view` or the flow switches it on, after all other modules and before the closing check.
+The outside view SHALL run only when the call has `--outside-view` and the settings allow it, after all other modules and before the closing check.
 
 #### Scenario: Default run
 - **WHEN** a user runs Ultra with no outside-view flag

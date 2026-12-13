@@ -26,7 +26,7 @@ Saving a flow under a name that already exists in any settings layer SHALL be re
 - **THEN** Ultra starts no worker and names both layers
 
 ### Requirement: ULTRA-104 Configure-flow skill
-Ultra SHALL ship an optional configure-flow skill, separate from plain configuration, that lists, shows, creates and removes saved flows.
+Ultra SHALL ship an optional configure-flow skill named `ultra-flow`, separate from plain configuration, that lists, shows, creates and removes saved flows.
 
 #### Scenario: Create a flow
 - **WHEN** a user asks the configure-flow skill for a flow with a devil's advocate first and a council of 4

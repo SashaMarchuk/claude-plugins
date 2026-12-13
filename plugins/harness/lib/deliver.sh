@@ -466,7 +466,7 @@ ho_deliver_screen() {
   case $isgr in *[!0-9\;]*) isgr="" ;; esac
   prefixes=$(jq -r '.screen.prompt_prefixes[] | strings' "$profile")
   marks=$(jq -r '.screen.busy_marks[]? | strings' "$profile")
-  local -a P R
+  local -a P R C
   n=0
   while IFS= read -r line; do P[n]=$line; n=$((n + 1)); done <<EOF_P
 $plain
@@ -506,7 +506,7 @@ EOF_PFX0
       case $line in
         "$p"* | "${p% }")
           if ho_deliver_rule "${P[i - 1]}" "$rc" || ho_screen_named_rule "${P[i - 1]}" "$rc" "$box" >/dev/null; then
-            k=$i; pfx=$p; cand=$((cand + 1)); break
+            k=$i; pfx=$p; C[cand]=$i; cand=$((cand + 1)); break
           fi
           ;;
       esac
@@ -530,6 +530,50 @@ EOF_PFX2
     printf 'unknown no idle input line of the runtime is shown (a dialog, a notice or an unknown screen); last lines: %s\n' \
       "$(printf '%s\n' "$plain" | grep -v '^[[:space:]]*$' | tail -n 3 | sed 's/^[[:space:]]*//' | tr '\n' '|' | sed 's/|$//' | cut -c1-200)"
     return 0
+  fi
+  # home#231: a stale frame the terminal kept on screen (a half-drawn line from the session's
+  # start: a rule, then a prompt prefix with the runtime's own status text glued on) is no input
+  # line, and the lines down to it are history: no busy mark is read there. Only positive
+  # evidence makes a frame stale: it does not close before the next input line, the next input
+  # line opens with the session's own named rule, and the stale line's text after its prompt
+  # prefix starts like a line of the status area under the live box (its first 12 characters).
+  # Anything else, two closed boxes or a rule typed inside a draft, still reads as a draft.
+  local floor=0
+  if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
+    local c j ctop live=1 stale st0 sl
+    c=0
+    while [ "$c" -lt $((cand - 1)) ]; do
+      ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
+      stale=0
+      ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+      j=$((C[c] + 1))
+      while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
+        [ "${P[j]}" != "$ctop" ] || stale=2
+        j=$((j + 1))
+      done
+      if [ "$stale" -eq 0 ]; then
+        st0=${P[C[c]]}
+        while IFS= read -r p; do
+          [ -n "$p" ] || continue
+          case $st0 in "$p"*) st0=${st0#"$p"}; break ;; esac
+        done <<EOF_PFX3
+$prefixes
+EOF_PFX3
+        st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
+        if [ "${#st0}" -ge 12 ]; then
+          st0=${st0:0:12}
+          j=$((C[cand - 1] + 1))
+          while [ "$j" -lt "$n" ]; do
+            sl=$(printf '%s' "${P[j]}" | sed 's/^[[:space:]]*//')
+            [ "${sl:0:12}" != "$st0" ] || { stale=1; break; }
+            j=$((j + 1))
+          done
+        fi
+      fi
+      if [ "$stale" -eq 1 ]; then floor=$((C[c] + 1)); else live=$((live + 1)); fi
+      c=$((c + 1))
+    done
+    cand=$live
   fi
   [ "$cand" -eq 1 ] || { echo "draft (more than one input line on the screen)"; return 0; }
   if [ "$unframed" -eq 1 ]; then
@@ -597,8 +641,8 @@ EOF_PFX2
       *) echo "unknown the screen reader gave no answer"; return 0 ;;
     esac
   fi
-  # A busy mark above the box.
-  i=0
+  # A busy mark above the box, below any stale frame.
+  i=$floor
   while [ "$i" -lt "$k" ] && [ -z "$busy" ]; do
     while IFS= read -r mark; do
       [ -n "$mark" ] || continue

@@ -7,7 +7,7 @@
   "name": "sashamarchuk-plugins",
   "pi": {
     "skills": [
-      "./plugins/claude-migrate/skills",
+      "./plugins/antropic-chat-migrate/skills",
       "./plugins/clickup/skills",
       "./plugins/find-call/skills",
       "./plugins/g-event/skills",

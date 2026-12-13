@@ -6,13 +6,13 @@
   "plugins": [
     {
       "category": "development",
-      "name": "claude-migrate",
+      "name": "antropic-chat-migrate",
       "policy": {
         "authentication": "ON_INSTALL",
         "installation": "AVAILABLE"
       },
       "source": {
-        "path": "./plugins/claude-migrate",
+        "path": "./plugins/antropic-chat-migrate",
         "source": "local"
       }
     },

@@ -37,7 +37,7 @@ tests/run-all.sh                  # runs every plugin's tests/run.sh
 
 1. Create `plugins/<name>/` with `.claude-plugin/plugin.json` (semver; start beta at `0.x` and prefix the description with `(beta)`), a `README.md`, `CHANGELOG.md`, and `LICENSE` (MIT).
 2. Add one entry to `.claude-plugin/marketplace.json` `plugins[]` (`name`, `description`, `author.name`, `source: "./plugins/<name>"`, `category`, `homepage`).
-3. If it depends on another plugin here, declare it in `plugin.json.dependencies` and add a runtime preflight (see `ultra-analyzer` / `claude-migrate` for the pattern).
+3. If it depends on another plugin here, declare it in `plugin.json.dependencies` and add a runtime preflight (see `ultra-analyzer` / `antropic-chat-migrate` for the pattern).
 4. Add `plugins/<name>/tests/run.sh` and register `<name>` in the `PLUGINS=(...)` array in `tests/run-all.sh`.
 5. Add a row to the root `README.md` Plugins table.
 

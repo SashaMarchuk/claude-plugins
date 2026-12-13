@@ -446,6 +446,9 @@ ho_deliver_screen() {
   [ -z "$lnk" ] || cap=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s$(printf '\001')$lnk$(printf '\001\001')g")
   plain=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s|$csi||g")
   case $plain in *"$esc"*) echo "unknown the screen holds escape codes that cannot be read"; return 0 ;; esac
+  # home#231: the screen this read judged, kept for the caller that asked (HO_DELIVER_KEEP), so a
+  # refusal can be checked later; the run's screen folder holds the session's captures already.
+  [ -z "${HO_DELIVER_KEEP-}" ] || (umask 077 && printf '%s\n' "$plain" > "$HO_DELIVER_KEEP") 2>/dev/null || true
   local class box
   box=$(ho_screen_box_name "$rec")
   class=$(ho_deliver_classify "$profile" "$plain" "$box")
@@ -1185,7 +1188,18 @@ ho_session_deliver() {
   local typed mode line h tag sid backend iterm=0
   backend=$(jq -r '.backend // ""' "$rec")
   [ "$backend" != iterm2 ] || iterm=1
-  screen=$(ho_deliver_gate "$rec" "$profile")
+  mkdir -p "$HO_RUN_DIR/screen" 2>/dev/null && chmod 700 "$HO_RUN_DIR/screen" 2>/dev/null || true
+  screen=$(HO_DELIVER_KEEP="$HO_RUN_DIR/screen/$name.deliver.txt" ho_deliver_gate "$rec" "$profile")
+  # home#231: a refusal keeps the screen it was judged on (<name>.refused.txt) and records the
+  # reader's verdict: a fixed phrase, never the box text (a draft's own text is left out).
+  local verdict
+  case $screen in
+    empty | busy*) ;;
+    *)
+      case $screen in "draft ("*) verdict=$screen ;; draft*) verdict="draft (text on the input line)" ;; *) verdict=$screen ;; esac
+      mv -f "$HO_RUN_DIR/screen/$name.deliver.txt" "$HO_RUN_DIR/screen/$name.refused.txt" 2>/dev/null || true
+      ;;
+  esac
   # On iTerm2, every refusal but a turn in progress gets one owner-action line: neither route
   # can deliver the instruction (D37-SESSIONS-6).
   [ "$iterm" -eq 0 ] || case $screen in
@@ -1197,15 +1211,15 @@ ho_session_deliver() {
   esac
   case $screen in
     empty) ;;
-    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft sent none || return 1 ;;
+    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft verdict "$verdict" sent none || return 1 ;;
     hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" sent none || return 1 ;;
-    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven sent none || return 1 ;;
+    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven verdict "$verdict" sent none || return 1 ;;
     busy*)
       # A turn seen only in the hook log is never the forced-stop exception: that needs a busy
       # screen the chord gate can read.
       { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy sent none || return 1
       ;;
-    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown sent none || return 1 ;;
+    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown verdict "$verdict" sent none || return 1 ;;
   esac
   typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" sent none || return 1
   mode=${typed%%"$(printf '\t')"*}

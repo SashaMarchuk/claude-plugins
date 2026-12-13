@@ -1155,6 +1155,18 @@ st_case() { # <name> <expected-rc> <label> <lines...>
 st_case st-stale 0 "a stale start frame above the live named box" "$(named9 ho-worker-st-stale)" "> ⏵⏵ bypass permissions on · esc to interrupt ──" " " "The session finished its last step." "$(named9 ho-worker-st-stale)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-nostatus 1 "an unclosed frame whose text is not the status area" "$(named9 ho-worker-st-nostatus)" "> some words of the owner here" " " "The session finished its last step." "$(named9 ho-worker-st-nostatus)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-cont 1 "text, a continuation line, the named rule and a bare prompt line in the box (PR #202 review)" "$(named9 ho-worker-st-cont)" "$IC> owner text" "  more owner text" "$(named9 ho-worker-st-cont)" "> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
+# A whole box kept from earlier in a turn: empty, closed at once, its own status line, then more
+# output; the live named box below. Its busy mark is history. Text in it, or a busy mark right
+# above the live box, still holds the instruction.
+ST="  ⏵⏵ bypass permissions on · ? for shortcuts"
+st_case st-box 0 "an empty closed box kept from earlier in the turn" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "$ST" "The session wrote its result." "$(named9 ho-worker-st-box)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-box-busy 0 "that box's own busy status line is history" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "  ⏵⏵ bypass permissions on · esc to interrupt" "The session wrote its result." "$(named9 ho-worker-st-box-busy)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-box-text 1 "a closed box with text above the live box" "$(rep9 $W9)" "> owner text" "$(rep9 $W9)" " " "$ST" "The session wrote its result." "$(named9 ho-worker-st-box-text)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-glued 0 "a kept box whose closing rule has the status drawn into it, above a plain live box" "$(rep9 $W9)" "> " "──⏵⏵ bypass permissions on$(rep9 $((W9 - 26)))" "The session wrote its result." "$(rep9 $W9)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-short-rule 1 "an empty first line, a short typed rule, then the named frame copied in (PR #208 review)" "$(rep9 $W9)" "> " "───" "$(named9 ho-worker-st-short-rule)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-rule-text 1 "an empty first line, then a full-width rule with a person's text in it, then a copied box (PR #208 review)" "$(rep9 $W9)" "> " "──owner draft text$(rep9 $((W9 - 18)))" "$(named9 ho-worker-st-rule-text)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-empty-cont 1 "an empty first line with a text line under it above the live box" "$(rep9 $W9)" "> " "  owner text on the next line" "$(rep9 $W9)" " " "$(named9 ho-worker-st-empty-cont)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-box-spin 1 "a busy mark right above the live box, under a kept box" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "$ST" "The session wrote its result." "· Working… (esc to interrupt)" "$(named9 ho-worker-st-box-spin)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-typed 1 "text, a typed plain rule and a bare prompt line in the box" "$(named9 ho-worker-st-typed)" "$IC> owner text" "$(rep9 $W9)" "> " "$(rep9 $W9)"
 st_case st-named 1 "text and the named rule typed right under it" "$(named9 ho-worker-st-named)" "$IC> owner text" "$(named9 ho-worker-st-named)" "> " "$(rep9 $W9)"
 st_case st-blank 1 "text, a blank line and the named rule typed in the box" "$(named9 ho-worker-st-blank)" "$IC> owner text" " " "$(named9 ho-worker-st-blank)" "> " "$(rep9 $W9)"

@@ -1244,16 +1244,26 @@ ho_session_deliver() {
   [ "$rc" -eq 0 ] || ho_deliver_not "$id" "$name" "the terminal refused the typed line (exit $rc)" "" || return 1
   sleep "$delay"
   # Enter goes only when the input line holds exactly the typed text and nothing more: a key
-  # pressed or a dialog opened in between gets no Enter (D42g).
-  screen=$(ho_deliver_screen "$rec" "$profile" reread)
-  local rbusy=""
-  case $screen in
-    busy"
+  # pressed or a dialog opened in between gets no Enter (D42g). home#231: a long line can still
+  # be drawing, or the runtime can show a short-lived list under the box while it is typed, so a
+  # read that is neither the typed text nor a hold or busy mark is read again, at most
+  # HO_DELIVER_REREAD_TRIES times in all; Enter still goes only on an exact match.
+  local rbusy="" rtry=1
+  while :; do
+    screen=$(ho_deliver_screen "$rec" "$profile" reread)
+    rbusy=""
+    case $screen in
+      busy"
 "* | idle"
 "*) rbusy=${screen%%"
 "*}; screen=${screen#*"
 "} ;;
-  esac
+    esac
+    [ "$rtry" -lt "${HO_DELIVER_REREAD_TRIES:-4}" ] || break
+    [ "${screen%% *}" != hold ] && [ "$rbusy" != busy ] && ! ho_deliver_line_is "$screen" "$line" || break
+    rtry=$((rtry + 1))
+    sleep "$delay"
+  done
   # A hold, or a busy mark on a delivery that is not a forced stop, gets no Enter; the typed
   # text stays on the input line, which the owner is told (validator, round 8).
   # On iTerm2 the hook log is read again too: a turn that started in between gets no Enter.
@@ -1272,7 +1282,7 @@ ho_session_deliver() {
     ho_deliver_not "$id" "$name" "the screen changed before Enter ($seen); no Enter was sent, and the typed text sits on the input line" "" screen "${screen%% *}" || return 1
   fi
   if ! ho_deliver_line_is "$screen" "$line"; then
-    ho_deliver_not "$id" "$name" "the input line did not hold exactly the typed text before Enter; no Enter was sent, and the typed text may still sit on the input line" "" screen "${screen%% *}" || return 1
+    ho_deliver_not "$id" "$name" "the input line did not hold exactly the typed text before Enter; no Enter was sent, and the typed text may still sit on the input line" "" screen "${screen%% *}" reads "$rtry" || return 1
   fi
   rc=0
   HO_TERM_BACKEND=$backend ho_term_key "$h" "$tag" "$sid" enter 2>/dev/null || rc=$?

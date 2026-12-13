@@ -343,6 +343,14 @@ out=$(HO_FAKE_TERM_ECHO_EXTRA=x deliver v4 --text "run tests" 2>&1) && rc=0 || r
 assert_eq "D42g: when the line holds more than the typed text, no Enter is sent" "" "$(calls | grep -F "key $(rec v4 .handle) Enter" || true)"
 assert_eq "D42g: that instruction is not delivered (exit 1)" "1" "$rc"
 assert_contains "D42g: the report says the line changed before Enter" "$out" "NOT-DELIVERED"
+# home#231: a screen that is not yet the typed text on the first read after typing (a long
+# line still drawing, a short-lived list under the box) is read again; Enter goes once the line
+# holds exactly the typed text. A line that keeps holding more still gets no Enter (above).
+start v4r
+screen v4r idle-empty
+out=$(HO_FAKE_TERM_ECHO_EXTRA=x HO_FAKE_TERM_ECHO_EXTRA_READS=1 deliver v4r --text "run tests" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a screen that settles after one read: delivered (exit 0)" "0" "$rc"
+assert_eq "home#231: Enter is sent once, after the line holds exactly the typed text" 1 "$(calls | grep -cF "key $(rec v4r .handle) Enter" || true)"
 
 # ---- S8-24: which records count ------------------------------------------------------------
 start v5

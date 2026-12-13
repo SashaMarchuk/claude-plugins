@@ -53,6 +53,14 @@ ft_screen() {
       p=$(tail -n 1 "$f.in" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
     fi
   fi
+  # HO_FAKE_TERM_ECHO_EXTRA_READS=<n>: the extra shows only on the first n reads of typed text
+  # (a screen that settles after a moment, home#231).
+  if [ -n "$p" ] && [ -n "${HO_FAKE_TERM_ECHO_EXTRA:-}" ] && [ -n "${HO_FAKE_TERM_ECHO_EXTRA_READS:-}" ]; then
+    local nr
+    nr=$(cat "$f.extra_reads" 2>/dev/null || echo 0)
+    printf '%s\n' "$((nr + 1))" > "$f.extra_reads"
+    [ "$nr" -lt "$HO_FAKE_TERM_ECHO_EXTRA_READS" ] || HO_FAKE_TERM_ECHO_EXTRA=""
+  fi
   [ -z "$p" ] || p="$p${HO_FAKE_TERM_ECHO_EXTRA:-}"
   # HO_FAKE_TERM_TYPED_SCREEN=<file>: while typed text waits, show that file instead (a real
   # capture of the runtime with that text typed, home#186); nothing else is drawn.

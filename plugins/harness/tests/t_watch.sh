@@ -110,9 +110,11 @@ for i in 1 2 3; do
   "$h" watch "$r" restart > /dev/null 2>&1 || true
 done
 assert_eq "H-098: at most 3 restarts in an hour" 3 "$(events "$r" orchestrator-restart)"
-assert_eq "D37-SESSIONS-4: the used-up cap writes one owner-action line" 1 "$(events "$r" owner-action)"
+# Only the cap's own line is counted: a continue instruction whose tries ran out above has its own.
+down() { jq -s '[.[] | select(.kind == "owner-action" and .title == "orchestrator is down")] | length' "$r/ledger.jsonl"; }
+assert_eq "D37-SESSIONS-4: the used-up cap writes one owner-action line" 1 "$(down)"
 "$h" watch "$r" restart > /dev/null 2>&1 || true
-assert_eq "D37-SESSIONS-4: the cap stays used up, with no second owner-action line" "3 1" "$(events "$r" orchestrator-restart) $(events "$r" owner-action)"
+assert_eq "D37-SESSIONS-4: the cap stays used up, with no second owner-action line" "3 1" "$(events "$r" orchestrator-restart) $(down)"
 
 # ---- home#231: no resume of an ID from another runtime or of a start that failed ----
 # A run started on Codex and resumed on Claude Code: the old ID does not exist in Claude Code.

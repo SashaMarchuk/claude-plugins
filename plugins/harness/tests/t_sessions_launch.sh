@@ -116,6 +116,8 @@ rid=0b9e4e1c-5d4f-4a8e-9a43-0123456789ab
 "$h" session "$run" launch --role worker --name w4 --cwd "$proj/src" --resume "$rid" >/dev/null
 assert_eq "Rebuild launcher: a resume launch records the given session ID" "$rid" "$(rec w4 .session_id)"
 assert_contains "Rebuild launcher: a resume launch starts the runtime's resume form" "$(grep -F "$rid" "$HO_FAKE_CLAUDE_LOG" | head -n 1)" "--resume	$rid"
+assert_eq "home#231: a resume in a terminal with no prompt is marked resumed_idle" true "$(rec w4 '.resumed_idle // false')"
+assert_eq "home#231: a launch with a prompt is not marked resumed_idle" false "$(rec w1 '.resumed_idle // false' 2>/dev/null || echo false)"
 assert_exit "Rebuild launcher: a resume ID that is not a UUID is refused" 65 "$h" session "$run" launch --role worker --name w5 --cwd "$proj/src" --resume 'x;y'
 
 # ---- the session's account folder is the caller's, never the terminal's (issue #119) --------

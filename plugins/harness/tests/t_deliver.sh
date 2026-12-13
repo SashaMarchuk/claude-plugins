@@ -343,6 +343,14 @@ out=$(HO_FAKE_TERM_ECHO_EXTRA=x deliver v4 --text "run tests" 2>&1) && rc=0 || r
 assert_eq "D42g: when the line holds more than the typed text, no Enter is sent" "" "$(calls | grep -F "key $(rec v4 .handle) Enter" || true)"
 assert_eq "D42g: that instruction is not delivered (exit 1)" "1" "$rc"
 assert_contains "D42g: the report says the line changed before Enter" "$out" "NOT-DELIVERED"
+# home#231: a screen that is not yet the typed text on the first read after typing (a long
+# line still drawing, a short-lived list under the box) is read again; Enter goes once the line
+# holds exactly the typed text. A line that keeps holding more still gets no Enter (above).
+start v4r
+screen v4r idle-empty
+out=$(HO_FAKE_TERM_ECHO_EXTRA=x HO_FAKE_TERM_ECHO_EXTRA_READS=1 deliver v4r --text "run tests" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a screen that settles after one read: delivered (exit 0)" "0" "$rc"
+assert_eq "home#231: Enter is sent once, after the line holds exactly the typed text" 1 "$(calls | grep -cF "key $(rec v4r .handle) Enter" || true)"
 
 # ---- S8-24: which records count ------------------------------------------------------------
 start v5
@@ -1171,6 +1179,14 @@ st_case() { # <name> <expected-rc> <label> <lines...>
 st_case st-stale 0 "a stale start frame above the live named box" "$(named9 ho-worker-st-stale)" "> ⏵⏵ bypass permissions on · esc to interrupt ──" " " "The session finished its last step." "$(named9 ho-worker-st-stale)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-nostatus 1 "an unclosed frame whose text is not the status area" "$(named9 ho-worker-st-nostatus)" "> some words of the owner here" " " "The session finished its last step." "$(named9 ho-worker-st-nostatus)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-cont 1 "text, a continuation line, the named rule and a bare prompt line in the box (PR #202 review)" "$(named9 ho-worker-st-cont)" "$IC> owner text" "  more owner text" "$(named9 ho-worker-st-cont)" "> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
+# home#231: a screen caught mid-redraw (two frames) is read again before it refuses: the
+# instruction goes once a read shows one empty box. A screen that keeps two input lines is
+# still refused (the cases below).
+start st-redraw
+{ printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> half drawn" "$(rep9 $W9)" "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$base/redraw.txt"
+{ printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$(fout st-redraw)"
+out=$(HO_FAKE_TERM_FIRST_SCREEN="$base/redraw.txt" HO_FAKE_TERM_FIRST_READS=1 deliver st-redraw --text "run tests" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a screen caught mid-redraw is read again; delivered (exit 0)" "0" "$rc"
 # A whole box kept from earlier in a turn: empty, closed at once, its own status line, then more
 # output; the live named box below. Its busy mark is history. Text in it, or a busy mark right
 # above the live box, still holds the instruction.

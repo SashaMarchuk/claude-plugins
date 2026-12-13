@@ -22,11 +22,15 @@ The state file SHALL hold the Ultra version, the request, the resolved plan incl
 - **THEN** the state file shows it as done with its worker file paths and model level
 
 ### Requirement: ULTRA-053 Done is proven by files
-A step SHALL count as done only when its status is done and its worker files exist and are not empty.
+A step SHALL count as done only when its status is done and each of its workers either has a non-empty file or is recorded in the state file as missing after its one restart; a resume SHALL NOT restart a worker recorded as missing.
 
 #### Scenario: Status done but files missing
-- **WHEN** the state file marks a step done but one of its files is empty
+- **WHEN** the state file marks a step done but one of its files is empty and that worker is not recorded as missing
 - **THEN** the step is treated as not done
+
+#### Scenario: Missing voice survives a resume
+- **WHEN** a worker stayed empty after its restart, was recorded as missing, and the run is resumed later
+- **THEN** the step counts as done and the worker is not started again
 
 ### Requirement: ULTRA-054 One writer for the state file
 Only the parent SHALL write the state file, and each worker SHALL write only its own file, which in separate-process mode the parent writes from the process output.

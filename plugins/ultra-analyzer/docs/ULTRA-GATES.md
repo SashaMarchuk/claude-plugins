@@ -14,16 +14,18 @@
 - Citation anchor format is unambiguous
 - Budget tiers are realistic for corpus size
 
-**Tier:** driven by the active profile (`state.profile.ultra_gate_tier`). Small profile uses `--small`; large (default) uses `--large`; xl uses `--xl`. Change with `/ultra-analyzer:set-profile`.
+**Level:** driven by the active profile (`state.profile.ultra_gate_tier`). Small profile uses `--low`; medium `--medium`; large (default) `--high`; xl `--xhigh`. Change with `/ultra-analyzer:set-profile`. Runs made before Ultra 2.0 may still hold `--small`, `--large` or `--xl`; Ultra 2.x maps them with a notice.
 
 **Invocation (inside `skills/run/SKILL.md`):**
 ```
-/ultra $ULTRA_TIER --task=analyzer-gate1-<run-name> "Review this analyzer run bootstrap for soundness. Specifically: (1) are seeds sufficient in count and domain-grounding for P1/P2/P3? (2) does connector.md implement all 6 operations with concrete runnable instructions? (3) are auth / env vars declared (not hardcoded)? (4) are forbidden_fields plausible? Produce PASS or FAIL with specific remediation. Config: <cat config.yaml>. Seeds: <cat seeds.md>. Connector: <cat connector.md>."
+ultra $ULTRA_TIER --fresh --verdict --task=analyzer-gate1-<run-name> "Review this analyzer run bootstrap for soundness. Specifically: (1) are seeds sufficient in count and domain-grounding for P1/P2/P3? (2) does connector.md implement all 6 operations with concrete runnable instructions? (3) are auth / env vars declared (not hardcoded)? (4) are forbidden_fields plausible? Produce PASS or FAIL with specific remediation. Config: <cat config.yaml>. Seeds: <cat seeds.md>. Connector: <cat connector.md>."
 ```
 
 **Verdict handling:**
 - **PASS** → state.json `ultra_gates["pre-discover"].verdict = "PASS"`, advance to discover.
-- **FAIL** → pause, write remediation report, require user edit of config/seeds, then re-run gate.
+- **FAIL** → pause, show the confirmed problems as the remediation, require user edit of config/seeds, then re-run gate.
+
+**Result contract (both gates):** Ultra's report starts with `Verdict: PASS` or `Verdict: FAIL`, followed by the confirmed problems. The last line of Ultra's answer is `Report: <path>`; the gate copies that file to `<RUN_PATH>/validation/gate<N>-<timestamp>.md` and stores the copy's path in `state.ultra_gates[...].report`. A missing report line or verdict line counts as FAIL.
 
 ## Gate 2: pre-synthesize
 
@@ -41,12 +43,12 @@
 
 **Invocation:**
 ```
-/ultra $ULTRA_TIER --task=analyzer-gate2-<run-name> "Review findings corpus before synthesis. Seeds were: <cat seeds.md>. Findings at: <ls findings/>. Validator verdicts at: <ls validation/findings/>. Specifically: (1) coverage vs seeds, (2) denominator discipline, (3) divergent pair handling, (4) any finding that should FAIL but slipped PASS. Produce PASS or revise list."
+ultra $ULTRA_TIER --fresh --verdict --task=analyzer-gate2-<run-name> "Review findings corpus before synthesis. Seeds were: <cat seeds.md>. Findings at: <ls findings/>. Validator verdicts at: <ls validation/findings/>. Specifically: (1) coverage vs seeds, (2) denominator discipline, (3) divergent pair handling, (4) any finding that should FAIL but slipped PASS. Produce PASS or FAIL; name each topic to redo by its topic basename as a confirmed problem."
 ```
 
 **Verdict handling:**
 - **PASS** → advance to synthesize.
-- **FAIL with revise-list** → requeue affected topics with specific fix reasons, re-run those, re-gate.
+- **FAIL** → the confirmed problems under the verdict line are the revise-list: requeue affected topics with specific fix reasons, re-run those, re-gate.
 
 ## Why NOT at other steps
 

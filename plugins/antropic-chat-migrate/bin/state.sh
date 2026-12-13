@@ -158,7 +158,7 @@ GITIGNORE
           distill_model: "sonnet",
           synth_model: "opus",
           validator_model: "opus",
-          ultra_gate_tier: "--large",
+          ultra_gate_tier: "--high",
           parallelism: 4,
           seed_parallelism: 1,
           seed_delay_ms: 1500,

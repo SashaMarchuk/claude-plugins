@@ -12,7 +12,7 @@ user-invocable: false
 Present a clear, task-oriented help screen. If `$ARGUMENTS` names a command or a state, focus on that; otherwise show the full onboarding flow plus the command map. List ONLY commands that actually ship in this plugin. The reader is usually confused or blocked - lead them to the single next action.
 
 # Preflight: the `ultra` plugin must be installed
-antropic-chat-migrate runs its three machine-gates via `/ultra:run`. Before printing the guide, check whether the `ultra` skill is available in this session (it appears in the session's listed skills on Claude Code v2.1.110+, where it auto-installs via this plugin's `plugin.json` `dependencies`). If it is NOT available, Read `<plugin-root>/references/ultra-dep-preflight.md` and prepend its verbatim halt message to the help output - this catches a user who installed antropic-chat-migrate without `ultra` and came to `help` to find out why nothing runs. Otherwise this preflight is a no-op.
+antropic-chat-migrate runs its three machine-gates via the `ultra` skill. Before printing the guide, check whether the `ultra` skill is available in this session (it appears in the session's listed skills on Claude Code v2.1.110+, where it auto-installs via this plugin's `plugin.json` `dependencies`). If it is NOT available, Read `<plugin-root>/references/ultra-dep-preflight.md` and prepend its verbatim halt message to the help output - this catches a user who installed antropic-chat-migrate without `ultra` and came to `help` to find out why nothing runs. Otherwise this preflight is a no-op.
 
 # Invocation
   /antropic-chat-migrate:help [<command|state>]
@@ -128,12 +128,12 @@ Monitor + recover:
 - AUTO automation is confirmation-gated: you approve the page (G-AUTO-REOFFER) and log in yourself (G-LOGIN); then seeding and renaming are hands-free.
 
 ### Profile tiers (switch with `/antropic-chat-migrate:config <run> tier`)
-| Tier | /ultra gate | preflight | distill | synth | validator | suggested terminals |
+| Tier | Ultra gate level | preflight | distill | synth | validator | suggested terminals |
 |---|---|---|---|---|---|---|
-| small  | --small  | haiku | haiku  | sonnet | sonnet | 1-2 |
+| small  | --low    | haiku | haiku  | sonnet | sonnet | 1-2 |
 | medium | --medium | haiku | sonnet | sonnet | opus   | 2-3 |
-| large (default) | --large | haiku | sonnet | opus | opus | 4 |
-| xl     | --xl     | haiku | opus   | opus   | sonnet | 5-10 |
+| large (default) | --high | haiku | sonnet | opus | opus | 4 |
+| xl     | --xhigh  | haiku | opus   | opus   | sonnet | 5-10 |
 
 # Hard rules
 - List ONLY commands and steps that actually ship in this plugin. Never invent a command.

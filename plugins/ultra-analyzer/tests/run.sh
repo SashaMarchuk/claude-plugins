@@ -761,6 +761,47 @@ else
     "refusal block missing"
 fi
 
+# ------------------------------------------------------------------ ULTRA-098 (Ultra 2.0 caller contract)
+U_SKILL="$PLUGIN_DIR/../ultra/skills/ultra/SKILL.md"
+RUN_SKILL_U="$PLUGIN_DIR/skills/run/SKILL.md"
+if [[ -f "$U_SKILL" ]] && grep -q '^name: ultra$' "$U_SKILL"; then
+  report_pass "098: the called skill 'ultra' exists in the ultra plugin"
+else
+  report_fail "098: the called skill 'ultra' exists in the ultra plugin" "no skills/ultra/SKILL.md named ultra"
+fi
+U_RUN=$(fresh_run u098)
+u_tier=$(jq -r .profile.ultra_gate_tier "$U_RUN/state.json")
+if [[ "$u_tier" == "--high" ]]; then
+  report_pass "098: a new run stores a 2.0 level flag ($u_tier)"
+else
+  report_fail "098: a new run stores a 2.0 level flag" "got $u_tier"
+fi
+u_levels=$(grep -E '^ultra_gate_tier: ' "$PLUGIN_DIR/skills/set-profile/SKILL.md" | awk '{print $2}' | tr '\n' ' ')
+if [[ "$u_levels" == "--low --medium --high --xhigh " ]]; then
+  report_pass "098: profiles map to --low, --medium, --high, --xhigh"
+else
+  report_fail "098: profiles map to the 2.0 levels" "got: $u_levels"
+fi
+u_calls=$(grep -cE '^args: \$ULTRA_TIER --fresh --verdict --task=analyzer-gate[12]-' "$RUN_SKILL_U")
+if [[ "$u_calls" == 2 ]]; then
+  report_pass "098: both gate calls pass --fresh --verdict"
+else
+  report_fail "098: both gate calls pass --fresh --verdict" "found $u_calls"
+fi
+u_old=$(grep -nE -- '--(small|large|xl|extralarge)\b|Write (report )?to <RUN_PATH>/validation|/ultra:run' "$RUN_SKILL_U" "$PLUGIN_DIR/skills/set-profile/SKILL.md" "$PLUGIN_DIR/skills/help/SKILL.md" "$PLUGIN_DIR/bin/state.sh" || true)
+if [[ -z "$u_old" ]]; then
+  report_pass "098: no old tier flag, /ultra:run or 'Write report to' at a call site"
+else
+  report_fail "098: no old tier flag or 'Write report to' at a call site" "$u_old"
+fi
+if grep -qF 'the last line of Ultra'"'"'s answer is `Report: <path>`' "$RUN_SKILL_U" \
+   && grep -qF 'Copy that file to `<RUN_PATH>/validation/gate1-<timestamp>.md`' "$RUN_SKILL_U" \
+   && grep -qF 'the revise-list is the confirmed problems under the verdict line' "$RUN_SKILL_U"; then
+  report_pass "098/081: gates read the report path, copy the report, take the revise-list from the verdict block"
+else
+  report_fail "098/081: gate result reading" "report path / copy / revise-list text missing"
+fi
+
 # ------------------------------------------------------------------ Summary
 echo
 echo "=============================================================="

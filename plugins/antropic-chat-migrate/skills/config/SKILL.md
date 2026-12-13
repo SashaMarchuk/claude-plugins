@@ -57,10 +57,10 @@ Validate against the closed enum `{small, medium, large, xl}`; reject others wit
 
 | tier | preflight_model | distill_model | synth_model | validator_model | ultra_gate_tier | parallelism | seed_parallelism |
 |---|---|---|---|---|---|---|---|
-| small  | haiku | haiku  | sonnet | sonnet | --small  | 1-2 | 1 |
+| small  | haiku | haiku  | sonnet | sonnet | --low    | 1-2 | 1 |
 | medium | haiku | sonnet | sonnet | opus   | --medium | 2-3 | 1 |
-| large (default) | haiku | sonnet | opus | opus | --large | 4 | 1 |
-| xl     | haiku | opus   | opus   | sonnet | --xl     | 5-10 | 1 |
+| large (default) | haiku | sonnet | opus | opus | --high | 4 | 1 |
+| xl     | haiku | opus   | opus   | sonnet | --xhigh  | 5-10 | 1 |
 
 Cross-model rule (runtime-enforced by `verify`): `validator_model != distill_model`. The table satisfies it; if you ever edit the table re-verify it. `seed_parallelism` stays 1 in v0.1.0 regardless of tier (in-session serial apply). Write:
 ```bash

@@ -1,5 +1,10 @@
 # /ultra-analyzer changelog
 
+## 0.2.3 — gates call Ultra 2.0 (home#254)
+- Both gates call the `ultra` skill with a 2.0 level flag and `--fresh --verdict`. Profiles map small, medium, large, xl to `--low`, `--medium`, `--high`, `--xhigh`. Note: Ultra 2.0's `--medium` is a lighter set than 1.5's.
+- A gate reads the report path from the last line of Ultra's answer (`Report: <path>`), copies that report to `<run>/validation/gate<N>-<timestamp>.md` and reads its first line `Verdict: PASS` or `Verdict: FAIL`. Gate 2 takes its revise-list from the confirmed problems under the verdict line.
+- Runs started before this version keep their stored old tier flag; Ultra 2.x maps it with a notice. Needs Ultra 2.0.0.
+
 ## 0.2.2 — skills portable to every agent (home#234)
 - Skills name the plugin folder `<plugin-root>` (two folders above each `SKILL.md`) instead of the Claude-only plugin-root variable, so they read the same in Codex and other agents.
 - The `resume` skill folder is renamed `resume-run`, its documented name. `/ultra-analyzer:resume-run` is unchanged; `/ultra-analyzer:resume` keeps working through a new alias command.

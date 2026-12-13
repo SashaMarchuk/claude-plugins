@@ -28,7 +28,7 @@ caller has access to):
 1. **From the skill tool harness:** Is the skill named `ultra` in the current
    session's listed skills? If yes, proceed.
 2. **From the filesystem (hook or Bash context):**
-   - `test -d "${CLAUDE_PLUGIN_ROOT}/../ultra/skills/run"` — NB: this relies on
+   - `test -f "${CLAUDE_PLUGIN_ROOT}/../ultra/skills/ultra/SKILL.md"` — NB: this relies on
      the plugin cache layout; prefer (1).
 3. **From a probe invocation:** attempt `Skill: ultra ...`. If it returns
    "skill not found" or equivalent, treat as unavailable.

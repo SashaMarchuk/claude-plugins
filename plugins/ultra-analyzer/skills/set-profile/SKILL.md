@@ -28,7 +28,7 @@ Each tier declares downstream effects. Write them all into `state.profile` as a 
 ```json
 {
   "tier": "large",
-  "ultra_gate_tier": "--large",
+  "ultra_gate_tier": "--high",
   "worker_model": "sonnet",
   "worker_model_complexity_S": "haiku",
   "validator_model": "opus",
@@ -44,7 +44,7 @@ Each tier declares downstream effects. Write them all into `state.profile` as a 
 ### small
 ```
 tier: small
-ultra_gate_tier: --small
+ultra_gate_tier: --low
 worker_model: haiku (all complexities)
 validator_model: sonnet
 validator_model_complexity_S: sonnet
@@ -70,7 +70,7 @@ suggested_parallel_terminals: 2-3
 ### large (DEFAULT)
 ```
 tier: large
-ultra_gate_tier: --large
+ultra_gate_tier: --high
 worker_model: sonnet (M/L), haiku (S)
 validator_model: opus
 validator_model_complexity_S: sonnet
@@ -83,7 +83,7 @@ suggested_parallel_terminals: 3-5
 ### xl
 ```
 tier: xl
-ultra_gate_tier: --xl
+ultra_gate_tier: --xhigh
 worker_model: opus (M/L), sonnet (S)
 validator_model: sonnet
 validator_model_complexity_S: haiku

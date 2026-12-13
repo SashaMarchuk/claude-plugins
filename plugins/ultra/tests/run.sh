@@ -432,6 +432,13 @@ check "089: the plugin description says Ultra runs only when named and names no 
   printf "%s" "$0" | grep -qF "Runs only when named" && ! printf "%s" "$0" | grep -qiE "tier|--small|--xl|multi-terminal|wrap"' "$desc"
 check "README: no tiers, no multi-terminal, no wrapped skills" bash -c '! grep -qiE "tier|--small|--large|--xl|multi-terminal|wrapped" "$0" && grep -qF "runs only when you name it" "$0"' "$PLUGIN/README.md"
 
+# ============================================================ OpenCode live, confirmed vs documented (ULTRA-073, 093)
+check "073: documented behaviour is a dispute under Open points, not confirmed" has "$RP" "state as intended is not confirmed"
+check "093: OpenCode tips say run live, the general agent caveat and the exit-0 error" bash -c '
+  grep -qF "run live 14.12.2026" "$0" && grep -qF "The worker contract is the only read-only guard here" "$0" && grep -qF "\"Model is unavailable\" still exits 0" "$0" && grep -qF ".agents/skills/" "$0"' "$H/opencode.md"
+check "093: changelog marks OpenCode verified and Pi as needing a login" bash -c '
+  printf "%s" "$0" | grep -qE "^\| OpenCode 1\.19\.6 \| verified live 14\.12\.2026" && printf "%s" "$0" | grep -qE "^\| Pi [0-9.]+ \| not yet verified live: needs a provider login or an API key"' "$v20"
+
 # ============================================================ summary
 echo
 echo "=============================================================="

@@ -7,6 +7,7 @@
 - A sourced claim that names no mechanism, number or example is made specific or removed.
 - Every problem is one of two classes, each with its place and reason:
   - **confirmed**: someone ran the check or opened the source, and the problem is there;
+    behaviour that the request's own docs (README, spec, comments) state as intended is not confirmed: when those docs and a test or another source disagree, list it under `## Open points` as a dispute that names both sources;
   - **judgment call**: an opinion with its reason. It is never reported as a defect and never decides a verdict.
 - A flag needs a missing source, a failed check or an empty claim. Never flag wording alone.
 

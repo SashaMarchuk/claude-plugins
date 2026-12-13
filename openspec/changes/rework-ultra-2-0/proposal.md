@@ -33,7 +33,7 @@ None. Ultra had no spec before this change.
 - Saved custom flows and a configure-flow skill: change `add-ultra-saved-flows`, after the marketplace-base convention lands.
 - Agent team or swarm modes of single CLIs.
 - Resuming runs made by Ultra 1.x.
-- Any change outside Ultra's run folder.
+- Changing the project: Ultra writes only its run folder, temporary folders and its own settings.
 
 ## Impact
 

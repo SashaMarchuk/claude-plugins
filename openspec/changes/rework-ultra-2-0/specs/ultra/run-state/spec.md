@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: ULTRA-050 One folder per run
-Each run SHALL get its own new folder under `.planning/ultra/` in the project, named from the date, the time and a short slug (the caller's run name when given); when the folder already exists Ultra SHALL pick another name, so two runs never share a folder. Ultra SHALL test that it can write there before the first write, and when it cannot it SHALL use the folder the session started in and say so.
+Each run SHALL get its own new folder under `.planning/ultra/` in the project, named from the date, the time and a short slug (the caller's run name when given); when the folder already exists Ultra SHALL pick another name, so two runs never share a folder. Ultra SHALL test that it can write there before the first write, and when it cannot it SHALL use the folder the session started in and say so; when neither is writable it SHALL stop and say so.
 
 #### Scenario: Two runs at once
 - **WHEN** two runs with the same request start in one project within the same minute

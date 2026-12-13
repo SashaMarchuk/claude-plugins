@@ -1150,6 +1150,11 @@ assert_eq "home#231: a draft refusal records the reader's verdict" "draft (text 
   "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "nb-draft")] | last | .verdict' "$run/ledger.jsonl")"
 assert_eq "home#231: the ledger holds no box text" 0 "$(grep -c 'owner text' "$run/ledger.jsonl" || true)"
 assert_contains "home#231: the screen a refusal was judged on is kept" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)" "owner text"
+# A later refusal whose read kept no screen leaves no earlier screen as its evidence (PR #207 review).
+printf '\033c' >> "$(fout nb-draft)"
+rc=0; deliver nb-draft --text "run tests" >/dev/null 2>&1 || rc=$?
+assert_eq "home#231: the delivery over an unreadable screen is refused (exit 1)" 1 "$rc"
+assert_eq "home#231: no earlier screen is kept for that refusal" "" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)"
 # A draft that starts with "(" is still named by its kind only (PR #207 review).
 nb_case nb-paren 1 "a draft that starts with a bracket" "$(named9 ho-worker-nb-paren)" "$(rep9 $W9)" "(private words"
 assert_eq "home#231: a draft that starts with a bracket is named by its kind" "draft (text on the input line)" \
@@ -1182,6 +1187,18 @@ start st-redraw
 { printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$(fout st-redraw)"
 out=$(HO_FAKE_TERM_FIRST_SCREEN="$base/redraw.txt" HO_FAKE_TERM_FIRST_READS=1 deliver st-redraw --text "run tests" 2>&1) && rc=0 || rc=$?
 assert_eq "home#231: a screen caught mid-redraw is read again; delivered (exit 0)" "0" "$rc"
+# A whole box kept from earlier in a turn: empty, closed at once, its own status line, then more
+# output; the live named box below. Its busy mark is history. Text in it, or a busy mark right
+# above the live box, still holds the instruction.
+ST="  ⏵⏵ bypass permissions on · ? for shortcuts"
+st_case st-box 0 "an empty closed box kept from earlier in the turn" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "$ST" "The session wrote its result." "$(named9 ho-worker-st-box)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-box-busy 0 "that box's own busy status line is history" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "  ⏵⏵ bypass permissions on · esc to interrupt" "The session wrote its result." "$(named9 ho-worker-st-box-busy)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-box-text 1 "a closed box with text above the live box" "$(rep9 $W9)" "> owner text" "$(rep9 $W9)" " " "$ST" "The session wrote its result." "$(named9 ho-worker-st-box-text)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-glued 0 "a kept box whose closing rule has the status drawn into it, above a plain live box" "$(rep9 $W9)" "> " "──⏵⏵ bypass permissions on$(rep9 $((W9 - 26)))" "The session wrote its result." "$(rep9 $W9)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-short-rule 1 "an empty first line, a short typed rule, then the named frame copied in (PR #208 review)" "$(rep9 $W9)" "> " "───" "$(named9 ho-worker-st-short-rule)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-rule-text 1 "an empty first line, then a full-width rule with a person's text in it, then a copied box (PR #208 review)" "$(rep9 $W9)" "> " "──owner draft text$(rep9 $((W9 - 18)))" "$(named9 ho-worker-st-rule-text)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-empty-cont 1 "an empty first line with a text line under it above the live box" "$(rep9 $W9)" "> " "  owner text on the next line" "$(rep9 $W9)" " " "$(named9 ho-worker-st-empty-cont)" "$IC> " "$(rep9 $W9)" "$ST"
+st_case st-box-spin 1 "a busy mark right above the live box, under a kept box" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "$ST" "The session wrote its result." "· Working… (esc to interrupt)" "$(named9 ho-worker-st-box-spin)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-typed 1 "text, a typed plain rule and a bare prompt line in the box" "$(named9 ho-worker-st-typed)" "$IC> owner text" "$(rep9 $W9)" "> " "$(rep9 $W9)"
 st_case st-named 1 "text and the named rule typed right under it" "$(named9 ho-worker-st-named)" "$IC> owner text" "$(named9 ho-worker-st-named)" "> " "$(rep9 $W9)"
 assert_eq "home#231: a refusal for two input lines names that verdict" "draft (more than one input line on the screen)" \

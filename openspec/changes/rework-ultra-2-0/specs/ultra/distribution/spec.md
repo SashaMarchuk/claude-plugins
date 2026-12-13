@@ -8,7 +8,7 @@ Ultra SHALL ship as one skill named `ultra` that names no host-only variable or 
 - **THEN** the skill loads and finds its reference files without any host variable
 
 ### Requirement: ULTRA-091 Old command names keep working
-In CLIs that have commands, `ultra:run` and `ultra:resume` SHALL stay as thin aliases that call the `ultra` skill with the given arguments.
+In CLIs that have commands, `ultra:run` SHALL stay as a thin alias that calls the `ultra` skill with the given arguments, and `ultra:resume` SHALL call it with `--resume` followed by the given arguments.
 
 #### Scenario: Old slash command
 - **WHEN** a Claude Code user types `/ultra:run` with a request

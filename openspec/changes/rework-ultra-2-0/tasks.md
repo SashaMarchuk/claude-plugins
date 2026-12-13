@@ -1,8 +1,8 @@
 ## 0. Before build
 
-- [ ] 0.1 Plan validated in at least three independent passes (owner, D123)
+- [ ] 0.1 Plan validated in at least three independent passes (maintainer requirement)
 - [ ] 0.2 Spec merged to main; the marketplace-base move (PR #201) merged
-- [ ] 0.3 Owner access for live runs: Antigravity login, router top-up for OpenCode, Pi login
+- [ ] 0.3 Maintainer access for live runs: Antigravity login, router top-up for OpenCode, Pi login
 - [ ] 0.4 Build branch `ultra-2.0` from main
 
 ## 1. Build (slices on the build branch)

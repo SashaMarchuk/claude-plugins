@@ -38,5 +38,5 @@ None. Ultra had no spec before this change.
 ## Impact
 
 - `plugins/ultra/` rewritten (skill, references, tests, CHANGELOG); version 2.0.0.
-- `plugins/ultra-analyzer/` and `plugins/antropic-chat-migrate/`: new level flags and `--fresh`; patch versions.
+- `plugins/ultra-analyzer/` and `plugins/antropic-chat-migrate/` (named `claude-migrate` until #201 renames it): new level flags and `--fresh`; patch versions.
 - Depends on the marketplace-base move (PR #201) being merged first.

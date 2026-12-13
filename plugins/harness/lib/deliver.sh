@@ -560,7 +560,11 @@ EOF_PFX3
       st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
       sl=${P[C[c] + 1]}
       sl=${sl#"${sl%%[! ]*}"}
-      if [ -z "$st0" ] && case $sl in "$rc$rc"*) true ;; *) false ;; esac; then
+      sl=${sl%"${sl##*[! ]}"}
+      # The closing line starts and ends with rule characters and is as wide as the opening rule
+      # (PR #208 review: a rule of another width under an empty first line is text).
+      if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc") true ;; *) false ;; esac \
+        && [ "$(ho_deliver_cols "$sl")" = "$(ho_deliver_cols "$ctop")" ]; then
         stale=3
       else
         ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
@@ -833,6 +837,12 @@ ho_deliver_like_status() {
     m=$((m + 1))
   done
   return 1
+}
+
+# ho_deliver_cols <line>: the line's width in characters, leading and trailing blanks set
+# aside, in any locale (UTF-8 continuation bytes are not counted).
+ho_deliver_cols() {
+  printf '%s\n' "$1" | HO_SC_CONT=$(printf '[\200-\277]') LC_ALL=C awk '{ gsub(ENVIRON["HO_SC_CONT"], ""); gsub(/^ +| +$/, ""); print length($0) }'
 }
 
 # ho_deliver_rule <line> <rule-char>: 0 when the line is only rule characters (at least three)

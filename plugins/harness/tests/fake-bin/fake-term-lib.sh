@@ -45,6 +45,14 @@ EOF_FT_ENV
 ft_screen() {
   local f p=""
   f=$(ft_file "$1")
+  # HO_FAKE_TERM_FIRST_SCREEN=<file> HO_FAKE_TERM_FIRST_READS=<n>: the first n reads show that
+  # file (a screen caught mid-redraw, home#231), then the normal screen.
+  if [ -n "${HO_FAKE_TERM_FIRST_SCREEN:-}" ]; then
+    local fr
+    fr=$(cat "$f.first_reads" 2>/dev/null || echo 0)
+    printf '%s\n' "$((fr + 1))" > "$f.first_reads"
+    if [ "$fr" -lt "${HO_FAKE_TERM_FIRST_READS:-1}" ]; then cat "$HO_FAKE_TERM_FIRST_SCREEN"; return 0; fi
+  fi
   if [ -s "$f.in" ] && [ -n "$(tail -c 1 "$f.in" | tr -d '\n')" ]; then
     # HO_FAKE_TERM_NO_CLEAR=1: a runtime whose line editor ignores Ctrl-U.
     if [ "${HO_FAKE_TERM_NO_CLEAR:-}" = 1 ]; then

@@ -1190,8 +1190,19 @@ ho_session_deliver() {
   [ "$backend" != iterm2 ] || iterm=1
   mkdir -p "$HO_RUN_DIR/screen" 2>/dev/null && chmod 700 "$HO_RUN_DIR/screen" 2>/dev/null || true
   # The staging file is removed first, so only a screen this read judged is ever kept.
-  rm -f "$HO_RUN_DIR/screen/$name.deliver.txt"
-  screen=$(HO_DELIVER_KEEP="$HO_RUN_DIR/screen/$name.deliver.txt" ho_deliver_gate "$rec" "$profile")
+  # home#231: a terminal can show two frames for a moment while the runtime redraws (for example
+  # when background agents start), so a read that finds more than one input line or cannot read
+  # the screen is read again, at most HO_DELIVER_GATE_TRIES (3) times, before it refuses; nothing
+  # is typed until one read is clean.
+  local gtry=1
+  while :; do
+    rm -f "$HO_RUN_DIR/screen/$name.deliver.txt"
+    screen=$(HO_DELIVER_KEEP="$HO_RUN_DIR/screen/$name.deliver.txt" ho_deliver_gate "$rec" "$profile")
+    case $screen in "draft (more than one input line on the screen)" | unknown*) ;; *) break ;; esac
+    [ "$gtry" -lt "${HO_DELIVER_GATE_TRIES:-3}" ] || break
+    gtry=$((gtry + 1))
+    sleep "$delay"
+  done
   # home#231: a refusal keeps the screen it was judged on (<name>.refused.txt) and records the
   # reader's verdict. Only the reader's own fixed phrases go to the ledger; a verdict that can
   # carry screen text (a draft's box text, the last lines of an unknown screen) is named by its

@@ -1174,6 +1174,14 @@ st_case() { # <name> <expected-rc> <label> <lines...>
 st_case st-stale 0 "a stale start frame above the live named box" "$(named9 ho-worker-st-stale)" "> ⏵⏵ bypass permissions on · esc to interrupt ──" " " "The session finished its last step." "$(named9 ho-worker-st-stale)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-nostatus 1 "an unclosed frame whose text is not the status area" "$(named9 ho-worker-st-nostatus)" "> some words of the owner here" " " "The session finished its last step." "$(named9 ho-worker-st-nostatus)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-cont 1 "text, a continuation line, the named rule and a bare prompt line in the box (PR #202 review)" "$(named9 ho-worker-st-cont)" "$IC> owner text" "  more owner text" "$(named9 ho-worker-st-cont)" "> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
+# home#231: a screen caught mid-redraw (two frames) is read again before it refuses: the
+# instruction goes once a read shows one empty box. A screen that keeps two input lines is
+# still refused (the cases below).
+start st-redraw
+{ printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)" "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$base/redraw.txt"
+{ printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$(fout st-redraw)"
+out=$(HO_FAKE_TERM_FIRST_SCREEN="$base/redraw.txt" HO_FAKE_TERM_FIRST_READS=1 deliver st-redraw --text "run tests" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a screen caught mid-redraw is read again; delivered (exit 0)" "0" "$rc"
 st_case st-typed 1 "text, a typed plain rule and a bare prompt line in the box" "$(named9 ho-worker-st-typed)" "$IC> owner text" "$(rep9 $W9)" "> " "$(rep9 $W9)"
 st_case st-named 1 "text and the named rule typed right under it" "$(named9 ho-worker-st-named)" "$IC> owner text" "$(named9 ho-worker-st-named)" "> " "$(rep9 $W9)"
 assert_eq "home#231: a refusal for two input lines names that verdict" "draft (more than one input line on the screen)" \

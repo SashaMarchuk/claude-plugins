@@ -3,7 +3,7 @@
 ## 0.2.1 — gates call Ultra 2.0 (home#254)
 - The three machine gates call the `ultra` skill with a 2.0 level flag and `--fresh --verdict`. Tiers small, medium, large, xl map to `--low`, `--medium`, `--high`, `--xhigh`. Note: Ultra 2.0's `--medium` is a lighter set than 1.5's.
 - A gate reads the report path from the last line of Ultra's answer (`Report: <path>`), copies that report to `<run>/validation/gate<N>-<timestamp>.md` and reads its first line `Verdict: PASS` or `Verdict: FAIL`. Gate 2 takes its revise-list from the confirmed problems under the verdict line.
-- Runs started before this version keep their stored old tier flag; Ultra 2.x maps it with a notice. Needs Ultra 2.0.0.
+- Runs started before this version keep their stored old tier flag; Ultra 2.x maps it with a notice. Needs Ultra 2.x (2.0.0 or later): with Ultra 1.5 the gates do not get a verdict line and fail.
 
 ## 0.2.0 — renamed from claude-migrate; skills portable to every agent (home#234)
 - **The plugin is now `antropic-chat-migrate`.** Claude Code reserves plugin names that start with `claude-`, so `claude plugin validate --strict` refused the old name. Commands are now `/antropic-chat-migrate:<command>`; each command and skill works as before.

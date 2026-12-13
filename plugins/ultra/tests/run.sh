@@ -412,6 +412,26 @@ check "020: tips with a sub-agent tool say how to start a fresh context" bash -c
   for n in claude-code codex antigravity opencode; do grep -qiE "fresh context|never .fork" "$0/$n.md" || { echo "  $n"; exit 1; }; done' "$H"
 check "094: no team mode in the tips" bash -c '! grep -qiE "use (the )?(/swarm|/teamwork|team mode)" "$0"/*.md' "$H"
 
+# ============================================================ release text (ULTRA-089, 093, 095)
+
+CL="$PLUGIN/CHANGELOG.md"
+v20=$(awk '/^## 2\.0\.0/{f=1;next} /^## /{f=0} f' "$CL")
+check "095: the changelog has a 2.0.0 entry" test -n "$v20"
+check "095: every removed flag is mapped" bash -c '
+  for o in --small --medium --large --xl --extralarge --mode --terminal --agents --focus --ask=critical --ask=all --i-know-the-cost --task; do
+    printf "%s" "$0" | grep -qF -- "\`$o" || { echo "  not in the 2.0.0 table: $o"; exit 1; }; done' "$v20"
+check "095: execution gone, default medium, --medium lighter, 1.x not resumable" bash -c '
+  for t in "The execution phase is gone" "The default is now \`medium\`" "lighter set" "1.x runs cannot be resumed"; do
+    printf "%s" "$0" | grep -qF "$t" || { echo "  missing: $t"; exit 1; }; done' "$v20"
+check "095: hostile code means running the whole session in the CLI sandbox" bash -c 'printf "%s" "$0" | grep -qF "run the whole session inside your CLI" ' "$v20"
+check "093: one row per supported CLI, others listed as not verified" bash -c '
+  for c in "Claude Code" Codex Antigravity OpenCode Pi; do printf "%s" "$0" | grep -qE "^\| $c [0-9]" || { echo "  no row: $c"; exit 1; }; done
+  printf "%s" "$0" | grep -qE "^\| Copilot CLI.*\| not verified \|"' "$v20"
+desc=$(jq -r .description "$PLUGIN/plugin.src.json")
+check "089: the plugin description says Ultra runs only when named and names no tiers" bash -c '
+  printf "%s" "$0" | grep -qF "Runs only when named" && ! printf "%s" "$0" | grep -qiE "tier|--small|--xl|multi-terminal|wrap"' "$desc"
+check "README: no tiers, no multi-terminal, no wrapped skills" bash -c '! grep -qiE "tier|--small|--large|--xl|multi-terminal|wrapped" "$0" && grep -qF "runs only when you name it" "$0"' "$PLUGIN/README.md"
+
 # ============================================================ summary
 echo
 echo "=============================================================="

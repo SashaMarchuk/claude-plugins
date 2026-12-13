@@ -1,5 +1,54 @@
 # /ultra changelog
 
+## 2.0.0 — rewrite: analysis only, levels, modules, any CLI (home#254)
+
+**Breaking.** Ultra is rebuilt from about 1,400 lines to about 370. It now only analyses and checks, runs with no setup, and works in several CLIs.
+
+### What changed
+- **Analysis only.** The execution phase is gone, and so are `--mode` and task-type detection. Ultra writes only its run folder `.planning/ultra/<run>/`. When the answer implies work, the report ends with next steps; do that work yourself, or with another skill, after reading the report.
+- **Levels replace tiers.** `--low`, `--medium` (the default), `--high`, `--xhigh` (also `--extra-high`). The default is now `medium`, not `--large`. `--medium` is a lighter set than in 1.5: a council of 3, 2 blind validators and 1 devil's advocate.
+- **A run is a flow of modules:** council, blind validation and devil's advocate, in any order (`--flow=devil,council:3:fast,blind`). Debate starts only on real disagreement. The outside view (`--outside-view`) can only raise concerns. A fixed closing check verifies the report's key claims at their sources.
+- **Two model levels.** Strong is the session model. Fast is the CLI's own lighter tier or a lighter model of the same provider, or a saved choice (`models.fast.<cli>`). No model table.
+- **Settings:** module switches and the saved fast model live in the marketplace settings layers. Without a runtime for the resolver, Ultra uses the shipped defaults and says so.
+- **For callers:** `--verdict` starts the report with `Verdict: PASS` or `Verdict: FAIL`, and every answer that wrote a report ends with `Report: <absolute path>`.
+- **Resume from any CLI:** the state lives in files. `/ultra:resume [name]`, plus `--takeover` for a step that another session left running.
+- **To review hostile code** (someone else's branch, pull request or download), run the whole session inside your CLI's sandbox. Without a sandbox and without your yes, Ultra does not run that code's own commands, and it starts no headless worker in that checkout.
+
+### Removed flags and their replacements
+| 1.5 | 2.0 |
+|---|---|
+| `--small` | `--low` (mapped with a notice in 2.x) |
+| `--medium` | `--medium` (now a lighter set) |
+| `--large` | `--high` (mapped with a notice in 2.x) |
+| `--xl`, `--extralarge` | `--xhigh` (mapped with a notice in 2.x) |
+| `--mode=...` | none: Ultra only analyses; ignored with a notice |
+| `--terminal=N` | none: one session runs a run; resume from any CLI instead; ignored with a notice |
+| `--agents=N` | `--flow=module:count,...`; ignored with a notice |
+| `--focus=X` | write the focus into the request; ignored with a notice |
+| `--ask=critical`, `--ask=all` | `--ask` (show the plan, wait for a yes); ignored with a notice |
+| `--i-know-the-cost` | none: the plan line shows the agent count before any worker starts; ignored with a notice |
+| wrapped skill `/name` prefix | none: a leading `/name` is now part of the request; run the other skill yourself |
+| `--task=<name>` | kept, as the run name |
+| global lessons file `~/.claude/skills/ultra/global-lessons.md` | run notes inside each report |
+
+- **1.x runs cannot be resumed.** Finish or drop them before you update.
+
+### CLIs
+| CLI | Status | Independence mode | Models seen |
+|---|---|---|---|
+| Claude Code 2.1.346 | verified live 14.12.2026 | sub-agents (Agent tool, general-purpose) | strong = session model (Opus); fast = Haiku |
+| Codex 0.171.0 | verified live 14.12.2026 | sub-agents (`spawn_agent`, fresh context) | strong = session model (gpt-6.2-sol); fast varied by run: gpt-6-luna, gpt-6.1-terra, or the session model at low effort |
+| Antigravity 1.5.30 | not yet verified live | tips from help output and docs | - |
+| OpenCode 1.19.6 | not yet verified live | tips from help output | - |
+| Pi 0.74.2 | not yet verified live | tips from help output | - |
+| Copilot CLI, Gemini CLI, other Agent Skills agents | not verified | - | - |
+
+### Proven by text only
+These requirements have text tests but no live run: ULTRA-025 (empty worker restarted once), ULTRA-032 (`xhigh` size), ULTRA-056 (choose among several unfinished runs), ULTRA-092 (the content of one tips file).
+
+### Migration
+`/plugin marketplace update sashamarchuk-plugins`, then `/plugin update ultra`. `/ultra:run` and `/ultra:resume` keep working. `ultra-analyzer` 0.2.3 and `antropic-chat-migrate` 0.2.1 call the new flags; update them together with Ultra.
+
 ## 1.5.1 — portable wording (home#234)
 - One example path in the skill names `<plugin-root>` instead of the Claude-only plugin-root variable. No behaviour change.
 

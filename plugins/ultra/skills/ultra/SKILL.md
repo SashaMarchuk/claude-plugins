@@ -82,7 +82,7 @@ Two internal model levels, fast and strong. Users see only the level names; fast
 
 - **Strong** is the session model. Never pick a stronger or costlier model on your own. When the session model is the CLI's light tier, the plan line says so.
 - **Fast**: choose the independence mode first, then take the first of these that works in that mode:
-  1. the saved setting `models.fast.<cli>`, where `<cli>` is the short name of the CLI you run in;
+  1. the saved setting `models.fast.<cli>`, where `<cli>` is the short name of the CLI you run in, one of the keys under `models.fast` in `<skill-dir>/_mb/config.schema.json`;
   2. the CLI's own lighter tier (a `haiku`- or `flash`-type alias);
   3. a lighter model of the session's own provider from the model list you can see, described as smaller, faster or cheaper (names with `mini`, `lite` or `flash` are hints); never one that costs more or comes from another provider;
   4. the session model.

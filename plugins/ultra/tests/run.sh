@@ -143,6 +143,11 @@ check "011: inline flow syntax and the valid module names" \
 check "012: neither blind nor devil left stops the run" has "$SKILL" 'neither `blind` nor `devil` left'
 check "017: fixed frame brief first, closing check and report last" has "$SKILL" "Nothing moves or removes the brief, the closing check or the report"
 
+check "001: analysis only, no execution phase or mode" bash -c 'grep -qF "**Analysis only.**" "$0" && grep -qF "When the answer implies work, the report ends with the next steps and Ultra stops" "$0" && ! grep -qiE "execution phase|execute the (plan|task)" "$0"' "$SKILL"
+check "040: fast and strong are internal, never level names" has "$SKILL" "Users see only the level names; fast and strong appear only per step"
+check "043: model names are hints only" has "$SKILL" "Model names in this skill are hints, never the only way to resolve a level"
+check "044: the saved key is one of the schema's models.fast keys" bash -c 'grep -qF "one of the keys under \`models.fast\` in \`<skill-dir>/_mb/config.schema.json\`" "$0" && [ "$(jq -r ".properties.models.properties.fast.properties | keys | length" "$1")" -ge 5 ]' "$SKILL" "$PLUGIN/config.schema.json"
+
 # ============================================================ flags (ULTRA-059, 062, 096, 097)
 
 for m in "--small:--low" "--large:--high" "--xl:--xhigh" "--extralarge:--xhigh"; do
@@ -208,6 +213,7 @@ check "038: a worker that cannot write returns complete findings" bash -c 'print
 check "037: checks only read or test; no installs, formatters, commits, sends" bash -c 'printf "%s" "$0" | grep -qF "Never installs, formatters, migrations, commits, pushes or sends"' "$contract"
 check "039: untrusted code: no own commands without a sandbox or a yes" bash -c 'printf "%s" "$0" | grep -qF "sandbox without network and secrets or the user said yes"' "$contract"
 check "039: no headless workers in an untrusted checkout, drop to one context" has "$W" "start no headless process in that checkout"
+check "022: a worker brief holds no output of its step's other workers" has "$W" "A worker's brief holds no output of other workers of the same step"
 check "020: no fork or history-inheriting start" has "$W" "Never a fork or any start that inherits your history"
 check "020: never hand the flow to one sub-agent" has "$W" "Never hand the whole flow to one sub-agent"
 check "021: workers of a step start in one turn" has "$W" "Start all workers of a step in one turn"

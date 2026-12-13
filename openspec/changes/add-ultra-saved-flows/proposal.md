@@ -1,0 +1,27 @@
+## Why
+
+The owner wants users and projects to save their own flows under a code name and reuse them, and wants a separate "configure flow" command in the marketplace, different from plain configuration, added to the marketplace first and then used by Ultra.
+
+## What Changes
+
+- Saved flows at user or project level, under names that must not clash.
+- A configure-flow skill for Ultra that creates, shows and removes saved flows.
+- Depends on a marketplace-base convention for optional per-plugin configure-flow skills.
+
+## Capabilities
+
+### New Capabilities
+None.
+
+### Modified Capabilities
+- `ultra/flows`: saved custom flows (added requirements only).
+
+## Non-goals
+
+- Flows shared between plugins.
+- Any change to the built-in levels.
+
+## Impact
+
+- `plugins/ultra/`: `config.defaults.json`, one more skill; minor version.
+- Waits for `rework-ultra-2-0` and the marketplace-base convention.

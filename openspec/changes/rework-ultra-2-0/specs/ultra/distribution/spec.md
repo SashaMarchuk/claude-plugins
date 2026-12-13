@@ -1,0 +1,71 @@
+## ADDED Requirements
+
+### Requirement: ULTRA-090 One portable skill
+Ultra SHALL ship as one skill named `ultra` that names no host-only variable or absolute home path, and that refers to its own files relative to the skill folder.
+
+#### Scenario: Install in a CLI that reads Agent Skills
+- **WHEN** Ultra is installed in a CLI that reads Agent Skills
+- **THEN** the skill loads and finds its reference files without any host variable
+
+### Requirement: ULTRA-091 Old command names keep working
+In CLIs that have commands, `ultra:run` and `ultra:resume` SHALL stay as thin aliases that call the `ultra` skill with the given arguments.
+
+#### Scenario: Old slash command
+- **WHEN** a Claude Code user types `/ultra:run` with a request
+- **THEN** the `ultra` skill runs that request
+
+### Requirement: ULTRA-092 Per-CLI tips load on demand
+Tips for one CLI SHALL live in `references/hosts/<cli>.md` and SHALL be read only when the skill runs in that CLI.
+
+#### Scenario: Codex run
+- **WHEN** Ultra runs in Codex
+- **THEN** it reads the Codex tips file and no other CLI's tips file
+
+### Requirement: ULTRA-093 Supported CLIs verified live
+Ultra SHALL support Claude Code, Codex, Antigravity, Pi and OpenCode, and the release SHALL state for each CLI whether a real local run was verified and in which independence mode.
+
+#### Scenario: Release notes
+- **WHEN** 2.0.0 is released
+- **THEN** the changelog lists each of the five CLIs with its verified independence mode, or says it was not verified live
+
+### Requirement: ULTRA-094 No team mode dependency
+Ultra SHALL NOT depend on any CLI's team or swarm mode, and SHALL keep validators unable to message each other.
+
+#### Scenario: Team mode available
+- **WHEN** a CLI offers an experimental team mode
+- **THEN** Ultra still starts its workers as independent agents
+
+### Requirement: ULTRA-095 Version 2.0.0 with a migration note
+The release SHALL be 2.0.0, and its changelog SHALL list every removed flag with its replacement, state that execution is gone and what to do instead, and state that 1.x runs cannot be resumed.
+
+#### Scenario: Reader upgrading from 1.5
+- **WHEN** a 1.5 user reads the 2.0.0 changelog
+- **THEN** it maps each removed flag to its replacement
+
+### Requirement: ULTRA-096 Old tier flags mapped for one release
+For the 2.x line until the next major release, Ultra SHALL accept `--small`, `--large` and `--xl` (and `--extralarge`), map them to low, high and xhigh, and print a one-line notice.
+
+#### Scenario: Old large flag
+- **WHEN** a caller passes `--large`
+- **THEN** Ultra runs the high level and prints that `--large` is now `--high`
+
+### Requirement: ULTRA-097 Other removed flags stop with a hint
+A call with `--task`, `--terminal`, `--agents`, `--focus`, `--mode`, `--ask=critical`, `--ask=all`, `--i-know-the-cost` or a wrapped skill SHALL stop before any worker starts and SHALL name the replacement.
+
+#### Scenario: Terminal flag
+- **WHEN** a call carries `--terminal=2`
+- **THEN** Ultra starts no worker and explains that runs resume from files instead
+
+### Requirement: ULTRA-098 Callers in this repo updated in the same release
+`ultra-analyzer` and `antropic-chat-migrate` SHALL call Ultra with the new level flags and `--fresh` in the same release, and a test SHALL check that the skill name they call exists in the Ultra plugin.
+
+#### Scenario: Analyzer gate
+- **WHEN** `ultra-analyzer` runs a gate after the release
+- **THEN** it calls the `ultra` skill with a new level flag and `--fresh`
+
+### Requirement: ULTRA-099 No vendor names in skill text
+Skill text and comments SHALL NOT name a vendor or a single CLI as a requirement, except model names given as hints and the per-CLI tips files.
+
+#### Scenario: Skill review
+- **WHEN** the skill files outside `references/hosts/` are searched for CLI or vendor names
+- **THEN** only model-name hints are found

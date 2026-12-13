@@ -299,3 +299,12 @@ printf 'Wrote %s\nThinking (esc to interrupt)\n%s\n\033[39m> \n%s\n' "$lnk" "$ru
 rc=0; out=$("$h" session "$run" close o7 2>&1) || rc=$?
 assert_eq "H-135: a link above a busy session: the close types nothing (exit 1)" "1 " "$rc $(typed_into o7)"
 assert_contains "H-135: the refusal says the session is busy" "$out" "busy"
+
+# home#231 (PR #207 review): a close whose read cannot judge the screen keeps nothing, so an
+# earlier close's screen is never shown as its evidence.
+launch e1 >/dev/null; shown e1
+printf 'stale evidence\n' > "$run/screen/e1.close-judged.txt"
+printf '\033c' >> "$(fout e1)"
+rc=0; "$h" session "$run" close e1 >/dev/null 2>&1 || rc=$?
+assert_eq "home#231: the close over an unreadable screen is held (exit 1)" 1 "$rc"
+assert_eq "home#231: an unreadable close leaves no earlier screen as its evidence" "" "$(cat "$run/screen/e1.close-judged.txt" 2>/dev/null)"

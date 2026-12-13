@@ -1921,14 +1921,19 @@ ho_session_close_keep() {
   n=$(jq -r '.name // ""' "$1" 2>/dev/null) || return 0
   case $n in '' | */* | .*) return 0 ;; esac
   { mkdir -p "$HO_RUN_DIR/screen" && chmod 700 "$HO_RUN_DIR/screen"; } 2>/dev/null || return 0
+  # A read that cannot judge the screen writes nothing: an earlier close's screen is cleared
+  # first, so it is never shown as this close's evidence (PR #207 review).
+  rm -f "$HO_RUN_DIR/screen/$n.close-judged.txt" "$HO_RUN_DIR/screen/$n.close-judged.txt.next"
   printf '%s\n' "$HO_RUN_DIR/screen/$n.close-judged.txt"
 }
 
 # ho_session_close_kept <keep> <deciding>: a later read decided the close, so its screen (kept
-# beside, <keep>.next) becomes the kept one; otherwise that read's screen is dropped.
+# beside, <keep>.next) becomes the kept one, or none when it kept none; otherwise that read's
+# screen is dropped.
 ho_session_close_kept() {
   [ -n "$1" ] || return 0
-  if [ "$2" = 1 ]; then mv -f "$1.next" "$1" 2>/dev/null || true; else rm -f "$1.next"; fi
+  # A deciding read that kept no screen leaves none: the first read's screen is not its evidence.
+  if [ "$2" = 1 ]; then mv -f "$1.next" "$1" 2>/dev/null || rm -f "$1"; else rm -f "$1.next"; fi
 }
 
 ho_session_close_gate() {

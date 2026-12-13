@@ -155,7 +155,7 @@ Every run SHALL start with the brief and end with the outside view (when on), th
 - **THEN** the brief still comes first and the closing check still runs before the report
 
 ### Requirement: ULTRA-065 A flow never exceeds the extra high size
-Ultra SHALL refuse any flow, inline or saved, whose steps add up to more workers than the `xhigh` level (12, not counting debates), and SHALL name the count it found.
+Ultra SHALL refuse any flow, inline, saved or stored in a run it resumes, whose steps add up to more workers than the `xhigh` level (12, not counting debates), and SHALL name the count it found.
 
 #### Scenario: Oversized project flow
 - **WHEN** a committed project flow asks for a council of 40

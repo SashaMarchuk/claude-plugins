@@ -19,9 +19,9 @@ Take the first mode that works. When a mode's start command fails with a usage e
 ## Starting a step
 
 - You run the flow yourself. Never hand the whole flow to one sub-agent, and never write a worker's part yourself while you claim independence.
-- Start all workers of a step in one turn when the CLI allows it.
+- Start all workers of a step in one turn when the CLI allows it. Never start the next step's workers in that turn: a step starts only after the one before it is marked `done`.
 - A worker's brief holds no output of other workers of the same step.
-- Before each start, write `<worker>.prompt.md` in the step folder: first the line `Model level: <fast|strong>; model argument: <as passed, or "session model">`, then the prompt exactly as sent. In one-context mode it holds the role brief.
+- Before each start, write `<worker>.prompt.md` in the step folder: first the line `Model level: <fast|strong>; model argument: <as passed, or "session model">; effort: <as passed, or "session effort">`, then the prompt exactly as sent. Write prompt files with your file-write tool or a quoted heredoc (`<<'EOF'`), never through shell interpolation: a backtick or `$` in the brief must not run. In one-context mode it holds the role brief.
 - Every brief ends with the worker contract below, word for word, with `<path>` filled in as the full (absolute) path of that worker's file in the run folder.
 
 ## Worker contract

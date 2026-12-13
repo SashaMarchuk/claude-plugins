@@ -41,4 +41,4 @@ With `--verdict`, the report's first line is exactly `Verdict: FAIL` when a conf
 
 ## The answer
 
-Show the answer in a few lines (with `--verdict`, start with the verdict line). The report stays in the run folder. The last line of every answer is `Report: <full path of report.md>`.
+Show the answer in a few lines (with `--verdict`, start with the verdict line). The report stays in the run folder. The last line of the answer is exactly `Report: <absolute path of report.md>`, as plain text: never a markdown link or a code span. A refusal or an early stop that writes no report has no `Report:` line.

@@ -10,4 +10,5 @@ Checked with codex-cli 0.171.0 (flags read from `exec --help`; sub-agent start n
   `codex exec -s read-only -m <model> --ephemeral -C <project root> -o <worker file> - < <prompt file>`
   `-s read-only` is required: without it the user's own sandbox setting applies. A read-only worker cannot even make a temp folder, so its run checks become "read, not run"; you re-run the key checks in the closing check.
 - Writes: Codex can write only under the folder it started in. Started in a subfolder, the project's `.planning/ultra/` may not be writable; the writability test then picks the session folder.
-- Asking the user: only in an interactive session with an ask tool; `codex exec` has none.
+- `codex exec` (non-interactive) means no user is present: never ask and never wait for a yes. `--ask` is ignored with its notice, and a resume that finds a step marked running stops with the `--takeover` message unless the call has `--takeover`.
+- Fast model: record in the prompt file the model and the `reasoning_effort` you actually passed.

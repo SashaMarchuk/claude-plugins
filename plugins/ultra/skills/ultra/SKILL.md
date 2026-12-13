@@ -35,7 +35,7 @@ Ultra answers one question with several independent agents and reports only what
 
 - **Analysis only.** Ultra writes only its run folder, temporary folders and, when the user answers a setup question, its own settings. Build and test output of allowed checks is the only other trace. It never edits project files, installs, commits, pushes or sends. When the answer implies work, the report ends with the next steps and Ultra stops.
 - **You are the parent.** The agent running this skill runs the flow itself, starts every worker, merges their work and is the only writer of the state file.
-- **A user is present** only when the request came in a person's own message and you have a tool to ask that person and wait for the answer. A call from another skill, agent or script, or a non-interactive mode, means no user is present; in doubt, no user is present. With no user present, never ask: take the safe default and name it in the report.
+- **A user is present** only when the request came in a person's own message and you have a tool to ask that person and wait for the answer. A call from another skill, agent or script means no user is present. A non-interactive run (a print or exec mode, a headless process) never counts as a user present, even when the request reads like a person's message. In doubt, no user is present. With no user present, never ask: take the safe default and name it in the report.
 - **No setup.** With no flags and no settings, run the `medium` level and ask nothing first (the one exception is under Models).
 
 ## 1. Read the call
@@ -97,14 +97,14 @@ Two internal model levels, fast and strong. Users see only the level names; fast
 2. Name the CLI and choose the independence mode ([workers](references/workers.md)).
 3. Write `brief.md` under three headings: `Question` (the request), `Success criteria`, and `Base facts` you checked yourself, each with its source.
 4. Write `state.json` with the resolved plan.
-5. Print one plan line: the level as a word (low, medium, high, extra high) or the flow, the CLI and independence mode, the modules in order with count and fast or strong, the number of agents, what each model level resolved to, and the modules off by settings. For example:
+5. Print the plan as visible output text, never only in your reasoning: one literal line that starts with `Ultra plan:`, before the first worker starts, with any notices from section 1 on the lines above it. The line holds the level as a word (low, medium, high, extra high) or the flow, the CLI and independence mode, the modules in order with count and fast or strong, the number of agents, what each model level resolved to, and the modules off by settings. For example:
    `Ultra plan: medium | <cli>, sub-agents | council 3 fast, blind 2 strong, devil 1 strong, debate auto | 6 agents | fast = <model as passed>, strong = session model | off by settings: none`
 6. With `--ask` and a user present, show the plan and start no worker before a yes. Otherwise start at once, and ask during the run only when you cannot go on without the user.
 
 ## 5. Run the flow
 
-Run the steps in the flow's order. Start and check workers as in [workers](references/workers.md); run each module as in [modules](references/modules.md). After each step, update `position.md` (what is agreed, what is disputed, what changed and why) and the step's status in `state.json`; start a debate when the step left a disputed point.
+Run the steps in the flow's order, one step at a time: start the workers of a step only after the step before it is marked `done` in `state.json`. Blind validation is a step like any other and waits its turn. Start and check workers as in [workers](references/workers.md); run each module as in [modules](references/modules.md). After each step, update `position.md` (what is agreed, what is disputed, what changed and why) and the step's status in `state.json`; start a debate when the step left a disputed point.
 
 ## 6. Close
 
-Run the outside view when it is on, then the closing check, then write `report.md` in the run folder, as in [evidence and report](references/report.md). End every answer with the line `Report: <full path of report.md>`.
+Run the outside view when it is on, then the closing check, then write `report.md` in the run folder, as in [evidence and report](references/report.md). When a report was written, the last line of the answer is exactly `Report: <absolute path of report.md>`, as plain text: never a link or a code span. A refusal or an early stop that writes no report ends with no `Report:` line.

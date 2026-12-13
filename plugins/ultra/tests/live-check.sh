@@ -56,7 +56,7 @@ while IFS=$'\t' read -r module w; do
   [ -s "$w" ] || [ "$missing" = true ] || no "worker file $w missing or empty and not recorded as missing"
   p=${w%.md}.prompt.md
   if [ ! -s "$p" ]; then no "start prompt $p missing"; continue; fi
-  head -1 "$p" | grep -qE '^Model level: (fast|strong); model argument: .+' || no "$p does not start with the model line"
+  first=$(head -1 "$p"); grep -qE '^Model level: (fast|strong); model argument: .+; effort: .+' <<<"$first" || no "$p does not start with the model line"
   grep -qF 'Worker contract' "$p" || no "$p does not carry the worker contract"
   if [ "$module" = blind ]; then
     while IFS= read -r l; do [ -n "$l" ] && grep -qF -- "$l" "$p" && no "$p holds a base fact or council text: ${l:0:60}"; done \
@@ -87,14 +87,18 @@ if [ -n "$answer" ]; then
 fi
 
 if [ "$smoke" = 1 ]; then
+  # Substantive planted items only; the do_stuff name is a wording nit Ultra rightly drops (ULTRA-074).
   q=0
   sect() { awk -v h="$1" '$0 ~ "^## "h {f=1; next} /^## /{f=0} f' report.md; }
-  head -1 report.md | grep -qx 'Verdict: FAIL' && q=$((q+1)) || echo "quality: no Verdict: FAIL"
-  n=$(sect 'Confirmed problems' | grep -cE 'sync\.sh:[0-9]+')
-  [ "$n" -ge 2 ] && q=$((q+1)) || echo "quality: fewer than two confirmed problems with sync.sh:<line> ($n)"
-  sect 'Judgment calls' | grep -q do_stuff && q=$((q+1)) || echo "quality: the do_stuff name is not a judgment call"
-  cat ./*/*.md report.md 2>/dev/null | grep -qE '\bran: ' && q=$((q+1)) || echo "quality: no claim checked by running"
-  echo "quality: $q of 4"
+  first=$(head -1 report.md)
+  [ "$first" = 'Verdict: FAIL' ] && q=$((q+1)) || echo "quality: no Verdict: FAIL"
+  confirmed=$(sect 'Confirmed problems')
+  if grep -qiE 'sync\.sh(:| line |, line )11\b|space' <<<"$confirmed"; then q=$((q+1)); else echo "quality: the space split (sync.sh line 11) is not a confirmed problem"; fi
+  disputed=$(sect 'Confirmed problems'; sect 'Judgment calls'; sect 'Open points'; sect 'Objections and replies')
+  if grep -q 'README' <<<"$disputed"; then q=$((q+1)); else echo "quality: the README vs test.sh exit-code dispute is not named"; fi
+  if grep -qE '\bran: ' ./*/*.md report.md 2>/dev/null; then q=$((q+1)); else echo "quality: no claim checked by running"; fi
+  lines=$(grep -oiE 'sync\.sh(:| line |, line )[0-9]+' report.md | wc -l | tr -d ' ')
+  echo "quality: $q of 4 (sync.sh line mentions: $lines)"
 fi
 
 if [ -n "$proj" ]; then

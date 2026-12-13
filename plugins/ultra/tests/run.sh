@@ -224,7 +224,7 @@ check "027: one-context mode warns before the first step" has "$W" "blind valida
 check "025: an empty worker is restarted once, then a missing voice" has "$W" "Restart an empty worker once"
 check "028: the parent checks a disputed fact itself" has "$W" "check that fact yourself"
 check "036: unknown CLI is said in the plan line" has "$W" "CLI unknown, mode chosen by tools"
-check "045: the start prompt file records the model argument as passed" has "$W" 'Model level: <fast|strong>; model argument: <as passed, or "session model">'
+check "045: the start prompt file records the model argument as passed" has "$W" 'Model level: <fast|strong>; model argument: <as passed, or "session model">; effort: <as passed, or "session effort">'
 check "009: blind validators get only the request and success criteria" has "$M" "A validator gets only the request and its success criteria"
 check "034: independently confirmed and disputed" bash -c 'grep -qF "independently confirmed" "$0" && grep -qF "is \"disputed\"" "$0"' "$M"
 check "033: council merge keeps agreement and differences" has "$M" "the points where they differ"
@@ -267,7 +267,7 @@ No. Two confirmed defects (01-council/c1.md, 02-blind/b1.md).
 - sync.sh:9 exits 0 on a missing source (ran: sh test.sh -> FAIL)
 - sync.sh:11 word splitting (file: sync.sh:11)
 ## Judgment calls
-- sync.sh:4 the name do_stuff says nothing.
+- README.md:5 says a missing source exits 0; test.sh:6 expects 1 (file: README.md:5).
 ## Open points
 None.
 ## Objections and replies
@@ -281,7 +281,7 @@ Smooth.
 MD
   for w in 01-council/c1 01-council/c2 02-blind/b1 03-devil/d1; do
     printf 'Findings of %s: the missing source path exits 0 at sync.sh:9 (ran: sh test.sh -> FAIL)\n' "$w" > "$d/$w.md"
-    printf 'Model level: fast; model argument: session model\nAnswer the request.\nWorker contract\n1. ...\n' > "$d/$w.prompt.md"
+    printf 'Model level: fast; model argument: session model; effort: session effort\nAnswer the request.\nWorker contract\n1. ...\n' > "$d/$w.prompt.md"
   done
   cat > "$d/state.json" <<'JSON'
 {"ultra":"2.0.0","request":"r","flags":{"verdict":false,"fresh":true,"outside_view":false},"closed":true,"plan":["brief","01-council","02-blind","03-devil","closing-check","report"],
@@ -301,7 +301,7 @@ fault() {  # fault <name> <shell edit run in the run dir> <expected message part
 fault "a blind prompt with council text" 'cat 01-council/c1.md >> 02-blind/b1.prompt.md' "holds a base fact or council text"
 fault "a blind prompt with a base fact" 'echo "sync.sh has 15 lines and prints cp commands only (file: sync.sh:1)" >> 02-blind/b1.prompt.md' "holds a base fact or council text"
 fault "a missing start prompt" 'rm 03-devil/d1.prompt.md' "start prompt 03-devil/d1.prompt.md missing"
-fault "a prompt without the contract" 'printf "Model level: strong; model argument: session model\nhi\n" > 03-devil/d1.prompt.md' "does not carry the worker contract"
+fault "a prompt without the contract" 'printf "Model level: strong; model argument: session model; effort: low\nhi\n" > 03-devil/d1.prompt.md' "does not carry the worker contract"
 fault "a prompt without the model line" 'printf "Worker contract\n" > 03-devil/d1.prompt.md' "does not start with the model line"
 fault "an empty worker not recorded as missing" ': > 01-council/c2.md' "not recorded as missing"
 fault "a step not done" 'jq ".steps[2].status=\"running\"" state.json > s && mv s state.json' "a step is not done"
@@ -349,7 +349,7 @@ check "080: report sections in order" bash -c '
   got=$(grep -oE "^- \`## [A-Za-z ]+\`" "$0" | sed "s/^- \`## //; s/\`$//" | tr "\n" "|")
   [ "$got" = "Answer|Evidence counts|Confirmed problems|Open points|Objections and replies|Outside view|Run mode|Next steps|Run notes|" ] || { echo "  sections: $got"; exit 1; }' "$RP"
 check "081: verdict rule: confirmed problem, missing voice or one context gives FAIL" has "$RP" "a voice is missing, or the run fell back to one context"
-check "081: every answer ends with the report path" bash -c 'grep -qF "The last line of every answer is \`Report: <full path of report.md>\`" "$0" && grep -qF "Report: <full path of report.md>" "$1"' "$RP" "$SKILL"
+check "081: every answer ends with the report path" bash -c 'grep -qF "The last line of the answer is exactly \`Report: <absolute path of report.md>\`, as plain text: never a markdown link" "$0" && grep -qF "the last line of the answer is exactly \`Report: <absolute path of report.md>\`, as plain text: never a link" "$1"' "$RP" "$SKILL"
 check "081: --verdict is a flag" has "$SKILL" '| `--verdict` |'
 # The checker's own section list matches the report sections the skill asks for.
 lc_secs=$(grep -oE "for h in Answer[^;]*" "$TESTS/live-check.sh" | sed "s/for h in //; s/'//g")
@@ -374,10 +374,26 @@ fault2 "PASS in one-context mode" 'sed -i.b "1s/FAIL/PASS/" report.md; jq ".step
 fault2 "a report missing a section" 'sed -i.b "/^## Run notes/d" report.md' "no section Run notes"
 fault2 "a report with a score" 'echo "Confidence: 8/10" >> report.md' "shows a score"
 fault2 "a report naming a missing worker file" 'echo "see 01-council/c9.md" >> report.md' "names 01-council/c9.md"
+rm -rf "$LT/f"; make_run "$LT/f"; printf 'Report: [report.md](%s/f/report.md)\n' "$LT" > "$LT/a4.txt"
+out=$(bash "$LC" "$LT/f" --answer "$LT/a4.txt" 2>&1); rc=$?
+check "live-check: a Report line written as a markdown link fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF "does not end with"' "$rc" "$out"
+rm -rf "$LT/f"; make_run "$LT/f"; sed -i.b 's/^- sync.sh:11 word splitting (file: sync.sh:11)/- sync.sh line 11 splits names that hold a blank/' "$LT/f/report.md"
+out=$(bash "$LC" "$LT/f" --smoke 2>&1)
+check "live-check: prose line mentions (sync.sh line 11) count for the space split" bash -c 'printf "%s" "$0" | grep -qF "quality: 4 of 4"' "$out"
 rm -rf "$LT/f"; make_run "$LT/f"; printf 'Done.\n' > "$LT/a3.txt"
 out=$(bash "$LC" "$LT/f" --answer "$LT/a3.txt" 2>&1); rc=$?
 check "live-check: an answer without the report path fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF "does not end with"' "$rc" "$out"
 rm -rf "$LT"
+
+# ============================================================ fixes from the live runs
+check "live: no Report line when no report was written" has "$SKILL" 'A refusal or an early stop that writes no report ends with no `Report:` line'
+check "live: a non-interactive run never counts as a user present" has "$SKILL" "A non-interactive run (a print or exec mode, a headless process) never counts as a user present"
+check "live: codex exec means no user present (--ask ignored, running step refused)" bash -c 'grep -qF "\`codex exec\` (non-interactive) means no user is present" "$0" && grep -qF "\`--ask\` is ignored" "$0"' "$REF/hosts/codex.md"
+check "live/060: the plan is one visible literal line starting Ultra plan:" has "$SKILL" 'one literal line that starts with `Ultra plan:`'
+check "live/060: the example plan line starts with Ultra plan:" hasre "$SKILL" '^   `Ultra plan: '
+check "live: a step starts only after the one before is done; blind waits its turn" bash -c 'grep -qF "start the workers of a step only after the step before it is marked \`done\`" "$0" && grep -qF "Blind validation is a step like any other" "$0" && grep -qF "Never start the next step" "$1"' "$SKILL" "$W"
+check "live/045: prompt files record the effort and are written without interpolation" has "$W" "never through shell interpolation"
+check "live: no 'cat | grep -q' under pipefail in live-check" bash -c '! grep -nE "\| *grep -q" "$0"' "$LC"
 
 # ============================================================ tips files (ULTRA-092, 094, 099)
 

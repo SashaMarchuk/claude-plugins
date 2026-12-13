@@ -446,6 +446,9 @@ ho_deliver_screen() {
   [ -z "$lnk" ] || cap=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s$(printf '\001')$lnk$(printf '\001\001')g")
   plain=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s|$csi||g")
   case $plain in *"$esc"*) echo "unknown the screen holds escape codes that cannot be read"; return 0 ;; esac
+  # home#231: the screen this read judged, kept for the caller that asked (HO_DELIVER_KEEP), so a
+  # refusal can be checked later; the run's screen folder holds the session's captures already.
+  [ -z "${HO_DELIVER_KEEP-}" ] || (umask 077 && printf '%s\n' "$plain" > "$HO_DELIVER_KEEP") 2>/dev/null || true
   local class box
   box=$(ho_screen_box_name "$rec")
   class=$(ho_deliver_classify "$profile" "$plain" "$box")
@@ -537,40 +540,62 @@ EOF_PFX2
   # evidence makes a frame stale: it does not close before the next input line, the next input
   # line opens with the session's own named rule, and the stale line's text after its prompt
   # prefix starts like a line of the status area under the live box (its first 12 characters).
-  # Anything else, two closed boxes or a rule typed inside a draft, still reads as a draft.
+  # A whole box the terminal kept from earlier in a turn (an empty input line whose next line
+  # starts with rule characters, sometimes with the status text drawn into it, then more output)
+  # is history too: a person types only into the live box, the last one, with the status area
+  # under it, and an empty earlier box holds no text, so no draft can be lost. Its own status
+  # lines (they start like a line of the live status area) are history as well. An earlier box
+  # with text, or with a text line under its empty input line, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
-    local c j ctop live=1 stale st0 sl
+    local c j ctop live=1 stale st0 sl si
     c=0
     while [ "$c" -lt $((cand - 1)) ]; do
       ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
       stale=0
-      ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+      st0=${P[C[c]]}
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        case $st0 in "$p"*) st0=${st0#"$p"}; break ;; esac
+      done <<EOF_PFX3
+$prefixes
+EOF_PFX3
+      st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
+      sl=${P[C[c] + 1]}
+      sl=${sl#"${sl%%[! ]*}"}
+      sl=${sl%"${sl##*[! ]}"}
+      # The closing line starts and ends with rule characters and is as wide as the opening rule;
+      # any text between its rule characters starts like a line of the live status area (the
+      # runtime draws its status into a kept box's rule). A rule of another width, or other text
+      # in it, is a person's text (PR #208 review).
+      si=$sl
+      while case $si in "$rc"*) true ;; *) false ;; esac; do si=${si#"$rc"}; done
+      while case $si in *"$rc") true ;; *) false ;; esac; do si=${si%"$rc"}; done
+      if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc") true ;; *) false ;; esac \
+        && [ "$(ho_deliver_cols "$sl")" = "$(ho_deliver_cols "$ctop")" ] \
+        && { [ -z "$si" ] || ho_deliver_like_status "$si"; }; then
+        stale=3
+      else
+        ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+      fi
       j=$((C[c] + 1))
       while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
         [ "${P[j]}" != "$ctop" ] || stale=2
         j=$((j + 1))
       done
-      if [ "$stale" -eq 0 ]; then
-        st0=${P[C[c]]}
-        while IFS= read -r p; do
-          [ -n "$p" ] || continue
-          case $st0 in "$p"*) st0=${st0#"$p"}; break ;; esac
-        done <<EOF_PFX3
-$prefixes
-EOF_PFX3
-        st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
-        if [ "${#st0}" -ge 12 ]; then
-          st0=${st0:0:12}
-          j=$((C[cand - 1] + 1))
-          while [ "$j" -lt "$n" ]; do
-            sl=$(printf '%s' "${P[j]}" | sed 's/^[[:space:]]*//')
-            [ "${sl:0:12}" != "$st0" ] || { stale=1; break; }
+      [ "$stale" -ne 0 ] || ! ho_deliver_like_status "$st0" || stale=1
+      case $stale in
+        1) floor=$((C[c] + 1)) ;;
+        3)
+          j=$((C[c] + 2))
+          while [ "$j" -lt $((C[c + 1] - 1)) ]; do
+            case ${P[j]} in *[![:space:]]*) ho_deliver_like_status "${P[j]}" || break ;; esac
             j=$((j + 1))
           done
-        fi
-      fi
-      if [ "$stale" -eq 1 ]; then floor=$((C[c] + 1)); else live=$((live + 1)); fi
+          floor=$j
+          ;;
+        *) live=$((live + 1)) ;;
+      esac
       c=$((c + 1))
     done
     cand=$live
@@ -805,6 +830,28 @@ ho_deliver_classify() {
   rm -f "$HO_DELIVER_CFILE"
   trap - EXIT HUP INT TERM
   printf '%s\n' "$class"
+}
+
+# ho_deliver_like_status <line>: 0 when the line starts (12 characters, leading space dropped)
+# like a line of the status area under the live box. It reads the caller's screen (P, n) and
+# input lines (C, cand) of ho_deliver_screen.
+ho_deliver_like_status() {
+  local t q m
+  q=$(printf '%s' "$1" | sed 's/^[[:space:]]*//')
+  [ "${#q}" -ge 12 ] || return 1
+  m=$((C[cand - 1] + 1))
+  while [ "$m" -lt "$n" ]; do
+    t=$(printf '%s' "${P[m]}" | sed 's/^[[:space:]]*//')
+    [ "${t:0:12}" != "${q:0:12}" ] || return 0
+    m=$((m + 1))
+  done
+  return 1
+}
+
+# ho_deliver_cols <line>: the line's width in characters, leading and trailing blanks set
+# aside, in any locale (UTF-8 continuation bytes are not counted).
+ho_deliver_cols() {
+  printf '%s\n' "$1" | HO_SC_CONT=$(printf '[\200-\277]') LC_ALL=C awk '{ gsub(ENVIRON["HO_SC_CONT"], ""); gsub(/^ +| +$/, ""); print length($0) }'
 }
 
 # ho_deliver_rule <line> <rule-char>: 0 when the line is only rule characters (at least three)
@@ -1185,7 +1232,46 @@ ho_session_deliver() {
   local typed mode line h tag sid backend iterm=0
   backend=$(jq -r '.backend // ""' "$rec")
   [ "$backend" != iterm2 ] || iterm=1
-  screen=$(ho_deliver_gate "$rec" "$profile")
+  mkdir -p "$HO_RUN_DIR/screen" 2>/dev/null && chmod 700 "$HO_RUN_DIR/screen" 2>/dev/null || true
+  # The staging file is removed first, so only a screen this read judged is ever kept.
+  # home#231: a terminal can show two frames for a moment while the runtime redraws (for example
+  # when background agents start), so a read that finds more than one input line or cannot read
+  # the screen is read again, at most HO_DELIVER_GATE_TRIES (3) times, before it refuses; nothing
+  # is typed until one read is clean.
+  local gtry=1
+  while :; do
+    rm -f "$HO_RUN_DIR/screen/$name.deliver.txt"
+    screen=$(HO_DELIVER_KEEP="$HO_RUN_DIR/screen/$name.deliver.txt" ho_deliver_gate "$rec" "$profile")
+    case $screen in "draft (more than one input line on the screen)" | unknown*) ;; *) break ;; esac
+    [ "$gtry" -lt "${HO_DELIVER_GATE_TRIES:-3}" ] || break
+    gtry=$((gtry + 1))
+    sleep "$delay"
+  done
+  # home#231: a refusal keeps the screen it was judged on (<name>.refused.txt) and records the
+  # reader's verdict. Only the reader's own fixed phrases go to the ledger; a verdict that can
+  # carry screen text (a draft's box text, the last lines of an unknown screen) is named by its
+  # kind only (PR #207 review).
+  local verdict=""
+  case $screen in
+    empty | busy*) ;;
+    *)
+      case $screen in
+        "draft (no frame)" | "draft (more than one input line on the screen)" | "draft (no closing frame equal to the opening frame)" \
+          | "hold limit" | "hold trust" | "hold password" | "unproven the hook log does not prove the session idle") verdict=$screen ;;
+        draft*) verdict="draft (text on the input line)" ;;
+        "unknown no idle input line"*) verdict="unknown (no idle input line of the runtime is shown)" ;;
+        "unknown a line under the input box"*) verdict="unknown (a line under the input box is not the status area)" ;;
+        unknown*)
+          case ${screen#unknown } in *[!a-z\ \'\(\),]*) verdict="unknown" ;; *) verdict=$screen ;; esac
+          ;;
+        *) verdict="${screen%% *}" ;;
+      esac
+      # A refusal whose read kept no screen keeps none: an earlier refusal's screen is not its
+      # evidence (PR #207 review).
+      mv -f "$HO_RUN_DIR/screen/$name.deliver.txt" "$HO_RUN_DIR/screen/$name.refused.txt" 2>/dev/null \
+        || rm -f "$HO_RUN_DIR/screen/$name.refused.txt"
+      ;;
+  esac
   # On iTerm2, every refusal but a turn in progress gets one owner-action line: neither route
   # can deliver the instruction (D37-SESSIONS-6).
   [ "$iterm" -eq 0 ] || case $screen in
@@ -1197,15 +1283,15 @@ ho_session_deliver() {
   esac
   case $screen in
     empty) ;;
-    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft sent none || return 1 ;;
+    draft*) ho_deliver_not "$id" "$name" "the input line holds text typed by the user; nothing was typed" "" screen draft verdict "$verdict" sent none || return 1 ;;
     hold*) ho_deliver_not "$id" "$name" "the screen shows a ${screen#hold } hold (D42g); nothing was typed and no Enter was sent" "" screen "$screen" sent none || return 1 ;;
-    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven sent none || return 1 ;;
+    unproven*) ho_deliver_not "$id" "$name" "the hook log does not prove the session idle (D37-SESSIONS-6); nothing was typed" "" screen unproven verdict "$verdict" sent none || return 1 ;;
     busy*)
       # A turn seen only in the hook log is never the forced-stop exception: that needs a busy
       # screen the chord gate can read.
       { [ "$force" -eq 1 ] && [ "$iterm" -eq 0 ]; } || ho_deliver_not "$id" "$name" "the session is busy; nothing was typed, the instruction waits" "" screen busy sent none || return 1
       ;;
-    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown sent none || return 1 ;;
+    *) ho_deliver_not "$id" "$name" "the screen shows no idle input line; nothing was typed" "${screen#unknown }" screen unknown verdict "$verdict" sent none || return 1 ;;
   esac
   typed=$(ho_deliver_typed_line "$id" "$text" "$msg") || ho_deliver_not "$id" "$name" "the message file path cannot be typed; nothing was typed" "" sent none || return 1
   mode=${typed%%"$(printf '\t')"*}
@@ -1216,16 +1302,26 @@ ho_session_deliver() {
   [ "$rc" -eq 0 ] || ho_deliver_not "$id" "$name" "the terminal refused the typed line (exit $rc)" "" || return 1
   sleep "$delay"
   # Enter goes only when the input line holds exactly the typed text and nothing more: a key
-  # pressed or a dialog opened in between gets no Enter (D42g).
-  screen=$(ho_deliver_screen "$rec" "$profile" reread)
-  local rbusy=""
-  case $screen in
-    busy"
+  # pressed or a dialog opened in between gets no Enter (D42g). home#231: a long line can still
+  # be drawing, or the runtime can show a short-lived list under the box while it is typed, so a
+  # read that is neither the typed text nor a hold or busy mark is read again, at most
+  # HO_DELIVER_REREAD_TRIES times in all; Enter still goes only on an exact match.
+  local rbusy="" rtry=1
+  while :; do
+    screen=$(ho_deliver_screen "$rec" "$profile" reread)
+    rbusy=""
+    case $screen in
+      busy"
 "* | idle"
 "*) rbusy=${screen%%"
 "*}; screen=${screen#*"
 "} ;;
-  esac
+    esac
+    [ "$rtry" -lt "${HO_DELIVER_REREAD_TRIES:-4}" ] || break
+    [ "${screen%% *}" != hold ] && [ "$rbusy" != busy ] && ! ho_deliver_line_is "$screen" "$line" || break
+    rtry=$((rtry + 1))
+    sleep "$delay"
+  done
   # A hold, or a busy mark on a delivery that is not a forced stop, gets no Enter; the typed
   # text stays on the input line, which the owner is told (validator, round 8).
   # On iTerm2 the hook log is read again too: a turn that started in between gets no Enter.
@@ -1244,7 +1340,7 @@ ho_session_deliver() {
     ho_deliver_not "$id" "$name" "the screen changed before Enter ($seen); no Enter was sent, and the typed text sits on the input line" "" screen "${screen%% *}" || return 1
   fi
   if ! ho_deliver_line_is "$screen" "$line"; then
-    ho_deliver_not "$id" "$name" "the input line did not hold exactly the typed text before Enter; no Enter was sent, and the typed text may still sit on the input line" "" screen "${screen%% *}" || return 1
+    ho_deliver_not "$id" "$name" "the input line did not hold exactly the typed text before Enter; no Enter was sent, and the typed text may still sit on the input line" "" screen "${screen%% *}" reads "$rtry" || return 1
   fi
   rc=0
   HO_TERM_BACKEND=$backend ho_term_key "$h" "$tag" "$sid" enter 2>/dev/null || rc=$?

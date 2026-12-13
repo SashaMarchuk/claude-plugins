@@ -46,6 +46,8 @@ export HO_FAKE_TERM_TYPED_SCREEN="$base/typed.txt"
 rc=0; out=$("$h" session "$run" close "cc$n" 2>&1) || rc=$?
 assert_eq "home#186: other text after /quit gets no Enter (exit 1)" "1" "$rc"
 assert_contains "home#186: it is held as not exactly the exit command" "$out" "did not hold exactly the exit command"
+assert_contains "home#231: the held close keeps the screen of the check before Enter" "$(cat "$run/screen/cc$n.close-judged.txt" 2>/dev/null)" "/quit now"
+assert_eq "home#231: no second kept screen is left beside it" "" "$(ls "$run/screen" | grep -F '.next' || true)"
 assert_eq "home#186: the session with more text is still running" "running" "$(rec "cc$n" .status)"
 
 # Fail closed: more lines under the box than the model line and its two wraps.

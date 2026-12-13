@@ -45,6 +45,14 @@ EOF_FT_ENV
 ft_screen() {
   local f p=""
   f=$(ft_file "$1")
+  # HO_FAKE_TERM_FIRST_SCREEN=<file> HO_FAKE_TERM_FIRST_READS=<n>: the first n reads show that
+  # file (a screen caught mid-redraw, home#231), then the normal screen.
+  if [ -n "${HO_FAKE_TERM_FIRST_SCREEN:-}" ]; then
+    local fr
+    fr=$(cat "$f.first_reads" 2>/dev/null || echo 0)
+    printf '%s\n' "$((fr + 1))" > "$f.first_reads"
+    if [ "$fr" -lt "${HO_FAKE_TERM_FIRST_READS:-1}" ]; then cat "$HO_FAKE_TERM_FIRST_SCREEN"; return 0; fi
+  fi
   if [ -s "$f.in" ] && [ -n "$(tail -c 1 "$f.in" | tr -d '\n')" ]; then
     # HO_FAKE_TERM_NO_CLEAR=1: a runtime whose line editor ignores Ctrl-U.
     if [ "${HO_FAKE_TERM_NO_CLEAR:-}" = 1 ]; then
@@ -52,6 +60,14 @@ ft_screen() {
     else
       p=$(tail -n 1 "$f.in" | sed 's/.*<0x15>//; s/<0x[0-9a-f][0-9a-f]>//g; s/<ESC>//g')
     fi
+  fi
+  # HO_FAKE_TERM_ECHO_EXTRA_READS=<n>: the extra shows only on the first n reads of typed text
+  # (a screen that settles after a moment, home#231).
+  if [ -n "$p" ] && [ -n "${HO_FAKE_TERM_ECHO_EXTRA:-}" ] && [ -n "${HO_FAKE_TERM_ECHO_EXTRA_READS:-}" ]; then
+    local nr
+    nr=$(cat "$f.extra_reads" 2>/dev/null || echo 0)
+    printf '%s\n' "$((nr + 1))" > "$f.extra_reads"
+    [ "$nr" -lt "$HO_FAKE_TERM_ECHO_EXTRA_READS" ] || HO_FAKE_TERM_ECHO_EXTRA=""
   fi
   [ -z "$p" ] || p="$p${HO_FAKE_TERM_ECHO_EXTRA:-}"
   # HO_FAKE_TERM_TYPED_SCREEN=<file>: while typed text waits, show that file instead (a real

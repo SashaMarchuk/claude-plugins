@@ -158,6 +158,15 @@ ho_rec_pack() {
 # ho_rec_base <name>: the session name without a recovery suffix.
 ho_rec_base() { printf '%s\n' "$1" | sed -E 's/-r[0-9]+$//'; }
 
+# ho_rec_step_open <ticket>: 0 when the ticket's last step that reached a worker (orch-step-start)
+# has no result file yet: that worker was cut off in its step. A done step, or no step, is 1.
+ho_rec_step_open() {
+  local s
+  s=$(ho_ledger_events | jq -rs --arg t "$1" '[.[] | select(.kind == "orch-step-start" and ((.ticket // "") | tostring) == $t)] | last | .step // empty' 2>/dev/null) || s=""
+  case $s in '' | */* | .*) return 1 ;; esac
+  [ ! -e "$HO_RUN_DIR/orch/$1/$s.result" ]
+}
+
 # ho_rec_continue <name>: a worker resumed in a terminal takes no prompt, so it waits at an empty
 # input line and its step never goes on (home#231). It gets the continue instruction through
 # "session deliver" with its proof: tried again only while delivery proves it was not sent (the
@@ -199,7 +208,7 @@ ho_rec_launch() {
     ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
     ho_rec_h session "$HO_RUN_DIR" launch --role worker --name "$new" --cwd "$cwd" --ticket "$t" \
       --resume "$(jq -r .session_id "$rec")" ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
-    [ "$rc" -ne 0 ] || ho_rec_continue "$new"
+    [ "$rc" -ne 0 ] || ! ho_rec_step_open "$t" || ho_rec_continue "$new"
   else
     pack="$(ho_rec_dir)/$t.pack.md"
     ho_rec_pack "$t" "$rec" "$pack"
@@ -417,10 +426,12 @@ ho_rec_reopen() {
     live=$(ho_rec_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
     # A session closed by an earlier reopen whose launch failed is tried again.
     if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$name" 'select(.kind == "reopen" and .from == $n and .rc != "0")' >/dev/null 2>&1; then live=dead; fi
-    # home#231: a worker that a hard stop closed was cut off in its step: it is resumed as one whose
-    # process died, or its ticket waits for ever (recovery acts on dead sessions only). The
-    # orchestrator and the watcher come back by their own restart.
-    if [ "$live" = closed ] && [ "$(jq -r '"\(.role // "")/\(.closed_reason // "")"' "$f" 2>/dev/null)" = worker/force-closed ]; then live=dead; fi
+    # home#231: a worker that a hard stop closed while its ticket's last step had begun with no
+    # result yet was cut off in that step: it is resumed as one whose process died, or its ticket
+    # waits for ever (recovery acts on dead sessions only). A worker whose step was done stays
+    # closed. The orchestrator and the watcher come back by their own restart.
+    if [ "$live" = closed ] && [ "$(jq -r '"\(.role // "")/\(.closed_reason // "")"' "$f" 2>/dev/null)" = worker/force-closed ] \
+      && ho_rec_step_open "$(jq -r '.ticket // "" | tostring' "$f" 2>/dev/null)"; then live=dead; fi
     [ "$live" = dead ] || continue
     # A session that a later reopen or recovery already replaced is not reopened twice.
     ho_ledger_events | jq -e --arg n "$name" 'select((.kind == "recover-attempt" or .kind == "reopen") and .from == $n and .rc == "0")' >/dev/null 2>&1 && continue
@@ -432,7 +443,7 @@ ho_rec_reopen() {
     ho_rec_h session "$HO_RUN_DIR" launch --role "$role" --name "$nn" --cwd "$cwd" --resume "$sid" \
       ${ticket:+--ticket "$ticket"} >/dev/null 2>&1 || rc=$?
     ho_ledger_append reopen from "$name" session_id "$sid" rc "$rc"
-    { [ "$rc" -ne 0 ] || [ "$role" != worker ]; } || ho_rec_continue "$nn"
+    { [ "$rc" -ne 0 ] || [ "$role" != worker ] || ! ho_rec_step_open "$ticket"; } || ho_rec_continue "$nn"
     printf 'reopen %s session %s rc %s\n' "$name" "$sid" "$rc"
   done
   [ "$n" -gt 0 ] || echo "nothing to reopen"

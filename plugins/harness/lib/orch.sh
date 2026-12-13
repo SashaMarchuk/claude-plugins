@@ -1916,7 +1916,8 @@ ho_orch_main() {
       ho_orch_status || rc=$? ;;
     stop)
       run=""
-      case ${1-} in /* | ./* | ../*) run=$1; shift ;; esac
+      # A run folder by path; a relative one too (home#253 F10), when it is a run's folder.
+      case ${1-} in /* | ./* | ../*) run=$1; shift ;; *) [ -n "${1-}" ] && [ -f "${1-}/run.json" ] && { run=$1; shift; } ;; esac
       HO_PROJECT_DIR=${HO_PROJECT_DIR:-$(ho_project_root 2>/dev/null || true)}
       run=$(ho_orch_run_arg "$run") || exit 66
       ho_orch_bind "$run" || exit $?

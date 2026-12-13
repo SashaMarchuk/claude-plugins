@@ -360,6 +360,14 @@ def secretish($ticket; $home):
       | select(test("^[0-9a-fA-F]{32,}$") or test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
           or (test("[A-Za-z]") and test("[0-9]") and entropy >= 3.5))]
       | length > 0);
+def secretkind($ticket; $home):
+  if test("-----BEGIN [A-Z ]*PRIVATE KEY") then "private-key"
+  elif test("(sk-(proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.)") then "token-shape"
+  elif test("(bearer|authorization|api[_-]?key|secret|password|passwd|token)[\"'"'"']?\\s*[:=]\\s*\\S{8,}"; "i") then "assignment"
+  elif (($home | length) > 1 and contains($home)) or test("(^|[^A-Za-z0-9_.-])~/") or test("/(Users|home)/[^/\\s]+|(^|[\\s\"'"'"'(=])/root/") then "home-path"
+  elif test("\\.ssh/|id_(rsa|dsa|ecdsa|ed25519)\\b|\\.aws/credentials|\\.netrc\\b|auth\\.json|\\.git-credentials") then "credential-file"
+  elif secretish($ticket; $home) then "unknown-word"
+  else empty end;
 '
 ho_in_judge() {
   local id=$1 qf=$2 prof timeout sid tmpl prompt out err ticket rc=0 i=0 verdict cwd model effort tier etail
@@ -455,7 +463,9 @@ The comments above are in order; where a later comment of a person changes the d
       # it. The ticket text is read from a file of its own, outside the judge's folder.
       local tf withheld
       tf=$(mktemp "${TMPDIR:-/tmp}/ho-judge-ticket.XXXXXX") || { rm -f "$out" "$err"; rm -rf "$cwd"; return 0; }
-      printf '%s' "$ticket" > "$tf"
+      # home#231: the judge read the ticket and the project text (ctx); a word it quotes from
+      # either is no new secret, so both are the allow-list.
+      printf '%s\n%s' "$ticket" "$ctx" > "$tf"
       printf '%s' "$verdict" | jq -r --argjson n "$HO_IN_MAX_Q" --argjson l "$HO_IN_MAX_QLEN" --arg home "${HOME:-}" --rawfile ticket "$tf" \
         "$HO_IN_JQ_NOADDR$HO_IN_JQ_SECRET"'[.questions[] | gsub("[[:cntrl:]]"; " ") | noaddr | select(test("\\S"))
           | select(secretish($ticket; $home) | not)][:$n][] | .[:$l]' > "$qf"
@@ -469,12 +479,14 @@ The comments above are in order; where a later comment of a person changes the d
       withheld=$(printf '%s' "$verdict" | jq -c --arg home "${HOME:-}" --rawfile ticket "$tf" \
         "$HO_IN_JQ_NOADDR$HO_IN_JQ_SECRET"'def n($a): [$a[]? | select(type == "string") | gsub("[[:cntrl:]]"; " ") | noaddr | select(secretish($ticket; $home))] | length;
           {questions: n(.questions), assumptions: n(.assumptions // []),
-           brief: (if (.brief | type) == "string" and (.brief | noaddr | secretish($ticket; $home)) then 1 else 0 end)}' 2>/dev/null) || withheld=""
+           brief: (if (.brief | type) == "string" and (.brief | noaddr | secretish($ticket; $home)) then 1 else 0 end),
+           kinds: ([(.questions // [])[]?, (.assumptions // [])[]?, .brief | select(type == "string") | gsub("[[:cntrl:]]"; " ") | noaddr
+             | secretkind($ticket; $home)] | unique | join(","))}' 2>/dev/null) || withheld=""
       rm -f "$tf"
-      if [ -n "$withheld" ] && [ "$withheld" != '{"questions":0,"assumptions":0,"brief":0}' ]; then
+      if [ -n "$withheld" ] && [ "$(printf '%s' "$withheld" | jq -c 'del(.kinds)')" != '{"questions":0,"assumptions":0,"brief":0}' ]; then
         ho_ledger_append readiness-withheld ticket "$id" \
           questions "$(printf '%s' "$withheld" | jq -r .questions)" assumptions "$(printf '%s' "$withheld" | jq -r .assumptions)" \
-          brief "$(printf '%s' "$withheld" | jq -r .brief)" reason "secret-like text in the judge's output"
+          brief "$(printf '%s' "$withheld" | jq -r .brief)" kinds "$(printf '%s' "$withheld" | jq -r .kinds)" reason "secret-like text in the judge's output"
       fi
       if [ "$(printf '%s' "$verdict" | jq -r .ready)" = true ]; then
         # Ready only with no open question for a human (H-012).

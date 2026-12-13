@@ -40,3 +40,5 @@ DELIVER=none
 for i in 1 2 3; do HO_WATCH_CONTINUE_TRIES=2 ho_watch_continue_pending >/dev/null 2>&1 || true; done
 assert_eq "PR #192: a continue proved not sent is tried again, within the limit" "2" "$(wc -l < "$calls" | tr -d ' ')"
 assert_eq "PR #192: with a new ID each time" "2" "$(sort -u "$calls" | wc -l | tr -d ' ')"
+assert_eq "home#231: tries used up on a busy session leave one owner action" "1" \
+  "$(jq -s '[.[] | select(.kind == "owner-action" and (.title | startswith("orchestrator orch-o1 never took")))] | length' "$HO_RUN_DIR/ledger.jsonl")"

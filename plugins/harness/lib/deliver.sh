@@ -696,11 +696,20 @@ HO_DELIVER_HOOKS_IDLE="unknown the runtime shows idle only in its hook log"
 # call is open; "busy" when it can be read and shows a turn in progress (another newest event or
 # an open call); "unproven" in every other case (no log, no line of the session, calls not
 # tracked). Only "idle" proves anything.
+# home#231: a session resumed in a terminal with no prompt (record field resumed_idle) is idle
+# after its own start as well: the newest event is the SessionStart of this launch (within two
+# minutes of the record's start time), with no call open. A later SessionStart (a compaction or
+# a clear) is no such proof.
 ho_deliver_hooks_idle() {
-  local hooks
+  local hooks st
+  st=$(jq -r 'if .resumed_idle == true then (.started // "") else "" end' "$1" 2>/dev/null) || st=""
   hooks=$(ho_live_hooks "$1" working 2>/dev/null) || hooks=""
-  printf '%s' "$hooks" | jq -r '.hooks // {} | if .state != "present" or .tools_tracked != true then "unproven"
-    elif .last_event == "Stop" and ((.open_tools // [1]) | length) == 0 then "idle" else "busy" end' 2>/dev/null | grep -x -e idle -e busy || echo unproven
+  printf '%s' "$hooks" | jq -r --arg st "$st" '.hooks // {} | if .state != "present" or .tools_tracked != true then "unproven"
+    elif ((.open_tools // [1]) | length) != 0 then "busy"
+    elif .last_event == "Stop" then "idle"
+    elif .last_event == "SessionStart" and $st != "" and (.last_event_at | type) == "string"
+      and ((((.last_event_at | fromdateiso8601) - ($st | fromdateiso8601)) | fabs) <= 120) then "idle"
+    else "busy" end' 2>/dev/null | grep -x -e idle -e busy || echo unproven
 }
 
 # ho_deliver_gate <record> <profile>: ho_deliver_screen, with the idle proof of a session that

@@ -91,6 +91,37 @@ hook d2 PreToolUse toolu_d2
 hook d2 PostToolUse toolu_d2
 out=$(HO_FAKE_MSG_MODE=fail deliver d2 --text "run the unit tests" 2>&1) && rc=0 || rc=$?
 assert_eq "H-099: on iTerm2 a newest hook event other than Stop gets 0 bytes and no Enter (exit 1)" "1 0 0" "$rc $(inbytes d2) $(enters d2)"
+# home#231: a session resumed in a terminal takes no prompt and logs no Stop until told
+# something; its record says resumed_idle, and its own start proves it idle. Without the field,
+# or with a SessionStart long after the launch (a compaction), it stays busy.
+resumed() { # <name> <resumed_idle json> <seconds from the launch to its SessionStart>
+  local r="$run/sessions/$1.json" st
+  st=$(jq -rn --argjson d "$3" '(now | floor) - $d | todate')
+  jq --argjson ri "$2" --arg st "$st" '.started = $st | if $ri then .resumed_idle = true else del(.resumed_idle) end' "$r" > "$base/r.json" && mv "$base/r.json" "$r"
+  hook "$1" SessionEnd
+  hook "$1" SessionStart
+}
+start r1
+idle_screen r1
+resumed r1 true 0
+out=$(HO_FAKE_MSG_MODE=fail deliver r1 --text "continue the run" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a resumed session waiting after its own start takes the instruction (exit 0)" 0 "$rc"
+start r2
+idle_screen r2
+resumed r2 false 0
+out=$(HO_FAKE_MSG_MODE=fail deliver r2 --text "continue the run" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a SessionStart without resumed_idle proves nothing (0 bytes, exit 1)" "1 0" "$rc $(inbytes r2)"
+start r3
+idle_screen r3
+resumed r3 true 600
+out=$(HO_FAKE_MSG_MODE=fail deliver r3 --text "continue the run" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a SessionStart ten minutes after the launch proves nothing (0 bytes, exit 1)" "1 0" "$rc $(inbytes r3)"
+start r4
+idle_screen r4
+resumed r4 true 0
+hook r4 PreToolUse toolu_r4
+out=$(HO_FAKE_MSG_MODE=fail deliver r4 --text "continue the run" 2>&1) && rc=0 || rc=$?
+assert_eq "home#231: a resumed session with a call open stays busy (0 bytes, exit 1)" "1 0" "$rc $(inbytes r4)"
 # No hook line of the session at all: idle is not proven, and the owner is told.
 HO_FAKE_CLAUDE_STOP_HOOK=0 start d3
 idle_screen d3

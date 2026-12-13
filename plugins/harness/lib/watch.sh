@@ -353,6 +353,11 @@ ho_watch_continue_pending() {
   tries=$(jq -r '.continue_tries // 0' <<<"$s")
   if [ "$tries" -ge "$HO_WATCH_CONTINUE_TRIES" ] || [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" = closed ]; then
     ho_watch_save "$(jq -c 'del(.continue_pending, .continue_tries)' <<<"$s")"
+    # home#231: every try found the session busy, so the run may wait with no orchestrator at
+    # work and nothing else tells the person.
+    [ "$tries" -lt "$HO_WATCH_CONTINUE_TRIES" ] || ho_ledger_append owner-action title "orchestrator $n never took the continue instruction" \
+      why "it read busy at each of $tries tries after its restart; the run may wait with no orchestrator at work" \
+      command "harness session $HO_RUN_DIR status $n" verify "the orchestrator works (run tick lines in the ledger), or the owner sends it the continue instruction by hand"
     return 0
   fi
   # Each try has its own instruction ID, and only a try that delivery proved not sent is tried

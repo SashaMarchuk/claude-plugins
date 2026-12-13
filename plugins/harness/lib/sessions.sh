@@ -1776,6 +1776,12 @@ ho_session_launch_one() {
       user_dir: $udir, hook_events: $hev}' \
     | ho_atomic_write "$rec" || { rm -f "$rec"; return 1; }
   [ -z "$rsid" ] || ho_session_set "$rec" '.runtime_session_id = $r' --arg r "$rsid" || { rm -f "$rec"; return 1; }
+  # home#231: a resume in a terminal takes no prompt, so the session waits at an empty input line
+  # and logs no Stop until it is told something. The record says so: its own start then proves
+  # it idle (ho_deliver_hooks_idle), or no continue instruction could ever reach it.
+  if [ -n "$resume" ] && [ -z "$headless" ] && [ -z "$prompt" ]; then
+    ho_session_set "$rec" '.resumed_idle = true' || { rm -f "$rec"; return 1; }
+  fi
   # A resume appends to the transcript of the session's earlier launches: the size it had now is
   # where this launch starts, so a limit hit read from it is this launch's own (ho_limits_session_hit).
   if [ -n "$rsid" ]; then

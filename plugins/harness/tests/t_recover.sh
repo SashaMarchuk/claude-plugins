@@ -197,9 +197,18 @@ hard_closed() { # <name> <role> <closed_reason>
   jq --arg role "$2" --arg why "$3" '.role = $role | .status = "closed" | .closed = "2026-01-01T00:00:00Z" | if $why == "" then del(.closed_reason) else .closed_reason = $why end' \
     "$r/sessions/$1.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/$1.json"
 }
+step_start() { # <ticket> <step>: the step reached a worker (as the orchestrator records it)
+  printf '{"ts":"x","run":"%s","kind":"orch-step-start","ticket":"%s","step":"%s"}\n' "$(basename "$r")" "$1" "$2" >> "$r/ledger.jsonl"
+}
+step_start "$t" execute
 hard_closed w9 worker force-closed
 hard_closed w10 worker ""
 hard_closed w11 orchestrator force-closed
+# A worker whose last step already has its result was not cut off: it stays closed.
+t=$(ticket "Step done before the stop")
+step_start "$t" classify
+mkdir -p "$r/orch/$t" && echo pass > "$r/orch/$t/classify.result"
+hard_closed w12 worker force-closed
 out=$("$h" recover "$r" reopen --yes)
 assert_contains "home#231: a worker a hard stop closed is resumed by its recorded ID" "$out" "reopen w9 session"
 assert_eq "home#231: the reopened worker is sent the continue instruction once it is resumed" 1 \
@@ -210,5 +219,6 @@ assert_eq "home#231: a delivered continue leaves no owner action" 0 \
   "$(jq -s '[.[] | select(.kind == "owner-action" and ((.title // "") | test("did not take the continue")))] | length' "$r/ledger.jsonl")"
 assert_eq "home#231: a worker that ended by itself stays closed" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w10 ')"
 assert_eq "home#231: an orchestrator a hard stop closed is left to its restart" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w11 ')"
+assert_eq "home#231: a worker whose step was done before the stop stays closed" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w12 ')"
 out=$("$h" recover "$r" reopen --yes)
 assert_eq "home#231: the worker is not reopened twice" "nothing to reopen" "$out"

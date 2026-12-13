@@ -537,7 +537,12 @@ EOF_PFX2
   # evidence makes a frame stale: it does not close before the next input line, the next input
   # line opens with the session's own named rule, and the stale line's text after its prompt
   # prefix starts like a line of the status area under the live box (its first 12 characters).
-  # Anything else, two closed boxes or a rule typed inside a draft, still reads as a draft.
+  # A whole box the terminal kept from earlier in a turn (a rule, an empty input line, the closing
+  # rule at once, its status line, then more output) is history too, when the next input line
+  # opens with the session's own named rule: a person types only into the live box, and that
+  # box holds no text, so no draft can be lost. Its own status lines (they start like a line of
+  # the live status area) are history as well. A box with text, or one that does not close on
+  # the next line, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
     local c j ctop live=1 stale st0 sl
@@ -546,31 +551,33 @@ EOF_PFX2
       ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
       stale=0
       ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+      st0=${P[C[c]]}
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        case $st0 in "$p"*) st0=${st0#"$p"}; break ;; esac
+      done <<EOF_PFX3
+$prefixes
+EOF_PFX3
+      st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
+      if [ "$stale" -eq 0 ] && [ -z "$st0" ] && ho_deliver_rule "${P[C[c] + 1]}" "$rc"; then stale=3; fi
       j=$((C[c] + 1))
       while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
         [ "${P[j]}" != "$ctop" ] || stale=2
         j=$((j + 1))
       done
-      if [ "$stale" -eq 0 ]; then
-        st0=${P[C[c]]}
-        while IFS= read -r p; do
-          [ -n "$p" ] || continue
-          case $st0 in "$p"*) st0=${st0#"$p"}; break ;; esac
-        done <<EOF_PFX3
-$prefixes
-EOF_PFX3
-        st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
-        if [ "${#st0}" -ge 12 ]; then
-          st0=${st0:0:12}
-          j=$((C[cand - 1] + 1))
-          while [ "$j" -lt "$n" ]; do
-            sl=$(printf '%s' "${P[j]}" | sed 's/^[[:space:]]*//')
-            [ "${sl:0:12}" != "$st0" ] || { stale=1; break; }
+      [ "$stale" -ne 0 ] || ! ho_deliver_like_status "$st0" || stale=1
+      case $stale in
+        1) floor=$((C[c] + 1)) ;;
+        3)
+          j=$((C[c] + 2))
+          while [ "$j" -lt $((C[c + 1] - 1)) ]; do
+            case ${P[j]} in *[![:space:]]*) ho_deliver_like_status "${P[j]}" || break ;; esac
             j=$((j + 1))
           done
-        fi
-      fi
-      if [ "$stale" -eq 1 ]; then floor=$((C[c] + 1)); else live=$((live + 1)); fi
+          floor=$j
+          ;;
+        *) live=$((live + 1)) ;;
+      esac
       c=$((c + 1))
     done
     cand=$live
@@ -805,6 +812,22 @@ ho_deliver_classify() {
   rm -f "$HO_DELIVER_CFILE"
   trap - EXIT HUP INT TERM
   printf '%s\n' "$class"
+}
+
+# ho_deliver_like_status <line>: 0 when the line starts (12 characters, leading space dropped)
+# like a line of the status area under the live box. It reads the caller's screen (P, n) and
+# input lines (C, cand) of ho_deliver_screen.
+ho_deliver_like_status() {
+  local t q m
+  q=$(printf '%s' "$1" | sed 's/^[[:space:]]*//')
+  [ "${#q}" -ge 12 ] || return 1
+  m=$((C[cand - 1] + 1))
+  while [ "$m" -lt "$n" ]; do
+    t=$(printf '%s' "${P[m]}" | sed 's/^[[:space:]]*//')
+    [ "${t:0:12}" != "${q:0:12}" ] || return 0
+    m=$((m + 1))
+  done
+  return 1
 }
 
 # ho_deliver_rule <line> <rule-char>: 0 when the line is only rule characters (at least three)

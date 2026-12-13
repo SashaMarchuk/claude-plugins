@@ -1,5 +1,5 @@
 {
-  "description": "Provides /ultra:run (and /ultra:resume) — multi-agent swarm with adversarial validation, structured debates, devil's advocate, and anti-AI-slop checks. Always invoked as /ultra:run (never bare /ultra). Supports tiers (--small/--medium/--large/--xl), multi-terminal coordination, and wrapping other skills.",
+  "description": "Multi-agent analysis and review: independent workers, blind validation, a devil's advocate, debate on real disagreement and a closing check at the sources. Only analyses, never changes the project. Runs only when named, such as \"run ultra on this plan\" or /ultra:run.",
   "name": "ultra",
-  "version": "1.5.1"
+  "version": "2.0.0+mb.03d74f63"
 }

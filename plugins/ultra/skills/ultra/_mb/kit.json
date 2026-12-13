@@ -1,0 +1,26 @@
+{
+  "defaults": {
+    "models": {
+      "fast": {}
+    },
+    "modules": {
+      "blind": true,
+      "council": true,
+      "debate": true,
+      "devil": true,
+      "outside-view": true
+    }
+  },
+  "layers": [
+    "skill-defaults",
+    "org",
+    "team",
+    "project",
+    "user",
+    "project-local"
+  ],
+  "marketplace": "sashamarchuk-plugins",
+  "plugin": "ultra",
+  "skill": "ultra",
+  "specVersion": 1
+}

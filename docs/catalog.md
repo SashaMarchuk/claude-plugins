@@ -259,15 +259,15 @@ Open ONE fresh coding session for ONE in-progress task (default: Claude Code in 
 
 ## ultra
 
-Provides /ultra:run (and /ultra:resume) — multi-agent swarm with adversarial validation, structured debates, devil's advocate, and anti-AI-slop checks. Always invoked as /ultra:run (never bare /ultra). Supports tiers (--small/--medium/--large/--xl), multi-terminal coordination, and wrapping other skills.
+Multi-agent analysis and review: independent workers, blind validation, a devil's advocate, debate on real disagreement and a closing check at the sources. Only analyses, never changes the project. Runs only when named, such as "run ultra on this plan" or /ultra:run.
 
 | Field | Value |
 |---|---|
-| Version | `1.5.1` |
+| Version | `2.0.0+mb.03d74f63` |
 | Source | `./plugins/ultra` |
 | Category | development |
 | Keywords | - |
-| Configurable | no |
+| Configurable | yes |
 | Host-specific components | `commands` |
 | Org policy | - |
 | Install (Claude Code) | `claude plugin install ultra@sashamarchuk-plugins` |
@@ -278,7 +278,24 @@ Provides /ultra:run (and /ultra:resume) — multi-agent swarm with adversarial v
 
 | Skill | Description |
 |---|---|
-| `ultra` | Backing skill for the /ultra:run and /ultra:resume slash commands — multi-agent swarm with adversarial validation, structured debates, devil's advocate, and anti-AI-slop checks. Users invoke this via /ultra:run (or /ultra:resume); never via a bare /ultra. Supports tiers (--small/--medium/--large/--xl), multi-terminal coordination, and wrapping other skills. |
+| `ultra` | Multi-agent analysis and review. Independent workers investigate one question, blind validators and a devil's advocate test the result, debate starts only on real disagreement, and a closing check verifies the report at its sources. Ultra only analyses and never changes the project. Use only when a user or a calling skill names Ultra, such as "run ultra on this plan" or "ultra --high review this design"; never start it on a loosely matching request. |
+
+### Default settings
+
+```json
+{
+  "models": {
+    "fast": {}
+  },
+  "modules": {
+    "blind": true,
+    "council": true,
+    "debate": true,
+    "devil": true,
+    "outside-view": true
+  }
+}
+```
 
 ## ultra-analyzer
 

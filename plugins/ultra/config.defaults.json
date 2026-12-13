@@ -1,0 +1,4 @@
+{
+  "modules": { "council": true, "blind": true, "devil": true, "debate": true, "outside-view": true },
+  "models": { "fast": {} }
+}

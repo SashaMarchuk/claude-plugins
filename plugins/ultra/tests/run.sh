@@ -379,6 +379,23 @@ out=$(bash "$LC" "$LT/f" --answer "$LT/a3.txt" 2>&1); rc=$?
 check "live-check: an answer without the report path fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF "does not end with"' "$rc" "$out"
 rm -rf "$LT"
 
+# ============================================================ tips files (ULTRA-092, 094, 099)
+
+H="$REF/hosts"
+keys=$(jq -r '.properties.models.properties.fast.properties | keys[]' "$PLUGIN/config.schema.json" | sort | tr '\n' ' ')
+files=$(ls "$H" 2>/dev/null | sed 's/\.md$//' | sort | tr '\n' ' ')
+check "092: one tips file per CLI key of the settings schema ($files)" test "$keys" = "$files"
+for f in "$H"/*.md; do
+  n=$(basename "$f" .md)
+  check "092: $n tips file carries the version it was checked with" hasre "$f" '^Checked with .+[0-9]+\.[0-9]+\.[0-9]+'
+  check "092: $n tips file is at most 25 lines" test "$(wc -l < "$f")" -le 25
+  check "092: $n tips file names its marker and a separate-process command" bash -c 'grep -qE "^- Marker:" "$0" && grep -qE "^  \`.+ > <worker file>\`|-o <worker file>" "$0"' "$f"
+done
+check "092: the skill reads only its own CLI's tips file" has "$W" "read that file and no other CLI's"
+check "020: tips with a sub-agent tool say how to start a fresh context" bash -c '
+  for n in claude-code codex antigravity opencode; do grep -qiE "fresh context|never .fork" "$0/$n.md" || { echo "  $n"; exit 1; }; done' "$H"
+check "094: no team mode in the tips" bash -c '! grep -qiE "use (the )?(/swarm|/teamwork|team mode)" "$0"/*.md' "$H"
+
 # ============================================================ summary
 echo
 echo "=============================================================="

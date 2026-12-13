@@ -92,15 +92,16 @@ Two internal model levels, fast and strong. Users see only the level names; fast
 ## 4. Before the first worker
 
 1. Look for earlier runs of this question, then make and test the run folder ([run state](references/run-state.md)).
-2. Write `brief.md`: the request, its success criteria, and the base facts you checked yourself, each with its source.
-3. Write `state.json` with the resolved plan.
-4. Print one plan line: the level as a word (low, medium, high, extra high) or the flow, the CLI and independence mode, the modules in order with count and fast or strong, the number of agents, what each model level resolved to, and the modules off by settings. For example:
+2. Name the CLI and choose the independence mode ([workers](references/workers.md)).
+3. Write `brief.md` under three headings: `Question` (the request), `Success criteria`, and `Base facts` you checked yourself, each with its source.
+4. Write `state.json` with the resolved plan.
+5. Print one plan line: the level as a word (low, medium, high, extra high) or the flow, the CLI and independence mode, the modules in order with count and fast or strong, the number of agents, what each model level resolved to, and the modules off by settings. For example:
    `Ultra plan: medium | <cli>, sub-agents | council 3 fast, blind 2 strong, devil 1 strong, debate auto | 6 agents | fast = <model as passed>, strong = session model | off by settings: none`
-5. With `--ask` and a user present, show the plan and start no worker before a yes. Otherwise start at once, and ask during the run only when you cannot go on without the user.
+6. With `--ask` and a user present, show the plan and start no worker before a yes. Otherwise start at once, and ask during the run only when you cannot go on without the user.
 
 ## 5. Run the flow
 
-Run the steps in the flow's order. After each step, update `position.md` (what is agreed, what is disputed, what changed and why) and the step's status in `state.json`.
+Run the steps in the flow's order. Start and check workers as in [workers](references/workers.md); run each module as in [modules](references/modules.md). After each step, update `position.md` (what is agreed, what is disputed, what changed and why) and the step's status in `state.json`; start a debate when the step left a disputed point.
 
 ## 6. Close
 

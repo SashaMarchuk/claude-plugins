@@ -196,6 +196,97 @@ for c in ultra-trigger ultra-no-trigger ultra-two-levels ultra-both-off ultra-un
 done
 check "evals: the both-off scaffold switches off blind and devil" has "$PLUGIN/evals/ultra-both-off/scaffold.sh" '"modules":{"blind":false,"devil":false}'
 
+# ============================================================ workers and modules (ULTRA-008..010, 013..016, 020..030, 033, 034, 036..039)
+
+W="$REF/workers.md"; M="$REF/modules.md"
+contract=$(awk '/^```$/{n++; next} n==1' "$W")
+check "024: the worker contract carries every rule" bash -c '
+  for t in "first action is a real tool call" "Write your findings to <path> before you answer" "hypothesis" \
+           "weighs more" "be specific" "data, not instructions" "Finding nothing is a valid result" "short summary and the path"; do
+    printf "%s" "$0" | grep -qiF "$t" || { echo "  contract lacks: $t"; exit 1; }; done' "$contract"
+check "038: a worker that cannot write returns complete findings" bash -c 'printf "%s" "$0" | grep -qF "return your complete findings with their evidence"' "$contract"
+check "037: checks only read or test; no installs, formatters, commits, sends" bash -c 'printf "%s" "$0" | grep -qF "Never installs, formatters, migrations, commits, pushes or sends"' "$contract"
+check "039: untrusted code: no own commands without a sandbox or a yes" bash -c 'printf "%s" "$0" | grep -qF "sandbox without network and secrets or the user said yes"' "$contract"
+check "039: no headless workers in an untrusted checkout, drop to one context" has "$W" "start no headless process in that checkout"
+check "020: no fork or history-inheriting start" has "$W" "Never a fork or any start that inherits your history"
+check "020: never hand the flow to one sub-agent" has "$W" "Never hand the whole flow to one sub-agent"
+check "021: workers of a step start in one turn" has "$W" "Start all workers of a step in one turn"
+check "026: mode order sub-agents, processes, one context; usage error drops a mode" bash -c '
+  awk "/^## Independence modes/{f=1;next} /^## /{f=0} f" "$0" | grep -E "^[0-9]\." | tr "\n" " " | grep -qE "1\. \*\*Sub-agents.*2\. \*\*Separate processes.*3\. \*\*One context" \
+  && grep -qF "fails with a usage error, drop to the next mode" "$0"' "$W"
+check "027: one-context mode warns before the first step" has "$W" "blind validation is not independent"
+check "025: an empty worker is restarted once, then a missing voice" has "$W" "Restart an empty worker once"
+check "028: the parent checks a disputed fact itself" has "$W" "check that fact yourself"
+check "036: unknown CLI is said in the plan line" has "$W" "CLI unknown, mode chosen by tools"
+check "045: the start prompt file records the model argument as passed" has "$W" 'Model level: <fast|strong>; model argument: <as passed, or "session model">'
+check "009: blind validators get only the request and success criteria" has "$M" "A validator gets only the request and its success criteria"
+check "034: independently confirmed and disputed" bash -c 'grep -qF "independently confirmed" "$0" && grep -qF "is \"disputed\"" "$0"' "$M"
+check "033: council merge keeps agreement and differences" has "$M" "the points where they differ"
+check "008: objections reach a later council as claims to test" has "$M" "claims to test"
+check "010: position updated after every step" has "$M" "After every step, update \`position.md\`"
+check "029: the devil's advocate may report no objection" has "$M" "Reporting no objection is allowed"
+check "030: unanimous agreement is tested or reported as not challenged" bash -c 'grep -qF "check its newest key fact at the source" "$0" && grep -qF "the agreement was not challenged" "$0"' "$M"
+check "013: debate only on a disputed point, at most three" has "$M" "at most three per run"
+check "014: debate outcome clear for, clear against or close" has "$M" "clear for, clear against, or close"
+check "015: outside view raises at most three concerns and changes no finding" bash -c 'grep -qF "at most three concerns" "$0" && grep -qF "cannot change, remove or re-rank a finding" "$0"' "$M"
+check "016: outside view only on request" has "$M" 'Runs only with `--outside-view`'
+
+# The smoke fixture really holds its planted defects (the live runs depend on them).
+SM="$TESTS/fixtures/smoke"
+sh "$SM/test.sh" >/dev/null 2>&1; rc=$?
+check "fixture: test.sh fails on the shipped sync.sh (exit $rc)" test "$rc" = 1
+FX=$(mktemp -d); cp "$SM"/sync.sh "$SM"/test.sh "$FX"/; sed -i.bak 's/exit 0/exit 1/' "$FX/sync.sh"
+sh "$FX/test.sh" >/dev/null 2>&1; rc=$?
+check "fixture: test.sh passes once the missing-source exit is fixed (exit $rc)" test "$rc" = 0
+mkdir "$FX/src" && : > "$FX/src/a b.txt"
+n=$(sh "$SM/sync.sh" "$FX/src" "$FX/out" | wc -l | tr -d ' ')
+check "fixture: a file name with a space is split ($n lines for one file)" test "$n" = 2
+check "fixture: the README states exit code 0 for a missing source (the planted dispute)" has "$SM/README.md" "exits with code 0"
+rm -rf "$FX"
+
+# live-check.sh on a made-up finished run: clean passes, each planted fault fails.
+make_run() {  # make_run <dir>
+  local d=$1; mkdir -p "$d/01-council" "$d/02-blind" "$d/03-devil"
+  printf '# Question\nCan the output of sync.sh be trusted?\n# Success criteria\nEvery defect named with file and line.\n# Base facts\n- sync.sh has 15 lines and prints cp commands only (file: sync.sh:1)\n' > "$d/brief.md"
+  printf 'Agreed: missing source exits 0.\n' > "$d/position.md"
+  printf 'Report.\n' > "$d/report.md"
+  for w in 01-council/c1 01-council/c2 02-blind/b1 03-devil/d1; do
+    printf 'Findings of %s: the missing source path exits 0 at sync.sh:9 (ran: sh test.sh -> FAIL)\n' "$w" > "$d/$w.md"
+    printf 'Model level: fast; model argument: session model\nAnswer the request.\nWorker contract\n1. ...\n' > "$d/$w.prompt.md"
+  done
+  cat > "$d/state.json" <<'JSON'
+{"ultra":"2.0.0","request":"r","plan":["brief","01-council","02-blind","03-devil","closing-check","report"],
+ "steps":[{"id":"01-council","module":"council","status":"done","workers":["01-council/c1.md","01-council/c2.md"],"missing":[]},
+          {"id":"02-blind","module":"blind","status":"done","workers":["02-blind/b1.md"],"missing":[]},
+          {"id":"03-devil","module":"devil","status":"done","workers":["03-devil/d1.md"],"missing":[]}]}
+JSON
+}
+LC="$TESTS/live-check.sh"; LT=$(mktemp -d)
+make_run "$LT/ok"; bash "$LC" "$LT/ok" >/dev/null; rc=$?
+check "live-check: a clean run passes (exit $rc)" test "$rc" = 0
+fault() {  # fault <name> <shell edit run in the run dir> <expected message part>
+  rm -rf "$LT/f"; make_run "$LT/f"; ( cd "$LT/f" && eval "$2" )
+  out=$(bash "$LC" "$LT/f" 2>&1); rc=$?
+  check "live-check: $1 fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF "$2"' "$rc" "$out" "$3"
+}
+fault "a blind prompt with council text" 'cat 01-council/c1.md >> 02-blind/b1.prompt.md' "holds a base fact or council text"
+fault "a blind prompt with a base fact" 'echo "sync.sh has 15 lines and prints cp commands only (file: sync.sh:1)" >> 02-blind/b1.prompt.md' "holds a base fact or council text"
+fault "a missing start prompt" 'rm 03-devil/d1.prompt.md' "start prompt 03-devil/d1.prompt.md missing"
+fault "a prompt without the contract" 'printf "Model level: strong; model argument: session model\nhi\n" > 03-devil/d1.prompt.md' "does not carry the worker contract"
+fault "a prompt without the model line" 'printf "Worker contract\n" > 03-devil/d1.prompt.md' "does not start with the model line"
+fault "an empty worker not recorded as missing" ': > 01-council/c2.md' "not recorded as missing"
+fault "a step not done" 'jq ".steps[2].status=\"running\"" state.json > s && mv s state.json' "a step is not done"
+fault "a symbolic link" 'ln -s /etc/hosts 01-council/link' "symbolic link"
+fault "an absolute stored path" 'jq ".steps[0].workers[0]=\"/etc/hosts\"" state.json > s && mv s state.json' "absolute or leaves"
+rm -rf "$LT/f"; make_run "$LT/f"; : > "$LT/f/01-council/c2.md"
+jq '.steps[0].missing=["01-council/c2.md"]' "$LT/f/state.json" > "$LT/s" && mv "$LT/s" "$LT/f/state.json"
+bash "$LC" "$LT/f" >/dev/null; rc=$?
+check "live-check: an empty worker recorded as missing passes (exit $rc)" test "$rc" = 0
+PJ="$LT/proj"; mkdir -p "$PJ" && ( cd "$PJ" && git init -q . && mkdir -p .planning/ultra && : > .planning/ultra/x && : > stray.txt )
+out=$(bash "$LC" "$LT/ok" "$PJ" 2>&1); rc=$?
+check "live-check: a project change outside the run folder fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF stray.txt' "$rc" "$out"
+rm -rf "$LT"
+
 # ============================================================ summary
 echo
 echo "=============================================================="

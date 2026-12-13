@@ -532,14 +532,15 @@ EOF_PFX2
     return 0
   fi
   # home#231: a stale frame the terminal kept on screen (a half-drawn line from the session's
-  # start: a rule, then a prompt prefix with other text on it) is no input line, and the lines
-  # down to it are history: no busy mark is read there. Only positive evidence makes a frame
-  # stale: it does not close before the next input line, at least one line of output (not blank,
-  # not a rule) lies between them, and the next input line opens with the session's own named
-  # rule. Anything else, two closed boxes or a rule typed inside a draft, still reads as a draft.
+  # start: a rule, then a prompt prefix with the runtime's own status text glued on) is no input
+  # line, and the lines down to it are history: no busy mark is read there. Only positive
+  # evidence makes a frame stale: it does not close before the next input line, the next input
+  # line opens with the session's own named rule, and the stale line's text after its prompt
+  # prefix starts like a line of the status area under the live box (its first 12 characters).
+  # Anything else, two closed boxes or a rule typed inside a draft, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
-    local c j ctop live=1 stale
+    local c j ctop live=1 stale st0 sl
     c=0
     while [ "$c" -lt $((cand - 1)) ]; do
       ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
@@ -547,12 +548,28 @@ EOF_PFX2
       ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
       j=$((C[c] + 1))
       while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
-        if [ "${P[j]}" = "$ctop" ]; then stale=2
-        elif [ "$stale" -eq 0 ] && case ${P[j]} in *[![:space:]]*) true ;; *) false ;; esac \
-          && ! ho_deliver_rule "${P[j]}" "$rc" && ! ho_screen_named_rule "${P[j]}" "$rc" "$box" >/dev/null; then stale=1
-        fi
+        [ "${P[j]}" != "$ctop" ] || stale=2
         j=$((j + 1))
       done
+      if [ "$stale" -eq 0 ]; then
+        st0=${P[C[c]]}
+        while IFS= read -r p; do
+          [ -n "$p" ] || continue
+          case $st0 in "$p"*) st0=${st0#"$p"}; break ;; esac
+        done <<EOF_PFX3
+$prefixes
+EOF_PFX3
+        st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
+        if [ "${#st0}" -ge 12 ]; then
+          st0=${st0:0:12}
+          j=$((C[cand - 1] + 1))
+          while [ "$j" -lt "$n" ]; do
+            sl=$(printf '%s' "${P[j]}" | sed 's/^[[:space:]]*//')
+            [ "${sl:0:12}" != "$st0" ] || { stale=1; break; }
+            j=$((j + 1))
+          done
+        fi
+      fi
       if [ "$stale" -eq 1 ]; then floor=$((C[c] + 1)); else live=$((live + 1)); fi
       c=$((c + 1))
     done

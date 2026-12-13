@@ -1152,7 +1152,9 @@ st_case() { # <name> <expected-rc> <label> <lines...>
     assert_eq "home#231: $label: 0 bytes typed (exit 1)" "1 0" "$rc $(inbytes "$nm")"
   fi
 }
-st_case st-stale 0 "a stale start frame above the live named box" "$(named9 ho-worker-st-stale)" "> ⏵⏵ bypass permissions on · esc to interrupt ──" " " "The session finished its last step." "$(named9 ho-worker-st-stale)" "$IC> " "$(rep9 $W9)"
+st_case st-stale 0 "a stale start frame above the live named box" "$(named9 ho-worker-st-stale)" "> ⏵⏵ bypass permissions on · esc to interrupt ──" " " "The session finished its last step." "$(named9 ho-worker-st-stale)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
+st_case st-nostatus 1 "an unclosed frame whose text is not the status area" "$(named9 ho-worker-st-nostatus)" "> some words of the owner here" " " "The session finished its last step." "$(named9 ho-worker-st-nostatus)" "$IC> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
+st_case st-cont 1 "text, a continuation line, the named rule and a bare prompt line in the box (PR #202 review)" "$(named9 ho-worker-st-cont)" "$IC> owner text" "  more owner text" "$(named9 ho-worker-st-cont)" "> " "$(rep9 $W9)" "  ⏵⏵ bypass permissions on · ? for shortcuts"
 st_case st-typed 1 "text, a typed plain rule and a bare prompt line in the box" "$(named9 ho-worker-st-typed)" "$IC> owner text" "$(rep9 $W9)" "> " "$(rep9 $W9)"
 st_case st-named 1 "text and the named rule typed right under it" "$(named9 ho-worker-st-named)" "$IC> owner text" "$(named9 ho-worker-st-named)" "> " "$(rep9 $W9)"
 st_case st-blank 1 "text, a blank line and the named rule typed in the box" "$(named9 ho-worker-st-blank)" "$IC> owner text" " " "$(named9 ho-worker-st-blank)" "> " "$(rep9 $W9)"

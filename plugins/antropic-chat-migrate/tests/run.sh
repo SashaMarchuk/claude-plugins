@@ -472,6 +472,13 @@ else
   report_fail "098/081: gate result reading" "report path / copy / revise-list text missing"
 fi
 
+if grep -qF 'A FAIL with no confirmed problem under the verdict line' "$U_RUN_SKILL" \
+   && grep -qF 'requeue nothing, set `status = blocked`, and tell the user to re-run the gate' "$U_RUN_SKILL"; then
+  report_pass "098/081: a FAIL with no confirmed problem requeues nothing and asks to re-run the gate"
+else
+  report_fail "098/081: a FAIL with no confirmed problem" "rule missing"
+fi
+
 # ------------------------------------------------------------------ summary
 echo
 echo "=============================================================="

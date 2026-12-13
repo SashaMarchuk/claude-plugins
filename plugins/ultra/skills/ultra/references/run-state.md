@@ -19,7 +19,7 @@ position.md       agreed, disputed, changed and why; updated after each step
 report.md         the report
 ```
 
-Worker names: council `c1`, `c2`...; blind validators `b1`...; devil's advocates `d1`...; a debate `<NN>-debate/for-<k>.md` and `against-<k>.md`; the outside view `<NN>-outside/o1.md`.
+Worker names: council `c1`, `c2`...; blind validators `b1`...; devil's advocates `d1`...; a debate `for-1.md`, `against-1.md` (round 1) and `for-2.md`, `against-2.md` (round 2); the outside view `o1.md`. A debate or the outside view is a step of its own: when it starts, add it to `plan` and `steps` with the next free number, such as `04-debate/` or `05-outside/`.
 
 ## The state file
 
@@ -32,6 +32,8 @@ Only the parent writes `state.json`. Each worker writes only its own file; in se
   "level": "medium",
   "debate": "auto",
   "earlier": null,
+  "flags": {"verdict": false, "fresh": false, "outside_view": false},
+  "closed": false,
   "plan": ["brief", "01-council", "02-blind", "03-devil", "closing-check", "report"],
   "steps": [
     {"id": "01-council", "module": "council", "count": 3, "model_level": "fast",
@@ -44,6 +46,8 @@ Only the parent writes `state.json`. Each worker writes only its own file; in se
 
 - `status` is `pending`, `running` or `done`. `mode` is `sub-agents`, `processes` or `one-context`. `cli` is the CLI that ran the step.
 - Every path is relative to the run folder. Update the file whenever a status changes.
+- `flags` stores the call's `--verdict`, `--fresh` and `--outside-view`; a resume uses the stored flags.
+- `closed` becomes true after the closing check, once `report.md` is written. The run is finished only then.
 
 ## Done is proven by files
 
@@ -58,7 +62,8 @@ Before writing into a run or resuming it, refuse the run and write nothing when 
 - `--resume <name>` opens that run (its folder name or its slug). With no name, open the newest unfinished run of the project; when several are unfinished and a user is present, list them (date, request, first step not done) and ask which one. With no user present, take the newest and say so.
 - A state file without a 2.x `ultra` version is not resumed: 1.x runs cannot be resumed.
 - Check the folder as above and the stored plan against the 12-worker cap before anything else.
-- A finished run: show its report.
+- A finished run (`closed` true): show its report.
+- A run with every step done but `closed` false: run the outside view if it is in `plan` and not done, then the closing check and the report.
 - Otherwise keep every non-empty worker file and run only the missing workers of the first step that is not done, then go on with the stored plan. Resolve the model levels again in the current CLI and record it in the step. When a run crossed CLIs, the report names each CLI and the models it used.
 - A step marked `running` may still be worked on by another session. With a user present, ask before restarting its workers. With no user present, stop with "step <id> is marked running; another session may still be working; resume with --takeover to continue", unless the call has `--takeover`.
 

@@ -79,7 +79,7 @@ check "links: every link and references/ path in skill text exists" test $links_
 # The sentence that overrides the no-runtime fallback sits right after the generated block (S8 replaces
 # it with the base key config.noRuntime).
 after=$(awk '/<!-- mb:config:end -->/{f=1;next} f&&NF{print;exit}' "$SKILL")
-case $after in "If that command cannot run"*"use the shipped defaults"*"Exit 4"*) ok=1 ;; *) ok=0 ;; esac
+case $after in "**For Ultra this replaces step 2 above: never follow the fallback file.**"*"exit 4"*"stop"*"exit 9, a crash, no JSON"*"use the shipped defaults"*) ok=1 ;; *) ok=0 ;; esac
 check "035: no-runtime sentence follows the generated Configuration block" test $ok = 1
 
 RESOLVE="$SKILL_DIR/_mb/resolve.mjs"
@@ -211,7 +211,7 @@ check "024: the worker contract carries every rule" bash -c '
     printf "%s" "$0" | grep -qiF "$t" || { echo "  contract lacks: $t"; exit 1; }; done' "$contract"
 check "038: a worker that cannot write returns complete findings" bash -c 'printf "%s" "$0" | grep -qF "return your complete findings with their evidence"' "$contract"
 check "037: checks only read or test; no installs, formatters, commits, sends" bash -c 'printf "%s" "$0" | grep -qF "Never installs, formatters, migrations, commits, pushes or sends"' "$contract"
-check "039: untrusted code: no own commands without a sandbox or a yes" bash -c 'printf "%s" "$0" | grep -qF "sandbox without network and secrets or the user said yes"' "$contract"
+check "039: untrusted code: no own commands without a sandbox or a yes" bash -c 'printf "%s" "$0" | grep -qE "cannot reach the user.s files or the project, or the user said yes"' "$contract"
 check "039: no headless workers in an untrusted checkout, drop to one context" has "$W" "start no headless process in that checkout"
 check "022: a worker brief holds no output of its step's other workers" has "$W" "A worker's brief holds no output of other workers of the same step"
 check "020: no fork or history-inheriting start" has "$W" "Never a fork or any start that inherits your history"
@@ -284,7 +284,7 @@ MD
     printf 'Model level: fast; model argument: session model\nAnswer the request.\nWorker contract\n1. ...\n' > "$d/$w.prompt.md"
   done
   cat > "$d/state.json" <<'JSON'
-{"ultra":"2.0.0","request":"r","plan":["brief","01-council","02-blind","03-devil","closing-check","report"],
+{"ultra":"2.0.0","request":"r","flags":{"verdict":false,"fresh":true,"outside_view":false},"closed":true,"plan":["brief","01-council","02-blind","03-devil","closing-check","report"],
  "steps":[{"id":"01-council","module":"council","status":"done","workers":["01-council/c1.md","01-council/c2.md"],"missing":[]},
           {"id":"02-blind","module":"blind","status":"done","workers":["02-blind/b1.md"],"missing":[]},
           {"id":"03-devil","module":"devil","status":"done","workers":["03-devil/d1.md"],"missing":[]}]}
@@ -307,6 +307,8 @@ fault "an empty worker not recorded as missing" ': > 01-council/c2.md' "not reco
 fault "a step not done" 'jq ".steps[2].status=\"running\"" state.json > s && mv s state.json' "a step is not done"
 fault "a symbolic link" 'ln -s /etc/hosts 01-council/link' "symbolic link"
 fault "an absolute stored path" 'jq ".steps[0].workers[0]=\"/etc/hosts\"" state.json > s && mv s state.json' "absolute or leaves"
+fault "a run that is not closed" 'jq ".closed=false" state.json > s && mv s state.json' "is not closed"
+fault "a stored --verdict with no verdict line" 'jq ".flags.verdict=true" state.json > s && mv s state.json; sed -i.b 1d report.md' "does not start with Verdict"
 rm -rf "$LT/f"; make_run "$LT/f"; : > "$LT/f/01-council/c2.md"
 jq '.steps[0].missing=["01-council/c2.md"]' "$LT/f/state.json" > "$LT/s" && mv "$LT/s" "$LT/f/state.json"
 bash "$LC" "$LT/f" >/dev/null; rc=$?
@@ -315,6 +317,22 @@ PJ="$LT/proj"; mkdir -p "$PJ" && ( cd "$PJ" && git init -q . && mkdir -p .planni
 out=$(bash "$LC" "$LT/ok" "$PJ" 2>&1); rc=$?
 check "live-check: a project change outside the run folder fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF stray.txt' "$rc" "$out"
 rm -rf "$LT"
+
+# ============================================================ fixes from validation 5
+check "024/D6: <path> is the full path of the worker file" has "$W" 'with `<path>` filled in as the full (absolute) path'
+check "039/D4: the sandbox keeps writes away from the user's files and the project (both places)" \
+  test "$(grep -cF "whose writes cannot reach the user's files or the project" "$W")" = 2
+check "008/D5: the devil's advocate reads the brief and the position" has "$M" 'Read `brief.md` and the current `position.md`'
+check "094: no team or swarm mode, no messaging between workers" has "$W" "never relies on a CLI's team or swarm mode, and workers never get a way to message each other"
+check "D2: debates and the outside view are steps of their own in the state file" has "$RS" "A debate or the outside view is a step of its own"
+check "D2: the debate cap survives a resume" has "$M" "count the debate steps in \`state.json\`"
+check "D2: a run is finished only when closed" bash -c 'grep -qF "\"closed\": false" "$0" && grep -qF "every step done but \`closed\` false" "$0"' "$RS"
+check "D3: --verdict, --fresh and --outside-view are stored and used on resume" bash -c '
+  awk "/^\`\`\`json/{f=1;next} /^\`\`\`/{f=0} f" "$0" | jq -e ".flags | has(\"verdict\") and has(\"fresh\") and has(\"outside_view\")" >/dev/null && grep -qF "a resume uses the stored flags" "$0"' "$RS"
+check "A2: the token after --resume is a name only when that run folder exists" has "$SKILL" "is a name only when a run folder of that name exists, else it belongs to the request"
+check "A2: an unknown flag is ignored with a notice" has "$SKILL" "is not an Ultra flag: ignored"
+check "A3: --task is cleaned before it names a folder" has "$SKILL" 'keep only `a-z`, `0-9` and `-`'
+check "035/D1: exit 9, a crash or no JSON uses the defaults; the fallback file is never followed" has "$SKILL" "never follow the fallback file"
 
 # ============================================================ evidence and report (ULTRA-070..075, 078..081)
 

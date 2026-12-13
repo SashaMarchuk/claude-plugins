@@ -41,6 +41,8 @@ jq -e '.ultra | test("^2\\.")' state.json >/dev/null || no "state.json carries n
 jq -e '(.plan | any(. == "closing-check")) and (.plan | any(. == "report"))' state.json >/dev/null \
   || no "the plan in state.json lacks the closing check or the report"
 jq -e '[.steps[] | select(.status != "done")] | length == 0' state.json >/dev/null || no "a step is not done"
+jq -e '.closed == true' state.json >/dev/null || no "state.json is not closed"
+[ "$(jq -r '.flags.verdict // false' state.json)" = true ] && verdict=1
 jq -r '.steps[].workers[], (.steps[].missing // [])[]' state.json | grep -E '^/|\.\.' >/dev/null \
   && no "a stored path is absolute or leaves the run folder"
 

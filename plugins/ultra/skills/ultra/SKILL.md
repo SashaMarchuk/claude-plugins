@@ -25,7 +25,7 @@ description: Multi-agent analysis and review. Independent workers investigate on
    If no runtime exists, follow the "Writes" step of FALLBACK.md.
 <!-- mb:config:end -->
 
-If that command cannot run (no runtime, or the call is denied), do not follow the fallback file: use the shipped defaults (every module allowed, no saved fast model), say so in the plan line, and go on. Exit 4, a block by policy, still stops the run.
+**For Ultra this replaces step 2 above: never follow the fallback file.** The settings rule is: exit 0, use `settings`; exit 4, a block by policy or configuration, stop; exit 2, 3 or 5, show `errors` and stop; anything else (no runtime, the call is denied, exit 9, a crash, no JSON), use the shipped defaults (every module allowed, no saved fast model), say "settings: shipped defaults" in the plan line, and go on.
 
 # Ultra 2.0.0
 
@@ -50,13 +50,14 @@ Flags may stand anywhere; the rest is the request. A leading `/name` token is pa
 | `--ask` | show the plan and wait for a yes |
 | `--fresh` | do not look for earlier runs of this question |
 | `--verdict` | start the report with `Verdict: PASS` or `Verdict: FAIL`, for callers |
-| `--resume [name]`, `--takeover` | resume a run ([run state](references/run-state.md)) |
-| `--task=<name>` | the run name |
+| `--resume [name]`, `--takeover` | resume a run ([run state](references/run-state.md)); the token after `--resume` is a name only when a run folder of that name exists, else it belongs to the request |
+| `--task=<name>` | the run name; in folder names keep only `a-z`, `0-9` and `-` (lower case) |
 
 - Old tier flags work throughout 2.x, each with a one-line notice: `--small` is now `--low`, `--large` is now `--high`, `--xl` and `--extralarge` are now `--xhigh`.
 - Ignored, with one line naming each: `--agents`, `--focus`, `--mode`, `--terminal`, `--ask=critical`, `--ask=all`, `--i-know-the-cost`. Then go on.
 - More than one level flag, old ones included: stop before any worker and name the flags, such as "`--large` and `--low` cannot be combined".
 - `--ask` with no user present: print "--ask ignored: no user to ask" and go on.
+- Any other token that starts with `--` and is not in the table: print "<token> is not an Ultra flag: ignored" and go on.
 
 ## 2. Resolve the plan
 

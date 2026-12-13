@@ -1913,22 +1913,37 @@ ho_session_launch_one() {
 # more, spaces aside, nothing else: what an earlier close typed and sent no Enter for) on a screen
 # with no busy mark prints "own-exit": the close may clear it (ho_session_close_clear). Any other
 # text is a person's draft.
+# ho_session_close_keep <record>: where a close keeps the screen it judged (home#231):
+# <name>.close-judged.txt in the run's private screen folder; nothing for a record without a
+# plain name. A held close can then be checked later.
+ho_session_close_keep() {
+  local n
+  n=$(jq -r '.name // ""' "$1" 2>/dev/null) || return 0
+  case $n in '' | */* | .*) return 0 ;; esac
+  { mkdir -p "$HO_RUN_DIR/screen" && chmod 700 "$HO_RUN_DIR/screen"; } 2>/dev/null || return 0
+  printf '%s\n' "$HO_RUN_DIR/screen/$n.close-judged.txt"
+}
+
+# ho_session_close_kept <keep> <deciding>: a later read decided the close, so its screen (kept
+# beside, <keep>.next) becomes the kept one; otherwise that read's screen is dropped.
+ho_session_close_kept() {
+  [ -n "$1" ] || return 0
+  if [ "$2" = 1 ]; then mv -f "$1.next" "$1" 2>/dev/null || true; else rm -f "$1.next"; fi
+}
+
 ho_session_close_gate() {
-  local screen again n
-  # home#231: the screen the close judged is kept (<name>.close-judged.txt, the run's private
-  # screen folder), so a held close can be checked later; each close read replaces it.
-  n=$(jq -r '.name // ""' "$1" 2>/dev/null) || n=""
-  case $n in '' | */* | .*) n="" ;; esac
-  [ -z "$n" ] || { mkdir -p "$HO_RUN_DIR/screen" && chmod 700 "$HO_RUN_DIR/screen"; } 2>/dev/null || true
-  screen=$(HO_DELIVER_KEEP=${n:+$HO_RUN_DIR/screen/$n.close-judged.txt} ho_deliver_screen "$1" "$2")
+  local screen again keep
+  keep=$(ho_session_close_keep "$1")
+  screen=$(HO_DELIVER_KEEP=$keep ho_deliver_screen "$1" "$2")
   case $screen in
     empty | "unknown the screen could not be read" | "$HO_DELIVER_NO_COLOUR" | "$HO_DELIVER_HOOKS_IDLE" | draft* | hold* | busy*) ;;
     *)
       if ho_session_close_keeper_ended "$1" && [ "$(ho_deliver_hooks_idle "$1")" = idle ]; then
-        again=$(ho_deliver_screen "$1" "$2" "" hookproof)
+        again=$(HO_DELIVER_KEEP=${keep:+$keep.next} ho_deliver_screen "$1" "$2" "" hookproof)
         case $again in
-          empty) echo "hook-proof"; return 0 ;;
-          draft* | hold* | busy*) screen=$again ;;
+          empty) ho_session_close_kept "$keep" 1; echo "hook-proof"; return 0 ;;
+          draft* | hold* | busy*) ho_session_close_kept "$keep" 1; screen=$again ;;
+          *) ho_session_close_kept "$keep" 0 ;;
         esac
       fi
       ;;
@@ -1945,14 +1960,15 @@ ho_session_close_gate() {
     draft*)
       if [ -n "${3-}" ] && ho_session_own_exit "${screen#draft }" "$3"; then
         # The busy mark is read again: a draft hides it in the first read.
-        again=$(ho_deliver_screen "$1" "$2" reread)
+        again=$(HO_DELIVER_KEEP=${keep:+$keep.next} ho_deliver_screen "$1" "$2" reread)
         case $again in
           idle"
 draft "*) ho_session_own_exit "${again#idle
-draft }" "$3" && { echo own-exit; return 0; } ;;
+draft }" "$3" && { ho_session_close_kept "$keep" 1; echo own-exit; return 0; } ;;
           busy"
-"*) echo "the session is busy"; return 0 ;;
+"*) ho_session_close_kept "$keep" 1; echo "the session is busy"; return 0 ;;
         esac
+        ho_session_close_kept "$keep" 0
       fi
       echo "the input line holds text typed by a person" ;;
     hold*) echo "the screen shows a ${screen#hold } hold" ;;
@@ -2272,8 +2288,9 @@ ho_session_close_locked() {
     return 70
   fi
   sleep "$delay"
-  local screen rbusy="" seen=""
-  screen=$(ho_deliver_screen "$rec" "$profile" reread "$hookproof")
+  local screen rbusy="" seen="" keep
+  keep=$(ho_session_close_keep "$rec")
+  screen=$(HO_DELIVER_KEEP=${keep:+$keep.next} ho_deliver_screen "$rec" "$profile" reread "$hookproof")
   case $screen in
     busy"
 "* | idle"
@@ -2291,6 +2308,8 @@ ho_session_close_locked() {
   # again too: a tool call that opened since the first check gets no Enter (review P2 on #164).
   [ -n "$seen" ] || [ -z "$hookproof" ] || [ "$(ho_deliver_hooks_idle "$rec")" = idle ] || seen="the hook log no longer proves idle before Enter"
   [ -n "$seen" ] || ho_deliver_line_is "$screen" "$exitcmd" || seen="the input line did not hold exactly the exit command before Enter"
+  # The check before Enter decides a held close: its screen becomes the kept one (PR #207 review).
+  ho_session_close_kept "$keep" "$([ -n "$seen" ] && echo 1 || echo 0)"
   if [ -n "$seen" ]; then
     rm -f "$closing"
     ho_ledger_append owner-action title "close session $name" \

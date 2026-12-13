@@ -537,12 +537,12 @@ EOF_PFX2
   # evidence makes a frame stale: it does not close before the next input line, the next input
   # line opens with the session's own named rule, and the stale line's text after its prompt
   # prefix starts like a line of the status area under the live box (its first 12 characters).
-  # A whole box the terminal kept from earlier in a turn (a rule, an empty input line, the closing
-  # rule at once, its status line, then more output) is history too, when the next input line
-  # opens with the session's own named rule: a person types only into the live box, and that
-  # box holds no text, so no draft can be lost. Its own status lines (they start like a line of
-  # the live status area) are history as well. A box with text, or one that does not close on
-  # the next line, still reads as a draft.
+  # A whole box the terminal kept from earlier in a turn (an empty input line whose next line
+  # starts with rule characters, sometimes with the status text drawn into it, then more output)
+  # is history too: a person types only into the live box, the last one, with the status area
+  # under it, and an empty earlier box holds no text, so no draft can be lost. Its own status
+  # lines (they start like a line of the live status area) are history as well. An earlier box
+  # with text, or with a text line under its empty input line, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
     local c j ctop live=1 stale st0 sl
@@ -550,7 +550,6 @@ EOF_PFX2
     while [ "$c" -lt $((cand - 1)) ]; do
       ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
       stale=0
-      ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
       st0=${P[C[c]]}
       while IFS= read -r p; do
         [ -n "$p" ] || continue
@@ -559,7 +558,13 @@ EOF_PFX2
 $prefixes
 EOF_PFX3
       st0=$(printf '%s' "$st0" | sed 's/^[[:space:]]*//')
-      if [ "$stale" -eq 0 ] && [ -z "$st0" ] && ho_deliver_rule "${P[C[c] + 1]}" "$rc"; then stale=3; fi
+      sl=${P[C[c] + 1]}
+      sl=${sl#"${sl%%[! ]*}"}
+      if [ -z "$st0" ] && case $sl in "$rc$rc"*) true ;; *) false ;; esac; then
+        stale=3
+      else
+        ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+      fi
       j=$((C[c] + 1))
       while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
         [ "${P[j]}" != "$ctop" ] || stale=2

@@ -22,7 +22,7 @@ A sourced claim that names no mechanism, number or example SHALL be made specifi
 - **THEN** the sentence is made specific or removed
 
 ### Requirement: ULTRA-073 Two classes of problems
-Every problem Ultra reports SHALL be either confirmed (someone ran or opened the source and the problem is there) or a judgment call (an opinion with its reason), each with its place and reason; a judgment call SHALL NOT block a confirmed result.
+Every problem Ultra reports SHALL be either confirmed (someone ran or opened the source and the problem is there) or a judgment call (an opinion with its reason), each with its place and reason; a judgment call SHALL NOT be reported as a defect or decide a pass or fail verdict.
 
 #### Scenario: Style remark
 - **WHEN** a worker prefers a different name for a function
@@ -36,25 +36,11 @@ A flag SHALL need a missing source, a failed check or an empty claim, and SHALL 
 - **THEN** it is not flagged
 
 ### Requirement: ULTRA-075 Closing check on the draft report
-Before the report is shown, its key claims SHALL be checked at their sources, by opening the source or running the command again, and marked holds or does not hold; the check SHALL confirm that each worker file the report names exists and is not empty.
+Before the report is shown, the parent SHALL check every claim the answer depends on at its source, by opening the source or running the command again, and mark it holds or does not hold; it SHALL also confirm that each worker file the report names exists and is not empty.
 
 #### Scenario: Claim does not hold
-- **WHEN** a key claim's source no longer says what the draft says
+- **WHEN** a claim the answer depends on no longer matches its source
 - **THEN** the claim is marked does not hold and is removed or weakened before the report is shown
-
-### Requirement: ULTRA-076 Who runs the closing check
-The parent SHALL run the closing check at low and medium; one fresh agent that gets only the draft report and the run folder SHALL run it at high and xhigh.
-
-#### Scenario: High level
-- **WHEN** a high run reaches the closing check
-- **THEN** a fresh agent runs it with the draft report and the run folder only
-
-### Requirement: ULTRA-077 The closing check cannot be turned off
-The closing check SHALL NOT be part of the module list, and no flow, flag or setting SHALL move or remove it.
-
-#### Scenario: Settings switch everything off
-- **WHEN** a user's settings try to switch the closing check off
-- **THEN** it still runs
 
 ### Requirement: ULTRA-078 Fixes add no new facts
 After the closing check the parent SHALL only remove, weaken or mark claims as hypothesis; a new fact SHALL need its own evidence and one more closing check, and there SHALL be one re-check, not a loop.
@@ -76,3 +62,10 @@ The report SHALL contain the answer, the evidence counts, the open points, the o
 #### Scenario: Default run report
 - **WHEN** a medium run ends
 - **THEN** the report has each section, and the outside view section is absent because it did not run
+
+### Requirement: ULTRA-081 Result contract for callers
+When the request asks for a pass or fail verdict, the report SHALL begin with one line `Verdict: PASS` or `Verdict: FAIL` decided by confirmed problems only, and every run SHALL end its answer with the path of its report.
+
+#### Scenario: Gate call from another skill
+- **WHEN** a skill asks Ultra whether a gate passes
+- **THEN** the report starts with `Verdict: PASS` or `Verdict: FAIL` and the answer ends with the report path

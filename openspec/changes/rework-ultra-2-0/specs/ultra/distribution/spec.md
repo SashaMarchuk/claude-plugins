@@ -21,12 +21,12 @@ Tips for one CLI SHALL live in `references/hosts/<cli>.md` and SHALL be read onl
 - **WHEN** Ultra runs in Codex
 - **THEN** it reads the Codex tips file and no other CLI's tips file
 
-### Requirement: ULTRA-093 Supported CLIs verified live
-Ultra SHALL support Claude Code, Codex, Antigravity, Pi and OpenCode, and the release SHALL state for each CLI whether a real local run was verified and in which independence mode.
+### Requirement: ULTRA-093 Every supported CLI verified live before release
+Ultra SHALL support Claude Code, Codex, Antigravity, Pi and OpenCode, and 2.0.0 SHALL NOT be released until a real local run in each of the five has passed, with its independence mode and resolved models recorded in the changelog.
 
 #### Scenario: Release notes
 - **WHEN** 2.0.0 is released
-- **THEN** the changelog lists each of the five CLIs with its verified independence mode, or says it was not verified live
+- **THEN** the changelog lists each of the five CLIs with the independence mode and models of its verified local run
 
 ### Requirement: ULTRA-094 No team mode dependency
 Ultra SHALL NOT depend on any CLI's team or swarm mode, and SHALL keep validators unable to message each other.
@@ -36,32 +36,32 @@ Ultra SHALL NOT depend on any CLI's team or swarm mode, and SHALL keep validator
 - **THEN** Ultra still starts its workers as independent agents
 
 ### Requirement: ULTRA-095 Version 2.0.0 with a migration note
-The release SHALL be 2.0.0, and its changelog SHALL list every removed flag with its replacement, state that execution is gone and what to do instead, and state that 1.x runs cannot be resumed.
+The release SHALL be 2.0.0, and its changelog SHALL list every removed flag with its replacement, state that execution is gone and what to do instead, state that the default is now medium and that `--medium` means a lighter set than before, and state that 1.x runs cannot be resumed.
 
 #### Scenario: Reader upgrading from 1.5
 - **WHEN** a 1.5 user reads the 2.0.0 changelog
 - **THEN** it maps each removed flag to its replacement
 
-### Requirement: ULTRA-096 Old tier flags mapped for one release
-For the 2.x line until the next major release, Ultra SHALL accept `--small`, `--large` and `--xl` (and `--extralarge`), map them to low, high and xhigh, and print a one-line notice.
+### Requirement: ULTRA-096 Old tier flags mapped in 2.x
+Throughout the 2.x line, Ultra SHALL accept `--small`, `--large`, `--xl` and `--extralarge`, map them to low, high, xhigh and xhigh, and print a one-line notice.
 
 #### Scenario: Old large flag
 - **WHEN** a caller passes `--large`
 - **THEN** Ultra runs the high level and prints that `--large` is now `--high`
 
-### Requirement: ULTRA-097 Other removed flags stop with a hint
-A call with `--task`, `--terminal`, `--agents`, `--focus`, `--mode`, `--ask=critical`, `--ask=all`, `--i-know-the-cost` or a wrapped skill SHALL stop before any worker starts and SHALL name the replacement.
+### Requirement: ULTRA-097 Removed options are ignored with a notice
+Ultra SHALL ignore `--agents`, `--focus`, `--mode`, `--terminal`, `--ask=critical`, `--ask=all`, `--i-know-the-cost` and a wrapped-skill prefix, print one line naming each ignored option, and continue; `--task=<name>` SHALL remain and name the run.
 
 #### Scenario: Terminal flag
 - **WHEN** a call carries `--terminal=2`
-- **THEN** Ultra starts no worker and explains that runs resume from files instead
+- **THEN** Ultra prints that `--terminal` is ignored and runs the request
 
 ### Requirement: ULTRA-098 Callers in this repo updated in the same release
-`ultra-analyzer` and `antropic-chat-migrate` SHALL call Ultra with the new level flags and `--fresh` in the same release, and a test SHALL check that the skill name they call exists in the Ultra plugin.
+`ultra-analyzer` and `antropic-chat-migrate` SHALL, in the same release, call Ultra with a new level flag and `--fresh`, read the verdict line of ULTRA-081, and check for the `ultra` skill by name; a test SHALL check that the skill name they call exists in the Ultra plugin.
 
 #### Scenario: Analyzer gate
 - **WHEN** `ultra-analyzer` runs a gate after the release
-- **THEN** it calls the `ultra` skill with a new level flag and `--fresh`
+- **THEN** it calls the `ultra` skill with a new level flag and `--fresh` and reads `Verdict: PASS` or `Verdict: FAIL`
 
 ### Requirement: ULTRA-099 No vendor names in skill text
 Skill text and comments SHALL NOT name a vendor or a single CLI as a requirement, except model names given as hints and the per-CLI tips files.
@@ -69,3 +69,10 @@ Skill text and comments SHALL NOT name a vendor or a single CLI as a requirement
 #### Scenario: Skill review
 - **WHEN** the skill files outside `references/hosts/` are searched for CLI or vendor names
 - **THEN** only model-name hints are found
+
+### Requirement: ULTRA-089 Ultra starts only when asked for
+Ultra SHALL start only when a user or a caller names it, and SHALL NOT start by itself on a loosely matching request.
+
+#### Scenario: Ordinary question
+- **WHEN** a user asks an ordinary question without naming Ultra
+- **THEN** Ultra does not start

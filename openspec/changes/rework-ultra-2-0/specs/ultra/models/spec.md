@@ -8,7 +8,7 @@ Ultra SHALL use two internal model levels, fast and strong, and SHALL NOT show t
 - **THEN** the level is shown as low, medium, high or xhigh, and fast or strong appear only per step
 
 ### Requirement: ULTRA-041 Strong is the session model
-The strong level SHALL use the session's own model, and Ultra SHALL NOT pick a model on its own that may be billed separately from the user's plan.
+The strong level SHALL use the session's own model; Ultra SHALL NOT pick a stronger or more costly model than the session's on its own, and when the session model is the CLI's light tier the plan line SHALL say so.
 
 #### Scenario: Strong worker in any CLI
 - **WHEN** a step runs on the strong level
@@ -26,22 +26,23 @@ For the fast level Ultra SHALL try, in order: the CLI's own lighter model tier; 
 - **THEN** the fast workers run on the session model and the plan line says so
 
 ### Requirement: ULTRA-043 Model names only as hints
-Model names SHALL appear only as examples in per-CLI reference files, never as the only way to resolve a level.
+Model names MAY appear in the skill and its tips files as examples of what fast and strong mean, and SHALL NOT be the only way to resolve a level.
 
 #### Scenario: A named model is retired
 - **WHEN** a model named in a hint no longer exists
 - **THEN** Ultra still resolves the fast level by the order of ULTRA-042
 
 ### Requirement: ULTRA-044 Ask only where the choice is unclear
-Ultra SHALL ask the user to choose the fast model only when a user is present and the CLI's models give no clear lighter choice, SHALL ask once, and SHALL save the answer in the user's settings.
+Ultra SHALL ask the user to choose the fast model only when a user is present and the CLI offers no lighter tier and no model list with a model described as smaller, faster or cheaper; it SHALL ask once per CLI and save the answer in the user settings under that CLI's name.
 
 #### Scenario: Router CLI with many models
 - **WHEN** a user runs Ultra for the first time in a CLI connected to a router with no clear lighter model
-- **THEN** Ultra asks once which model is the fast one and saves it in the user settings
+- **THEN** Ultra asks once which model is the fast one and saves it in the user settings for that CLI
 
 ### Requirement: ULTRA-045 The level is named at every start
-Every worker start SHALL state the model level asked for, and the plan line SHALL show the model or tier each level resolved to.
+Every worker start SHALL state the model level asked for.
 
-#### Scenario: Plan line models
-- **WHEN** a medium run starts
-- **THEN** the plan line shows which model the fast level and the strong level resolved to
+#### Scenario: Fast worker start
+- **WHEN** the parent starts a fast council member
+- **THEN** the start names the fast level and the model it resolved to
+

@@ -1,21 +1,21 @@
 ## ADDED Requirements
 
 ### Requirement: ULTRA-020 The parent runs the flow and starts real workers
-The agent that runs the skill SHALL run the flow itself and SHALL start each worker as a separate agent with its own context; it SHALL NOT hand the whole flow to one sub-agent or write a worker's part itself while claiming independence.
+The agent that runs the skill SHALL run the flow itself and, except in one-context mode (ULTRA-027), SHALL start each worker as a separate agent with its own context; it SHALL NOT hand the whole flow to one sub-agent or write a worker's part itself while claiming independence.
 
 #### Scenario: Council of three
 - **WHEN** a step needs a council of 3
 - **THEN** the parent starts 3 separate workers and does not write their findings itself
 
 ### Requirement: ULTRA-021 Workers of one step start together
-Workers of one step SHALL start at the same time when the CLI allows it, and blind validation MAY run at the same time as any other step.
+Workers of one step SHALL start at the same time when the CLI allows it.
 
 #### Scenario: Parallel start
 - **WHEN** a council step with 3 workers starts in a CLI that runs sub-agents in parallel
 - **THEN** all 3 workers are started in one turn
 
 ### Requirement: ULTRA-022 Workers do not see each other
-Workers of one step SHALL NOT see each other's work.
+Except in one-context mode (ULTRA-027), workers of one step SHALL NOT see each other's work.
 
 #### Scenario: Council isolation
 - **WHEN** council member 2 is briefed
@@ -36,18 +36,18 @@ Every worker brief in every module SHALL carry the same contract: first action i
 - **THEN** the brief contains the full worker contract
 
 ### Requirement: ULTRA-025 File first, one restart
-After each step the parent SHALL check that every worker's file exists and is not empty, SHALL restart an empty worker once with a stricter brief, and SHALL report a second failure as a missing voice.
+After each step the parent SHALL check that every worker's file exists and is not empty, SHALL restart an empty worker once with a brief that repeats the first-action and file rules at its top, and SHALL report a second failure as a missing voice.
 
 #### Scenario: Worker returns with nothing
 - **WHEN** a worker returns and its file is missing
 - **THEN** the parent restarts it once, and if the file is still missing the report names the missing voice
 
 ### Requirement: ULTRA-026 Independence fallback order
-Ultra SHALL start workers as sub-agents when the CLI can; otherwise as separate processes of the same CLI; and only as a last resort one role after another in one context.
+Ultra SHALL start workers as sub-agents when the CLI can; otherwise as separate headless processes of the same CLI, whose output the parent writes to each worker's file; and only as a last resort one role after another in one context.
 
 #### Scenario: CLI without sub-agents
 - **WHEN** the CLI has no sub-agent tool but has a headless mode
-- **THEN** Ultra starts each worker as a separate headless process that writes its own file
+- **THEN** Ultra starts each worker as a separate headless process and each worker's output ends up in its own file
 
 ### Requirement: ULTRA-027 One-context mode is never silent
 When workers run one after another in one context, Ultra SHALL print a warning before it starts, SHALL record the run mode in the state file, and SHALL mark blind validation as not independent in the report.
@@ -71,8 +71,22 @@ The devil's advocate SHALL attack the current position, or the request itself wh
 - **THEN** it reports that it found none, and no objection is invented
 
 ### Requirement: ULTRA-030 Agreement is tested
-When every worker agrees, the devil's advocate SHALL get one extra task: find why the shared conclusion could be wrong and check its newest key fact at the source.
+When the devil's advocate runs after a step that ended in full agreement, its brief SHALL add one task: find why the shared conclusion could be wrong and check its newest key fact at the source; when no devil's advocate runs after such agreement, the report SHALL say the agreement was not challenged.
 
 #### Scenario: Unanimous council
-- **WHEN** all council members reach the same conclusion
+- **WHEN** all council members reach the same conclusion and the devil's advocate runs next
 - **THEN** the devil's advocate brief asks it to test that shared conclusion and its newest key fact
+
+### Requirement: ULTRA-036 Which CLI the run is in
+Ultra SHALL name the CLI it runs in from the agent's own knowledge of its environment, checked by a simple probe where one exists; when the CLI is unknown, it SHALL read no tips file, choose the independence mode by the tools it has, and say so in the plan line.
+
+#### Scenario: Unknown CLI
+- **WHEN** Ultra runs in a CLI it cannot identify
+- **THEN** the plan line says the CLI is unknown and the independence mode was chosen by the available tools
+
+### Requirement: ULTRA-037 Checks do not change the project
+Workers SHALL run only checks whose purpose is to read or test (tests, builds, queries, read-only commands), and SHALL NOT run commands meant to change the project or anything outside it, such as installs, formatters, migrations, commits, pushes or sends.
+
+#### Scenario: Formatter would prove a point
+- **WHEN** a worker could prove a style claim by running a formatter that rewrites files
+- **THEN** it does not run the formatter and marks the claim as read, not run

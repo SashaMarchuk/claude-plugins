@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: ULTRA-001 Ultra only analyses and checks
-Ultra SHALL produce an analysis or a review and SHALL NOT change anything outside its own run folder. When the answer implies work, the report SHALL end with the next steps and stop.
+Ultra SHALL produce an analysis or a review and SHALL NOT change the project on purpose; it SHALL write only to its run folder, temporary folders and, when the user answers a setup question, its own settings, apart from build and test output of checks allowed by ULTRA-037. When the answer implies work, the report SHALL end with the next steps and stop.
 
 #### Scenario: Request that implies a code change
 - **WHEN** a user asks Ultra whether a refactor is safe
-- **THEN** Ultra reports its verdict and the next steps, and no file outside its run folder changes
+- **THEN** Ultra reports its verdict and the next steps, and no project file changes
 
 ### Requirement: ULTRA-002 Works with no setup
 Ultra SHALL run with no flags and no settings, using the `medium` level, and SHALL NOT ask first-run questions in a CLI where the model choice is clear.
@@ -15,53 +15,81 @@ Ultra SHALL run with no flags and no settings, using the `medium` level, and SHA
 - **THEN** Ultra runs the `medium` level without asking any setup question
 
 ### Requirement: ULTRA-003 Four levels named by effort
-Ultra SHALL offer the levels `--low`, `--medium`, `--high` and `--xhigh`, and SHALL accept `--extra-high` as the same as `--xhigh`.
+Ultra SHALL offer the levels `--low`, `--medium`, `--high` and `--xhigh`, SHALL accept `--extra-high` as `--xhigh`, and SHALL print `xhigh` as "extra high". A level sets only modules, counts and model levels; it SHALL NOT change the session's own effort, and Ultra SHALL NOT raise the level during a run.
 
 #### Scenario: Extra high alias
 - **WHEN** a user passes `--extra-high`
-- **THEN** Ultra runs the `xhigh` level
+- **THEN** Ultra runs the `xhigh` level and the plan line says "extra high"
 
 ### Requirement: ULTRA-004 Two level flags refused
-Ultra SHALL stop before starting any worker when a call carries more than one level flag, and SHALL name the flags it found.
+Ultra SHALL stop before starting any worker when a call carries more than one level flag, counting the old tier flags of ULTRA-096 as level flags, and SHALL name the flags it found.
 
-#### Scenario: Low and high together
-- **WHEN** a call carries `--low --high`
-- **THEN** Ultra starts no worker and says that `--low` and `--high` cannot be combined
+#### Scenario: Old and new level together
+- **WHEN** a call carries `--large --low`
+- **THEN** Ultra starts no worker and says that `--large` and `--low` cannot be combined
 
-### Requirement: ULTRA-005 What each level runs
-The built-in levels SHALL be: low = council 2, blind validation 1, devil's advocate 1, no debate, all fast; medium = council 3 (fast), blind validation 2, devil's advocate 1, auto debate; high = council 5, blind validation 2, devil's advocate 2, auto debate, outside view, all strong; xhigh = council 7, blind validation 3, devil's advocate 2, auto debate with a separate judge, outside view, all strong.
+### Requirement: ULTRA-005 Low level
+The `low` level SHALL run a council of 2 on fast, 1 blind validator on fast and 1 devil's advocate on fast, with debate off; disagreements SHALL be listed as open points.
+
+#### Scenario: Low run
+- **WHEN** a user runs `--low`
+- **THEN** the plan line shows 4 agents on the fast level and debate off
+
+### Requirement: ULTRA-019 Medium level
+The `medium` level SHALL run a council of 3 on fast, 2 blind validators on strong and 1 devil's advocate on strong, with debate on auto.
 
 #### Scenario: Default level composition
-- **WHEN** Ultra runs the `medium` level
-- **THEN** the plan line shows a council of 3 on the fast level, 2 blind validators, 1 devil's advocate and debate on auto
+- **WHEN** Ultra runs with no level flag
+- **THEN** the plan line shows a council of 3 on fast, 2 blind validators and 1 devil's advocate on strong, and debate on auto
 
-### Requirement: ULTRA-006 Level does not change the session effort
-An Ultra level SHALL set only the modules, the agent counts and the model levels, and SHALL NOT change the session's own reasoning or effort setting.
+### Requirement: ULTRA-031 High level
+The `high` level SHALL run a council of 5, 2 blind validators and 2 devil's advocates (a skeptic and a simpler-way advocate), all on strong, with debate on auto.
 
-#### Scenario: High level in a low-effort session
-- **WHEN** a user runs `--high` in a session set to low effort
-- **THEN** the session's effort setting is the same after the run
+#### Scenario: High run
+- **WHEN** a user runs `--high`
+- **THEN** the plan line shows 9 agents on strong, plus debaters if a debate runs
+
+### Requirement: ULTRA-032 Extra high level
+The `xhigh` level SHALL run a council of 7, 3 blind validators and 2 devil's advocates, all on strong, with debate on auto and a separate judge.
+
+#### Scenario: Extra high run
+- **WHEN** a user runs `--xhigh`
+- **THEN** the plan line shows 12 agents on strong, plus debaters and a judge if a debate runs
 
 ### Requirement: ULTRA-007 A flow is an ordered list of modules
-A flow SHALL be a name, an ordered list of steps (module, count, fast or strong) and three switches: debate (auto, off), outside view (on, off) and closing check (parent, agent). The four levels SHALL be built-in flows in this form.
+A flow SHALL be a name, an ordered list of steps (module, count, fast or strong) and two switches, debate (auto, off) and outside view (on, off). The four levels SHALL be built-in flows in this form.
 
 #### Scenario: Level read as a flow
 - **WHEN** Ultra resolves the `high` level
-- **THEN** it resolves to a named ordered list of steps with counts and model levels plus the three switches
+- **THEN** it resolves to a named ordered list of steps with counts and model levels plus the two switches
 
 ### Requirement: ULTRA-008 Modules can run in any order
-The council, blind validation and devil's advocate modules SHALL run in the order the flow gives, and each SHALL read only the brief and the current position file.
+The council, blind validation and devil's advocate modules SHALL run in the order the flow gives. The council and the devil's advocate SHALL read the brief and the current position file; blind validation follows ULTRA-009.
 
 #### Scenario: Devil's advocate first
 - **WHEN** a flow lists the devil's advocate before the council
 - **THEN** the devil's advocate attacks the request's assumptions, and the council then gets its objections as claims to test
 
-### Requirement: ULTRA-009 Blind validation reads the brief only
+### Requirement: ULTRA-009 Blind validators get the question only
 Blind validators SHALL get only the request and its success criteria, in every flow order, and SHALL NOT get the brief's base facts, the position or any worker file.
 
 #### Scenario: Blind validation after the council
 - **WHEN** blind validation runs after the council in a flow
 - **THEN** the validators' inputs contain no council finding and no base fact
+
+### Requirement: ULTRA-033 What the council does
+Council members SHALL each investigate the whole request independently from the same brief, and the parent SHALL merge their findings into the position, keeping where they agree and where they differ.
+
+#### Scenario: Council of three
+- **WHEN** a council of 3 finishes
+- **THEN** the position shows the points all three agree on and the points where they differ
+
+### Requirement: ULTRA-034 Blind results compared with the position
+After blind validation the parent SHALL compare the validators' answers with the position: a point both reached SHALL be marked independently confirmed, and a point where they differ SHALL be marked disputed.
+
+#### Scenario: Validator contradicts the council
+- **WHEN** a blind validator reaches a different conclusion than the council on one point
+- **THEN** the position marks that point disputed
 
 ### Requirement: ULTRA-010 Position updated after each step
 After each step the parent SHALL update the position file with what is agreed, what is disputed and what changed and why.
@@ -71,57 +99,57 @@ After each step the parent SHALL update the position file with what is agreed, w
 - **THEN** the position file lists the agreed points, the disputed points and the changes from the step
 
 ### Requirement: ULTRA-011 Inline flow flag
-Ultra SHALL accept an ordered flow in the call, such as `--flow=devil,council:3,blind`; a module given without a count SHALL take the count of the chosen level.
+Ultra SHALL accept an ordered flow in the call with the module names `council`, `blind` and `devil`, such as `--flow=devil,council:3,blind`; a step without a count or model level SHALL take the chosen level's value, and the level SHALL be `medium` when none is given.
 
 #### Scenario: Inline flow without counts
 - **WHEN** a user runs `--high --flow=blind,council`
-- **THEN** Ultra runs 2 blind validators and then a council of 5
+- **THEN** Ultra runs 2 blind validators and then a council of 5, all on strong
 
 ### Requirement: ULTRA-012 Modules switched off by the user stay off
-A module the user or project has switched off in settings SHALL be removed from every flow at plan time, and the plan line SHALL name it; when no checking module is left, Ultra SHALL stop and say so.
+A module (council, blind validation, devil's advocate, debate, outside view) switched off in Ultra's settings SHALL be removed from every flow at plan time, and the plan line SHALL name it; when neither blind validation nor the devil's advocate is left, Ultra SHALL stop and say so.
 
 #### Scenario: Devil's advocate switched off
 - **WHEN** the user's settings switch the devil's advocate off and the user runs `--high`
 - **THEN** no devil's advocate runs and the plan line says it is off by settings
 
+### Requirement: ULTRA-035 Module switches live in Ultra's settings
+Ultra SHALL read its module switches and saved answers from its settings in the marketplace settings layers, with on as the shipped default for every module; a user SHALL be able to change a switch by asking the agent or by editing the settings file.
+
+#### Scenario: User switches debate off
+- **WHEN** a user asks the agent to switch Ultra's debate off for all projects
+- **THEN** the switch is saved in the user settings layer and later runs have no debate
+
 ### Requirement: ULTRA-013 Debate only on real disagreement
-When debate is `auto`, the parent SHALL start a debate after any step that leaves a point where agents reached different conclusions, per disputed point; it SHALL NOT start one when agents agree. The debate is not a step in the ordered list.
+When debate is on auto, the parent SHALL start a debate per disputed point after a step that leaves one; a disputed point is conflicting conclusions between workers, or an objection the position has not answered with evidence. It SHALL NOT start a debate when nothing is disputed.
 
 #### Scenario: Agents agree
-- **WHEN** every council member and validator reaches the same conclusion
+- **WHEN** every worker reaches the same conclusion and every objection is answered with evidence
 - **THEN** no debate runs and the report says none was needed
 
-### Requirement: ULTRA-014 Debate rounds and outcome
-A debate SHALL have two rounds, an opening with evidence and a reply that states what each side gives up, and its outcome SHALL be one of clear for, clear against or close; a close outcome SHALL be reported as close, without a picked winner.
+### Requirement: ULTRA-014 Debate shape and outcome
+A debate SHALL have one side for and one against (two each at `xhigh`), on strong, exchanging evidence and a reply that states what each side gives up; the parent SHALL judge, or a separate strong judge at `xhigh`. The outcome SHALL be clear for, clear against or close, and a close outcome SHALL be reported without a winner.
 
 #### Scenario: Evenly matched debate
 - **WHEN** neither side's evidence outweighs the other's
 - **THEN** the report marks the point close and names no winner
 
 ### Requirement: ULTRA-015 Outside view can only raise concerns
-The optional outside view SHALL be one agent that gets only the request and the draft answer, asks whether it answers the request, whether a simpler way exists and whether anything was not asked for, and returns at most three concerns; it SHALL NOT change, remove or re-rank any finding.
+The outside view SHALL be one strong agent that gets only the request and the draft answer, asks whether it answers the request, whether a simpler way exists and whether anything was not asked for, and returns at most three concerns; it SHALL NOT change, remove or re-rank any finding.
 
 #### Scenario: Outside view raises a concern
 - **WHEN** the outside view says a simpler way exists
-- **THEN** the report shows the concern in its own section with the parent's one-line answer, and the findings are unchanged unless the concern was confirmed with evidence
+- **THEN** the report shows the concern in its own section with the parent's one-line answer, and a finding changes only if the parent confirmed the concern with evidence
 
-### Requirement: ULTRA-016 Outside view flag
-Ultra SHALL accept `--outside-view` to add the outside view at any level, and the outside view SHALL run after all other modules and before the closing check.
+### Requirement: ULTRA-016 Outside view only on request
+The outside view SHALL run only when the call has `--outside-view` or the flow switches it on, after all other modules and before the closing check.
 
-#### Scenario: Outside view on the default level
-- **WHEN** a user runs `--outside-view` with no level flag
-- **THEN** the medium flow runs, then the outside view, then the closing check
+#### Scenario: Default run
+- **WHEN** a user runs Ultra with no outside-view flag
+- **THEN** no outside view runs
 
 ### Requirement: ULTRA-017 Fixed frame around the flow
-Every run SHALL start with the brief and end with the outside view (when on), the closing check and the report; no flow or setting SHALL move these steps.
+Every run SHALL start with the brief and end with the outside view (when on), the closing check and the report; no flow, flag or setting SHALL move or remove the brief, the closing check or the report.
 
 #### Scenario: Custom order
 - **WHEN** a flow puts the council last
 - **THEN** the brief still comes first and the closing check still runs before the report
-
-### Requirement: ULTRA-018 Ultra does not raise the level by itself
-Ultra SHALL NOT raise the level during a run; it MAY say in the report that a higher level would help, with the reason.
-
-#### Scenario: Hard question at low
-- **WHEN** a `--low` run ends with many open points
-- **THEN** the run stays at low and the report may suggest a higher level with the reason

@@ -5,7 +5,8 @@ The owner wants users and projects to save their own flows under a code name and
 ## What Changes
 
 - Saved flows at user or project level, under names that must not clash.
-- A configure-flow skill for Ultra that creates, shows and removes saved flows.
+- A configure-flow skill for Ultra that lists, shows, creates and removes saved flows. Module switches stay in plain settings (2.0).
+- Each saved flow is stored whole, so layers never mix its fields.
 - Depends on a marketplace-base convention for optional per-plugin configure-flow skills.
 
 ## Capabilities

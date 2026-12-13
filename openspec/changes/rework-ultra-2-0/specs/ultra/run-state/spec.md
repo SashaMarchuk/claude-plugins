@@ -1,10 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: ULTRA-050 One folder per run
-Each run SHALL get its own folder, named with date, time and a short slug, and two runs SHALL NOT share a folder.
+Each run SHALL get its own new folder under `.planning/ultra/` in the project, named from the date, the time and a short slug (the caller's run name when given); when the folder already exists Ultra SHALL pick another name, so two runs never share a folder.
 
 #### Scenario: Two runs at once
-- **WHEN** two runs start in one project within the same minute
+- **WHEN** two runs with the same request start in one project within the same minute
 - **THEN** each writes to its own folder
 
 ### Requirement: ULTRA-051 What the run folder holds
@@ -15,7 +15,7 @@ The run folder SHALL hold the brief, the state file, one folder per step with on
 - **THEN** its folder holds the brief, the state file, the step folders, the position file and the report
 
 ### Requirement: ULTRA-052 State file content
-The state file SHALL hold the request, the resolved plan, the run mode, the time of its last change, and per step a status (pending, running, done) with its file paths and the model level asked for.
+The state file SHALL hold the request, the resolved plan, and per step a status (pending, running, done), its worker file paths, the model level asked for and the run mode used.
 
 #### Scenario: After the first step
 - **WHEN** the first step is done
@@ -36,11 +36,11 @@ Only the parent SHALL write the state file, and each worker SHALL write only its
 - **THEN** it writes its own file and leaves the state file to the parent
 
 ### Requirement: ULTRA-055 Resume from any supported CLI
-A resume SHALL read the state file, check the files of every done step, and continue from the first step that is not done, using the stored plan rather than the current flags or settings; it SHALL work from any supported CLI.
+Ultra SHALL resume a run when called with `--resume`, optionally followed by a run name, in any supported CLI: it reads the state file, keeps every non-empty worker file, runs only the missing workers of the first step that is not done, and continues with the stored plan, not the current flags or settings.
 
-#### Scenario: Run started in one CLI, resumed in another
-- **WHEN** a run stopped after step 2 in one CLI and the user resumes it in another
-- **THEN** step 3 starts with the stored plan and steps 1 and 2 are not repeated
+#### Scenario: Run stopped in one CLI, resumed in another
+- **WHEN** a run stopped during step 3 in one CLI, with 2 of its 3 worker files written, and the user resumes it in another CLI
+- **THEN** only the third worker of step 3 runs, and steps 1 and 2 are not repeated
 
 ### Requirement: ULTRA-056 Finding the run to resume
 Resume with a run name SHALL open that run; with no name it SHALL open the newest unfinished run of the project, and when there are several and a user is present it SHALL list them and ask.
@@ -49,36 +49,36 @@ Resume with a run name SHALL open that run; with no name it SHALL open the newes
 - **WHEN** a user resumes with no name and two runs are unfinished
 - **THEN** Ultra lists both and asks which one
 
-### Requirement: ULTRA-057 A recently changed run is not taken over silently
-Before restarting a step marked running whose state changed less than 30 minutes ago, Ultra SHALL ask when a user is present and SHALL stop with a message when no user is present.
+### Requirement: ULTRA-057 A running step is not taken over silently
+Before restarting workers of a step marked running, Ultra SHALL ask when a user is present, and when no user is present SHALL stop with a message unless the call has `--takeover`.
 
-#### Scenario: Another session may still work
-- **WHEN** a headless resume finds a running step changed 5 minutes ago
+#### Scenario: Headless resume of a running step
+- **WHEN** a resume with no user present finds a step marked running and the call has no `--takeover`
 - **THEN** it stops and says another session may still be working
 
 ### Requirement: ULTRA-058 When a user is present
-A user SHALL count as present only when a person typed the request in an interactive session that can ask and wait; a run started by another skill, agent or script, or in a non-interactive mode, SHALL count as no user present.
+A user SHALL count as present only when the run was started by a person's own request in an interactive session where the agent can ask and wait; a run started by another skill, agent or script, or in a non-interactive mode, SHALL count as no user present, and in doubt no user is present.
 
 #### Scenario: Called by another skill
 - **WHEN** another skill calls Ultra
 - **THEN** Ultra asks no question and takes the safe default, which the report names
 
 ### Requirement: ULTRA-059 Asking before the start only on request
-With `--ask` Ultra SHALL show the plan and wait for a yes before it starts; without it Ultra SHALL start at once and ask during a run only when it cannot continue without the user.
+With `--ask` and a user present Ultra SHALL show the plan and wait for a yes before it starts; with no user present it SHALL ignore `--ask` with a one-line notice. Without `--ask` Ultra SHALL start at once and ask during a run only when it cannot continue without the user.
 
 #### Scenario: Ask flag
 - **WHEN** a user runs `--ask`
 - **THEN** Ultra shows the plan and starts no worker before the user says yes
 
 ### Requirement: ULTRA-060 Plan line before the first worker
-Before the first worker starts, Ultra SHALL print one line with the level or flow, the modules in order, the number of agents, the model levels and the modules that are off by settings.
+Before the first worker starts, Ultra SHALL print one line with the level or flow, the CLI and independence mode, the modules in order, the number of agents, the model each level resolved to, and the modules that are off by settings.
 
 #### Scenario: Default run
 - **WHEN** a medium run starts
 - **THEN** one plan line appears before any worker starts
 
 ### Requirement: ULTRA-061 Earlier runs checked once
-Before a run, Ultra SHALL read the request line of earlier runs in the project, and when one clearly answers the same question and a user is present it SHALL ask once whether to use that result or run again.
+Before a run, Ultra SHALL read the request of each earlier 2.x run in the project, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
 
 #### Scenario: Same question last week
 - **WHEN** an earlier run in the project answered the same question and a user is present
@@ -91,9 +91,10 @@ Ultra SHALL run without asking about earlier runs when the call has `--fresh`, t
 - **WHEN** another skill calls Ultra with `--fresh`
 - **THEN** Ultra runs fresh without asking about earlier runs
 
-### Requirement: ULTRA-063 An earlier report is a claim, not a fact
-On a repeated run the earlier report SHALL go to the council as claims to check, SHALL NOT go to blind validators, and the new report SHALL name the earlier run and what changed.
+### Requirement: ULTRA-063 A rerun names the earlier run
+On a rerun of a question an earlier run answered, the report SHALL name the earlier run and say what changed, and blind validators SHALL NOT get the earlier report.
 
 #### Scenario: Rerun after a fix
 - **WHEN** a user reruns a question after a fix
-- **THEN** the council gets the earlier findings as claims to check and the report states what changed
+- **THEN** the report names the earlier run and states what changed
+

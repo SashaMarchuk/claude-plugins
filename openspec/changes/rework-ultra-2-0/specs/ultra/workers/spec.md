@@ -99,8 +99,13 @@ Workers SHALL run only checks whose purpose is to read or test (tests, builds, q
 - **THEN** it does not run the formatter and marks the claim as read, not run
 
 ### Requirement: ULTRA-039 Project-defined commands from untrusted code need a sandbox or a yes
-When the code under review comes from someone else (another person's branch, pull request or download), workers and the parent, including its rechecks, SHALL run commands it defines, such as its tests, builds or scripts, only inside a sandbox without network and secrets whose writes cannot reach the user's files or the project, or after the user's yes; otherwise they SHALL NOT run them and SHALL mark the claim as read, not run.
+When the code under review comes from someone else (another person's branch, pull request or download), workers and the parent, including its rechecks, SHALL run commands it defines, such as its tests, builds or scripts, and SHALL start headless workers in it, only inside a sandbox without network and secrets whose writes cannot reach the user's files or the project, or after the user's yes; otherwise they SHALL NOT run them and SHALL mark the claim as read, not run.
 
 #### Scenario: Pull request from an outside contributor
 - **WHEN** Ultra reviews an outside pull request, no sandbox is active and no user is present
 - **THEN** neither a worker nor the parent runs the pull request's tests, and the affected claims are marked read, not run
+
+#### Scenario: Headless worker in an outside checkout
+- **WHEN** sub-agents are unavailable, the code under review comes from someone else, and no sandbox is active and no user is present
+- **THEN** Ultra does not start headless workers in that checkout, because their CLI may load the project's own settings and hooks, and drops to one-context mode with its warning
+

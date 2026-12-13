@@ -15,7 +15,7 @@ The strong level SHALL use the session's own model; Ultra SHALL NOT pick a stron
 - **THEN** its workers run on the session model
 
 ### Requirement: ULTRA-042 Fast level picked from what the CLI offers
-Within the chosen independence mode, for the fast level Ultra SHALL try, in order: the user's saved fast model for this CLI; the CLI's own lighter tier; a lighter model of the session's provider from the list the session can see; the session model. It SHALL need no web access and no maintained table, and SHALL NOT change mode to get a cheaper model.
+Within the chosen independence mode, for the fast level Ultra SHALL try, in order: the user's saved fast model for this CLI; the CLI's own lighter tier; a lighter model of the session's provider from the list the session can see; the session model. It SHALL need no web access and no maintained table, and SHALL NOT change mode to get a cheaper model; a worker whose fast model fails to start SHALL be started once more on the session model, and the plan line or report SHALL say so.
 
 #### Scenario: CLI with a native light tier
 - **WHEN** a fast step runs in a CLI whose sub-agent tool accepts a lighter tier

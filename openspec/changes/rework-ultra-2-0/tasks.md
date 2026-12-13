@@ -7,7 +7,7 @@
 
 ## 1. Build (slices on the build branch)
 
-- [ ] 1.1 Frame: SKILL.md, levels, flags, settings files, run folder and state, resume, aliases, version 2.0.0 (ULTRA-001..004, 007, 011, 012, 017, 019, 031..032, 035, 040..045, 050..063, 089..091, 095..097)
+- [ ] 1.1 Frame: SKILL.md, levels, flags, settings files, run folder and state, resume, aliases, version 2.0.0 (ULTRA-001..004, 007, 011, 012, 017, 019, 031..032, 035, 040..045, 050..063, 089..091, 096, 097)
 - [ ] 1.2 Workers and modules: contract, independence modes, CLI naming, council, blind validation, devil's advocate, debate, outside view (ULTRA-005, 008..010, 013..016, 020..030, 033, 034, 036, 037)
 - [ ] 1.3 Evidence, closing check, report, verdict line (ULTRA-070..075, 078..081)
 - [ ] 1.4 Callers `ultra-analyzer` and `antropic-chat-migrate` (ULTRA-098)
@@ -17,6 +17,6 @@
 ## 2. Release
 
 - [ ] 2.1 Live run in each of the five CLIs (ULTRA-093)
-- [ ] 2.2 Changelog, Codex review, merge, tag
+- [ ] 2.2 Changelog (ULTRA-095), Codex review, merge, tag
 - [ ] 2.3 Smoke run on a real small review
 - [ ] 2.4 `openspec archive rework-ultra-2-0 --yes`

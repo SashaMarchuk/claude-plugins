@@ -8,7 +8,7 @@ Each run SHALL get its own new folder under `.planning/ultra/` in the project, n
 - **THEN** each writes to its own folder
 
 ### Requirement: ULTRA-051 What the run folder holds
-The run folder SHALL hold the brief, the state file, one folder per step with one findings file and one start-prompt file per worker, the position file and the report.
+The run folder SHALL hold the brief, the state file, one folder per step with one findings file and one start-prompt file per worker (the role brief in one-context mode), the position file and the report.
 
 #### Scenario: Finished run
 - **WHEN** a run ends
@@ -78,7 +78,7 @@ Before the first worker starts, Ultra SHALL print one line with the level or flo
 - **THEN** one plan line appears before any worker starts
 
 ### Requirement: ULTRA-061 Earlier runs checked once
-Before a run, Ultra SHALL read the request of the 20 newest earlier runs whose state file carries a 2.x version, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
+Before a run, Ultra SHALL read, in the place where this run's folder is created, the request of the 20 newest earlier runs whose state file carries a 2.x version, and when one asks the same question about the same subject and a user is present it SHALL ask once whether to use that result or run again.
 
 #### Scenario: Same question last week
 - **WHEN** an earlier run in the project answered the same question and a user is present

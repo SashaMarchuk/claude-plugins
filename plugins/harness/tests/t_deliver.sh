@@ -1142,6 +1142,11 @@ assert_eq "home#231: a draft refusal records the reader's verdict" "draft (text 
   "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "nb-draft")] | last | .verdict' "$run/ledger.jsonl")"
 assert_eq "home#231: the ledger holds no box text" 0 "$(grep -c 'owner text' "$run/ledger.jsonl" || true)"
 assert_contains "home#231: the screen a refusal was judged on is kept" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)" "owner text"
+# A later refusal whose read kept no screen leaves no earlier screen as its evidence (PR #207 review).
+printf '\033c' >> "$(fout nb-draft)"
+rc=0; deliver nb-draft --text "run tests" >/dev/null 2>&1 || rc=$?
+assert_eq "home#231: the delivery over an unreadable screen is refused (exit 1)" 1 "$rc"
+assert_eq "home#231: no earlier screen is kept for that refusal" "" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)"
 # A draft that starts with "(" is still named by its kind only (PR #207 review).
 nb_case nb-paren 1 "a draft that starts with a bracket" "$(named9 ho-worker-nb-paren)" "$(rep9 $W9)" "(private words"
 assert_eq "home#231: a draft that starts with a bracket is named by its kind" "draft (text on the input line)" \

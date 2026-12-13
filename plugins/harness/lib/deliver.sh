@@ -1211,7 +1211,10 @@ ho_session_deliver() {
           ;;
         *) verdict="${screen%% *}" ;;
       esac
-      [ ! -f "$HO_RUN_DIR/screen/$name.deliver.txt" ] || mv -f "$HO_RUN_DIR/screen/$name.deliver.txt" "$HO_RUN_DIR/screen/$name.refused.txt"
+      # A refusal whose read kept no screen keeps none: an earlier refusal's screen is not its
+      # evidence (PR #207 review).
+      mv -f "$HO_RUN_DIR/screen/$name.deliver.txt" "$HO_RUN_DIR/screen/$name.refused.txt" 2>/dev/null \
+        || rm -f "$HO_RUN_DIR/screen/$name.refused.txt"
       ;;
   esac
   # On iTerm2, every refusal but a turn in progress gets one owner-action line: neither route

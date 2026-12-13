@@ -314,7 +314,7 @@ ho_stop_text() {
 # message (--message, D37-LIFECYCLE-5) is added word for word after the standard line, as one
 # line, and written once to the run ledger. --service-down goes with hard:message only.
 ho_state_stop() {
-  local type=soft:step tickets="" t id scope reason own="" have_own=0 down=0
+  local type=soft:step tickets="" t id scope reason own="" have_own=0 down=0 dd=0 a
   while [ $# -gt 0 ]; do
     case $1 in
       --type) [ $# -ge 2 ] || { ho_state_usage; return 64; }; type=$2; shift 2 ;;
@@ -326,10 +326,20 @@ ho_state_stop() {
         ;;
       --message) [ $# -ge 2 ] || { ho_state_usage; return 64; }; own=$(ho_stop_own_text "$2"); have_own=1; shift 2 ;;
       --service-down) down=1; shift ;;
-      --) shift; break ;;
+      --) dd=1; shift; break ;;
       *) break ;;
     esac
   done
+  # home#253 F10: an option after the reason was taken as reason text, so a hard stop was
+  # recorded as the default soft one. An option word in the reason is refused (after "--" it
+  # is text).
+  if [ "$dd" -eq 0 ]; then
+    for a in "$@"; do
+      case $a in --type | --ticket | --message | --service-down)
+        printf 'harness: %s comes before the reason; nothing was stopped\n' "$a" >&2; return 64 ;;
+      esac
+    done
+  fi
   case $type in
     soft:step | soft:task | soft:ticket | hard:message | hard:now) ;;
     *) printf 'harness: unknown stop type %s (one of: %s %s)\n' "$type" "$HO_STOP_TYPES" "$HO_STOP_HARD_TYPES" >&2; return 64 ;;

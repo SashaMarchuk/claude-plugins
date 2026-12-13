@@ -164,3 +164,18 @@ out=$("$h" run stop "$r6" --type hard:message 2>&1) && rc=0 || rc=$?
 assert_eq "H-087 (H-027): run stop --type hard:message succeeds after a committed tracker change" 0 "$rc"
 assert_eq "H-087 (H-027): the hard stop is recorded" "hard:message" "$(jq -r 'select(.kind == "stop") | .type' "$r6/ledger.jsonl" | tail -n 1)"
 assert_eq "H-087 (H-027): the hard stop closes the session" yes "$(gone "$pk1")"
+# home#253 F10: a relative run folder is a run, and a stop option after the reason is refused,
+# not taken as reason text (it recorded the default soft stop).
+jq '.tickets = {source: "local"}' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
+select_config "$proj"
+r7=$("$h" run new --workers 20)
+rel=${r7#"$proj"/}
+out=$(cd "$proj" && "$h" run stop "$rel" "my reason" --type hard:now 2>&1) && rc=0 || rc=$?
+assert_eq "home#253 F10: an option after the reason is refused (exit 64)" 64 "$rc"
+assert_contains "home#253 F10: the refusal says where the option goes" "$out" "comes before the reason"
+assert_eq "home#253 F10: nothing was stopped" "" "$(jq -r 'select(.kind == "stop") | .type' "$r7/ledger.jsonl")"
+out=$(cd "$proj" && "$h" run stop "$rel" --type hard:now "my reason" 2>&1) && rc=0 || rc=$?
+assert_eq "home#253 F10: a relative run folder is accepted" 0 "$rc"
+assert_eq "home#253 F10: the stop is the one asked for" "hard:now" "$(jq -r 'select(.kind == "stop") | .type' "$r7/ledger.jsonl" | tail -n 1)"
+assert_eq "home#253 F10: after --, an option word is reason text" 0 \
+  "$(r8=$("$h" run new --workers 20); "$h" state "$r8" stop -- "use --type next time" >/dev/null 2>&1; echo $?)"

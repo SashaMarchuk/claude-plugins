@@ -99,7 +99,7 @@ Workers SHALL run only checks whose purpose is to read or test (tests, builds, q
 - **THEN** it does not run the formatter and marks the claim as read, not run
 
 ### Requirement: ULTRA-039 Project-defined commands from untrusted code need a sandbox or a yes
-When the code under review comes from someone else (another person's branch, pull request or download), workers SHALL run commands it defines, such as its tests, builds or scripts, only inside a sandbox without network and secrets or after the user's yes; otherwise they SHALL NOT run them and SHALL mark the claim as read, not run.
+When the code under review comes from someone else (another person's branch, pull request or download), workers SHALL run commands it defines, such as its tests, builds or scripts, only inside a sandbox without network and secrets whose writes cannot reach the user's files or the project, or after the user's yes; otherwise they SHALL NOT run them and SHALL mark the claim as read, not run.
 
 #### Scenario: Pull request from an outside contributor
 - **WHEN** Ultra reviews an outside pull request, no sandbox is active and no user is present

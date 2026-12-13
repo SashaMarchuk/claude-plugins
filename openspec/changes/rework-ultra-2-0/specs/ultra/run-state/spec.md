@@ -102,3 +102,10 @@ On a rerun of a question an earlier run answered, the report SHALL name the earl
 - **WHEN** a user reruns a question after a fix
 - **THEN** the report names the earlier run and states what changed
 
+
+### Requirement: ULTRA-064 Run writes stay inside the run folder
+The state file SHALL store worker paths relative to the run folder, and before writing or resuming Ultra SHALL refuse a run whose folder contains a symbolic link or whose stored paths resolve outside the run folder.
+
+#### Scenario: Planted link in a run folder
+- **WHEN** a user resumes a run whose step folder contains a symbolic link to a file outside the run folder
+- **THEN** Ultra refuses the run and writes nothing

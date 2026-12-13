@@ -1178,7 +1178,7 @@ st_case st-cont 1 "text, a continuation line, the named rule and a bare prompt l
 # instruction goes once a read shows one empty box. A screen that keeps two input lines is
 # still refused (the cases below).
 start st-redraw
-{ printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)" "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$base/redraw.txt"
+{ printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> half drawn" "$(rep9 $W9)" "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$base/redraw.txt"
 { printf ' Fake runtime 0.0.0\n\n'; printf '%s\n' "$(named9 ho-worker-st-redraw)" "$IC> " "$(rep9 $W9)"; } > "$(fout st-redraw)"
 out=$(HO_FAKE_TERM_FIRST_SCREEN="$base/redraw.txt" HO_FAKE_TERM_FIRST_READS=1 deliver st-redraw --text "run tests" 2>&1) && rc=0 || rc=$?
 assert_eq "home#231: a screen caught mid-redraw is read again; delivered (exit 0)" "0" "$rc"

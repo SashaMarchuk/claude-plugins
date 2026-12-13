@@ -26,6 +26,7 @@ assert_eq "D42g: the draft is not submitted with the exit command" "" "$(grep -F
 assert_eq "D42g: no text and no Enter reach the drafted session" "" "$(typed_into d1)"
 assert_eq "D42g: the drafted session keeps running" "yes running" "$(alive "$p" && echo yes || echo no) $(rec d1 .status)"
 assert_contains "D42g: the refusal names the draft" "$out" "text typed by a person"
+assert_contains "home#231: a held close keeps the screen it judged" "$(cat "$run/screen/d1.close-judged.txt" 2>/dev/null)" "push to prod"
 assert_eq "D42g: one owner-action line and one held record" "1 1" "$(owner_actions d1) $(held d1)"
 assert_eq "D42g: no close request was recorded" "" "$(jq -c 'select(.kind == "session-close-request" and .name == "d1")' "$run/ledger.jsonl")"
 rc=0; "$h" session "$run" close d1 >/dev/null 2>&1 || rc=$?

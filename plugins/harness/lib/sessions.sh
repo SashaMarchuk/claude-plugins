@@ -1914,8 +1914,13 @@ ho_session_launch_one() {
 # with no busy mark prints "own-exit": the close may clear it (ho_session_close_clear). Any other
 # text is a person's draft.
 ho_session_close_gate() {
-  local screen again
-  screen=$(ho_deliver_screen "$1" "$2")
+  local screen again n
+  # home#231: the screen the close judged is kept (<name>.close-judged.txt, the run's private
+  # screen folder), so a held close can be checked later; each close read replaces it.
+  n=$(jq -r '.name // ""' "$1" 2>/dev/null) || n=""
+  case $n in '' | */* | .*) n="" ;; esac
+  [ -z "$n" ] || { mkdir -p "$HO_RUN_DIR/screen" && chmod 700 "$HO_RUN_DIR/screen"; } 2>/dev/null || true
+  screen=$(HO_DELIVER_KEEP=${n:+$HO_RUN_DIR/screen/$n.close-judged.txt} ho_deliver_screen "$1" "$2")
   case $screen in
     empty | "unknown the screen could not be read" | "$HO_DELIVER_NO_COLOUR" | "$HO_DELIVER_HOOKS_IDLE" | draft* | hold* | busy*) ;;
     *)

@@ -1142,6 +1142,11 @@ assert_eq "home#231: a draft refusal records the reader's verdict" "draft (text 
   "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "nb-draft")] | last | .verdict' "$run/ledger.jsonl")"
 assert_eq "home#231: the ledger holds no box text" 0 "$(grep -c 'owner text' "$run/ledger.jsonl" || true)"
 assert_contains "home#231: the screen a refusal was judged on is kept" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)" "owner text"
+# A draft that starts with "(" is still named by its kind only (PR #207 review).
+nb_case nb-paren 1 "a draft that starts with a bracket" "$(named9 ho-worker-nb-paren)" "$(rep9 $W9)" "(private words"
+assert_eq "home#231: a draft that starts with a bracket is named by its kind" "draft (text on the input line)" \
+  "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "nb-paren")] | last | .verdict' "$run/ledger.jsonl")"
+assert_eq "home#231: the ledger holds no text of that draft" 0 "$(grep -c 'private words' "$run/ledger.jsonl" || true)"
 # home#231: a terminal can keep a half-drawn frame from the session's start on screen: a named
 # rule, then the prompt prefix with the mode line on it, never closed, and the session's output
 # under it. With the session's own named box below, it is no second input line and its busy mark

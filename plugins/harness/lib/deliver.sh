@@ -1189,15 +1189,29 @@ ho_session_deliver() {
   backend=$(jq -r '.backend // ""' "$rec")
   [ "$backend" != iterm2 ] || iterm=1
   mkdir -p "$HO_RUN_DIR/screen" 2>/dev/null && chmod 700 "$HO_RUN_DIR/screen" 2>/dev/null || true
+  # The staging file is removed first, so only a screen this read judged is ever kept.
+  rm -f "$HO_RUN_DIR/screen/$name.deliver.txt"
   screen=$(HO_DELIVER_KEEP="$HO_RUN_DIR/screen/$name.deliver.txt" ho_deliver_gate "$rec" "$profile")
   # home#231: a refusal keeps the screen it was judged on (<name>.refused.txt) and records the
-  # reader's verdict: a fixed phrase, never the box text (a draft's own text is left out).
-  local verdict
+  # reader's verdict. Only the reader's own fixed phrases go to the ledger; a verdict that can
+  # carry screen text (a draft's box text, the last lines of an unknown screen) is named by its
+  # kind only (PR #207 review).
+  local verdict=""
   case $screen in
     empty | busy*) ;;
     *)
-      case $screen in "draft ("*) verdict=$screen ;; draft*) verdict="draft (text on the input line)" ;; *) verdict=$screen ;; esac
-      mv -f "$HO_RUN_DIR/screen/$name.deliver.txt" "$HO_RUN_DIR/screen/$name.refused.txt" 2>/dev/null || true
+      case $screen in
+        "draft (no frame)" | "draft (more than one input line on the screen)" | "draft (no closing frame equal to the opening frame)" \
+          | "hold limit" | "hold trust" | "hold password" | "unproven the hook log does not prove the session idle") verdict=$screen ;;
+        draft*) verdict="draft (text on the input line)" ;;
+        "unknown no idle input line"*) verdict="unknown (no idle input line of the runtime is shown)" ;;
+        "unknown a line under the input box"*) verdict="unknown (a line under the input box is not the status area)" ;;
+        unknown*)
+          case ${screen#unknown } in *[!a-z\ \'\(\),]*) verdict="unknown" ;; *) verdict=$screen ;; esac
+          ;;
+        *) verdict="${screen%% *}" ;;
+      esac
+      [ ! -f "$HO_RUN_DIR/screen/$name.deliver.txt" ] || mv -f "$HO_RUN_DIR/screen/$name.deliver.txt" "$HO_RUN_DIR/screen/$name.refused.txt"
       ;;
   esac
   # On iTerm2, every refusal but a turn in progress gets one owner-action line: neither route

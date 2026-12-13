@@ -63,6 +63,8 @@ done
 assert_eq "PR #192 (second review): one ledger line counts the withheld questions, without their text" "7" \
   "$(jq -rs --arg t "$t1s" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .questions' "$run/ledger.jsonl")"
 assert_eq "PR #192 (second review): the withheld text is not in the ledger" "0" "$(grep -c 'ghp_AbCd\|Zx8kQ2mN' "$run/ledger.jsonl" || true)"
+assert_eq "home#231: the ledger names the kinds of rule that fired, never the text" "home-path,token-shape,unknown-word" \
+  "$(jq -rs --arg t "$t1s" '[.[] | select(.kind == "readiness-withheld" and .ticket == $t)] | last | .kinds' "$run/ledger.jsonl")"
 t1b=$(ticket "Codex judge brief leak 9f86d081884c7d659a2feaf0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
 label alice "$t1b" ready
 out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nFix it.\n## Checks\nCommit 9f86d081884c7d659a2feaf0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 builds."}')" tick 2>&1)
@@ -236,6 +238,22 @@ p=$(cat "$HO_FAKE_CODEX_LOG")
 assert_contains "M6: the judge ran on that ticket" "$p" "See docs-link.md"
 assert_eq "M6: a link, an untracked file or a path outside the repository is never read" "0" \
   "$(printf '%s' "$p" | grep -c -e 'outside-the-repo-secret' -e 'untracked-file-line' || true)"
+
+# home#231: a long word the judge quotes from the project text it was given is no new secret: the
+# brief that quotes it is posted. A long word from nowhere still drops it.
+mkdir -p "$proj/openspec/specs/seed"
+printf '### Requirement: CORE-002 Seed\nThe seed id is Qp7rT2xV9mK4nB8wZ3cL6sD1.\n' > "$proj/openspec/specs/seed/spec.md"
+git -C "$proj" add openspec && git -C "$proj" commit -qm seed
+t10=$(ticket "Seed" "" "Build CORE-002.")
+label alice "$t10" ready
+out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nSeed Qp7rT2xV9mK4nB8wZ3cL6sD1 is set.\n## Checks\nIt builds."}')" tick 2>&1)
+assert_contains "home#231: a brief that quotes a word of the project text it was given is posted" \
+  "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t10.json")" "Seed Qp7rT2xV9mK4nB8wZ3cL6sD1 is set."
+t11=$(ticket "Seed two" "" "Build CORE-002 again.")
+label alice "$t11" ready
+out=$(HO_FAKE_CODEX_STDOUT="$(jq -cn '{ready: true, questions: [], brief: "## Outcome\nSeed Wm4xR8tK2pQ9vN6bZ1cJ7dL3 is set.\n## Checks\nIt builds."}')" tick 2>&1)
+assert_eq "home#231: a long word from nowhere still drops the brief" "0" \
+  "$(jq -r '[.comments[].body] | join("\n")' "$HO_FAKE_GH_DIR/issues/$t11.json" | grep -c 'Wm4xR8tK' || true)"
 
 # The size cap: requirement blocks first; what does not fit is named as left out.
 big=$(head -c 30000 /dev/zero | tr '\0' 'a')

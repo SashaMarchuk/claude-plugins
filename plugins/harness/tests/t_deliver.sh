@@ -1136,6 +1136,22 @@ nb_case nb-both 1 "the own name in the bottom rule too" "$(named9 ho-worker-nb-b
 nb_case nb-two 0 "two rule characters after the name, a plain bottom rule of the same width" "$(rep9 $((W9 - 20))) ho-worker-nb-two ──" "$(rep9 $W9)"
 nb_case nb-draft 1 "the own name in the top rule and text in the box" "$(named9 ho-worker-nb-draft)" "$(rep9 $W9)" "owner text"
 assert_contains "named top rule: text in a named box is a draft" "$out" "input line holds text typed by the user"
+# home#231: a refusal records the reader's verdict as a fixed phrase, never the box text, and
+# keeps the screen it was judged on in the run's screen folder.
+assert_eq "home#231: a draft refusal records the reader's verdict" "draft (text on the input line)" \
+  "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "nb-draft")] | last | .verdict' "$run/ledger.jsonl")"
+assert_eq "home#231: the ledger holds no box text" 0 "$(grep -c 'owner text' "$run/ledger.jsonl" || true)"
+assert_contains "home#231: the screen a refusal was judged on is kept" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)" "owner text"
+# A later refusal whose read kept no screen leaves no earlier screen as its evidence (PR #207 review).
+printf '\033c' >> "$(fout nb-draft)"
+rc=0; deliver nb-draft --text "run tests" >/dev/null 2>&1 || rc=$?
+assert_eq "home#231: the delivery over an unreadable screen is refused (exit 1)" 1 "$rc"
+assert_eq "home#231: no earlier screen is kept for that refusal" "" "$(cat "$run/screen/nb-draft.refused.txt" 2>/dev/null)"
+# A draft that starts with "(" is still named by its kind only (PR #207 review).
+nb_case nb-paren 1 "a draft that starts with a bracket" "$(named9 ho-worker-nb-paren)" "$(rep9 $W9)" "(private words"
+assert_eq "home#231: a draft that starts with a bracket is named by its kind" "draft (text on the input line)" \
+  "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "nb-paren")] | last | .verdict' "$run/ledger.jsonl")"
+assert_eq "home#231: the ledger holds no text of that draft" 0 "$(grep -c 'private words' "$run/ledger.jsonl" || true)"
 # home#231: a terminal can keep a half-drawn frame from the session's start on screen: a named
 # rule, then the prompt prefix with the mode line on it, never closed, and the session's output
 # under it. With the session's own named box below, it is no second input line and its busy mark
@@ -1169,6 +1185,8 @@ st_case st-empty-cont 1 "an empty first line with a text line under it above the
 st_case st-box-spin 1 "a busy mark right above the live box, under a kept box" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "$ST" "The session wrote its result." "· Working… (esc to interrupt)" "$(named9 ho-worker-st-box-spin)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-typed 1 "text, a typed plain rule and a bare prompt line in the box" "$(named9 ho-worker-st-typed)" "$IC> owner text" "$(rep9 $W9)" "> " "$(rep9 $W9)"
 st_case st-named 1 "text and the named rule typed right under it" "$(named9 ho-worker-st-named)" "$IC> owner text" "$(named9 ho-worker-st-named)" "> " "$(rep9 $W9)"
+assert_eq "home#231: a refusal for two input lines names that verdict" "draft (more than one input line on the screen)" \
+  "$(jq -rs '[.[] | select(.kind == "deliver-failed" and .name == "st-named")] | last | .verdict' "$run/ledger.jsonl")"
 st_case st-blank 1 "text, a blank line and the named rule typed in the box" "$(named9 ho-worker-st-blank)" "$IC> owner text" " " "$(named9 ho-worker-st-blank)" "> " "$(rep9 $W9)"
 st_case st-plain 1 "an unclosed frame above a plain-ruled box" "$(rep9 $W9)" "> ⏵⏵ mode line ──" " " "output" "$(rep9 $W9)" "$IC> " "$(rep9 $W9)"
 # A hold above a named box is still a hold.

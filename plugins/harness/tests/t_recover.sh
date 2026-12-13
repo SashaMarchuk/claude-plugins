@@ -9,6 +9,8 @@ jq '.recovery = {waits_seconds: [0, 0, 0], late_hours: 0}' "$pcfg" > "$base/c.js
 printf '## Outcome\nWork.\n## Scope\nAll.\n## Acceptance criteria\nDone.\n' > "$base/body.md"
 # ticket <title>: a claimed (in-progress) ticket; prints its id.
 ticket() { local id; id=$("$h" tickets add "$1" "$base/body.md" | sed -n "s/.*created ticket \([0-9]*\).*/\1/p"); "$h" tickets claim "$id" > /dev/null; printf '%s\n' "$id"; }
+# home#231: a resumed worker gets its continue instruction in one try here (the fake keeps no proof).
+export HO_REC_CONTINUE_TRIES=1 HO_REC_CONTINUE_GAP=0
 # work <run> <name> <ticket>: a worker session of the ticket in the run.
 work() { "$h" session "$1" launch --role worker --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" --ticket "$3" > /dev/null; }
 # die <run> <name>: the session's process ends (stopped by its exact PID), then reads dead.
@@ -200,6 +202,12 @@ hard_closed w10 worker ""
 hard_closed w11 orchestrator force-closed
 out=$("$h" recover "$r" reopen --yes)
 assert_contains "home#231: a worker a hard stop closed is resumed by its recorded ID" "$out" "reopen w9 session"
+assert_eq "home#231: the reopened worker is sent the continue instruction once it is resumed" 1 \
+  "$(jq -s '[.[] | select(.kind == "worker-continue" and (.name | startswith("w9-o")))] | length' "$r/ledger.jsonl")"
+assert_eq "home#231: the continue instruction is proven delivered" delivered \
+  "$(jq -rs '[.[] | select(.kind == "worker-continue" and (.name | startswith("w9-o")))][0].outcome' "$r/ledger.jsonl")"
+assert_eq "home#231: a delivered continue leaves no owner action" 0 \
+  "$(jq -s '[.[] | select(.kind == "owner-action" and ((.title // "") | test("did not take the continue")))] | length' "$r/ledger.jsonl")"
 assert_eq "home#231: a worker that ended by itself stays closed" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w10 ')"
 assert_eq "home#231: an orchestrator a hard stop closed is left to its restart" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w11 ')"
 out=$("$h" recover "$r" reopen --yes)

@@ -158,6 +158,30 @@ ho_rec_pack() {
 # ho_rec_base <name>: the session name without a recovery suffix.
 ho_rec_base() { printf '%s\n' "$1" | sed -E 's/-r[0-9]+$//'; }
 
+# ho_rec_continue <name>: a worker resumed in a terminal takes no prompt, so it waits at an empty
+# input line and its step never goes on (home#231). It gets the continue instruction through
+# "session deliver" with its proof: tried again only while delivery proves it was not sent (the
+# session may still be starting), at most HO_REC_CONTINUE_TRIES times; otherwise one owner
+# action. A headless resume has the continue prompt already.
+HO_REC_CONTINUE_TRIES=${HO_REC_CONTINUE_TRIES:-6} HO_REC_CONTINUE_GAP=${HO_REC_CONTINUE_GAP:-5}
+ho_rec_continue() {
+  local n=$1 r="$HO_RUN_DIR/sessions/$1.json" f i=0 rc id outcome=not-sent
+  [ "$(jq -r '.headless // false' "$r" 2>/dev/null)" != true ] || return 0
+  f=$(ho_session_continue_prompt) || f=""
+  while [ -n "$f" ] && [ "$outcome" = not-sent ] && [ "$i" -lt "$HO_REC_CONTINUE_TRIES" ]; do
+    [ "$i" -eq 0 ] || sleep "$HO_REC_CONTINUE_GAP"
+    i=$((i + 1)); rc=0
+    id="ho-wcont-$(printf '%s' "$n" | cksum | awk '{ print $1 }')-$i-$(date +%s)"
+    ho_rec_h session "$HO_RUN_DIR" deliver "$n" --id "$id" --file "$f" >/dev/null 2>&1 || rc=$?
+    outcome=$(ho_limits_continue_outcome "$id" "$rc")
+  done
+  ho_ledger_append worker-continue name "$n" outcome "$outcome" tries "$i"
+  [ "$outcome" = delivered ] || ho_ledger_append owner-action title "worker $n did not take the continue instruction" \
+    why "it was resumed by its ID and waits at an empty input line; the continue instruction ended $outcome after $i tries" \
+    command "harness session $HO_RUN_DIR deliver $n --file $HO_RUN_DIR/continue.md" verify "the worker goes on with its step and writes its result"
+  return 0
+}
+
 # ho_rec_launch <ticket> <record> <how: resume|new> <n>: launch the attempt; 0 started.
 ho_rec_launch() {
   local t=$1 rec=$2 how=$3 n=$4 name new cwd pack rc=0
@@ -175,6 +199,7 @@ ho_rec_launch() {
     ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
     ho_rec_h session "$HO_RUN_DIR" launch --role worker --name "$new" --cwd "$cwd" --ticket "$t" \
       --resume "$(jq -r .session_id "$rec")" ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || ho_rec_continue "$new"
   else
     pack="$(ho_rec_dir)/$t.pack.md"
     ho_rec_pack "$t" "$rec" "$pack"
@@ -380,7 +405,7 @@ ho_rec_last() {
 # recover <run> reopen [--yes]: resume every session whose process is gone, by its recorded ID
 # (D42h, D37-LIFECYCLE-2). A live session is left alone; no recorded PID is ever signalled.
 ho_rec_reopen() {
-  local yes=0 f name live role sid cwd ticket rc n=0
+  local yes=0 f name live role sid cwd ticket rc n=0 nn
   [ "${1-}" = --yes ] && yes=1
   if [ "$(ho_cfg '.recovery.ask_first' 'false')" = true ] && [ "$yes" -eq 0 ]; then
     echo "harness: recovery.ask_first is on; run again with --yes to resume the run's sessions" >&2
@@ -403,9 +428,11 @@ ho_rec_reopen() {
     n=$((n + 1))
     rc=0
     ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
-    ho_rec_h session "$HO_RUN_DIR" launch --role "$role" --name "$(ho_rec_base "$name")-o$(date +%s)$n" --cwd "$cwd" --resume "$sid" \
+    nn="$(ho_rec_base "$name")-o$(date +%s)$n"
+    ho_rec_h session "$HO_RUN_DIR" launch --role "$role" --name "$nn" --cwd "$cwd" --resume "$sid" \
       ${ticket:+--ticket "$ticket"} >/dev/null 2>&1 || rc=$?
     ho_ledger_append reopen from "$name" session_id "$sid" rc "$rc"
+    { [ "$rc" -ne 0 ] || [ "$role" != worker ]; } || ho_rec_continue "$nn"
     printf 'reopen %s session %s rc %s\n' "$name" "$sid" "$rc"
   done
   [ "$n" -gt 0 ] || echo "nothing to reopen"

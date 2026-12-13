@@ -187,3 +187,20 @@ assert_contains "D42h: a session whose process is gone is resumed by its recorde
 assert_eq "D42h: a live session is left alone" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w8')"
 out=$("$h" recover "$r" reopen --yes)
 assert_eq "D42h: a reopened session is not reopened twice" "nothing to reopen" "$out"
+# home#231: a hard stop closes a worker in the middle of its step; the resume reopens it. A worker
+# that ended by itself, and an orchestrator a hard stop closed, are not reopened here.
+hard_closed() { # <name> <role> <closed_reason>
+  work "$r" "$1" "$t"
+  die "$r" "$1"
+  jq --arg role "$2" --arg why "$3" '.role = $role | .status = "closed" | .closed = "2026-01-01T00:00:00Z" | if $why == "" then del(.closed_reason) else .closed_reason = $why end' \
+    "$r/sessions/$1.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/$1.json"
+}
+hard_closed w9 worker force-closed
+hard_closed w10 worker ""
+hard_closed w11 orchestrator force-closed
+out=$("$h" recover "$r" reopen --yes)
+assert_contains "home#231: a worker a hard stop closed is resumed by its recorded ID" "$out" "reopen w9 session"
+assert_eq "home#231: a worker that ended by itself stays closed" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w10 ')"
+assert_eq "home#231: an orchestrator a hard stop closed is left to its restart" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w11 ')"
+out=$("$h" recover "$r" reopen --yes)
+assert_eq "home#231: the worker is not reopened twice" "nothing to reopen" "$out"

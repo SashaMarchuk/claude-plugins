@@ -392,6 +392,10 @@ ho_rec_reopen() {
     live=$(ho_rec_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
     # A session closed by an earlier reopen whose launch failed is tried again.
     if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$name" 'select(.kind == "reopen" and .from == $n and .rc != "0")' >/dev/null 2>&1; then live=dead; fi
+    # home#231: a worker that a hard stop closed was cut off in its step: it is resumed as one whose
+    # process died, or its ticket waits for ever (recovery acts on dead sessions only). The
+    # orchestrator and the watcher come back by their own restart.
+    if [ "$live" = closed ] && [ "$(jq -r '"\(.role // "")/\(.closed_reason // "")"' "$f" 2>/dev/null)" = worker/force-closed ]; then live=dead; fi
     [ "$live" = dead ] || continue
     # A session that a later reopen or recovery already replaced is not reopened twice.
     ho_ledger_events | jq -e --arg n "$name" 'select((.kind == "recover-attempt" or .kind == "reopen") and .from == $n and .rc == "0")' >/dev/null 2>&1 && continue

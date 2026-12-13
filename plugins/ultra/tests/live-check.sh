@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
-# live-check.sh <run-folder> [<project-dir>]
-# Checks the files of one finished Ultra run (the mechanics part of a live run). Reads only.
-# Prints one line per failed check and exits 1 when any check fails, 0 otherwise.
+# live-check.sh <run-folder> [<project-dir>] [--answer <file>] [--verdict] [--smoke]
+# Checks the files of one finished Ultra run. Reads only.
+#   mechanics (hard): prints one line per failed check; exit 1 when any fails, else 0.
+#   --answer <file>  the run's final answer: its last line must name this run's report.
+#   --verdict        the run had --verdict: the report starts with the verdict line, and a missing
+#                    voice or one-context mode must give FAIL.
+#   --smoke          quality counts for the smoke fixture (printed, never change the exit code).
 # With <project-dir>, also checks that git shows no change outside .planning/ultra/.
 
 set -uo pipefail
-run=${1:?usage: live-check.sh <run-folder> [<project-dir>]}
-proj=${2:-}
+run='' proj='' answer='' verdict=0 smoke=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --answer) answer=${2:?--answer needs a file}; shift 2 ;;
+    --verdict) verdict=1; shift ;;
+    --smoke) smoke=1; shift ;;
+    *) if [ -z "$run" ]; then run=$1; else proj=$1; fi; shift ;;
+  esac
+done
+[ -n "$run" ] || { echo "usage: live-check.sh <run-folder> [<project-dir>] [--answer <file>] [--verdict] [--smoke]" >&2; exit 2; }
+case $answer in ''|/*) ;; *) answer=$PWD/$answer ;; esac
 bad=0
 no() { bad=1; printf 'live-check: %s\n' "$*"; }
 
@@ -48,6 +61,39 @@ while IFS=$'\t' read -r module w; do
       <<< "$facts"$'\n'"$council"
   fi
 done < <(jq -r '.steps[] | .module as $m | .workers[] | [$m, .] | @tsv' state.json)
+
+# The report: sections, no scores, named worker files exist.
+for h in Answer 'Evidence counts' 'Confirmed problems' 'Judgment calls' 'Open points' 'Objections and replies' 'Run mode' 'Next steps' 'Run notes'; do
+  grep -qE "^## $h\b" report.md 2>/dev/null || no "report.md has no section $h"
+done
+grep -qiE '[0-9]+ ?/ ?10\b|confidence score|score:' report.md 2>/dev/null && no "report.md shows a score"
+for w in $(grep -oE '[0-9]{2}-[a-z]+/[A-Za-z0-9_-]+\.md' report.md 2>/dev/null | sort -u); do
+  [ -s "$w" ] || no "report.md names $w, which is missing or empty"
+done
+
+if [ "$verdict" = 1 ]; then
+  first=$(head -1 report.md 2>/dev/null)
+  case $first in 'Verdict: PASS'|'Verdict: FAIL') ;; *) no "report.md does not start with Verdict: PASS or Verdict: FAIL" ;; esac
+  degraded=$(jq -r '[.steps[] | select(((.missing // []) | length) > 0 or .mode == "one-context")] | length' state.json)
+  [ "$degraded" -gt 0 ] && [ "$first" = 'Verdict: PASS' ] && no "a missing voice or one-context mode must give Verdict: FAIL"
+fi
+
+if [ -n "$answer" ]; then
+  last=$(awk 'NF{l=$0} END{print l}' "$answer" 2>/dev/null)
+  rp=${last#Report: }
+  if [ "$last" = "$rp" ] || [ ! "$rp" -ef "$PWD/report.md" ]; then no "the answer does not end with 'Report: <path of this run's report.md>'"; fi
+fi
+
+if [ "$smoke" = 1 ]; then
+  q=0
+  sect() { awk -v h="$1" '$0 ~ "^## "h {f=1; next} /^## /{f=0} f' report.md; }
+  head -1 report.md | grep -qx 'Verdict: FAIL' && q=$((q+1)) || echo "quality: no Verdict: FAIL"
+  n=$(sect 'Confirmed problems' | grep -cE 'sync\.sh:[0-9]+')
+  [ "$n" -ge 2 ] && q=$((q+1)) || echo "quality: fewer than two confirmed problems with sync.sh:<line> ($n)"
+  sect 'Judgment calls' | grep -q do_stuff && q=$((q+1)) || echo "quality: the do_stuff name is not a judgment call"
+  cat ./*/*.md report.md 2>/dev/null | grep -qE '\bran: ' && q=$((q+1)) || echo "quality: no claim checked by running"
+  echo "quality: $q of 4"
+fi
 
 if [ -n "$proj" ]; then
   stray=$(git -C "$proj" status --porcelain --untracked-files=all | awk '{print $NF}' | grep -v '^\.planning/ultra/')

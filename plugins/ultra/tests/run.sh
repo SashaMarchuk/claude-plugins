@@ -249,7 +249,30 @@ make_run() {  # make_run <dir>
   local d=$1; mkdir -p "$d/01-council" "$d/02-blind" "$d/03-devil"
   printf '# Question\nCan the output of sync.sh be trusted?\n# Success criteria\nEvery defect named with file and line.\n# Base facts\n- sync.sh has 15 lines and prints cp commands only (file: sync.sh:1)\n' > "$d/brief.md"
   printf 'Agreed: missing source exits 0.\n' > "$d/position.md"
-  printf 'Report.\n' > "$d/report.md"
+  cat > "$d/report.md" <<'MD'
+Verdict: FAIL
+- sync.sh:9 exits 0 when the source is missing (ran: sh test.sh -> FAIL)
+- sync.sh:11 splits file names with a space (file: sync.sh:11)
+## Answer
+No. Two confirmed defects (01-council/c1.md, 02-blind/b1.md).
+## Evidence counts
+1 checked by running, 2 sourced, 0 hypothesis.
+## Confirmed problems
+- sync.sh:9 exits 0 on a missing source (ran: sh test.sh -> FAIL)
+- sync.sh:11 word splitting (file: sync.sh:11)
+## Judgment calls
+- sync.sh:4 the name do_stuff says nothing.
+## Open points
+None.
+## Objections and replies
+None.
+## Run mode
+sub-agents.
+## Next steps
+Fix both lines.
+## Run notes
+Smooth.
+MD
   for w in 01-council/c1 01-council/c2 02-blind/b1 03-devil/d1; do
     printf 'Findings of %s: the missing source path exits 0 at sync.sh:9 (ran: sh test.sh -> FAIL)\n' "$w" > "$d/$w.md"
     printf 'Model level: fast; model argument: session model\nAnswer the request.\nWorker contract\n1. ...\n' > "$d/$w.prompt.md"
@@ -285,6 +308,51 @@ check "live-check: an empty worker recorded as missing passes (exit $rc)" test "
 PJ="$LT/proj"; mkdir -p "$PJ" && ( cd "$PJ" && git init -q . && mkdir -p .planning/ultra && : > .planning/ultra/x && : > stray.txt )
 out=$(bash "$LC" "$LT/ok" "$PJ" 2>&1); rc=$?
 check "live-check: a project change outside the run folder fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF stray.txt' "$rc" "$out"
+rm -rf "$LT"
+
+# ============================================================ evidence and report (ULTRA-070..075, 078..081)
+
+RP="$REF/report.md"
+check "070: one evidence mark per claim; another agent's statement is not evidence" has "$RP" "Another agent's statement is not evidence"
+check "071: a run result beats a read" has "$RP" "the run result wins"
+check "072: hollow claims are made specific or removed" has "$RP" "made specific or removed"
+check "073: confirmed and judgment call; a judgment call never decides a verdict" bash -c 'grep -qF "**confirmed**" "$0" && grep -qF "never decides a verdict" "$0"' "$RP"
+check "074: nothing flagged for wording alone" has "$RP" "Never flag wording alone"
+check "075: closing check at the sources and named worker files" bash -c 'grep -qF "Check each at its source" "$0" && grep -qF "each worker file the report names exists" "$0"' "$RP"
+check "078: fixes add no new facts; one re-check" has "$RP" "One re-check, never a loop"
+check "079: counts, never a score" has "$RP" "Counts only, never a score"
+check "080: report sections in order" bash -c '
+  got=$(grep -oE "^- \`## [A-Za-z ]+\`" "$0" | sed "s/^- \`## //; s/\`$//" | tr "\n" "|")
+  [ "$got" = "Answer|Evidence counts|Confirmed problems|Open points|Objections and replies|Outside view|Run mode|Next steps|Run notes|" ] || { echo "  sections: $got"; exit 1; }' "$RP"
+check "081: verdict rule: confirmed problem, missing voice or one context gives FAIL" has "$RP" "a voice is missing, or the run fell back to one context"
+check "081: every answer ends with the report path" bash -c 'grep -qF "The last line of every answer is \`Report: <full path of report.md>\`" "$0" && grep -qF "Report: <full path of report.md>" "$1"' "$RP" "$SKILL"
+check "081: --verdict is a flag" has "$SKILL" '| `--verdict` |'
+# The checker's own section list matches the report sections the skill asks for.
+lc_secs=$(grep -oE "for h in Answer[^;]*" "$TESTS/live-check.sh" | sed "s/for h in //; s/'//g")
+check "live-check: report sections match report.md" bash -c '
+  for h in Answer "Evidence counts" "Confirmed problems" "Judgment calls" "Open points" "Objections and replies" "Run mode" "Next steps" "Run notes"; do
+    grep -qF "\`## $h\`" "$1" || exit 1; done; [ -n "$0" ]' "$lc_secs" "$RP"
+
+LT=$(mktemp -d); make_run "$LT/ok"
+printf 'Verdict: FAIL\nTwo defects.\nReport: %s/ok/report.md\n' "$LT" > "$LT/answer.txt"
+out=$(bash "$LC" "$LT/ok" --verdict --answer "$LT/answer.txt" --smoke 2>&1); rc=$?
+check "live-check: a clean --verdict run with its answer passes (exit $rc)" test "$rc" = 0
+check "live-check: smoke quality counts 4 of 4 on the made-up run" bash -c 'printf "%s" "$0" | grep -qF "quality: 4 of 4"' "$out"
+fault2() {  # fault2 <name> <edit in run dir> <expected message> [extra live-check args]
+  rm -rf "$LT/f"; make_run "$LT/f"; ( cd "$LT/f" && eval "$2" )
+  printf 'Report: %s/f/report.md\n' "$LT" > "$LT/a2.txt"
+  out=$(bash "$LC" "$LT/f" --verdict --answer "$LT/a2.txt" 2>&1); rc=$?
+  check "live-check: $1 fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF "$2"' "$rc" "$out" "$3"
+}
+fault2 "a report without the verdict line" 'sed -i.b 1d report.md' "does not start with Verdict"
+fault2 "PASS with a missing voice" 'sed -i.b "1s/FAIL/PASS/" report.md; : > 03-devil/d1.md; jq ".steps[2].missing=[\"03-devil/d1.md\"]" state.json > s && mv s state.json' "must give Verdict: FAIL"
+fault2 "PASS in one-context mode" 'sed -i.b "1s/FAIL/PASS/" report.md; jq ".steps[0].mode=\"one-context\"" state.json > s && mv s state.json' "must give Verdict: FAIL"
+fault2 "a report missing a section" 'sed -i.b "/^## Run notes/d" report.md' "no section Run notes"
+fault2 "a report with a score" 'echo "Confidence: 8/10" >> report.md' "shows a score"
+fault2 "a report naming a missing worker file" 'echo "see 01-council/c9.md" >> report.md' "names 01-council/c9.md"
+rm -rf "$LT/f"; make_run "$LT/f"; printf 'Done.\n' > "$LT/a3.txt"
+out=$(bash "$LC" "$LT/f" --answer "$LT/a3.txt" 2>&1); rc=$?
+check "live-check: an answer without the report path fails" bash -c '[ "$0" = 1 ] && printf "%s" "$1" | grep -qF "does not end with"' "$rc" "$out"
 rm -rf "$LT"
 
 # ============================================================ summary

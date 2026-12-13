@@ -49,6 +49,7 @@ Flags may stand anywhere; the rest is the request. A leading `/name` token is pa
 | `--outside-view` | add the outside view |
 | `--ask` | show the plan and wait for a yes |
 | `--fresh` | do not look for earlier runs of this question |
+| `--verdict` | start the report with `Verdict: PASS` or `Verdict: FAIL`, for callers |
 | `--resume [name]`, `--takeover` | resume a run ([run state](references/run-state.md)) |
 | `--task=<name>` | the run name |
 
@@ -105,4 +106,4 @@ Run the steps in the flow's order. Start and check workers as in [workers](refer
 
 ## 6. Close
 
-Run the outside view when it is on, then check every claim the answer depends on at its source, then write `report.md` in the run folder. End every answer with the report's path.
+Run the outside view when it is on, then the closing check, then write `report.md` in the run folder, as in [evidence and report](references/report.md). End every answer with the line `Report: <full path of report.md>`.

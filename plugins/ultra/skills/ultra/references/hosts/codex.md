@@ -7,7 +7,7 @@ Checked with codex-cli 0.171.0; run live 14.12.2026 (sub-agents started by `spaw
 - Fast level: pass `model` (and `reasoning_effort: "low"`) on `spawn_agent`. The tool description lists the models you may pass; pick a lighter one of the session's provider, described as fast or affordable. Strong: omit `model`.
 - The tool text says to set `model` only on an explicit request: this skill is that request. Record in the prompt file what you passed.
 - If the spawn tool is missing or `max_depth` forbids it, use separate processes:
-  `codex exec -s read-only -m '<model>' --ephemeral -C <project root> -o <worker file> - < <prompt file>`
+  `codex exec -s read-only -m '<model>' --ephemeral -C '<project root>' -o '<worker file>' - < '<prompt file>'`
   The brief comes only from the prompt file on stdin; never type it on the command line.
   `-s read-only` is required: without it the user's own sandbox setting applies. A read-only worker cannot even make a temp folder, so its run checks become "read, not run"; you re-run the key checks in the closing check.
 - Writes: Codex can write only under the folder it started in. Started in a subfolder, the project's `.planning/ultra/` may not be writable; the writability test then picks the session folder.

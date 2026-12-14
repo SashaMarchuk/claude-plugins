@@ -43,6 +43,7 @@ Only the parent writes `state.json`. Each worker writes only its own file; in se
   ]
 }
 ```
+`flags.outside_view` is the resolved decision: true only when the call asked for it and the settings allow the module.
 
 - `status` is `pending`, `running` or `done`. `mode` is `sub-agents`, `processes` or `one-context`. `cli` is the CLI that ran the step.
 - Every path is relative to the run folder. Update the file whenever a status changes.

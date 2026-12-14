@@ -21,11 +21,11 @@
           "description": "The saved fast model per CLI, as that CLI's model argument takes it.",
           "type": "object",
           "properties": {
-            "claude-code": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9._:/@+#-]+$" },
-            "codex": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9._:/@+#-]+$" },
-            "antigravity": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9._:/@+#-]+$" },
-            "pi": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9._:/@+#-]+$" },
-            "opencode": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9._:/@+#-]+$" }
+            "claude-code": { "type": "string", "maxLength": 200 },
+            "codex": { "type": "string", "maxLength": 200 },
+            "antigravity": { "type": "string", "maxLength": 200 },
+            "pi": { "type": "string", "maxLength": 200 },
+            "opencode": { "type": "string", "maxLength": 200 }
           }
         }
       }

@@ -1,7 +1,7 @@
 {
   "$schema": "./tools/schemas/marketplace-config.schema.json",
   "base": {
-    "url": "https://github.com/SashaMarchuk/marketplace-base"
+    "url": "https://github.com/SashaMarchuk/open-marketplace"
   },
   "ci": {
     "osMatrix": [

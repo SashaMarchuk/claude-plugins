@@ -3,9 +3,6 @@ name: harness-config
 description: "Configure the harness for this project and for you: flow, requirements format, autonomy and every other harness setting, and which committed config this machine uses. Use when the person asks to set up or configure the harness."
 ---
 
-# Configure the harness
+# Moved: harness-config
 
-The Codex form of the Claude Code command `/harness:config`.
-
-1. Read `<plugin-root>/codex/README.md` and follow its rules. The plugin root is three folders above this file, after following links.
-2. Then follow `<plugin-root>/commands/config.md`. Its argument is an optional setting the person wants to change. Every question there is asked in plain text, one per message (rule 5 of the README), and the limit of five questions still holds.
+This folder is kept for skills linked by hand from `codex/skills/` before harness 1.0.8. The plugin root is three folders above this file, after following links. Read `<plugin-root>/skills/harness-config/SKILL.md` and follow it as written.

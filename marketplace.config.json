@@ -1,0 +1,49 @@
+{
+  "$schema": "./tools/schemas/marketplace-config.schema.json",
+  "base": {
+    "url": "https://github.com/SashaMarchuk/marketplace-base"
+  },
+  "ci": {
+    "osMatrix": [
+      "ubuntu-latest",
+      "macos-latest"
+    ]
+  },
+  "codex": {
+    "defaultCategory": "Productivity",
+    "policy": {
+      "authentication": "ON_INSTALL",
+      "installation": "AVAILABLE"
+    }
+  },
+  "config": {
+    "layers": [
+      "skill-defaults",
+      "org",
+      "team",
+      "project",
+      "user",
+      "project-local"
+    ]
+  },
+  "description": "Sasha Marchuk's plugins: opinionated tooling for ticket management, automation and everyday engineering workflows, for Claude Code, Codex and other agents.",
+  "displayName": "Sasha Marchuk's plugins",
+  "distribution": {
+    "repo": "SashaMarchuk/claude-plugins",
+    "source": "github"
+  },
+  "evals": {
+    "maxCostUsd": 5,
+    "runs": 3,
+    "threshold": 0.6
+  },
+  "includeExamples": false,
+  "name": "sashamarchuk-plugins",
+  "owner": {
+    "name": "Sasha Marchuk",
+    "email": "sasha.marchuk@speedandfunction.com"
+  },
+  "policyEmit": {
+    "marketplaceOnly": false
+  }
+}

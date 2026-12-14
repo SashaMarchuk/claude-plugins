@@ -24,7 +24,7 @@ Baseline (post-WS-9): **68 PASS / 0 FAIL**.
 | PLG-ultra-analyzer-C3 — Cross-model validator | CRIT | WS-2 task 7 | AC7 (default-profile + per-tier separation) |
 | PLG-ultra-analyzer-H1 — Symlink attack | HIGH | WS-9 | WS9-H1 (symlinked dir + file refused exit 5) |
 | PLG-ultra-analyzer-H2 — jq injection | HIGH | WS-2 task 5 | AC5 (set + inc both reject) |
-| PLG-ultra-analyzer-H3 — Run-name traversal | HIGH | WS-2 task 2 | AC2 (`../../tmp/evil` rejected exit 6) |
+| PLG-ultra-analyzer-H3 — Run-name traversal | HIGH | WS-2 task 2 | AC2 (`../../tmp/evil` rejected exit 6) | <!-- mb-allow-escape: test name -->
 | PLG-ultra-analyzer-H4 — No timeout binary | HIGH | WS-9 | WS9-H4 (PATH-restricted launch exits 7) |
 | PLG-ultra-analyzer-H5 — Forbidden-field alias | HIGH | WS-9 | WS9-H5 (validator + analyze-unit alias prose) |
 | PLG-ultra-analyzer-H6 — SIGKILL orphan lock | HIGH | WS-9 | WS9-H6 (heal_orphan_lock removes >30s, leaves fresh) |

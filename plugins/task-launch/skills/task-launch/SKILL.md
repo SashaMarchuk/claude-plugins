@@ -1,10 +1,12 @@
 ---
 name: task-launch
-description: Launches fresh coding sessions for in-progress tasks — one task = one session, by default a new iTerm2 tab running Claude Code; the launcher and coding tool are configurable — in the right folder, seeded with the task's context + related call transcripts (loaded fresh via the configured transcript loader inside that session) + any pass-through material + a rule to report back to the tracker when done. Use when the user wants to "launch a task", "open a terminal for this task", "spin up a task terminal", "start an in-progress task in its own terminal", "launch all my in-progress tasks", or invokes /task-launch:run — `--all` launches every in-progress task (parallel per-task analysis, ONE consolidated confirmation, one terminal each), `--one` a single task, and the default is configurable (also /task-launch:onboard to set up, /task-launch:status to health-check). Runs standalone or right after morning-brief; tracker-agnostic; config-driven via ~/.claude/task-launch/config.json. One task = one session; always a fresh session. It only opens sessions — it never runs or monitors them (that is the harness) — and it never modifies morning-brief.
+description: "Launches fresh coding sessions for in-progress tasks: one task = one fresh session, by default a new iTerm2 tab running Claude Code (launcher and coding tool are configurable), in the right folder, seeded with the task's context, related call transcripts, any pass-through material and a rule to report back to the tracker when done. Use when the user wants to \"launch a task\", \"open a terminal for this task\", \"spin up a task terminal\", \"start an in-progress task in its own terminal\", \"launch all my in-progress tasks\", or invokes /task-launch:run (`--all` every in-progress task with one consolidated confirmation, `--one` a single task), /task-launch:onboard or /task-launch:status. Tracker-agnostic and config-driven. It only opens sessions; it never runs or monitors them (that is the harness)."
 user-invocable: false
 ---
 
 # /task-launch — one task, one fresh session
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
 
 You open a new session — by default an iTerm2 tab running a **fresh** Claude Code session, but the user configures both the launcher and the coding tool — for **each** task you launch (`--one`: exactly one task; `--all`: every in-progress task, one session each), in the right folder, seeded with everything that task needs: its tracker link + description, the related calls to load fresh via the configured `transcript_loader`, any Slack context worth reading, any material the user pastes (passed through **verbatim**), any follow-up questions the child must ask first, and a **report-back rule**.
 
@@ -55,7 +57,7 @@ Read `~/.claude/task-launch/config.json` (JSON-parse only, never `eval`). Full s
 7. **Assemble the starter prompt** and write it to `~/.claude/task-launch/prompts/<taskid>-<stamp>.txt` (create the dir if needed). It must contain, in order: the task url + name + description; `Load these calls fresh with <transcript_loader> before starting: <names>`; the Slack review line **only if** Slack context was confirmed; the verbatim raw material (fenced, untouched); the follow-up questions plus a **HARD STOP** — `Ask me these questions and WAIT for my answers. Do NOT start the task until every answer is received`; and the report-back rule from `defaults.report`, addressed to the configured task-source transport. Use the template below.
 8. **Launch** per `defaults.launcher`:
    - `"iterm2"` (default) → run via Bash:
-     `"$CLAUDE_PLUGIN_ROOT/scripts/launch_terminal.sh" "<folder>" "<prompt file>" "<coding_tool>"`
+     `"<plugin-root>/scripts/launch_terminal.sh" "<folder>" "<prompt file>" "<coding_tool>"`
      It opens ONE new session — a tab in the current iTerm2 window when one exists, otherwise a single fresh window (never an extra empty tab) — `cd`s to the folder, and starts `<coding_tool> "<prompt>"` interactively, auto-submitted.
    - custom → take `launcher.command`, substitute `{folder}`, `{prompt_file}`, `{tool}` with single-quoted absolute values, and run it via Bash. The command owns what it opens — another terminal app, a Codex session, anything — but it must open exactly ONE fresh session, in `{folder}`, seeded with the contents of `{prompt_file}`.
    Always a fresh session — never resume.
@@ -140,5 +142,5 @@ The Slack line is present only when Slack context was confirmed — otherwise dr
 - **Task source** via the configured transport — default ClickUp via `clkup` (the ClickUp MCP is unreliable; the CLI is the sanctioned path).
 - **Calls** via the configured `transcript_loader` (default the `find-call` skill) — the child loads them fresh; the launcher never reads transcripts.
 - **Slack context** resolves via `~/.claude/shared/tooling.json` → `slack.server` (the MCP server to search with); missing file/entry or an unreachable server → skip silently. Other context sources added to that shared file follow the same pattern.
-- **Launch** via the configured `launcher` — default `$CLAUDE_PLUGIN_ROOT/scripts/launch_terminal.sh` (osascript + iTerm2); in batch mode call it once per task, sequentially.
+- **Launch** via the configured `launcher` — default `<plugin-root>/scripts/launch_terminal.sh` (osascript + iTerm2); in batch mode call it once per task, sequentially.
 - **Never resume** a session; always fresh. The report-back is the child's job, approval-gated.

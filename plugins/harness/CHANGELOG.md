@@ -1,5 +1,11 @@
 # Changelog — harness
 
+## 1.0.8 — skills for every agent; the repo moves onto marketplace-base (home#234)
+- **The Codex skills move to `skills/`, the folder every host reads by default.** The marketplace now generates its manifests from `plugin.src.json` (marketplace-base), and the generated Codex manifest names no skills path. The six skills moved from `codex/skills/`; each now finds the plugin two folders above its `SKILL.md`.
+- **Three new skills: `harness-add`, `harness-ai-ready` and `harness-feedback`,** so every working command has a skill for agents without plugin commands. `init` and `onboard` stay command-only aliases of `config`.
+- **Claude Code is unchanged:** each skill sets `user-invocable: false` and `disable-model-invocation: true`, so Claude Code shows only the commands and never fires a skill on its own.
+- Migration: update with `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update harness`, with no reinstall (Codex: `codex plugin marketplace upgrade`). A manual `ln -s` of `codex/skills/harness-*` keeps working: each old folder holds a short skill that sends the agent to the moved one. New links should point at `skills/harness-*`.
+
 ## 1.0.7 — a resumed or kept session takes its next instruction, and every refusal keeps its evidence
 - **A stale frame on the screen is no second input line (home#231).** A terminal can keep a half-drawn frame from a session's start: a rule, then a prompt prefix with the runtime's own status text drawn into it, never closed. The reader counted two input lines and refused every instruction to the kept classify worker as a person's draft, so the plan step never started (iTerm2, about every 80 s). An earlier input line is now stale only on positive evidence: its frame does not close before the next input line, the next input line opens with the session's own named rule, and its text starts like a line of the status area under the live box. A stale frame is not counted, and no busy mark is read at or above it. Two closed boxes, a rule typed inside a draft, and a draft with continuation lines still read as a draft (PR #202 review).
 - **A session resumed in a terminal is proven idle by its own start (home#231).** A resume in a terminal takes no prompt, so the session waits at an empty input line with `SessionStart` as its newest hook event and no `Stop`. Where the screen has no colour, idle needs the hook log, and it read busy for ever: after a resume the orchestrator never got its continue instruction. `session launch` marks such a resume (`resumed_idle`), and that launch's own `SessionStart`, within 2 minutes of the start and with no call open, now proves idle. A later `SessionStart` (a compaction or `/clear`) still reads busy. When the continue tries run out, one owner action is written; before, they ended in silence.
@@ -384,7 +390,7 @@ runtime/logic gaps only an adversarial pass reaches.
   worktree); factored into one shared helper used by both callers.
 - **F9: pretrust writes to the active account's `.claude.json`** (config-dir-aware), not always `$HOME`.
 - **F10: limits fail CLOSED** to UNKNOWN when `limits[]` percents are null/non-numeric.
-- **F11: guidance globs are repo-contained** — a `../` glob is flagged, not surfaced as authoritative.
+- **F11: guidance globs are repo-contained** — a `../` glob is flagged, not surfaced as authoritative. <!-- mb-allow-escape: example -->
 - **F12: run ids/tmux sessions/launcher dirs are project-scoped** (hash prefix) — two projects can't collide.
 - **F13: grill floor accepts synonym headers** (Goal / In scope / Definition of Done).
 - Tests 30 → 38 (H-30 decision layer, H-31..H-38 the fixes).

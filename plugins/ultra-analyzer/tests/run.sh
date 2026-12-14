@@ -22,7 +22,7 @@ DISCOVER_SKILL="$PLUGIN_DIR/skills/discover-topics/SKILL.md"
 ANALYZE_SKILL="$PLUGIN_DIR/skills/analyze-unit/SKILL.md"
 VALIDATE_SKILL="$PLUGIN_DIR/skills/validate-finding/SKILL.md"
 SYNTHESIZE_SKILL="$PLUGIN_DIR/skills/synthesize-report/SKILL.md"
-RESUME_SKILL="$PLUGIN_DIR/skills/resume/SKILL.md"
+RESUME_SKILL="$PLUGIN_DIR/skills/resume-run/SKILL.md"
 HEALTH_SKILL="$PLUGIN_DIR/skills/health/SKILL.md"
 SQLITE_TPL="$PLUGIN_DIR/templates/connectors/sqlite.md"
 BROWSER_TPL="$PLUGIN_DIR/templates/connectors/browser.md"
@@ -542,7 +542,7 @@ fi
 
 # ------------------------------------------------------------------ WS-9 AC H-6
 # /resume documents orphan-lock auto-heal; /health documents PID-aware check.
-RESUME_SKILL="$PLUGIN_DIR/skills/resume/SKILL.md"
+RESUME_SKILL="$PLUGIN_DIR/skills/resume-run/SKILL.md"
 HEALTH_SKILL="$PLUGIN_DIR/skills/health/SKILL.md"
 if grep -q 'heal_orphan_lock' "$RESUME_SKILL" \
    && grep -q '\.claim\.lock\.d' "$RESUME_SKILL" \
@@ -620,11 +620,11 @@ else
 fi
 
 # ------------------------------------------------------------------ AC 2
-# Run-name sanitization rejects ../../tmp/evil with exit 6.
+# Run-name sanitization rejects ../../tmp/evil with exit 6.  # mb-allow-escape: path-traversal test fixture
 (
   cd "$SANDBOX"
   set +e
-  bash "$STATE_SH" init "../../tmp/evil" mongo >/dev/null 2>&1
+  bash "$STATE_SH" init "../../tmp/evil" mongo >/dev/null 2>&1  # mb-allow-escape: path-traversal test fixture
   rc=$?
   set -e
   if [[ "$rc" -eq 6 ]]; then
@@ -635,9 +635,9 @@ fi
 )
 rc=$?
 if [[ "$rc" -eq 0 ]]; then
-  report_pass "AC2: run-name '../../tmp/evil' rejected exit 6"
+  report_pass "AC2: run-name '../../tmp/evil' rejected exit 6"  # mb-allow-escape: path-traversal test fixture
 else
-  report_fail "AC2: run-name '../../tmp/evil' rejected exit 6" "got exit $rc"
+  report_fail "AC2: run-name '../../tmp/evil' rejected exit 6" "got exit $rc"  # mb-allow-escape: path-traversal test fixture
 fi
 
 # Valid names still work

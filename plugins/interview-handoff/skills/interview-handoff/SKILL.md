@@ -7,6 +7,8 @@ disable-model-invocation: false
 
 # interview-handoff
 
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 You prepare an interview and you collect its result. **You never conduct the interview.** Somebody else does that, somewhere else, against the files you write.
 
 Three modes: `--run`, `--collect`, `--config`. Read `## Step 0` before any of them.
@@ -30,9 +32,9 @@ Read the merged configuration from these files, lowest to highest, later overrid
 
 `<config-root>` is `$CLAUDE_CONFIG_DIR` when set, otherwise the home directory plus `/.claude`. Never write a literal `~` into a file call. Never touch `<config-root>/plugins/`, which belongs to Claude Code.
 
-**Running with no config at all is normal.** Do not fail and do not stall. Ask what you need at the moment you need it, use the answer, and write it down as configuration (`references/config.md` says which file each answer lands in). No setting is a precondition for running: a missing one is a question asked inline, never a stop.
+**Running with no config at all is normal.** Do not fail and do not stall. Ask what you need at the moment you need it, use the answer, and write it down as configuration (`<plugin-root>/references/config.md` says which file each answer lands in). No setting is a precondition for running: a missing one is a question asked inline, never a stop.
 
-**Autopilot.** If the person says autopilot, or passes `--auto`, stop asking them about settings: reuse whatever is already on disk, take the written recommendation for the rest, and then say what you chose and where you wrote it. It covers settings only. It never answers a question about the subject being designed, never picks a resource's trust level, and never decides what the person meant. See `references/config.md`.
+**Autopilot.** If the person says autopilot, or passes `--auto`, stop asking them about settings: reuse whatever is already on disk, take the written recommendation for the rest, and then say what you chose and where you wrote it. It covers settings only. It never answers a question about the subject being designed, never picks a resource's trust level, and never decides what the person meant. See `<plugin-root>/references/config.md`.
 
 Missing or unreadable file: skip that layer, keep going, and say which layer you skipped.
 
@@ -45,7 +47,7 @@ Missing or unreadable file: skip that layer, keep going, and say which layer you
 - Their newest statement beats their older one. They are never wrong about their own intent.
 - Only recognition can be wrong. A word, name or number that looks impossible gets flagged, never guessed.
 - Never invent a policy. If they did not say it, it is open, and it stays open.
-- Never close a question on their behalf. See `references/analysis.md`, which exists because an interviewer did exactly that four times in one session.
+- Never close a question on their behalf. See `<plugin-root>/references/analysis.md`, which exists because an interviewer did exactly that four times in one session.
 - Keep their words verbatim, in the language they said them. That is the evidence if they later disagree.
 - Never anchor a requirement to a date, a deadline or a quarter.
 
@@ -63,7 +65,7 @@ If a package for this topic already exists, **do not overwrite anything.** Show 
 
 How the user is questioned is a **source**, resolved like any other. Never name a specific method in this file: name the source, `interview-method`, and read what answers it from the resolved config.
 
-A settled method is stored as a **name, a path and a URL** — see `references/config.md`. The name is what resolves it; the path records which copy was actually read last time; the URL is carried so a method that cannot be opened locally can still be reached. **Resolve by name first, then path, then URL, then the built-in method.** A name is matched exactly against what the environment offers. Never match loosely: two different methods can have similar names, and picking the wrong one silently is worse than asking.
+A settled method is stored as a **name, a path and a URL** — see `<plugin-root>/references/config.md`. The name is what resolves it; the path records which copy was actually read last time; the URL is carried so a method that cannot be opened locally can still be reached. **Resolve by name first, then path, then URL, then the built-in method.** A name is matched exactly against what the environment offers. Never match loosely: two different methods can have similar names, and picking the wrong one silently is worse than asking.
 
 Resolve in this order:
 
@@ -72,11 +74,11 @@ Resolve in this order:
    - **Exactly one, in one copy.** Take it. Say in one line which method it is and which copy you read, and that it is not yet settled. Then **offer to settle it** so the question does not return. The offer never blocks: the first round starts whether or not it is answered.
    - **More than one, or the same method in more than one copy.** Ask. Show what is installed here and the candidates in `config/recommended.json`, including any that are only reachable by URL, and give a recommendation. The user may name any method of their own instead. The user picks.
    - **None.** Ask the same way, from the candidates alone.
-   - Whatever settles it is written down as configuration, and which copy was read is written with it. Under autopilot, the recommendation is taken and written without asking, like every other setting (`references/config.md`).
+   - Whatever settles it is written down as configuration, and which copy was read is written with it. Under autopilot, the recommendation is taken and written without asking, like every other setting (`<plugin-root>/references/config.md`).
 3. **Configured but not resolvable here.** Neither the name nor the path finds it. Hand the interviewer the stored URL and let it fetch the method itself; when it cannot, fetch the text yourself at that moment and pass it inline. Either way you hold a reference, never a stored copy. Say that the stored path did not resolve, so the person can repair it.
-4. **Nothing available at all.** Use the built-in method in `references/interview-method.md` and say so. The plugin never depends on a method it did not ship: an absent method is a fallback, not a failure.
+4. **Nothing available at all.** Use the built-in method in `<plugin-root>/references/interview-method.md` and say so. The plugin never depends on a method it did not ship: an absent method is a fallback, not a failure.
 
-`config/recommended.json` is read here only while a method is being **chosen**, in step 2. It is never read to interpret a method already configured: everything step 1 and step 3 need is in the stored value. See `references/config.md`.
+`config/recommended.json` is read here only while a method is being **chosen**, in step 2. It is never read to interpret a method already configured: everything step 1 and step 3 need is in the stored value. See `<plugin-root>/references/config.md`.
 
 Two things decide whether a resolved method can be driven from here rather than by the user:
 
@@ -95,7 +97,7 @@ Whatever method resolved, these hold, and they are the acceptance bar for the gr
 - **Finding facts is your job, never theirs.** If a question needs something from the filesystem or a tool, go and look. Do not block the round on it: ask the rest now.
 - The grill ends when nothing askable is left.
 
-The questions you write for the interviewer follow the rules in `references/interviewer-prompt.md`. Apply those same rules to the questions you ask here. A term the person may not know is a broken question, not their failing.
+The questions you write for the interviewer follow the rules in `<plugin-root>/references/interviewer-prompt.md`. Apply those same rules to the questions you ask here. A term the person may not know is a broken question, not their failing.
 
 ### 3. Write the package
 
@@ -105,23 +107,23 @@ Into the configured output location, defaulting to a folder named for the topic.
 |---|---|
 | questions | **The open items this session must close**, in the order they should be worked, each with an id. May be split across several files when the items fall into real categories. |
 | context | Current state, and what has already been rejected. This is what lets the interviewer explain a question that did not land, and stops it proposing dead ideas. **Every item that touches a technical system** (CI, GitHub, a server, a pipeline, a bot) gets a plain-language explanation here, researched from the real system before the round: what it is, what it does today, and what each option changes. The interviewer explains from this text and never researches live. |
-| prompt | The prompt the user pastes into the interview session. Built from `references/interviewer-prompt.md`. **It names the resolved interview method** by name, by path, and by URL, so the interviewer can follow the method rather than only the rules quoted in the prompt. The URL comes from the stored value, so it survives even when the method was resolved from a local copy. A path on this machine is worth little to an interviewer running elsewhere: **when there is no URL, the method's text goes into the prompt inline**, read at that moment. |
+| prompt | The prompt the user pastes into the interview session. Built from `<plugin-root>/references/interviewer-prompt.md`. **It names the resolved interview method** by name, by path, and by URL, so the interviewer can follow the method rather than only the rules quoted in the prompt. The URL comes from the stored value, so it survives even when the method was resolved from a local copy. A path on this machine is worth little to an interviewer running elsewhere: **when there is no URL, the method's text goes into the prompt inline**, read at that moment. |
 
 **Each item carries four things and no finished question:** an **id**, one line saying **what breaks** if it is answered wrong, the **options** when there are real ones, and a **recommendation**. The interviewer words the actual question live, fitted to the conversation, and the item is the map it works from. Write finished wording instead only when `questions.style` is set to `written`.
 
 By default the plugin prepares the recommendation, because it has seen the project, the earlier rounds and the rejected list, and the interviewer has seen none of that. `questions.recommendedBy` moves that to the interviewer.
 
-An answers file is added only when configured on. Confirm it with the user before adding it, and see the note in `references/analysis.md` about why it is off by default.
+An answers file is added only when configured on. Confirm it with the user before adding it, and see the note in `<plugin-root>/references/analysis.md` about why it is off by default.
 
 **The context document is rewritten each round** from the previous round's result, so the user never repeats something already said. It carries links to the earlier rounds' analyses rather than restating them, and those analyses are never rewritten. Where the context document takes its starting material from is asked, not assumed: working it out yourself is one of the options, and the user picks or confirms it.
 
-**A requirements format.** Only when the person has turned `requirements.format` on and the project has that format (`references/config.md`). Otherwise do not mention it. That format's file under `references/formats/` adds one more answer to this question and says what it may bring into the round. What it brings is never the person's decision until they confirm it.
+**A requirements format.** Only when the person has turned `requirements.format` on and the project has that format (`<plugin-root>/references/config.md`). Otherwise do not mention it. That format's file under `<plugin-root>/references/formats/` adds one more answer to this question and says what it may bring into the round. What it brings is never the person's decision until they confirm it.
 
 ### 4. Hand it over
 
 Tell the user where the package is and what to paste.
 
-The prompt you wrote already covers an interviewer that cannot open the files: it is told to say so and ask for the whole package as one block of text, instead of stalling silently or guessing. When that request reaches the user, produce it: context and questions inlined in full, every path into the project stripped, including the ones buried inside the pasted content. See `references/interviewer-prompt.md`. This needs no separate command.
+The prompt you wrote already covers an interviewer that cannot open the files: it is told to say so and ask for the whole package as one block of text, instead of stalling silently or guessing. When that request reaches the user, produce it: context and questions inlined in full, every path into the project stripped, including the ones buried inside the pasted content. See `<plugin-root>/references/interviewer-prompt.md`. This needs no separate command.
 
 ---
 
@@ -151,7 +153,7 @@ Keep the resource in its own order. Do not reorder by timestamp: in a compressed
 
 ### 3. Analyse
 
-Follow `references/analysis.md`. In short: match each answer to its question, classify it, catch what was decided outside any question, follow the closures that cascade to other questions, respect a later statement over an earlier one, and flag anything that contradicts what was already recorded.
+Follow `<plugin-root>/references/analysis.md`. In short: match each answer to its question, classify it, catch what was decided outside any question, follow the closures that cascade to other questions, respect a later statement over an earlier one, and flag anything that contradicts what was already recorded.
 
 Ask once per resource whether everything in it can be taken as source of truth or needs further confirmation. Record that answer with the analysis and keep it there permanently. A resource marked as needing confirmation cannot settle a question, only narrow it.
 
@@ -167,9 +169,9 @@ Running `collect` twice on the same resource must not double-count it. Recognise
 
 ### 5. Carry confirmed decisions into the project's requirements format
 
-Only when the person has turned `requirements.format` on. It is `none` by default, and then this step does not run, nothing is detected and formats are not mentioned. When the chosen template is not in this project, ask explicitly before using it here, as `references/config.md` says; autopilot never answers that question. With `custom`, follow the person's instruction in `requirements.custom`. If the round confirmed nothing the format accepts, skip this step silently.
+Only when the person has turned `requirements.format` on. It is `none` by default, and then this step does not run, nothing is detected and formats are not mentioned. When the chosen template is not in this project, ask explicitly before using it here, as `<plugin-root>/references/config.md` says; autopilot never answers that question. With `custom`, follow the person's instruction in `requirements.custom`. If the round confirmed nothing the format accepts, skip this step silently.
 
-Each file under `references/formats/` describes one format: how to detect it, which items are eligible, and where each one goes. Follow that file. Three things hold for every format:
+Each file under `<plugin-root>/references/formats/` describes one format: how to detect it, which items are eligible, and where each one goes. Follow that file. Three things hold for every format:
 
 - **This step runs last**, after the analysis is written and after anything the person answered right now in the session. It never replaces the analysis and never touches it.
 - **Every write is previewed and made only on the person's yes.** Autopilot never skips the preview: what goes into the requirements is a decision about the subject, not a setting.
@@ -179,7 +181,7 @@ Each file under `references/formats/` describes one format: how to detect it, wh
 
 ## Mode: config
 
-**The sequence is fixed and written down. Follow it exactly, never reconstruct one.** It lives in `references/config.md` under "Config mode", with the wording of each question and the order they are asked in.
+**The sequence is fixed and written down. Follow it exactly, never reconstruct one.** It lives in `<plugin-root>/references/config.md` under "Config mode", with the wording of each question and the order they are asked in.
 
 A first run is **two questions**: where packages are saved, and what language to use. Everything else has a working default and is asked at the first moment it actually matters, which is named per key in that same file. Do not ask about a deferred key in config mode.
 

@@ -1,0 +1,11 @@
+{
+  "author": {
+    "name": "Sasha Marchuk",
+    "url": "https://github.com/SashaMarchuk"
+  },
+  "description": "(beta) Harness Orchestrator runs agent sessions in real terminals (tmux or iTerm2) to work through your ticket queue unattended, end to end: GitHub-issue or local-file tickets with a readiness grill, configurable flows (GSD by default), an independent validator, and an engine-checked merge under an autonomy profile. Deterministic bash engine with rate-limit pausing, graceful stops and a safe terminal lifecycle.",
+  "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/harness",
+  "license": "MIT",
+  "name": "harness",
+  "version": "1.0.8"
+}

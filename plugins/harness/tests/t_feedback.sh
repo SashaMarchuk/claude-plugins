@@ -46,7 +46,7 @@ t_pat="github""_pat_""11ABCDEFG0123456789_abcdefghijkl"
 t_sk="sk""-""live-ABCDEFGHIJKLMNOPQRSTUVWX"
 t_slack="xo""xb-""1234567890-abcdefghij"
 t_aws="AK""IA""ABCDEFGHIJKLMNOP"
-t_jwt="ey""JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl"
+t_jwt="ey""JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl"  # mb-allow-leak: fake secret for the redaction test gitleaks:allow
 t_long="Zm9vYmFy""ZmFrZWJhc2U2NHRva2VudGV4dGZvcnRlc3Rpbmc1Mjk"
 tokens="$t_gh $t_pat $t_sk $t_slack $t_aws $t_jwt $t_long"
 

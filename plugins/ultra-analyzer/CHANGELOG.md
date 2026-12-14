@@ -1,5 +1,10 @@
 # /ultra-analyzer changelog
 
+## 0.2.2 — skills portable to every agent (home#234)
+- Skills name the plugin folder `<plugin-root>` (two folders above each `SKILL.md`) instead of the Claude-only plugin-root variable, so they read the same in Codex and other agents.
+- The `resume` skill folder is renamed `resume-run`, its documented name. `/ultra-analyzer:resume-run` is unchanged; `/ultra-analyzer:resume` keeps working through a new alias command.
+- Migration: `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update ultra-analyzer`. No data moves.
+
 ## 0.2.1 — 2026-05-03 (hotfix)
 
 ### Reverted

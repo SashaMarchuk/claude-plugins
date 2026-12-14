@@ -3,9 +3,6 @@ name: harness-status
 description: "Show the state of the current harness run: stop state, sessions and their liveness, each ticket's state and its lane's phase, merges, limits and what waits for a person. Reads only. Use when the person asks how the harness run is going."
 ---
 
-# Show the harness run
+# Moved: harness-status
 
-The Codex form of the Claude Code command `/harness:status`.
-
-1. Read `<plugin-root>/codex/README.md` and follow its rules. The plugin root is three folders above this file, after following links.
-2. Then follow `<plugin-root>/commands/status.md`. Its argument is an optional run folder.
+This folder is kept for skills linked by hand from `codex/skills/` before harness 1.0.8. The plugin root is three folders above this file, after following links. Read `<plugin-root>/skills/harness-status/SKILL.md` and follow it as written.

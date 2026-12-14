@@ -3,9 +3,6 @@ name: harness-stop
 description: "Stop the current harness run, soft (finish the current step, the task or the ticket) or hard (a stop message, or close everything now), with an optional own message. Use when the person asks to stop or pause the harness."
 ---
 
-# Stop the harness run
+# Moved: harness-stop
 
-The Codex form of the Claude Code command `/harness:stop`.
-
-1. Read `<plugin-root>/codex/README.md` and follow its rules. The plugin root is three folders above this file, after following links.
-2. Then follow `<plugin-root>/commands/stop.md`. Its arguments are `[soft:step|soft:task|soft:ticket|hard:message|hard:now] [--ticket ID]... [--message TEXT]`. When the person named no stop type, ask which one in plain text, `soft:step` first.
+This folder is kept for skills linked by hand from `codex/skills/` before harness 1.0.8. The plugin root is three folders above this file, after following links. Read `<plugin-root>/skills/harness-stop/SKILL.md` and follow it as written.

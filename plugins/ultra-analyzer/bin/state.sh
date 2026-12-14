@@ -79,7 +79,7 @@ case "$cmd" in
   init)
     run_name="${1:?run-name required}"
     # Sanitize run-name — strict allowlist to block path traversal
-    # (e.g. `../../tmp/evil`) and shell-meta injection. Closes H-3.
+    # (e.g. `../../tmp/evil`) and shell-meta injection. Closes H-3.  mb-allow-escape: example of a rejected name
     [[ "$run_name" =~ ^[A-Za-z0-9_-]+$ ]] || {
       echo "ERROR: run-name must match ^[A-Za-z0-9_-]+$ (got: $run_name)" >&2
       exit 6

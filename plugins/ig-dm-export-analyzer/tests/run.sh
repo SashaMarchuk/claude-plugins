@@ -3,7 +3,7 @@
 #
 # Two layers:
 #   1. Contract assertions over the published files — the plugin stays
-#      config-driven, path-portable (${CLAUDE_PLUGIN_ROOT}), and free of any
+#      config-driven, path-portable (<plugin-root>), and free of any
 #      trace of the private export it was originally built against.
 #   2. A live end-to-end pipeline run in a sandboxed temp dir against a
 #      synthetic Instagram DYI export fixture (mojibake, message_N pagination,
@@ -23,7 +23,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PLUGIN_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 REPO_ROOT=$(cd "$PLUGIN_DIR/../.." && pwd)
 
-SKILL="$PLUGIN_DIR/skills/run/SKILL.md"
+SKILL="$PLUGIN_DIR/skills/ig-dm-export-analyzer/SKILL.md"
+RUN_CMD="$PLUGIN_DIR/commands/run.md"
 MANIFEST="$PLUGIN_DIR/.claude-plugin/plugin.json"
 CONFIG_TPL="$PLUGIN_DIR/templates/config.example.yaml"
 SCRIPTS="$PLUGIN_DIR/scripts"
@@ -84,9 +85,12 @@ else fail "MANIFEST: license" "MIT license missing from plugin.json or LICENSE";
 
 # ============================================================ Skill frontmatter
 
-if grep -q "^name: run" "$SKILL"; then
-  pass "SKILL: frontmatter name == run (invoked as /ig-dm-export-analyzer:run)"
-else fail "SKILL: name" "frontmatter name does not match the skills/run/ directory"; fi
+if grep -q "^name: ig-dm-export-analyzer$" "$SKILL"; then
+  pass "SKILL: frontmatter name == its directory (ig-dm-export-analyzer)"
+else fail "SKILL: name" "frontmatter name does not match the skills/ig-dm-export-analyzer/ directory"; fi
+if grep -q 'ig-dm-export-analyzer:ig-dm-export-analyzer' "$RUN_CMD" 2>/dev/null; then
+  pass "COMMAND: /ig-dm-export-analyzer:run still works (commands/run.md fronts the skill)"
+else fail "COMMAND: run alias" "commands/run.md missing or not pointing at the skill"; fi
 
 if grep -q "^description:.*Instagram" "$SKILL" \
    && grep -q "^description:.*Use when the user types /ig-dm-export-analyzer:run" "$SKILL"; then
@@ -95,9 +99,9 @@ else fail "SKILL: description" "description missing the WHAT-then-trigger shape"
 
 # ============================================================ Path portability
 
-if grep -q '\${CLAUDE_PLUGIN_ROOT}' "$SKILL"; then
-  pass "SKILL: references plugin files via \${CLAUDE_PLUGIN_ROOT}"
-else fail "SKILL: plugin root" "no \${CLAUDE_PLUGIN_ROOT} reference"; fi
+if grep -q '<plugin-root>' "$SKILL" && ! grep -q 'CLAUDE_PLUGIN_ROOT' "$SKILL"; then
+  pass "SKILL: references plugin files via <plugin-root> (no host variable)"
+else fail "SKILL: plugin root" "no <plugin-root> reference, or a host variable left"; fi
 
 HARDCODED=$(grep -rn "/Users/\|/home/[a-z]" "$SKILL" "$CONFIG_TPL" "$SCRIPTS"/*.py "$README_P" 2>/dev/null || true)
 if [[ -z "$HARDCODED" ]]; then

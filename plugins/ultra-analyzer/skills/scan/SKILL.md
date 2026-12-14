@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Glob, Grep, WebFetch
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Pre-init reconnaissance. Reads a source, produces a structured report, does NOT create a run or write persistent state.
 
 # Invocation
@@ -70,7 +73,7 @@ Print to stdout (do NOT write files):
 ```
 ultra-analyzer scan: <target>
 Detected type: <type>
-Suggested connector: ${CLAUDE_PLUGIN_ROOT}/templates/connectors/<type>.md
+Suggested connector: <plugin-root>/templates/connectors/<type>.md
 
 === Size ===
 Units (collections/files/tables/etc.): N
@@ -97,7 +100,7 @@ End with:
 ```
 To start an analysis of this source:
   /ultra-analyzer:init <your-run-name>
-  cp ${CLAUDE_PLUGIN_ROOT}/templates/connectors/<type>.md .planning/ultra-analyzer/<run>/connector.md
+  cp <plugin-root>/templates/connectors/<type>.md .planning/ultra-analyzer/<run>/connector.md
   # then edit config.yaml + seeds.md
 ```
 

@@ -1,5 +1,8 @@
 # /ultra changelog
 
+## 1.5.1 — portable wording (home#234)
+- One example path in the skill names `<plugin-root>` instead of the Claude-only plugin-root variable. No behaviour change.
+
 ## 1.5.0 — 2026-06-02
 
 ### Fixed (architecture — the swarm now actually runs in parallel)

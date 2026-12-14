@@ -5,6 +5,9 @@ allowed-tools: Bash, Read, Glob
 ---
 
 # Role
+
+> `<plugin-root>` in this file is the plugin's folder: two folders above the folder that holds this SKILL.md. Write it as that absolute path in every command and file path you use.
+
 Diagnostic. Runs a battery of checks against a run's state, reports findings with severity + suggested repair commands.
 
 # Invocation
@@ -94,7 +97,7 @@ counters.
 
 ### Check 8: connector.md presence + smoke-test
 - `<run>/connector.md` exists?
-- `bash ${CLAUDE_PLUGIN_ROOT}/bin/adapter.sh <run> enumerate` returns non-empty?
+- `bash <plugin-root>/bin/adapter.sh <run> enumerate` returns non-empty?
 - If either fails: SEVERITY=CRITICAL, REPAIR="run /ultra-analyzer:connector-init or copy a template".
 
 ### Check 9: Env vars required by connector
@@ -119,7 +122,7 @@ Checked: 10 / Passed: 7 / Warn: 2 / Critical: 1
 
 === WARN ===
 [WARN] Counter drift: state.counters.topics_done=42, ls topics/done | wc -l = 45
-       Repair: bash ${CLAUDE_PLUGIN_ROOT}/bin/health-rebuild-counters.sh <run>
+       Repair: bash <plugin-root>/bin/health-rebuild-counters.sh <run>
        (provided by --fix mode)
 
 [WARN] 3 orphaned topics in topics/in-progress/ (mtime > 30 min)

@@ -26,8 +26,8 @@ check MANIFEST-NAME "plugin.json name is not home-todo" jq -e '.name == "home-to
 check MANIFEST-VERSION "plugin.json has no semver version" jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$MANIFEST"
 check MARKET "marketplace.json does not register ./plugins/home-todo" \
   jq -e '[.plugins[] | select(.name == "home-todo" and .source == "./plugins/home-todo")] | length == 1' "$MARKET"
-check MARKET-AUTHOR "marketplace author must be name-only" \
-  jq -e '.plugins[] | select(.name == "home-todo") | .author | keys == ["name"]' "$MARKET"
+check MARKET-AUTHOR "marketplace author must be absent or name-only" \
+  jq -e '.plugins[] | select(.name == "home-todo") | (.author == null) or (.author | keys == ["name"])' "$MARKET"
 check RUNALL "tests/run-all.sh does not run home-todo" grep -Eq '^PLUGINS=\(.*\bhome-todo\b' "$RUNALL"
 check SKILL-NAME "SKILL.md frontmatter name is not home-todo" grep -qx 'name: home-todo' "$SKILL"
 for phrase in 'add to home repo' 'додай в home-repo' 'TODO на потім'; do

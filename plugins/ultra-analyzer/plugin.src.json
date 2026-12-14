@@ -1,0 +1,16 @@
+{
+  "$schema": "../../tools/schemas/plugin-src.schema.json",
+  "name": "ultra-analyzer",
+  "version": "0.2.2",
+  "description": "Rigorous pipeline analyzer. Discover → Analyze → Validate → Synthesize, with resume-able state and /ultra:run validation gates at critical boundaries. Source-agnostic: MongoDB, filesystem, PDF corpora, web scrapes, logs, JSON/CSV. Requires the `ultra` plugin from the same marketplace (auto-installed via plugin `dependencies`).",
+  "author": {
+    "name": "Sasha Marchuk",
+    "url": "https://github.com/SashaMarchuk"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/ultra-analyzer",
+  "dependencies": [
+    "ultra"
+  ],
+  "category": "development"
+}

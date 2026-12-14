@@ -1,8 +1,45 @@
 # Harness Orchestrator
 
-Harness Orchestrator (plugin id `harness`) runs agent sessions in real terminals, tmux or iTerm2, to work through a ticket queue unattended: pickup, a readiness grill, the flow's steps, an independent validator and an engine-checked merge under an autonomy profile. This is version `1.0.10`. The stable beta `1.0.0-beta.1` replaced 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full.
+**Runs your ticket queue unattended: agent sessions in real terminals (tmux or iTerm2) pick up each ticket, work through a flow, get checked by an independent validator, and merge under the autonomy level you allow.**
 
-Install: [docs/INSTALL.md](docs/INSTALL.md) (short guide, with a multi-worker recipe).
+Plugin id `harness` · version `1.0.10` · works with Claude Code and Codex · install guide: [docs/INSTALL.md](docs/INSTALL.md)
+
+## Quick start
+
+1. **Install** the plugin (Claude Code):
+   ```
+   /plugin marketplace add SashaMarchuk/claude-plugins
+   /plugin install harness@sashamarchuk-plugins
+   ```
+   With only Codex, see "Codex only" in [docs/INSTALL.md](docs/INSTALL.md#codex-only).
+2. **Set up the project:** `/harness:config`. If the project already has a committed harness config, one yes selects it. Otherwise pick the quick setup: it checks your machine and project after your yes and shows one plan to confirm.
+3. **Add a ticket:** `/harness:add <what you want built>`.
+4. **Start the run:** `/harness:run`. Watch it with `/harness:status`; stop it with `/harness:stop`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/harness:config` | Set the harness up for this project, or change one setting |
+| `/harness:ai-ready` | Prepare the repository for AI development (CLAUDE.md, AGENTS.md, SECURITY.md, hooks) |
+| `/harness:add` | Turn a plain description into a clear ticket |
+| `/harness:run` | Start a run, or resume the last unfinished one |
+| `/harness:status` | Show the run: sessions, tickets, merges, limits, what waits for you |
+| `/harness:stop` | Stop the run, soft or hard |
+| `/harness:resume` | Resume after a stop, a crash or a reboot |
+| `/harness:feedback` | Report a harness problem |
+
+In Codex the same commands are skills (`harness-config`, `harness-run` and so on); see `codex/README.md`.
+
+## Contents
+
+- **Start here:** [Tested with](#tested-with) · [Joining a project that already uses the harness](#joining-a-project-that-already-uses-the-harness) · [Upgrading from 1.0.0-beta.1](#upgrading-from-100-beta1) · [Upgrading from 0.6.0](#upgrading-from-060)
+- **Running:** [Running a run](#running-a-run-harnessrun-harnessstatus-harnessstop-harnessresume) · [Stops](#stops) · [End of run and standby](#end-of-run-and-standby) · [Recovery](#recovery-h-088-h-091-to-h-094-h-114)
+- **Settings:** [Config and run state](#config-and-run-state) · [Flows](#flows) · [Autonomy profiles](#autonomy-profiles) · [Limits and slots](#limits-and-slots) · [Subscription limits](#subscription-limits-h-109-to-h-112) · [Notifications](#notifications-h-115-to-h-124-d36-s8-28a)
+- **How it works (reference):** [Ticket queue](#ticket-queue) · [Intake](#intake) · [Sessions](#sessions) · [Liveness](#liveness) · [Run loop and merge](#run-loop-and-merge) · [Verification](#verification) · [Runtime profiles](#runtime-profiles) · [Engine entry point](#engine-entry-point)
+- **Contributors:** [Tests](#tests) · [Field notes for contributors](#field-notes-for-contributors)
+
+The sections below are the full reference. The stable beta `1.0.0-beta.1` replaced 0.6.0; the 0.6.0 code is tagged `harness--v0.6.0`. Before a release, every item of [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) is run in full.
 
 ## Upgrading from 1.0.0-beta.1
 
@@ -12,6 +49,9 @@ Run `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update harn
 - **Your own copy of the Claude Code runtime profile.** A profile in your user folder (`~/.claude/harness/runtimes/claude-code.json`) is read instead of the shipped one. Add the new keys `screen.link_osc` and `clear_input` from the shipped file, or the two close fixes of this release stay off.
 
 ## Upgrading from 0.6.0
+
+<details>
+<summary>Steps for a 0.6.0 user, the settings map and the rollback</summary>
 
 This release replaces the 0.6.0 engine. Your configs and runs from 0.6.0 are not read as they are. Steps for a 0.6.0 user:
 
@@ -46,6 +86,8 @@ What 0.6.0 settings map to:
 | `terminal.windows`, `terminal.fullscreen`, `guidance`, `guardrails.sonnet_validation`, `guardrails.sonnet_trust_check`, `run.stall_minutes` | no equivalent in this beta |
 
 **Rollback.** The 0.6.0 code is tagged `harness--v0.6.0`. To go back, disable the new version (`/plugin disable harness`), clone this repository at that tag (`git clone --branch harness--v0.6.0 <repository URL>`), start Claude Code with `claude --plugin-dir <clone>/plugins/harness`, and put your saved `schemaVersion` 1 configs back. Remove `.harness/local.json`, which 0.6.0 does not use.
+
+</details>
 
 ## Tested with
 

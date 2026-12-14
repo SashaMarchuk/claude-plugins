@@ -232,14 +232,23 @@ assert_exit "H-154: an unknown option is a usage error (exit 64)" 64 "$h" doctor
 # The question cap and the order are prompt text that no tool enforces; the setup evaluation (H-153,
 # tests/setup-eval) checks the behaviour. These lines keep the rules the evaluation relies on.
 cfg=$(cat "$HO_PLUGIN_ROOT/commands/config.md")
-assert_contains "H-152: the setup asks at most five questions" "$cfg" "At most five questions"
-assert_contains "H-152: the setup scans with the read-only readiness check first" "$cfg" "## 1. Scan (read-only, no question)"
+assert_contains "H-152: the setup asks the fewest questions" "$cfg" "**The fewest questions.**"
+assert_contains "H-175: the quick setup takes two questions" "$cfg" "the quick setup takes two (\`Setup\` and \`Save\`)"
+assert_contains "H-175: the detailed setup takes at most six questions" "$cfg" "the detailed setup takes at most six"
+assert_contains "H-176: a committed profile takes one question" "$cfg" "A committed profile takes one question"
+assert_contains "H-175: detection runs only after the person's yes" "$cfg" "Detection (step 3) runs only after the person chose a setup that includes it"
+assert_contains "H-175: the detection is the read-only engine command" "$cfg" "\`config detect\`"
+assert_contains "H-175: model reading goes to the low-cost role, named by role" "$cfg" "low-cost model role (\`checker\`"
+assert_contains "H-175: a tracker sign never becomes a setting" "$cfg" "never write \`tickets.source\` or \`tickets.repo\` from a sign"
+assert_contains "H-176: the committed config is the first option" "$cfg" '"Use the committed config <name> (Recommended)"'
+assert_contains "H-175: the setup can run without detection" "$cfg" '"Detailed setup without detection"'
+assert_contains "H-152: the setup reads only small files before the first question" "$cfg" "## 1. Before the first question (small reads)"
 assert_contains "H-152: every question has a recommended first option" "$cfg" 'The first option is the recommended one, marked "(Recommended)"'
-assert_contains "H-152: nothing is written or installed before the last yes" "$cfg" "Write nothing and install nothing before the person's yes to the Save question"
+assert_contains "H-152: nothing is written or installed before the last yes" "$cfg" "Write nothing and install nothing before the person's yes** to the \`Save\` question"
 assert_contains "H-152: the offers are choices in the final save question" "$cfg" "Each offer below is a choice in this question"
 assert_contains "H-152: the 0.6.0 move waits for the final save" "$cfg" "the move is part of the Save question"
 assert_contains "H-152: what the machine shows is not asked" "$cfg" "ask neither about the account nor about the terminal"
 assert_contains "H-154 (D74): the setup checks the chosen plan before the save question" "$cfg" 'doctor --flow <flow> --runtime <main runtime> --profile <profile>'
 assert_contains "H-154: the setup ends with the readiness verdict" "$cfg" "end with the readiness check: run \`doctor\`"
-assert_eq "H-152: the setup uses only the five fixed question headers" "Autonomy Flow Runtime Save Thresholds" \
+assert_eq "H-152: the setup uses only the six fixed question headers" "Autonomy Flow Runtime Save Setup Thresholds" \
   "$(printf '%s\n' "$cfg" | sed -n 's/^- \*\*Fixed headers\.\*\* .*topic only: \(.*\)\. Skip .*/\1/p' | tr -d '`,' | tr ' ' '\n' | grep -v '^and$' | grep . | sort | tr '\n' ' ' | sed 's/ $//')"

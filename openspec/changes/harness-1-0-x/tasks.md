@@ -69,3 +69,8 @@ Before each one is planned, check it the same way as group 1: does a runtime, GS
 - [x] 8.4 The ledger field `actor` (H-171; D84-4)
 - [x] 8.5 No model fallback after a stop signal; no other harness build on a session's PATH; the role prompts call the engine by absolute path; the path voters run outside the project (H-172, H-173, H-174; D84-6)
 Deferred to claude-plugins issues, not tasks of this change: #193 (events instead of polling), #194 (ticket dependencies), #195 (follow-up tickets from `Outside acceptance` notes) (D84-7); the reviewer wait of task 1.4, an issue still to be filed (D84-5).
+
+## 9. home#261: the first setup, quick or detailed (D85)
+
+- [x] 9.1 `harness config detect`: read-only, no model; the committed configs with their values, the selection, the user default, the runtimes on PATH, the flow systems in use (`system.project_signs`) and installed (`system.version_paths`), the requirements folder and CLI, the tracker, and tracker signs from the runtimes' MCP files (`mcp_configs`, `trackers.json`), names only (H-175)
+- [x] 9.2 `/harness:config`: the `Setup` question first; a committed config taken with one yes (H-176); the quick setup with two questions, the detailed one with at most six, and a detailed setup without detection (H-152, H-175)

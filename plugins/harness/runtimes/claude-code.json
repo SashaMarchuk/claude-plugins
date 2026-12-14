@@ -134,6 +134,12 @@
     ],
     "timeout_seconds": 30
   },
+  "_comment_mcp_configs": "Where Claude Code keeps its MCP servers, read only by harness config detect for tracker signs (H-175): server names only, never a value. json-mcp reads the keys of .mcpServers and of .projects[<project>].mcpServers. The user file is .claude.json in CLAUDE_CONFIG_DIR when that is set, else in the home folder; both are read.",
+  "mcp_configs": [
+    {"path": "{project}/.mcp.json", "format": "json-mcp"},
+    {"path": "{config_dir}/.claude.json", "format": "json-mcp"},
+    {"path": "{home}/.claude.json", "format": "json-mcp"}
+  ],
   "skill_paths": [
     "{config_dir}/skills/{skill}/SKILL.md",
     "{config_dir}/commands/{skill}.md"

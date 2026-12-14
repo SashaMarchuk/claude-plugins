@@ -32,6 +32,8 @@ if [ -z "${HO_USER_DIR:-}" ]; then
 fi
 # shellcheck source=../lib/select.sh
 . "$HO_ROOT/lib/select.sh"
+# shellcheck source=../lib/detect.sh
+. "$HO_ROOT/lib/detect.sh"
 # shellcheck source=../lib/run.sh
 . "$HO_ROOT/lib/run.sh"
 # shellcheck source=../lib/term.sh

@@ -10,4 +10,4 @@ disable-model-invocation: true
 The Codex form of the Claude Code command `/harness:config`.
 
 1. Read `<plugin-root>/codex/README.md` and follow its rules. The plugin root is two folders above this file, after following links.
-2. Then follow `<plugin-root>/commands/config.md`. Its argument is an optional setting the person wants to change. Every question there is asked in plain text, one per message (rule 5 of the README), and the limit of five questions still holds.
+2. Then follow `<plugin-root>/commands/config.md`. Its argument is an optional setting the person wants to change. Every question there is asked in plain text, one per message (rule 5 of the README), and its question limits still hold.

@@ -691,6 +691,8 @@ ho_session_under_roots() {
   done <<EOF_ROOTS
 $2
 EOF_ROOTS
+  # No project folder (the first setup's plan check in a new repository): nothing to keep out.
+  [ -n "${HO_PROJECT_DIR:-}" ] || return 1
   proj=$(cd "$HO_PROJECT_DIR" 2>/dev/null && pwd -P) || return 1
   ho_is_project_worktree "$d" "$proj"
 }

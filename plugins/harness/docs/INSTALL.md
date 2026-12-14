@@ -30,7 +30,7 @@ Claude Code puts the plugin's `bin` folder on `PATH`, so `harness` works from an
 
 ## 3. Configure a project
 
-Open Claude Code in the project and run `/harness:config`. It recommends a flow you already use, or offers the default (the `gsd` flow with OpenSpec requirements), and asks for your autonomy profile. The default profile is `safe`: nothing leaves your machine. It writes `.harness/local.json`, which git ignores, so your choice stays on this machine.
+Open Claude Code in the project and run `/harness:config`. If the project already has a committed harness config, one yes selects it. Otherwise choose the quick setup: it checks your machine and project with read-only commands (after your yes, because reading the results uses a little of your usage) and shows one plan to confirm. It recommends a flow you already use, or the default (the `gsd` flow with OpenSpec requirements), and the autonomy profile `safe`: nothing leaves your machine. The detailed setup asks about each setting instead. It writes `.harness/local.json`, which git ignores, so your choice stays on this machine.
 
 Optional: run `/harness:ai-ready` to prepare the repository for AI development (CLAUDE.md review, AGENTS.md link, SECURITY.md, hooks). It sets up no flow system.
 

@@ -1416,6 +1416,8 @@ ho_in_tick() {
     act=$(ho_in_active_urgent)
     for id in $urg; do
       if [ -n "$act" ] && [ "$act" != "$id" ]; then echo "urgent-waiting $id"; continue; fi
+      # A held urgent ticket pauses no worker (F23).
+      ho_in_held "$id" && continue
       if [ "$started" -ge "$free" ]; then
         ho_in_pause_newest "$id" || return
         echo "urgent-waiting $id"
@@ -1437,6 +1439,7 @@ ho_in_tick() {
     # minutes) is seen before the next claim (D25a).
     if [ "$started" -lt "$free" ]; then
       ho_in_halted || return
+      ho_in_held "$id" && continue
       if ho_in_pickup "$id"; then started=$((started + 1)); fi
     else
       waiting="$waiting $id"
@@ -1456,6 +1459,8 @@ ho_in_tick() {
     [ "$ahead" -lt "$HO_IN_AHEAD_MAX" ] && [ "$looked" -lt "$HO_IN_AHEAD_LOOK" ] || break
     looked=$((looked + 1))
     ho_in_halted || return
+    cur=$id
+    ho_in_held "$id" && continue
     HO_IN_AHEAD=1
     ho_in_pickup "$id" || true
     HO_IN_AHEAD=0
@@ -1464,6 +1469,107 @@ ho_in_tick() {
   done
   # A cursor that cannot be written only makes the next tick read from the start again.
   { mkdir -p "$HO_RUN_DIR/intake" && printf '%s\n' "$cur" | ho_atomic_write "$(ho_in_ahead_cursor)"; } || true
+  return 0
+}
+
+# Dependencies (F23 of home#253, claude-plugins#194). A line "Depends on: #N" in a ticket's
+# description (several: "Depends on: #N, #M"; the # is optional, and any other text on the line
+# makes it no dependency line) holds the ready ticket, unclaimed and with no worker slot, until
+# every ticket it names is done. One line of text, so every tracker carries it. Done is the
+# release: under a profile that does not merge, a person marks the dependency done. A line that
+# names the ticket itself or a ticket that does not exist, or a cycle, blocks the ticket with one
+# comment, and a person fixes the line. A held ticket's record, intake/held/<id>, holds the
+# tickets it waits on, one per line, so the run's lifecycle does not count it as work.
+HO_IN_DEPS_MAX=20
+ho_in_held_file() { printf '%s/intake/held/%s\n' "$HO_RUN_DIR" "$1"; }
+
+# ho_in_deps <id>: the tickets the description of <id> names on its "Depends on:" lines, one per
+# line. Exit as "tickets show": 66 no such ticket, 69 the tracker cannot be read.
+ho_in_deps() {
+  local txt
+  txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  printf '%s\n' "$txt" | LC_ALL=C awk '
+    /^----- END TICKET DATA / || /^--- comment [0-9]+ by / { exit }
+    { l = tolower($0); sub(/\r$/, "", l) }
+    l ~ /^[ \t]*depends on:[ \t]*#?[0-9]+([ \t]*,[ \t]*#?[0-9]+)*[ \t]*\.?[ \t]*$/ {
+      sub(/^[^:]*:/, "", l); n = split(l, a, /[^0-9]+/)
+      for (i = 1; i <= n; i++) if (a[i] != "" && !seen[a[i]]++) print a[i]
+    }'
+}
+
+# ho_in_state_of <id>: the state "tickets show" names for the ticket. Exit as "tickets show".
+ho_in_state_of() {
+  local txt
+  txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  [ -n "$txt" ] || return 69
+  printf '%s\n' "${txt%%$'\n'*}" | sed -n 's/^### Ticket [0-9]* (state: \(.*\))$/\1/p'
+}
+
+# ho_in_cycle <id> <deps>: 0 when following the dependencies of <deps> leads back to <id>. A
+# ticket that cannot be read ends that path; at most HO_IN_DEPS_MAX tickets are read.
+ho_in_cycle() {
+  local id=$1 todo=$2 seen=" " d n=0 next
+  while [ -n "$(printf '%s' "$todo" | tr -d ' \n')" ] && [ "$n" -lt "$HO_IN_DEPS_MAX" ]; do
+    next=""
+    for d in $todo; do
+      [ "$d" != "$id" ] || return 0
+      case $seen in *" $d "*) continue ;; esac
+      seen="$seen$d "; n=$((n + 1))
+      next="$next $(ho_in_deps "$d" 2>/dev/null | tr '\n' ' ')" || true
+    done
+    todo=$next
+  done
+  return 1
+}
+
+# ho_in_held <id>: 0 when the ready ticket must not be picked up now (one output line: "held
+# <id> ..." or "blocked <id> ..."); 1 when it may be. A ticket that cannot be read is held for
+# this tick (fail closed); its pickup on a later tick reads it again.
+ho_in_held() {
+  local id=$1 deps rc=0 d st wait="" why="" hf old
+  hf=$(ho_in_held_file "$id")
+  deps=$(ho_in_deps "$id") || rc=$?
+  case $rc in
+    0) ;;
+    66) rm -f "$hf"; return 1 ;;
+    *) echo "held $id the ticket cannot be read"; return 0 ;;
+  esac
+  [ -n "$deps" ] || { rm -f "$hf"; return 1; }
+  for d in $deps; do
+    if [ "$(ho_tk_id "$d" 2>/dev/null)" != "$d" ] || [ "$d" = "$id" ]; then
+      why=$([ "$d" = "$id" ] && echo "its Depends on line names this ticket itself" || echo "its Depends on line names #$d, which is not a ticket id"); break
+    fi
+    rc=0; st=$(ho_in_state_of "$d") || rc=$?
+    case $rc in
+      0) [ "$st" = done ] || wait="$wait $d" ;;
+      66) why="it depends on #$d, which does not exist"; break ;;
+      *) echo "held $id ticket #$d cannot be read"; return 0 ;;
+    esac
+  done
+  # shellcheck disable=SC2086 # one id per word
+  if [ -z "$why" ] && [ -n "$wait" ] && ho_in_cycle "$id" "$wait"; then
+    why="its dependencies lead back to it (a cycle)"
+  fi
+  if [ -n "$why" ]; then
+    rm -f "$hf"
+    ho_in_set_state "$id" blocked || { echo "held $id $why"; return 0; }
+    ho_tk_status_comment "$id" orchestrator ready blocked "$why" \
+      "a person fixes the Depends on line in the description, then a person with write access sets the ready label again" || true
+    ho_ledger_append dependency-blocked ticket "$id" reason "$why"
+    echo "blocked $id $why"
+    return 0
+  fi
+  if [ -z "$wait" ]; then
+    [ ! -f "$hf" ] || ho_ledger_append dependency-released ticket "$id"
+    rm -f "$hf"; return 1
+  fi
+  old=$(cat "$hf" 2>/dev/null) || old=""
+  # shellcheck disable=SC2086 # one id per word
+  if [ "$old" != "$(printf '%s\n' $wait)" ]; then
+    mkdir -p "$(dirname "$hf")" && printf '%s\n' $wait | ho_atomic_write "$hf" || true
+    ho_ledger_append dependency-held ticket "$id" waits_on "$(printf '%s' "${wait# }")"
+  fi
+  echo "held $id waits on$(printf ' #%s' $wait)"
   return 0
 }
 
@@ -1513,6 +1619,7 @@ usage: harness intake <run-dir> <verb>
                       start|blocked|needs-review|unblocked|kept-blocked|kept-in-progress|
                       kept-done|error <id>, change-applied|change-ignored <id>,
                       change-ticket <id> <new-id>, resume <id>, urgent-waiting <id>,
+                      held <id> <why> (a "Depends on:" line, F23), blocked <id> <why>,
                       pause <id> for <urgent-id>, unpause <id>, closed|close-failed <session>,
                       not-due <seconds>, tracker-error, stopped, ended
   poll [--max N]      tick until the run is stopped or has ended

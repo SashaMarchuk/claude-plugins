@@ -170,6 +170,32 @@ ho_life_run_unlisted() {
   for t in $active; do ho_life_has "$t" "$done" || printf '%s\n' "$t"; done
 }
 
+# ho_life_held <ready ids> <in-progress ids>: split the ready tickets (F23). A ticket with a hold
+# record (intake/held/<id>, the tickets it waits on) stays in HO_LIFE_READY while one of them is
+# moving: ready and not held itself, in progress, or done (the next intake tick then releases
+# it). Otherwise (each one blocked, in review, held, closed without done or unknown) it goes to
+# HO_LIFE_HELD and waits on a person. A done listing that fails counts nothing as done.
+ho_life_held() {
+  local t d hf heldset="" moving="" done=""
+  HO_LIFE_READY="" HO_LIFE_HELD=""
+  for t in $1; do [ -f "$HO_RUN_DIR/intake/held/$t" ] && heldset="$heldset $t"; done
+  [ -n "$heldset" ] || { HO_LIFE_READY=$1; return 0; }
+  done=$(ho_life_ids done 2>/dev/null) || done=""
+  for t in $1; do ho_life_has "$t" "$heldset" || moving="$moving $t"; done
+  moving="$moving $2 $done"
+  for t in $1; do
+    hf="$HO_RUN_DIR/intake/held/$t"
+    if ho_life_has "$t" "$heldset"; then
+      while IFS= read -r d; do
+        [ -n "$d" ] && ho_life_has "$d" "$moving" && { HO_LIFE_READY="$HO_LIFE_READY $t"; continue 2; }
+      done < "$hf"
+      HO_LIFE_HELD="$HO_LIFE_HELD $t"
+    else
+      HO_LIFE_READY="$HO_LIFE_READY $t"
+    fi
+  done
+}
+
 # ho_life_has <id> <list>: 0 when the id is in the space or newline separated list.
 ho_life_has() { printf '%s\n' $2 | grep -qx -- "$1"; }
 
@@ -210,6 +236,10 @@ ho_life_check() {
       ready) ready=$ids ;; in-progress) inprog=$ids ;; blocked) blocked=$ids ;; needs-review) review=$ids ;;
     esac
   done
+  # F23: a ready ticket held by its "Depends on:" line is not work while no ticket it waits on
+  # moves: then it waits on a person with them.
+  ho_life_held "$ready" "$inprog"
+  ready=$HO_LIFE_READY blocked="$blocked$HO_LIFE_HELD"
   # A ticket in none of the five states (D2) might still be open work. Work that is ready or
   # running goes on, but the run never ends, waits or stands by on such a queue (below).
   unstated=$(ho_life_unstated 2>/dev/null) || unstated="?"

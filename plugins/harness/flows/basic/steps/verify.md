@@ -5,6 +5,10 @@ Prove that ticket @TICKET_ID@ does what it asks, on the code as it is now commit
 3. Run the repository's full gates once more on a clean tree.
 4. For each check, write the command, its result and whether it passes.
 5. A check you cannot run is not passed. Name it and say why it cannot run.
+6. A check that only a person can judge is not passed either. Look for a person's answer about
+   it in the ticket text: one that accepts it passes it; one that asks for a fix fails it. With
+   no such answer, report it as blocked, with what the person must decide.
 
-Result: `pass` when every acceptance check passes with evidence. `fail: <reason>` otherwise.
+Result: `pass` when every acceptance check passes with evidence. `blocked: <the check and what a
+person must decide>` when one waits for a person. `fail: <reason>` otherwise.
 This step does not replace the independent validator, which runs after it.

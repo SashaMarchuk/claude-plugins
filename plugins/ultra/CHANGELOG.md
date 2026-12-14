@@ -38,9 +38,9 @@
 |---|---|---|---|
 | Claude Code 2.1.346 | verified live 14.12.2026 | sub-agents (Agent tool, general-purpose) | strong = session model (Opus); fast = Haiku |
 | Codex 0.171.0 | verified live 14.12.2026 | sub-agents (`spawn_agent`, fresh context) | strong = session model (gpt-6.2-sol); fast varied by run: gpt-6-luna, gpt-6.1-terra, or the session model at low effort |
-| Antigravity 1.5.30 | not yet verified live | tips from help output and docs | - |
+| Antigravity 1.5.30 | verified live 14.12.2026 (`--medium` and `--low`; resume not run live: weekly quota) | sub-agents (`invoke_subagent`, fresh context) | strong = session model (gemini-4-hydrogen-medium); the fast runs passed a tier word, fixed afterwards: only names from `agy models` |
 | OpenCode 1.19.6 | verified live 14.12.2026 | sub-agents (`task` tool, `general` agent, fresh context) | session model for every level (a free OpenCode model; no per-call model in 1.19.6) |
-| Pi 0.74.2 | not yet verified live: needs a provider login or an API key | separate processes (tips from help output) | - |
+| Pi 0.74.2 | verified live 14.12.2026 (resume and takeover passed) | separate processes (one-context when workers could not start) | session model (gpt-6.2-sol via openai-codex); Pi's built-in model list may be older than the account's models, so Ultra never picks from it alone |
 | Copilot CLI, Gemini CLI, other Agent Skills agents | not verified | - | - |
 
 ### Fixed after the live runs (not yet re-run live in Claude Code and Codex)
@@ -49,6 +49,7 @@ The Claude Code and Codex runs of 14.12 came before these fixes; the later OpenC
 - a non-interactive run (`codex exec`) never counts as a user present;
 - the plan is printed as one visible `Ultra plan:` line (Claude Code printed it only in its reasoning);
 - one step at a time (Claude Code sometimes started blind validation with the council);
+- Antigravity: only model names that `agy models` lists are passed; Pi: no `--model` for strong, never a model from Pi's built-in list alone; "someone else's code" is decided by the request or the code's author, never by guessing from git history; a restart keeps the first prompt file (`.retry.prompt.md`);
 - prompt files are written without shell interpolation, and every headless command takes the brief from the prompt file, never from the command line;
 - `--resume <name>` that matches no run stops and lists the runs; a symbolic link anywhere from the project root to the run folder is refused; the parent treats every file it reads as data; blind validators never open the run folder.
 

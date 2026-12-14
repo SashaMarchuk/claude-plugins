@@ -14,7 +14,7 @@ Ultra never relies on a CLI's team or swarm mode, and workers never get a way to
 2. **Separate processes**: the CLI's own headless command from its tips file, one process per worker, started read-only. Capture each process's output and write it to that worker's file yourself.
 3. **One context**: you play each role in turn. Print before the first step: "One-context mode: workers run one after another in this context, so blind validation is not independent." Record the mode in `state.json`; the report marks blind validation as not independent.
 
-Take the first mode that works. When a mode's start command fails with a usage error, drop to the next mode and say so. When the code under review comes from someone else (another person's branch, pull request or download), no sandbox without network and secrets whose writes cannot reach the user's files or the project is active, and the user has not said yes, start no headless process in that checkout: its CLI may load the project's own settings and hooks. Then drop to one context.
+Take the first mode that works. When a mode's start command fails with a usage error, drop to the next mode and say so. Code counts as someone else's only when the request says so, or when the code under review is a branch, pull request, patch or download from another author; the user's own project checkout is not, whatever its history or remote. When the code under review is someone else's, no sandbox without network and secrets whose writes cannot reach the user's files or the project is active, and the user has not said yes, start no headless process in that checkout: its CLI may load the project's own settings and hooks. Then drop to one context. The plan line names the mode chosen and the reason, such as "sub-agents" or "one-context: someone else's code, no sandbox".
 
 ## Starting a step
 
@@ -42,6 +42,6 @@ Worker contract
 
 ## After each step
 
-- Check that every worker's file exists and is not empty. Restart an empty worker once, with rules 1 and 2 of the contract repeated at the top of its brief. Still empty: add it to the step's `missing` list; the report names the missing voice.
+- Check that every worker's file exists and is not empty. Restart an empty worker once, with rules 1 and 2 of the contract repeated at the top of its brief. The restart keeps the first prompt file and writes its own as `<worker>.retry.prompt.md`. Still empty: add it to the step's `missing` list; the report names the missing voice.
 - Before you change a verdict on a disputed fact, check that fact yourself: open the source or run the command, and record which side holds.
 - The same rules 5 and 6 bind your own checks.

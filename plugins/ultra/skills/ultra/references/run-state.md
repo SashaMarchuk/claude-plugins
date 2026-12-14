@@ -16,6 +16,8 @@ position.md       agreed, disputed, changed and why; updated after each step
 <NN>-<module>/    one folder per step, such as 01-council/
   <worker>.md         that worker's findings
   <worker>.prompt.md  its start prompt as sent (the role brief in one-context mode)
+  <worker>.retry.prompt.md  the prompt of its one restart, if any
+  <worker>.out, <worker>.stderr  raw output and errors of a separate process
 report.md         the report
 ```
 

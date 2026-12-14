@@ -22,4 +22,4 @@ Multi-agent analysis and review. Ultra answers one question with several indepen
 Module switches (`modules.council`, `blind`, `devil`, `debate`, `outside-view`) and a saved fast model per CLI (`models.fast.<cli>`) live in the marketplace settings layers. Ultra works with none of them set.
 
 ## CLIs
-Verified live in Claude Code, Codex and OpenCode. Tips for Antigravity and Pi ship in `skills/ultra/references/hosts/` and are not yet verified live. See [CHANGELOG.md](CHANGELOG.md).
+Verified live in Claude Code, Codex, OpenCode, Antigravity and Pi (14.12.2026); the tips for each ship in `skills/ultra/references/hosts/`. See [CHANGELOG.md](CHANGELOG.md).

@@ -176,6 +176,19 @@ assert_eq "F20: a settling screen is read again and the close goes through (0)" 
 assert_eq "F20: the exit command was typed once" 1 "$(sent_exit e4)"
 assert_eq "F20: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
 assert_eq "F20: no owner action for it" 0 "$(owner_actions e4)"
+# home#257 (F24 of home#253): the typed exit command opens the runtime's command menu under the
+# box. Its rows are not the status area while the input line holds a command, so Enter goes.
+printf '%s\n\033[39m> /exit\n%s\n  \342\235\257 /exit                Exit the CLI\n    /context             Show what fills the context\n    /gsd:x (MCP)         GSD command: x\n' "$rule" "$rule" > "$base/menu-typed.txt"
+launch e5 >/dev/null; shown e5
+p=$(rec e5 .pid)
+rc=0; HO_FAKE_TERM_TYPED_SCREEN="$base/menu-typed.txt" "$h" session "$run" close e5 >/dev/null 2>&1 || rc=$?
+assert_eq "F24: with the command menu open under the box the close goes through (0)" "0 closed" "$rc $(rec e5 .status)"
+assert_eq "F24: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+# The same rows under an empty input line are no status area: the close holds.
+launch e6 >/dev/null; shown e6
+printf '%s\n\033[39m> \n%s\n    /context             Show what fills the context\n' "$rule" "$rule" > "$(fout e6)"
+rc=0; "$h" session "$run" close e6 >/dev/null 2>&1 || rc=$?
+assert_eq "F24: menu rows under an empty input line still hold the close (1)" "1 " "$rc $(typed_into e6)"
 
 # ---- A/B finding 4: dim suggested text on the idle input line (tmux) ---------------------------
 # Delivery reads dim suggested text in the runtime's suggestion style as an empty input line

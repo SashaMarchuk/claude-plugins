@@ -702,7 +702,12 @@ ho_tk_l_set_state_locked() { # <id> <state> [required-state] [floor]
   f=$(ho_tk_l_file "$1") || return
   if [ -n "${3:-}" ]; then
     have=$(ho_tk_l_state "$f")
-    [ "$have" = "$3" ] || { ho_tk_err "ticket $1 is not $3 (state: ${have:-none})"; return 65; }
+    if [ "$have" != "$3" ]; then
+      if [ "$3" = blocked ] && [ "$have" = in-progress ]; then
+        ho_tk_err "ticket $1 is not blocked (state: in-progress). A stopped run's ticket goes on with \"harness run resume <run>\", or goes back to ready with \"harness tickets release $1\""
+      else ho_tk_err "ticket $1 is not $3 (state: ${have:-none})"; fi
+      return 65
+    fi
   fi
   if [ "${4:-}" = floor ]; then
     body=$(mktemp "$HO_TK_DIR/.floor.XXXXXX") || return 1
@@ -1024,12 +1029,16 @@ ho_tk_clarify_state() {
 # the rounds are used up, the lines are posted once as what is still missing, with no question
 # and no channel mirror; the ticket goes to blocked, which sends the blocked event. Asked again
 # before a person acts, nothing is posted. HO_TK_CLARIFY tells the caller which case it was.
+HO_TK_QUESTION_MAX=4000
 ho_tk_ask() {
   local id=$1 qf=$2 role=$3 tmp n max cs
   tmp=$(mktemp "${TMPDIR:-/tmp}/ho-ask.XXXXXX") || return 1
   LC_ALL=C tr -d '\r' < "$qf" | LC_ALL=C tr -d '\000-\010\013-\037\177' |
     sed -E 's/^[[:space:]]*([0-9]+[.)]|[-*])[[:space:]]+//; s/^[[:space:]]+//; s/[[:space:]]+$//' |
-    awk 'NF { n++; if (n <= 20) printf "%d. %s\n", n, substr($0, 1, 500) }' > "$tmp"
+    awk -v max="$HO_TK_QUESTION_MAX" 'NF { n++; if (n > 20) next
+      # F17 of home#253: a long question is cut only past the limit, at a space, and says so.
+      if (length($0) > max) { q = substr($0, 1, max); sub(/[[:space:]]+[^[:space:]]*$/, "", q); $0 = q " [...] (cut at " max " characters)" }
+      printf "%d. %s\n", n, $0 }' > "$tmp"
   n=$(wc -l < "$tmp" | tr -d ' ')
   if [ "$n" -eq 0 ]; then rm -f "$tmp"; ho_tk_err "no question in $qf; nothing was posted"; return 64; fi
   max=$(ho_cfg_int '.clarify.max_rounds' 3 2>/dev/null) || max=3
@@ -1055,6 +1064,8 @@ ho_tk_ask() {
     printf 'The work needs answers from a person before it can go on:\n\n'
     cat "$tmp"
     printf '\nReply in a comment on this ticket. Only a reply from a person with write access resumes the work.\n'
+    # F18 of home#253: a person who posts as the harness's own account is read as the harness.
+    [ "${HO_TICKETS_SOURCE:-local}" != github ] || printf '\nIf you post as the same account as the harness, record the answer with `harness tickets answer %s <your GitHub login> <file>` instead, so every step and the validator take it as a decision of a person.\n' "$id"
   } | ho_tk_post "$id" "$role" question question - questions "$n" || { rm -f "$tmp"; return 1; }
   # H-116: the channels get the exact numbered lines, only after the tracker holds them.
   ! declare -F ho_nt_hook >/dev/null || ho_nt_hook ho_nt_question "$id" "$tmp"
@@ -1086,7 +1097,12 @@ ho_tk_unblock_terminal() { # <id>: the terminal form of unblock (OPEN-10, D37)
   fi
   if ho_tk_gh; then
     state=$(ho_tk_gh_state "$id") || { ho_tk_err "cannot read ticket #$id (it may not exist, or the tracker may be down)"; return 66; }
-    case " $state " in *" blocked "*) ;; *) ho_tk_err "#$id is not blocked (state: ${state:-none}); nothing was changed"; return 65 ;; esac
+    case " $state " in
+      *" blocked "*) ;;
+      # F11 of home#253: after a hard stop the ticket stays in progress; say how to hand it back.
+      *" in-progress "*) ho_tk_err "#$id is not blocked (state: in-progress); nothing was changed. A stopped run's ticket goes on with \"harness run resume <run>\", or goes back to ready with \"harness tickets release $id\""; return 65 ;;
+      *) ho_tk_err "#$id is not blocked (state: ${state:-none}); nothing was changed"; return 65 ;;
+    esac
     who=$(ho_tk_own_login)
     [ -n "$who" ] || { ho_tk_err "cannot read the signed-in account, so its access is unconfirmed; #$id stays blocked"; return 65; }
     [ "$(ho_tk_access "$who")" = writer ] || { ho_tk_err "the signed-in account has no confirmed write access to $HO_TK_REPO; #$id stays blocked"; return 65; }

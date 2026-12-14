@@ -119,6 +119,17 @@ ho_stop_now() {
   return "$bad"
 }
 
+# ho_stop_left_tickets: after a hard stop, one line per ticket the run was working on. F11 of
+# home#253: such a ticket stays in progress on the tracker, and "tickets unblock" refuses it.
+ho_stop_left_tickets() {
+  local f
+  for f in "$HO_RUN_DIR"/orch/*.json; do
+    [ -f "$f" ] || continue
+    jq -r --arg run "$HO_RUN_DIR" 'select((.phase // "") != "" and .phase != "done" and .phase != "blocked")
+      | "ticket \(.ticket) stays in progress (lane phase \(.phase)): \"harness run resume \($run)\" goes on with it, or \"harness tickets release \(.ticket)\" gives it back to ready"' "$f" 2>/dev/null || true
+  done
+}
+
 # ho_stop_hard <type> <stop-id> <own text> <service-down 0|1>
 ho_stop_hard() {
   local type=$1 id=$2 own=$3 down=$4 names n

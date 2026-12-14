@@ -70,3 +70,16 @@ assert_eq "H-032 still one owner-action line after the next tick" "1" "$(jq -c '
 jq '.status = "closed"' "$run/sessions/w9.json" > "$base/w9.json" && mv "$base/w9.json" "$run/sessions/w9.json"
 out=$(tick 2>/dev/null)
 assert_contains "H-032 a later close that works is recorded" "$out" "closed w9"
+
+# home#257 (F17 of home#253): a long question is posted whole; only one past 4000 characters is
+# cut, at a space, and says so. F18: the comment names the way to record an answer for a person
+# who posts as the harness's own account.
+t4=$(new_ticket "Long question" in-progress)
+long=$(printf 'word%.0s ' $(seq 1 140))
+printf '%send of the long question\n%s\n' "$long" "$(printf 'x%.0s ' $(seq 1 2100))tail-marker" > "$base/long.md"
+"$h" tickets ask "$t4" "$base/long.md" >/dev/null
+c=$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t4.json")
+assert_contains "F17: a question past 500 characters is posted whole" "$c" "end of the long question"
+assert_eq "F17: a question past 4000 characters loses its tail" "" "$(printf '%s' "$c" | grep -F tail-marker || true)"
+assert_contains "F17: the cut says so" "$c" "[...] (cut at 4000 characters)"
+assert_contains "F18: the question names the answer verb for the harness's own account" "$c" "harness tickets answer $t4 <your GitHub login> <file>"

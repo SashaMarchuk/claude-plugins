@@ -637,21 +637,27 @@ ho_orch_close() { # <base>: the task of that session ended (H-081)
   s=$(ho_orch_session "$1")
   [ -n "$s" ] || return 0
   ho_orch_h lifecycle "$HO_RUN_DIR" done "$s" >/dev/null 2>&1 || true
-  # home#173: a held close kept the worker slot up to an hour in the eval of 06.12. The slot is
-  # given back at once when the session is gone, or when its hook log proves the turn ended
-  # with no tool call open (the process then waits idle and costs nothing). A session that is
-  # still busy keeps its slot (security review of PR #187). The close is tried again as
-  # before.
-  if [ -f "$HO_RUN_DIR/slots/worker/$s.json" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null)" != closed ]; then
-    local st
-    st=$(ho_orch_h session "$HO_RUN_DIR" status "$s" 2>/dev/null | jq -r '
-      if .liveness == "dead" or .liveness == "closed" then "gone"
-      elif .hooks.last_event == "Stop" and ((.hooks.open_tools // [1]) | length) == 0 then "idle"
-      else "busy" end' 2>/dev/null) || st=busy
-    if [ "$st" = gone ] || [ "$st" = idle ]; then
-      ho_slot_give worker "$s"
-      ho_ledger_append slot-given-at-task-end holder "$s" session "$st"
-    fi
+  ho_orch_free_slot "$s"
+}
+
+# ho_orch_free_slot <session>: give back the worker slot of a session whose task ended.
+# home#173: a held close kept the worker slot up to an hour in the eval of 06.12. The slot is
+# given back at once when the session is gone, or when its hook log proves the turn ended
+# with no tool call open (the process then waits idle and costs nothing). A session that is
+# still busy keeps its slot (security review of PR #187). The close is tried again as
+# before. home#257 (F8 of home#253): every path where a ticket leaves a session it could not
+# close comes here too, so a failed delivery no longer keeps a slot for the rest of the run.
+ho_orch_free_slot() {
+  local s=$1 st
+  [ -n "$s" ] && [ -f "$HO_RUN_DIR/slots/worker/$s.json" ] || return 0
+  [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null)" != closed ] || return 0
+  st=$(ho_orch_h session "$HO_RUN_DIR" status "$s" 2>/dev/null | jq -r '
+    if .liveness == "dead" or .liveness == "closed" then "gone"
+    elif .hooks.last_event == "Stop" and ((.hooks.open_tools // [1]) | length) == 0 then "idle"
+    else "busy" end' 2>/dev/null) || st=busy
+  if [ "$st" = gone ] || [ "$st" = idle ]; then
+    ho_slot_give worker "$s"
+    ho_ledger_append slot-given-at-task-end holder "$s" session "$st"
   fi
 }
 
@@ -772,7 +778,9 @@ ho_orch_drop_keep() {
   if [ -n "$n" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" != closed ]; then
     ho_orch_h lifecycle "$HO_RUN_DIR" done "$n" >/dev/null 2>&1 || rc=$?
   fi
-  [ "$rc" -eq 0 ] || return 1
+  # F8 of home#253: a kept session that cannot be closed (its close is held, and the lifecycle
+  # tries it again) still gives back its slot when it is gone or idle.
+  [ "$rc" -eq 0 ] || { ho_orch_free_slot "$n"; return 1; }
   ho_orch_set "$1" 'del(.keep, .keep_waits)'
 }
 
@@ -1394,19 +1402,30 @@ ho_orch_risk() {
 }
 
 # ho_orch_own_risk <ticket>: the risk line of the ticket's own verdict: safe, "critical: <why>" or
-# "unknown: ..." when the verdict has none.
+# "unknown: ..." when the verdict has none. home#257 (F21 of home#253): "safe" or "critical" may be
+# followed by a reason after a separator (end of line, a dash, colon, full stop, comma, semicolon
+# or bracket), the way the validator prompt writes it ("Risk: safe - only docs change"); any other
+# word after it ("safe or critical", "safeguard", "safety-critical") stays unknown, and so does a
+# safe line whose reason says "critical" (fail closed, as the review of PR #187 asked). F13: the
+# reason is kept whole.
 ho_orch_own_risk() {
-  local t=$1 lane sha vf r
+  local t=$1 lane sha vf
   lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
   vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
-  r=$(jq -r '.text | split("\n") | map(select(test("^\\s*Risk:"; "i")))[0] // ""
-    | sub("^\\s*Risk:\\s*"; ""; "i") | gsub("[[:cntrl:]]"; " ") | sub("\\s+$"; "")' "$vf" 2>/dev/null) || r=""
-  case $(printf '%s' "$r" | tr '[:upper:]' '[:lower:]') in
-    safe | safe. ) ;;
-    critical*) printf 'critical: %s\n' "$(printf '%s' "$r" | sed 's/^[A-Za-z]*[[:space:]]*[-:]*[[:space:]]*//' | cut -c1-160)"; return 0 ;;
-    *) echo "unknown: the verdict has no exact Risk: safe or Risk: critical line"; return 0 ;;
-  esac
-  echo safe
+  ho_orch_risk_line < "$vf" 2>/dev/null || echo "unknown: the verdict has no exact Risk: safe or Risk: critical line"
+}
+
+# ho_orch_risk_line: stdin a verdict record ({"text": ...}) -> "safe", "critical: <why>" or
+# "unknown: ...". The separators are matched in jq, so dashes read the same in every locale.
+ho_orch_risk_line() {
+  jq -r '(.text // "") | split("\n") | map(select(test("^\\s*Risk:"; "i")))[0] // ""
+    | sub("^\\s*Risk:\\s*"; ""; "i") | gsub("[[:cntrl:]]"; " ") | sub("\\s+$"; "") as $r
+    | "[-:.,;(\u2013\u2014]" as $sep
+    | if ($r | test("^safe\\s*($|" + $sep + ")"; "i")) and ($r | test("critical"; "i") | not) then "safe"
+      elif ($r | test("^critical\\s*($|" + $sep + ")"; "i")) then
+        ($r | sub("^critical\\s*[-:.,;\u2013\u2014]*\\s*"; ""; "i")) as $why
+        | "critical: " + (if $why == "" then "(the verdict gives no reason)" else $why end)
+      else "unknown: the verdict has no exact Risk: safe or Risk: critical line" end'
 }
 
 # The merge facts, from the engine's own records (agent decision; issue #110 "merge facts come
@@ -1508,8 +1527,9 @@ ho_orch_ship() {
     # Like an always-a-human path (H-047), the ticket stays in the run: each tick asks git whether
     # a person merged the PR, and then the ticket is done.
     ho_orch_set "$t" '.phase = "wait-merge" | .human_merge = true | .risk = "critical" | .why = $w' --arg w "$risk"
+    # F13 of home#253: the reason is whole, and the action names the full verdict.
     ho_ledger_append owner-action title "merge PR #$(jq -r '.pr' "$HO_RUN_DIR/ship/$lane.json") of ticket $t" why "$risk" \
-      command "review and merge the PR" verify "the ticket is done after the merge"
+      command "review and merge the PR; the validator's full verdict: $(ho_orch_dir)/$t/verdict.md" verify "the ticket is done after the merge"
     echo "wait $t merge by a person ($risk)"
     return 0
   fi
@@ -1797,6 +1817,15 @@ ho_orch_status() {
   fi
   echo "sessions:"
   ho_orch_h session "$HO_RUN_DIR" list 2>/dev/null | sed 's/^/  /'
+  # F9 of home#253: a live session whose turn ended still reads "working"; one that also holds a
+  # worker slot is named here, so a slot that no work uses shows.
+  local held
+  for f in "$HO_RUN_DIR"/slots/worker/*.json; do
+    [ -f "$f" ] || continue
+    held=$(ho_orch_h session "$HO_RUN_DIR" status "$(basename "$f" .json)" 2>/dev/null \
+      | jq -r 'select(.activity == "idle") | "  idle with a worker slot: \(.name) (turn ended \((.idle_seconds // 0) / 60 | floor) min ago)"' 2>/dev/null) || held=""
+    [ -z "$held" ] || printf '%s\n' "$held"
+  done
   echo "tickets:"
   # 3a.2 finding S: each ticket shows its own state from the tracker, read once per state, and
   # the lane's phase as a second field; a lane at "done" may hold a needs-review ticket. A
@@ -1814,6 +1843,13 @@ ho_orch_status() {
   done
   echo "merges:"
   ho_orch_h loop "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
+  # F16 of home#253: under remarks: note the notes of a validator stay in the run folder, never
+  # on the tracker (security review of PR #187); they are named here so a person reads them.
+  local nf
+  for nf in "$HO_RUN_DIR"/verify/*.notes.md; do
+    [ -f "$nf" ] || continue
+    printf '  validator notes of lane %s (they did not block the merge): %s\n' "$(basename "$nf" .notes.md)" "$nf"
+  done
   echo "limits:"
   ho_orch_h limits "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
   # D65: readiness checks that ran without the tool limit (a ledger fact, never a ticket comment).

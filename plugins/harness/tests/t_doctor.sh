@@ -113,6 +113,8 @@ printf '{"doc-bot": "write"}\n' > "$base/gh/perms.json"
 doc
 assert_eq "H-154: write access is enough for a pushing profile" 0 "$rc"
 assert_contains "H-154: it names the access it found" "$out" "remote access: write (doc-bot on doc-owner/doc-repo)"
+assert_contains "F18 of home#253: a note names the answer verb for a person on the harness's account" "$out" \
+  "note: tickets: the harness posts as doc-bot; a comment a person writes as doc-bot counts as the harness's own"
 jq '.autonomy.profile = "safe"' "$proj/.harness/config.json" > "$base/c" && mv "$base/c" "$proj/.harness/config.json"
 select_config "$proj"
 

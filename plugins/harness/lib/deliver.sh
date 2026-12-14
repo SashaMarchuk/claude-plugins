@@ -382,6 +382,10 @@ ho_deliver_queue_store() {
   return 2
 }
 
+# The lines of a screen that delivery and close judge; "session read <name> screen" shows the
+# same number by default (F7 of home#253), so a person sees what the reader judged.
+HO_SCREEN_JUDGED_LINES=60
+
 # ho_deliver_screen <record> <profile>: read the session's screen and print one word and a
 # reason: "empty", "draft <text>", "busy <mark>", "hold <class>" or "unknown <why>". Only "empty"
 # (and "busy" for --force-send) lets the typed fallback or the chord run (D42g). The rule is
@@ -442,7 +446,7 @@ ho_deliver_screen() {
   lnk=$(jq -r '.screen.link_osc // "" | strings' "$profile")
   case $lnk in '' | *[!0-9]*) lnk="" ;; *) lnk="$esc\\]$lnk;[ -:<-~]*;[ -~]*$esc\\\\" ;; esac
   cap=$(HO_TERM_BACKEND=$(jq -r '.backend // ""' "$rec") ho_term_capture "$(jq -r '.handle // ""' "$rec")" \
-    "$(jq -r '.term_tag // ""' "$rec")" "$(jq -r '.session_id // ""' "$rec")" 60 styled 2>/dev/null) || { echo "unknown the screen could not be read"; return 0; }
+    "$(jq -r '.term_tag // ""' "$rec")" "$(jq -r '.session_id // ""' "$rec")" "$HO_SCREEN_JUDGED_LINES" styled 2>/dev/null) || { echo "unknown the screen could not be read"; return 0; }
   [ -z "$lnk" ] || cap=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s$(printf '\001')$lnk$(printf '\001\001')g")
   plain=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s|$csi||g")
   case $plain in *"$esc"*) echo "unknown the screen holds escape codes that cannot be read"; return 0 ;; esac
@@ -625,14 +629,29 @@ EOF_PFX3
   done
   [ "$kend" -gt "$k" ] || { echo "draft (no closing frame equal to the opening frame)"; return 0; }
   fi
+  # home#257 (F24 of home#253): with a command typed on the input line (the close types the exit
+  # command), the runtime opens its command menu right under the box. Rows of that menu
+  # (screen.command_menu.row in the runtime data) are not the status area; they are passed over
+  # only while the input line holds a command (screen.command_menu.prefix).
+  local cmpre cmrow mend=$kend
+  cmpre=$(jq -r '.screen.command_menu.prefix // "" | strings' "$profile")
+  cmrow=$(jq -r '.screen.command_menu.row // "" | strings' "$profile")
+  if [ -n "$cmpre" ] && [ -n "$cmrow" ] && [ "$unframed" -eq 0 ]; then
+    case ${P[k]#"$pfx"} in
+      "$cmpre"?*)
+        while [ $((mend + 1)) -lt "$n" ] && printf '%s\n' "${P[mend + 1]}" | LC_ALL=C grep -Eq -- "$cmrow" 2>/dev/null; do
+          mend=$((mend + 1))
+        done ;;
+    esac
+  fi
   # Every line under the box must be the runtime's status area (PR #105 review, M1).
   # With no frame, the blank lines between the box and the status area vary (one runtime shows one more
   # under a draft); the status area starts at the first line that is not blank.
-  local sfrom=$((kend + 1))
+  local sfrom=$((mend + 1))
   if [ "$unframed" -eq 1 ]; then
     while [ "$sfrom" -lt "$n" ]; do case ${P[sfrom]} in *[![:space:]]*) break ;; esac; sfrom=$((sfrom + 1)); done
   fi
-  if [ "$kend" -lt $((n - 1)) ]; then
+  if [ "$sfrom" -lt "$n" ]; then
     local sdata src=0
     sdata=$(ho_screen_profile_data "$profile" 2>/dev/null) || { echo "unknown the runtime data holds no status area shapes"; return 0; }
     (i=$sfrom; while [ "$i" -lt "$n" ]; do printf '%s\n' "${P[i]}"; i=$((i + 1)); done) | ho_screen_status_area "$sdata" || src=$?

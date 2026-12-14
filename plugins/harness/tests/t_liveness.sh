@@ -30,6 +30,13 @@ assert_contains "H-090: the screen is read through the pane, under its tag" "$(c
 assert_eq "H-099: status and read type nothing and press no key" "$before" "$(sends)"
 assert_eq "H-099: the session received 0 bytes" "" "$(cat "$HO_FAKE_TERM_DIR/$(rec w1 .handle | tr -c 'A-Za-z0-9-' '_').in" 2>/dev/null || true)"
 assert_exit "H-090: --lines must be a number" 64 "$h" session "$run" read w1 transcript --lines x
+# home#257 (F7 of home#253): with no --lines a screen shows the 60 lines delivery and close judge.
+seq 1 80 | sed 's/^/screen line /' > "$HO_FAKE_TERM_DIR/$(printf '%s' "$(rec w1 .handle)" | tr -c 'A-Za-z0-9-' '_').out"
+out=$("$h" session "$run" read w1 screen)
+assert_eq "F7: read screen shows 60 lines by default" 60 "$(printf '%s\n' "$out" | grep -c '^screen line ')"
+assert_contains "F7: they are the last 60" "$out" "screen line 21"
+out=$("$h" session "$run" read w1 screen --lines 5)
+assert_eq "F7: --lines still sets the count" 5 "$(printf '%s\n' "$out" | grep -c '^screen line ')"
 assert_exit "H-090: an unknown session cannot be read" 66 "$h" session "$run" read nobody transcript
 
 # ---- no transcript is not dead ----

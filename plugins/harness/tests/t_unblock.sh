@@ -76,6 +76,12 @@ t8=$(ticket "Not blocked" needs-review)
 assert_exit "H-031 unblock of a ticket that is not blocked is refused (exit 65)" 65 env HO_FAKE_GH_USER=alice "$h" tickets unblock "$t8"
 assert_eq "R10.3 the refused not-blocked ticket keeps its state" '["harness:needs-review"]' "$(state_labels "$t8")"
 assert_exit "H-031 unblock of a missing ticket fails" 66 env HO_FAKE_GH_USER=alice "$h" tickets unblock 999
+# F11 of home#253: a ticket left in progress (after a hard stop) is refused with the way back.
+t9=$(ticket "Left in progress" in-progress)
+rc=0; err=$(env HO_FAKE_GH_USER=alice "$h" tickets unblock "$t9" 2>&1 >/dev/null) || rc=$?
+assert_eq "F11: unblock of an in-progress ticket is refused (exit 65)" 65 "$rc"
+assert_contains "F11: the refusal names the release verb" "$err" "harness tickets release $t9"
+assert_contains "F11: the refusal names run resume" "$err" "harness run resume"
 
 # Local backend: the terminal verb moves blocked to ready with one status line.
 (

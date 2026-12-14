@@ -104,6 +104,18 @@ ho_perm_handle() {
     return 0
   fi
   setting=$(ho_perm_setting) || return 78
+  # D129 (home#257, F12 of home#253): a prompt the runtime itself marks as dangerous
+  # (permission_prompt.never_answer in the runtime data) is never answered or skipped, whatever
+  # the setting: it waits for a person.
+  local pat
+  while IFS= read -r pat; do
+    [ -n "$pat" ] || continue
+    if LC_ALL=C grep -Eq -- "$pat" "$cap" 2>/dev/null; then
+      ho_perm_escalate "$name" "$digest" "the runtime marks this command as dangerous; the harness never answers such a prompt, a person does"
+      echo owner-action
+      return 0
+    fi
+  done < <(jq -r '.permission_prompt.never_answer // [] | .[] | strings' "$(ho_runtime_profile)" 2>/dev/null)
   if [ "$setting" = off ]; then
     ho_perm_escalate "$name" "$digest" "session.permission_prompts is off: the harness does not answer permission prompts"
     echo owner-action

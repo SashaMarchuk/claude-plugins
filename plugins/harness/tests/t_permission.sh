@@ -54,6 +54,16 @@ assert_contains "H-052: under analyse an acceptable prompt is accepted" "$r" "ac
 assert_eq "D37-AUTONOMY-1: the accept is one key press" $((before + 1)) "$(enters)"
 assert_eq "D37-AUTONOMY-1: the ledger records the answer" "accept-once" "$(ledger | jq -r 'select(.kind == "permission-answer") | .answer' | tail -1)"
 assert_eq "D37-AUTONOMY-1: the analysis ran without tools" yes "$(grep -q -- '--tools' "$base/claude.log" && echo yes || echo no)"
+# D129 (home#257, F12 of home#253): a prompt the runtime marks as dangerous is never answered,
+# even when the analysis would accept it, and the analysis does not run.
+printf '\nwork\n\nDangerous rm operation on *: the runtime cannot follow the folder\nzq may the step zq run?\n' > "$out.out"
+before=$(enters); calls_before=$(grep -c . "$base/claude.log" 2>/dev/null || echo 0)
+r=$(HO_FAKE_CLAUDE_STDOUT='{"acceptable": true}' perm)
+assert_contains "D129: a dangerous-command prompt is escalated under analyse" "$r" "owner-action"
+assert_eq "D129: no key is pressed on it" "$before" "$(enters)"
+assert_eq "D129: no analysis runs for it" "$calls_before" "$(grep -c . "$base/claude.log" 2>/dev/null || echo 0)"
+assert_contains "D129: the owner action says a person answers it" \
+  "$(ledger | jq -r 'select(.kind == "owner-action") | .why' | tail -n 1)" "the harness never answers such a prompt"
 # analyse: doubt -> escalate, no key.
 show2 b
 before=$(enters)

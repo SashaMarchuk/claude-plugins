@@ -62,7 +62,14 @@ look=$!
 echo "$look" >> "$base/extra.pids"
 pn1=$(pid_of "$r" n1) pn2=$(pid_of "$r" n2) px=$(pid_of "$other" x1)
 : > "$base/msg.log"
+# home#257 (F11 of home#253): the run was working on ticket 5 and had finished ticket 6.
+mkdir -p "$r/orch"
+printf '{"ticket": "5", "phase": "step", "step": "execute"}\n' > "$r/orch/5.json"
+printf '{"ticket": "6", "phase": "done"}\n' > "$r/orch/6.json"
 out=$("$h" state "$r" stop --type hard:now --message "my own words" 2>&1) && rc=0 || rc=$?
+assert_contains "F11: the hard stop names the ticket left in progress and the way back" "$out" \
+  "ticket 5 stays in progress (lane phase step): \"harness run resume $r\" goes on with it, or \"harness tickets release 5\" gives it back to ready"
+assert_eq "F11: a done ticket is not named" "" "$(printf '%s' "$out" | grep 'ticket 6' || true)"
 id=$(jq -r 'select(.kind == "stop") | .stop_id' "$r/ledger.jsonl")
 assert_eq "H-087: hard:now succeeds" 0 "$rc"
 assert_eq "H-087: hard:now ends the first session's exact process" yes "$(gone "$pn1")"

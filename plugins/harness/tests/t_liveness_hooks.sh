@@ -40,6 +40,7 @@ out=$(st w1)
 assert_eq "H-090: with no hook log a live session still reads as working" working "$(printf '%s' "$out" | jq -r .liveness)"
 assert_eq "H-089: with no hook log the hook state is missing" missing "$(printf '%s' "$out" | jq -r .hooks.state)"
 assert_eq "H-089: with no hook log quiet is not judged (null)" null "$(printf '%s' "$out" | jq -r .quiet)"
+assert_eq "F9: with no hook log the activity is unknown" unknown "$(printf '%s' "$out" | jq -r .activity)"
 assert_eq "H-090: the T12 fields stay" "alive missing" "$(printf '%s' "$out" | jq -r '"\(.process) \(.transcript_state)"')"
 
 # ---- the reader uses the hook records ----
@@ -90,6 +91,18 @@ out=$(st w1)
 assert_eq "D20 (D37-SESSIONS-2): 16 minutes with no hook event raises the quiet flag" true "$(printf '%s' "$out" | jq -r .quiet)"
 assert_eq "D20: the quiet flag is a fact; the session still reads as working" working "$(printf '%s' "$out" | jq -r .liveness)"
 assert_eq "H-099: a quiet session gets nothing typed" "" "$(cat "$HO_FAKE_TERM_DIR/$(rec w1 .handle | tr -c 'A-Za-z0-9-' '_').in" 2>/dev/null || true)"
+# home#257 (F9 of home#253): the turn ended, so the working session is idle, and for how long.
+assert_eq "F9: a working session whose last event is Stop reads idle" idle "$(printf '%s' "$out" | jq -r .activity)"
+assert_contains "F9: the idle time is the age of that Stop" "$(printf '%s' "$out" | jq -r '.idle_seconds')" "96"
+if [ -f "$run/slots/worker/w1.json" ]; then
+  assert_contains "F9: run status names an idle session that holds a worker slot" \
+    "$(HO_SESSION_NAME= "$h" run status "$run" 2>/dev/null)" "idle with a worker slot: w1 (turn ended 16 min ago)"
+else bad "F9: test setup: w1 holds no worker slot" "$(ls "$run/slots" 2>&1)"; fi
+# F16 of home#253: notes of a validator under remarks: note are named in run status.
+mkdir -p "$run/verify" && printf 'a remark\n' > "$run/verify/t9.notes.md"
+assert_contains "F16: run status names the notes file of a lane" \
+  "$(HO_SESSION_NAME= "$h" run status "$run" 2>/dev/null)" "validator notes of lane t9 (they did not block the merge): $run/verify/t9.notes.md"
+rm -f "$run/verify/t9.notes.md"
 
 # ---- a long silent job: an open tool call holds the flag off for 60 minutes ----
 : > "$hlog"
@@ -101,6 +114,7 @@ line 3660 "$sid" PreToolUse toolu_long
 assert_eq "D37-SESSIONS-2: a tool call open for 61 minutes raises the quiet flag" "false true" \
   "$(hk w1 '"\(.hooks.tool_running) \(.quiet)"' | tr -d '"')"
 assert_eq "D37-SESSIONS-2: the open call past the limit is still listed as a fact" "toolu_long" "$(hk w1 '.hooks.open_tools[0].tool_use_id' | tr -d '"')"
+assert_eq "F9: a session with an open tool call reads busy, with no idle time" "busy null" "$(hk w1 '"\(.activity) \(.idle_seconds)"' | tr -d '"')"
 cfg '.liveness.tool_running_max_minutes = 120'
 assert_eq "D37-SESSIONS-2: liveness.tool_running_max_minutes moves the limit (61 minutes under 120)" "true false" \
   "$(hk w1 '"\(.hooks.tool_running) \(.quiet)"' | tr -d '"')"
@@ -183,5 +197,6 @@ line 1 "$sid2" PreToolUse toolu_fresh
 i=0; while [ "$(st w2 | jq -r .liveness)" = starting ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 out=$(st w2)
 assert_eq "D37-SESSIONS-2: a fresh hook record with a dead process reads dead" dead "$(printf '%s' "$out" | jq -r .liveness)"
+assert_eq "F9: a dead session has no activity" null "$(printf '%s' "$out" | jq -r .activity)"
 assert_eq "D37-SESSIONS-2: a dead session is not judged quiet or running" "null false" \
   "$(printf '%s' "$out" | jq -r '"\(.quiet) \(.hooks.tool_running)"')"

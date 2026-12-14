@@ -11,7 +11,7 @@ Each module runs as one step of the flow, in the flow's order, with the workers 
 ## Blind validation
 
 - A validator gets only the request and its success criteria. Never the brief's base facts, the position, any worker file or an earlier report, wherever the step stands in the flow.
-- Each validator answers the request on its own.
+- Each validator answers the request on its own and never opens the run folder, apart from writing its own file. Its brief says so.
 - Then compare their answers with the position. A point both the validators and the position reached is "independently confirmed". A point where they differ is "disputed".
 
 ## Devil's advocate

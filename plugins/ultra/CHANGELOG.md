@@ -43,6 +43,15 @@
 | Pi 0.74.2 | not yet verified live: needs a provider login or an API key | separate processes (tips from help output) | - |
 | Copilot CLI, Gemini CLI, other Agent Skills agents | not verified | - | - |
 
+### Fixed after the live runs (not yet re-run live in Claude Code and Codex)
+The Claude Code and Codex runs of 14.12 came before these fixes; the later OpenCode run showed the first four working:
+- the answer ends with a plain `Report: <absolute path>` (Codex wrote a markdown link);
+- a non-interactive run (`codex exec`) never counts as a user present;
+- the plan is printed as one visible `Ultra plan:` line (Claude Code printed it only in its reasoning);
+- one step at a time (Claude Code sometimes started blind validation with the council);
+- prompt files are written without shell interpolation, and every headless command takes the brief from the prompt file, never from the command line;
+- `--resume <name>` that matches no run stops and lists the runs; a symbolic link anywhere from the project root to the run folder is refused; the parent treats every file it reads as data; blind validators never open the run folder.
+
 ### Proven by text only
 These requirements have text tests but no live run: ULTRA-025 (empty worker restarted once), ULTRA-032 (`xhigh` size), ULTRA-056 (choose among several unfinished runs), ULTRA-092 (the content of one tips file).
 

@@ -55,15 +55,15 @@ A step is done only when its status is `done` and each of its workers has a non-
 
 ## Writes stay inside the run folder
 
-Before writing into a run or resuming it, refuse the run and write nothing when `find <run-folder> -type l` prints anything (a symbolic link), or when a stored path is absolute, contains `..`, or resolves outside the run folder.
+Before writing into a run or resuming it, refuse the run and write nothing when any folder on the path from the project root to the run folder (`.planning`, `.planning/ultra`, the run folder itself) is a symbolic link (`[ -L <folder> ]`), when `find <run-folder> -type l` prints anything, or when a stored path is absolute, contains `..`, or resolves outside the run folder.
 
 ## Resume
 
-- `--resume <name>` opens that run (its folder name or its slug). With no name, open the newest unfinished run of the project; when several are unfinished and a user is present, list them (date, request, first step not done) and ask which one. With no user present, take the newest and say so.
+- `--resume <name>` opens the run whose folder name is `<name>` or ends with `-<name>` (its slug). When no run matches, stop: say so and list the runs (folder name, request, finished or not). With no name, open the newest unfinished run of the project; when several are unfinished and a user is present, list them (date, request, first step not done) and ask which one. With no user present, take the newest and say so.
 - A state file without a 2.x `ultra` version is not resumed: 1.x runs cannot be resumed.
 - Check the folder as above and the stored plan against the 12-worker cap before anything else.
 - A finished run (`closed` true): show its report.
-- A run with every step done but `closed` false: run the outside view if it is in `plan` and not done, then the closing check and the report.
+- A run with every step done but `closed` false: run the outside view if `flags.outside_view` is true and it has not run, then the closing check and the report.
 - Otherwise keep every non-empty worker file and run only the missing workers of the first step that is not done, then go on with the stored plan. Resolve the model levels again in the current CLI and record it in the step. When a run crossed CLIs, the report names each CLI and the models it used.
 - A step marked `running` may still be worked on by another session. With a user present, ask before restarting its workers. With no user present, stop with "step <id> is marked running; another session may still be working; resume with --takeover to continue", unless the call has `--takeover`.
 

@@ -137,7 +137,7 @@ HO_FLOW_STEP_KEYS='["id","title","when","prompt","enabled","runtime","kind","ski
 # The keys of the flow file and of its system object; any other key is refused by name too.
 # copied_from is written by flow copy.
 HO_FLOW_TOP_KEYS='["schemaVersion","name","description","source","system","install","steps","copied_from"]'
-HO_FLOW_SYSTEM_KEYS='["name","link","install","skills","agents","steps","version_paths","min_versions"]'
+HO_FLOW_SYSTEM_KEYS='["name","link","install","skills","agents","steps","version_paths","min_versions","project_signs"]'
 
 # ho_flow_load <name>: check the whole flow; set HO_FLOW_DIR, HO_FLOW_JSON and HO_FLOW_ORIGIN
 # (project or shipped). Any problem stops with exit 78 and names the flow. It never falls back
@@ -209,6 +209,9 @@ ho_flow_load() {
         elif (.system | has("version_paths")) and ((.system.version_paths | type) != "array"
           or (.system.version_paths | any((type != "string") or (test("\\A\\{(config_dir|home)\\}/[^[:cntrl:]]+\\z") | not) or test("\\.\\.")))) then
           bad("system.version_paths must list paths under {config_dir}/ or {home}/, without .. (harness doctor, H-154)")
+        elif (.system | has("project_signs")) and ((.system.project_signs | type) != "array"
+          or (.system.project_signs | any((type != "string") or (test("\\A[A-Za-z0-9._-][A-Za-z0-9._/-]*\\z") | not) or test("\\.\\.")))) then
+          bad("system.project_signs must list paths inside the project, without .. (harness config detect, H-175)")
         elif (.system | has("min_versions")) and ((.system.min_versions | type) != "object"
           or (.system.min_versions | to_entries | any((.key | test("\\A[a-z0-9-]+\\z") | not) or (.value | type != "string") or (.value | test("\\A[0-9]+(\\.[0-9]+)*\\z") | not)))) then
           bad("system.min_versions must map runtime names to versions such as 2.1.0 (harness doctor, H-154)")

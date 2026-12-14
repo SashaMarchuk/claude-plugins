@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "_comment": "Tracker signs for harness config detect (H-175, home#261): an MCP server whose name matches a pattern (case ignored) shows the person uses that tracker. A sign only: the setup names it and never writes a tracker from it. source names the tickets.source that reads the tracker directly; with none, the tracker needs an adapter program (README: Trackers without labels).",
+  "trackers": [
+    {"name": "GitHub", "match": "github", "source": "github"},
+    {"name": "Jira", "match": "jira|atlassian"},
+    {"name": "Linear", "match": "linear"},
+    {"name": "ClickUp", "match": "clickup"},
+    {"name": "Asana", "match": "asana"},
+    {"name": "YouTrack", "match": "youtrack"},
+    {"name": "GitLab", "match": "gitlab"},
+    {"name": "Trello", "match": "trello"},
+    {"name": "Shortcut", "match": "shortcut"},
+    {"name": "Azure DevOps", "match": "azure.?devops"},
+    {"name": "Plane", "match": "^plane"}
+  ]
+}

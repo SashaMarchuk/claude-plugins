@@ -235,6 +235,11 @@
     ],
     "timeout_seconds": 30
   },
+  "_comment_mcp_configs": "Where Codex keeps its MCP servers, read only by harness config detect for tracker signs (H-175): server names only, never a value. toml-mcp reads the [mcp_servers.<name>] table headers.",
+  "mcp_configs": [
+    {"path": "{config_dir}/config.toml", "format": "toml-mcp"},
+    {"path": "{project}/.codex/config.toml", "format": "toml-mcp"}
+  ],
   "skill_paths": [
     "{config_dir}/skills/{skill}/SKILL.md",
     "{home}/.agents/skills/{skill}/SKILL.md",

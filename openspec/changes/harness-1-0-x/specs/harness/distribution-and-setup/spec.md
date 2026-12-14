@@ -70,10 +70,10 @@ Decided: design.md D73
 - **AND** it names the autonomy migrate command, which prints the autonomy profile that the old file maps to
 
 ### Requirement: H-152 The first setup is short: the harness studies the machine and recommends
-The first setup SHALL study the machine before it asks. It SHALL ask only what it cannot find out and what the person must choose, each with a recommended answer and its reason. It SHALL ask at most five questions; every prompt that waits for an answer counts, except prompts the person opens by asking to change a default. It SHALL write nothing before the last yes and never pick a flow for the person.
+The first setup SHALL study the machine before it asks. It SHALL ask only what it cannot find out and what the person must choose, each with a recommended answer and its reason. It SHALL ask the fewest questions: one to take a committed config (H-176), two in the quick setup and at most six in the detailed setup (H-175); every prompt that waits for an answer counts, except prompts the person opens by asking to change a default. It SHALL write nothing before the last yes and never pick a flow for the person.
 
-Source: owner 2026-11-26: RP4.2, RP4.3
-Decided: design.md D74 (item B6)
+Source: owner 2026-11-26: RP4.2, RP4.3; owner 2026-12-14 (home#261)
+Decided: design.md D74 (item B6), D85
 
 #### Scenario: The configuration skill runs the first setup
 - **WHEN** a person starts the first setup
@@ -81,7 +81,7 @@ Decided: design.md D74 (item B6)
 
 #### Scenario: The most questions
 - **WHEN** both runtimes are ready, the repository holds a committed config and the person declines it
-- **THEN** the setup still asks at most five questions: runtimes, flow and requirements format, autonomy level, limit thresholds, and the final save
+- **THEN** the detailed setup still asks at most six questions: the kind of setup, runtimes, flow and requirements format, autonomy level, limit thresholds, and the final save
 
 #### Scenario: Offers go into the final save
 - **WHEN** the setup also offers the verify-and-prove skill, adding a detected review bot, the OpenSpec setup and saving the flow as the user default
@@ -97,11 +97,12 @@ Decided: design.md D74 (item B6)
 
 #### Scenario: A machine with one runtime
 - **WHEN** a person runs the first setup on a machine with only Claude Code logged in and no harness config in the repository
-- **THEN** the setup asks at most four questions: the flow and requirements format, the autonomy level, the limit thresholds, and the final save
+- **THEN** the quick setup asks two questions: the kind of setup and the final save, which shows the recommended flow and requirements format, autonomy level and limit thresholds
+- **AND** the detailed setup asks at most five: the kind of setup, the flow and requirements format, the autonomy level, the limit thresholds, and the final save
 
 #### Scenario: The repository already has a config
 - **WHEN** a person runs the first setup in a repository that holds a committed harness config
-- **THEN** the flow question offers that config first, and if the person takes it, the setup does not ask a separate autonomy question
+- **THEN** the first question offers that config first (H-176), and if the person takes it, the setup asks nothing else
 
 #### Scenario: Something the machine shows is not asked
 - **WHEN** the machine has one account and one supported terminal app
@@ -116,6 +117,61 @@ Decided: design.md D74 (item B6)
 - **THEN** no file is written
 
 ## ADDED Requirements
+
+### Requirement: H-175 Quick and detailed setup, each with a detection the person approves first
+The first setup SHALL offer a quick and a detailed setup, both with detection, and a detailed setup without it. Detection SHALL run only after the person's choice, because reading its results uses their tokens. It SHALL be one read-only engine command with no model, `harness config detect`, with the readiness check (H-154). Runtime, tracker and flow names SHALL be plugin data, not engine code.
+
+Source: owner 2026-12-14 (home#260 item 2, home#261), quoted in design.md D85
+Decided: design.md D85
+
+#### Scenario: What the detection looks at
+- **WHEN** `harness config detect` runs
+- **THEN** it names the committed configs, this machine's selection, the user default, the runtimes, the flow systems in use and installed, the requirements format, the tracker, and trackers the runtimes reach through MCP servers
+
+#### Scenario: A model must read something
+- **WHEN** the setup needs a model to read something the detection does not give
+- **THEN** it uses the low-cost model role, named by role and never by a model name
+
+#### Scenario: The quick setup
+- **WHEN** a person in a project with no harness config chooses the quick setup
+- **THEN** the setup runs the detection, shows one summary and asks one more question, the final save, with the recommended plan in it
+
+#### Scenario: Nothing is detected before the yes
+- **WHEN** the setup asks its first question
+- **THEN** it has read only this machine's selection and the committed configs, and no detection has run
+
+#### Scenario: The person declines the detection
+- **WHEN** the person chooses the detailed setup without detection
+- **THEN** nothing is read, and each question offers the shipped default as its recommendation
+
+#### Scenario: The detection is read-only and runs no model
+- **WHEN** `harness config detect` runs
+- **THEN** it writes no file, starts no runtime, reaches no network and runs no model
+
+#### Scenario: A tracker reached through MCP
+- **WHEN** a runtime is set up with an MCP server whose name matches a tracker in the plugin's tracker data
+- **THEN** the detection names that tracker and the runtime, never a value from the server's settings
+- **AND** it says whether the harness reads that tracker directly or needs an adapter program
+- **AND** the setup never sets the tracker from that sign
+
+#### Scenario: A flow system the project uses
+- **WHEN** the project holds a path that a flow's `system.project_signs` names, such as `.planning` for GSD
+- **THEN** the detection names that flow as in use, and the setup recommends it when it is installed for the runtime
+
+### Requirement: H-176 A config the project already has is taken with one confirmation
+When the repository holds a committed harness config and this machine has selected none, the setup's first question SHALL offer that config first, with its values. One yes SHALL select it with its autonomy profile (H-036); then nothing more is asked, and the setup ends with the readiness check. A committed config SHALL never be taken without that yes.
+
+Source: owner 2026-12-14 (home#261), quoted in design.md D85
+Decided: design.md D85
+
+#### Scenario: A clone of a project that uses the harness
+- **WHEN** a person runs the setup in a fresh clone that holds `.harness/config.json`
+- **THEN** the first question offers that config with its flow, requirements format, autonomy profile and push, PR and merge values, and the person's yes selects it
+- **AND** no other question is asked, and the setup ends with the readiness verdict
+
+#### Scenario: The person wants to set it up differently
+- **WHEN** the person chooses the quick or the detailed setup instead
+- **THEN** the setup goes on as H-175 says, and the committed config is still offered in the flow question of the detailed setup
 
 ### Requirement: H-153 A separate evaluation proves the setup flow before every release
 The plugin SHALL have an evaluation of the setup flow over a fixed set of machine states. It SHALL be built right after the beta release `1.0.0-beta.1`, and from then on it SHALL run before every release. For each state it SHALL check the number of questions, that nothing the machine shows is asked, that no default is wrong, and that nothing is installed or written without a yes.

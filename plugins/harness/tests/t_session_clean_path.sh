@@ -46,3 +46,10 @@ assert_eq "home#216 item 10: a harness command of another plugin stays" "$base/c
   "$(printf '%s\n' "$lines" | grep -xF "$base/cache/c/other/2.0.0/bin" || true)"
 assert_eq "home#216 item 10: nothing is put in front and the order is kept" \
   "$base/own-link:$base/tools/bin:$own:$base/cache/c/other/2.0.0/bin:$rest" "$out"
+
+# home#261: with no project folder (the first setup's plan check in a new repository), the guard
+# has no project to keep out: it keeps every folder and prints no shell error under set -u.
+err=$( (set -u; unset HO_PROJECT_DIR; PATH="$base/tools/bin:$PATH" ho_session_clean_path >/dev/null) 2>&1 )
+assert_eq "home#261: no project folder: no shell error" "" "$err"
+out=$( (set -u; unset HO_PROJECT_DIR; PATH="$base/tools/bin:/usr/bin" ho_session_clean_path) 2>/dev/null )
+assert_eq "home#261: no project folder: every other folder stays" "$base/tools/bin:/usr/bin" "$out"

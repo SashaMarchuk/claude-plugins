@@ -27,7 +27,7 @@ description: Multi-agent analysis and review. Independent workers investigate on
 
 **For Ultra this replaces step 2 above: never follow the fallback file.** The settings rule is: exit 0, use `settings`; exit 4, a block by policy or configuration, stop; exit 2, 3 or 5, show `errors` and stop; anything else (no runtime, the call is denied, exit 9, a crash, no JSON), use the shipped defaults (every module allowed, no saved fast model), say "settings: shipped defaults" in the plan line, and go on. With no runtime, write no settings either (skip step 4's fallback Writes too): a save then counts as failed (see Models).
 
-# Ultra 2.0.0
+# Ultra 2.0.1
 
 Ultra answers one question with several independent agents and reports only what survives their checks.
 

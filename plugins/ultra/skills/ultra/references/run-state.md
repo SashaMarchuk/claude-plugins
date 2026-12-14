@@ -29,7 +29,7 @@ Only the parent writes `state.json`. Each worker writes only its own file; in se
 
 ```json
 {
-  "ultra": "2.0.0",
+  "ultra": "2.0.1",
   "request": "the request as given",
   "level": "medium",
   "debate": "auto",
@@ -50,7 +50,7 @@ Only the parent writes `state.json`. Each worker writes only its own file; in se
 - `status` is `pending`, `running` or `done`. `mode` is `sub-agents`, `processes` or `one-context`. `cli` is the CLI that ran the step.
 - Every path is relative to the run folder. Update the file whenever a status changes.
 - `flags` stores the call's `--verdict`, `--fresh` and `--outside-view`; a resume uses the stored flags.
-- `closed` becomes true after the closing check, once `report.md` is written. The run is finished only then.
+- `closed` becomes true after the closing check, once `report.md` is written. The run is finished only then. Before setting it, check that every step's `status` is `done`; a step still marked `running` or `pending` means the run is not finished.
 
 ## Done is proven by files
 

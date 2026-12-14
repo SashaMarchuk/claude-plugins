@@ -263,7 +263,7 @@ Multi-agent analysis and review: independent workers, blind validation, a devil'
 
 | Field | Value |
 |---|---|
-| Version | `2.0.0+mb.5cf7e70e` |
+| Version | `2.0.1+mb.5cf7e70e` |
 | Source | `./plugins/ultra` |
 | Category | development |
 | Keywords | - |

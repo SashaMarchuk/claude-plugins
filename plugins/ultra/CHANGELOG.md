@@ -1,5 +1,10 @@
 # /ultra changelog
 
+## 2.0.1 — run state fix (home#254)
+
+- A run is marked closed only when every step's status is `done`. The release smoke test found a run marked closed while one step still read `running`.
+- The Antigravity stop-and-resume check is still due after its quota resets.
+
 ## 2.0.0 — rewrite: analysis only, levels, modules, any CLI (home#254)
 
 **Breaking.** Ultra is rebuilt from about 1,400 lines to about 370. It now only analyses and checks, runs with no setup, and works in several CLIs.

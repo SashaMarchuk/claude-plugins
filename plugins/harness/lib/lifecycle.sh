@@ -166,7 +166,7 @@ ho_life_run_unlisted() {
     [ -z "$t" ] || ho_life_has "$t" "$1" || active="$active $t"
   done
   [ -n "$active" ] || return 0
-  done=$(ho_life_ids done 2>/dev/null) || done=""
+  done=$(ho_life_ids done 2>/dev/null) || return 1
   for t in $active; do ho_life_has "$t" "$done" || printf '%s\n' "$t"; done
 }
 
@@ -174,13 +174,13 @@ ho_life_run_unlisted() {
 # record (intake/held/<id>, the tickets it waits on) stays in HO_LIFE_READY while one of them is
 # moving: ready and not held itself, in progress, or done (the next intake tick then releases
 # it). Otherwise (each one blocked, in review, held, closed without done or unknown) it goes to
-# HO_LIFE_HELD and waits on a person. A done listing that fails counts nothing as done.
+# HO_LIFE_HELD and waits on a person. A done listing that fails returns 1: nothing is decided.
 ho_life_held() {
   local t d hf heldset="" moving="" done=""
   HO_LIFE_READY="" HO_LIFE_HELD=""
   for t in $1; do [ -f "$HO_RUN_DIR/intake/held/$t" ] && heldset="$heldset $t"; done
   [ -n "$heldset" ] || { HO_LIFE_READY=$1; return 0; }
-  done=$(ho_life_ids done 2>/dev/null) || done=""
+  done=$(ho_life_ids done 2>/dev/null) || return 1
   for t in $1; do ho_life_has "$t" "$heldset" || moving="$moving $t"; done
   moving="$moving $2 $done"
   for t in $1; do
@@ -238,7 +238,7 @@ ho_life_check() {
   done
   # F23: a ready ticket held by its "Depends on:" line is not work while no ticket it waits on
   # moves: then it waits on a person with them.
-  ho_life_held "$ready" "$inprog"
+  ho_life_held "$ready" "$inprog" || { ho_life_say unknown; echo "harness: the done tickets cannot be read; nothing changed" >&2; return 2; }
   ready=$HO_LIFE_READY blocked="$blocked$HO_LIFE_HELD"
   # A ticket in none of the five states (D2) might still be open work. Work that is ready or
   # running goes on, but the run never ends, waits or stands by on such a queue (below).

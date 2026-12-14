@@ -61,3 +61,26 @@ jq '.remote = "/nonexistent/remote.git"' "$HO_RUN_DIR/ship/t104.json" > x.json &
 assert_contains "F27: a base that cannot be fetched skips nothing" "$(ho_orch_risk 104)" "critical: it holds ticket 100"
 jq 'del(.base)' "$HO_RUN_DIR/ship/t104.json" > x.json && mv x.json "$HO_RUN_DIR/ship/t104.json"
 assert_contains "F27: a ship record with no base skips nothing" "$(ho_orch_risk 104)" "critical: it holds ticket 100"
+
+# The usual order in a run (review of home#278): ticket 104 reaches its PR while ticket 100 still
+# waits for a person, so 104 is held too. Each tick judges 104 again; once a person merges 100,
+# the hold ends and the engine's merge decides. A ticket judged critical itself stays held.
+jq -n --arg r "$remote" '{remote: $r, base: "main"}' > "$HO_RUN_DIR/ship/t104.json"
+mkdir -p "$HO_RUN_DIR/orch/104" "$HO_RUN_DIR/orch/100"
+g push -q -f origin "$start:refs/heads/main"
+ho_orch_h() { # autonomy show, ship merge and ship merged, as the wait-merge pass calls them
+  case "$1 ${3-}" in
+    "autonomy ") printf '{"merge": "always"}\n' ;;
+    "ship merge") echo "merge $4" >> "$PWD/merges.log"; return 0 ;;
+    "ship merged") return 1 ;;
+  esac
+}
+jq '.phase = "wait-merge" | .human_merge = true | .risk = "critical"' "$HO_RUN_DIR/orch/104.json" > x.json && mv x.json "$HO_RUN_DIR/orch/104.json"
+assert_eq "F27: while ticket 100 is unmerged, ticket 104 waits for a person" "wait 104 merge by a person" "$(ho_orch_wait_merge 104)"
+assert_eq "F27: and the engine did not merge it" no "$([ -f "$PWD/merges.log" ] && echo yes || echo no)"
+g push -q -f origin m:refs/heads/main
+assert_eq "F27: once a person merged ticket 100, the engine merges ticket 104 itself" "end 104 done" "$(ho_orch_wait_merge 104)"
+assert_eq "F27: its hold is recorded as ended" 1 "$(grep -c '"critical-hold-ended"' "$HO_RUN_DIR/ledger.jsonl")"
+jq '.phase = "wait-merge" | .human_merge = true' "$HO_RUN_DIR/orch/100.json" > x.json && mv x.json "$HO_RUN_DIR/orch/100.json"
+rm -f "$PWD/merges.log"
+assert_eq "F27: a ticket judged critical itself still waits for a person" "wait 100 merge by a person" "$(ho_orch_wait_merge 100)"

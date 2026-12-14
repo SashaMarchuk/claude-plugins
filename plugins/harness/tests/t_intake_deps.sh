@@ -1,8 +1,8 @@
 # F23 of home#253 (claude-plugins#194, home#278): ticket dependencies. A "Depends on: #N" line in
 # a ticket's description holds the ready ticket, unclaimed and with no worker slot, until every
-# ticket it names is done. A line that names the ticket itself or a ticket that does not exist,
-# or a cycle, blocks the ticket with one comment. The run's lifecycle does not count a held
-# ticket as work while nothing it waits on moves.
+# ticket it names is done. A line that names the ticket itself, a ticket that does not exist or
+# more than 20 tickets blocks the ticket with one comment. The run's lifecycle does not count a held
+# ticket as work while nothing it waits on moves (a cycle included).
 . "$HO_TESTS_DIR/intake-setup.sh"
 setbody() { body "$2" > "$base/b.md"; as alice issue edit "$1" --repo fake/repo --body-file "$base/b.md" >/dev/null; }
 body() { printf '## Outcome\nExport reports as CSV.\n\n## Acceptance criteria\nA test exports one report.\n\n%s\n' "$1"; }
@@ -76,9 +76,27 @@ cb=$(ticket "Cycle B" "" "$(body "Depends on: #$ca")")
 setbody "$ca" "Depends on: #$cb"
 label alice "$ca" ready
 label alice "$cb" ready
+out=$(tick --max 1)
+assert_contains "F23: tickets that wait on each other are held (A)" "$out" "held $ca waits on #$cb"
+assert_contains "F23: tickets that wait on each other are held (B)" "$out" "held $cb waits on #$ca"
+for x in $t1 $t2 $t3; do as alice issue edit "$x" --repo fake/repo --remove-label harness:in-progress --add-label harness:done >/dev/null; done
+assert_eq "F23: a cycle does not keep the run at work: it waits on a person" wait-blocked "$(life)"
+
+# A failed listing of the done tickets decides nothing (fail closed).
+assert_eq "F23: a done listing that fails leaves the lifecycle unknown" unknown \
+  "$(HO_FAKE_GH_FAIL="issue list" "$h" lifecycle "$run" check 2>/dev/null | head -n 1)"
+for x in $ca $cb; do label alice "$x" blocked; as alice issue edit "$x" --repo fake/repo --remove-label harness:ready >/dev/null; done
+
+# Leading zeros name the same ticket; more than 20 ids block the ticket.
+t7=$(ticket "Zeros" "" "$(body '')")
+setbody "$t7" "Depends on: #00$dep"
+label alice "$t7" ready
+out=$(tick --max 1)
+assert_contains "F23: #00N names ticket N" "$out" "start $t7"
+t8=$(ticket "Many" "" "$(body "Depends on: $(seq 1 21 | paste -sd, -)")")
+label alice "$t8" ready
 out=$(tick --max 0)
-assert_contains "F23: a cycle blocks the ticket (A)" "$out" "blocked $ca its dependencies lead back to it"
-assert_contains "F23: a cycle blocks the ticket (B)" "$out" "blocked $cb"
+assert_contains "F23: more than 20 ids block the ticket" "$out" "blocked $t8 its Depends on lines name more than 20 tickets"
 
 # A tracker that cannot read the dependency holds the ticket for this tick (fail closed).
 t6=$(ticket "Unreadable" "" "$(body "Depends on: #$dep")")

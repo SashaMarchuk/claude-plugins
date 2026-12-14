@@ -1390,12 +1390,10 @@ ho_orch_base_tip() {
 # its lane was cut on top of, so a change that holds a critical ticket not yet merged on the
 # remote is critical too: it waits for the person who merges that one.
 ho_orch_risk() {
-  local t=$1 sha f o osha olane r wt tip
+  local t=$1 sha f o osha olane r wt tip="" fetched=""
   r=$(ho_orch_own_risk "$t")
   [ "$r" = safe ] || { printf '%s\n' "$r"; return 0; }
   sha=$(ho_orch_get "$t" sha); wt=$(ho_orch_get "$t" worktree)
-  # The PR's base as the remote holds it now; unknown (no PR yet, a failed fetch) skips nothing.
-  tip=$(ho_orch_base_tip "$t" "$(ho_orch_get "$t" lane)" 2>/dev/null) || tip=""
   # Any other ticket of the run whose commit this one holds and whose own verdict is not safe
   # (read from its saved verdict, so a ticket that never reached its PR counts too). A merge can
   # be squashed or reverted later, so the tracker's "merged" proves nothing (security review of
@@ -1408,8 +1406,11 @@ ho_orch_risk() {
     olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
     [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
     git -C "$wt" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
-    [ -z "$tip" ] || ! git -C "$wt" merge-base --is-ancestor "$osha" "$tip" 2>/dev/null || continue
     [ "$(ho_orch_own_risk "$o")" != safe ] || continue
+    # The PR's base as the remote holds it now, fetched once and only for a critical ticket held;
+    # unknown (no PR yet, a failed fetch) skips nothing.
+    [ -n "$fetched" ] || { fetched=1; tip=$(ho_orch_base_tip "$t" "$(ho_orch_get "$t" lane)" 2>/dev/null) || tip=""; }
+    [ -z "$tip" ] || ! git -C "$wt" merge-base --is-ancestor "$osha" "$tip" 2>/dev/null || continue
     echo "critical: it holds ticket $o, whose change the validator judged critical"; return 0
   done
   echo safe
@@ -1564,6 +1565,14 @@ ho_orch_ship() {
 ho_orch_wait_merge() {
   local t=$1 rc=0 lane
   lane=$(ho_orch_get "$t" lane)
+  # F27 of home#253: a ticket held only because it holds another critical ticket is judged again
+  # each tick; once the remote base holds that ticket's commit (a person merged it), the hold
+  # ends and the engine's merge conditions decide. A ticket judged critical itself stays held.
+  if [ "$(ho_orch_get "$t" human_merge)" = true ] && [ "$(ho_orch_own_risk "$t")" = safe ] \
+      && [ "$(ho_orch_risk "$t")" = safe ]; then
+    ho_orch_set "$t" '.human_merge = false | .risk = "safe" | del(.why)'
+    ho_ledger_append critical-hold-ended ticket "$t" reason "the critical ticket it held is in the remote base now"
+  fi
   if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ]; then

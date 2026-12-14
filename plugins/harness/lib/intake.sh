@@ -1477,9 +1477,10 @@ ho_in_tick() {
 # makes it no dependency line) holds the ready ticket, unclaimed and with no worker slot, until
 # every ticket it names is done. One line of text, so every tracker carries it. Done is the
 # release: under a profile that does not merge, a person marks the dependency done. A line that
-# names the ticket itself or a ticket that does not exist, or a cycle, blocks the ticket with one
-# comment, and a person fixes the line. A held ticket's record, intake/held/<id>, holds the
-# tickets it waits on, one per line, so the run's lifecycle does not count it as work.
+# names the ticket itself, a ticket that does not exist or more than HO_IN_DEPS_MAX tickets blocks
+# the ticket with one comment, and a person fixes the line. Tickets that wait on each other (a
+# cycle) are simply held: the run's lifecycle sees that none of them moves and waits on a person.
+# A held ticket's record, intake/held/<id>, holds the tickets it waits on, one per line.
 HO_IN_DEPS_MAX=20
 ho_in_held_file() { printf '%s/intake/held/%s\n' "$HO_RUN_DIR" "$1"; }
 
@@ -1505,23 +1506,6 @@ ho_in_state_of() {
   printf '%s\n' "${txt%%$'\n'*}" | sed -n 's/^### Ticket [0-9]* (state: \(.*\))$/\1/p'
 }
 
-# ho_in_cycle <id> <deps>: 0 when following the dependencies of <deps> leads back to <id>. A
-# ticket that cannot be read ends that path; at most HO_IN_DEPS_MAX tickets are read.
-ho_in_cycle() {
-  local id=$1 todo=$2 seen=" " d n=0 next
-  while [ -n "$(printf '%s' "$todo" | tr -d ' \n')" ] && [ "$n" -lt "$HO_IN_DEPS_MAX" ]; do
-    next=""
-    for d in $todo; do
-      [ "$d" != "$id" ] || return 0
-      case $seen in *" $d "*) continue ;; esac
-      seen="$seen$d "; n=$((n + 1))
-      next="$next $(ho_in_deps "$d" 2>/dev/null | tr '\n' ' ')" || true
-    done
-    todo=$next
-  done
-  return 1
-}
-
 # ho_in_held <id>: 0 when the ready ticket must not be picked up now (one output line: "held
 # <id> ..." or "blocked <id> ..."); 1 when it may be. A ticket that cannot be read is held for
 # this tick (fail closed); its pickup on a later tick reads it again.
@@ -1535,10 +1519,13 @@ ho_in_held() {
     *) echo "held $id the ticket cannot be read"; return 0 ;;
   esac
   [ -n "$deps" ] || { rm -f "$hf"; return 1; }
+  # shellcheck disable=SC2086 # one id per word
+  [ "$(printf '%s\n' $deps | wc -l | tr -d ' ')" -le "$HO_IN_DEPS_MAX" ] || why="its Depends on lines name more than $HO_IN_DEPS_MAX tickets"
   for d in $deps; do
-    if [ "$(ho_tk_id "$d" 2>/dev/null)" != "$d" ] || [ "$d" = "$id" ]; then
-      why=$([ "$d" = "$id" ] && echo "its Depends on line names this ticket itself" || echo "its Depends on line names #$d, which is not a ticket id"); break
-    fi
+    [ -z "$why" ] || break
+    d=$(ho_tk_id "$d" 2>/dev/null) || { why="its Depends on line names a number that is not a ticket id"; break; }
+    [ "$d" != "$id" ] || { why="its Depends on line names this ticket itself"; break; }
+    case " $wait " in *" $d "*) continue ;; esac
     rc=0; st=$(ho_in_state_of "$d") || rc=$?
     case $rc in
       0) [ "$st" = done ] || wait="$wait $d" ;;
@@ -1546,10 +1533,6 @@ ho_in_held() {
       *) echo "held $id ticket #$d cannot be read"; return 0 ;;
     esac
   done
-  # shellcheck disable=SC2086 # one id per word
-  if [ -z "$why" ] && [ -n "$wait" ] && ho_in_cycle "$id" "$wait"; then
-    why="its dependencies lead back to it (a cycle)"
-  fi
   if [ -n "$why" ]; then
     rm -f "$hf"
     ho_in_set_state "$id" blocked || { echo "held $id $why"; return 0; }
@@ -1566,8 +1549,9 @@ ho_in_held() {
   old=$(cat "$hf" 2>/dev/null) || old=""
   # shellcheck disable=SC2086 # one id per word
   if [ "$old" != "$(printf '%s\n' $wait)" ]; then
-    mkdir -p "$(dirname "$hf")" && printf '%s\n' $wait | ho_atomic_write "$hf" || true
-    ho_ledger_append dependency-held ticket "$id" waits_on "$(printf '%s' "${wait# }")"
+    if mkdir -p "$(dirname "$hf")" && printf '%s\n' $wait | ho_atomic_write "$hf"; then
+      ho_ledger_append dependency-held ticket "$id" waits_on "$(printf '%s' "${wait# }")"
+    fi
   fi
   echo "held $id waits on$(printf ' #%s' $wait)"
   return 0

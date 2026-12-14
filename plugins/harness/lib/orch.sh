@@ -1361,18 +1361,27 @@ ho_orch_ticket_state() {
 # path as well as its new one (release review findings: either way a protected file escaped the
 # always-a-human list).
 ho_orch_pr_paths() {
-  local wt remote base tip mb names
+  local wt tip mb names
   wt=$(ho_orch_get "$1" worktree)
-  remote=$(jq -r '.remote // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || return 1
-  base=$(jq -r '.base // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || return 1
-  [ -n "$remote" ] && [ -n "$base" ] || return 1
-  git -C "$wt" fetch -q "$remote" "refs/heads/$base" 2>/dev/null || return 1
-  tip=$(git -C "$wt" rev-parse -q --verify FETCH_HEAD) || return 1
+  tip=$(ho_orch_base_tip "$1" "$2") || return 1
   mb=$(git -C "$wt" merge-base "$tip" "$3" 2>/dev/null) || return 1
   # Both sides of the pipe are checked: a git failure must not pass as an empty list.
   names=$(git -C "$wt" diff --name-only -z --no-renames "$mb" "$3" 2>/dev/null \
     | jq -Rsc 'split("\u0000") | map(select(length > 0))'; s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]) || return 1
   printf '%s\n' "$names"
+}
+
+# ho_orch_base_tip <ticket> <lane>: the commit of the PR's base branch, fetched from the remote
+# now, into the ticket's worktree. Fails when the ship record names no remote or base, or the
+# fetch fails.
+ho_orch_base_tip() {
+  local wt remote base
+  wt=$(ho_orch_get "$1" worktree)
+  remote=$(jq -r '.remote // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || return 1
+  base=$(jq -r '.base // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || return 1
+  [ -n "$remote" ] && [ -n "$base" ] || return 1
+  git -C "$wt" fetch -q "$remote" "refs/heads/$base" 2>/dev/null || return 1
+  git -C "$wt" rev-parse -q --verify FETCH_HEAD
 }
 
 # ho_orch_risk <ticket>: "safe", or "critical: <why>" / "unknown: <why>" (home#173, owner 07.12:
@@ -1381,20 +1390,25 @@ ho_orch_pr_paths() {
 # its lane was cut on top of, so a change that holds a critical ticket not yet merged on the
 # remote is critical too: it waits for the person who merges that one.
 ho_orch_risk() {
-  local t=$1 sha f o osha olane r
+  local t=$1 sha f o osha olane r wt tip
   r=$(ho_orch_own_risk "$t")
   [ "$r" = safe ] || { printf '%s\n' "$r"; return 0; }
-  sha=$(ho_orch_get "$t" sha)
+  sha=$(ho_orch_get "$t" sha); wt=$(ho_orch_get "$t" worktree)
+  # The PR's base as the remote holds it now; unknown (no PR yet, a failed fetch) skips nothing.
+  tip=$(ho_orch_base_tip "$t" "$(ho_orch_get "$t" lane)" 2>/dev/null) || tip=""
   # Any other ticket of the run whose commit this one holds and whose own verdict is not safe
-  # (read from its saved verdict, so a ticket that never reached its PR counts too). Merged or
-  # not: a merge can be squashed or reverted later, so a ticket built on a critical change always
-  # waits for a person (security review of PR #187).
+  # (read from its saved verdict, so a ticket that never reached its PR counts too). A merge can
+  # be squashed or reverted later, so the tracker's "merged" proves nothing (security review of
+  # PR #187); only git does. F27 of home#253: a commit the remote base already holds is not part
+  # of this PR's change, so it holds nothing here. A squash merge leaves the commit outside the
+  # base, so that ticket still waits for a person.
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
     olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
     [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
-    git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
+    git -C "$wt" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
+    [ -z "$tip" ] || ! git -C "$wt" merge-base --is-ancestor "$osha" "$tip" 2>/dev/null || continue
     [ "$(ho_orch_own_risk "$o")" != safe ] || continue
     echo "critical: it holds ticket $o, whose change the validator judged critical"; return 0
   done

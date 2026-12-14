@@ -452,6 +452,7 @@ check "S1: every tips command single-quotes the model argument" bash -c '! grep 
 check "S1: workers.md ignores an unsafe saved model value" has "$W" "otherwise ignore it with a one-line notice and use the session model"
 check "S2: every tips command single-quotes the project root, worker file and prompt file" bash -c '! grep -nE "[^'"'"']<(project root|worker file|prompt file)>" "$0"/*.md' "$H"
 check "S2: resume runs the outside view only on the resolved decision" has "$REF/run-state.md" "true only when the call asked for it and the settings allow the module"
+check "2.0.1: closed is set only when every step is done" has "$REF/run-state.md" "Before setting it, check that every step's \`status\` is \`done\`"
 rm -rf "$PF"
 check "C3: a symbolic link on the path to the run folder is refused" has "$RS" "any folder on the path from the project root to the run folder"
 check "C4: claude-code and codex tips say run live 14.12" bash -c 'grep -qF "run live 14.12.2026" "$0" && grep -qF "run live 14.12.2026" "$1"' "$H/claude-code.md" "$H/codex.md"

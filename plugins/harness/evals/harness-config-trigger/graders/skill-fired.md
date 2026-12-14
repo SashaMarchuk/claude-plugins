@@ -1,6 +1,8 @@
 ---
 type: tool_used
 tool: Skill
-input_match: '"skill"\s*:\s*"(?:[\w-]+:)?harness-config"'
+input_match: '"skill"\s*:\s*"(?:(?:[\w-]+:)?harness-config|harness:config)"'
 min: 1
 ---
+
+Claude Code keeps the harness skills hidden and runs the command `/harness:config` instead, through the same Skill tool; the match accepts either.

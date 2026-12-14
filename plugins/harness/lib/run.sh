@@ -357,7 +357,12 @@ ho_state_stop() {
     ho_ledger_append stop source verb type "$type" tickets "$scope" stop_id "$id" reason "$reason"
   fi
   printf 'stop %s %s tickets %s\n' "$id" "$type" "$scope"
-  case $type in hard:*) ho_stop_hard "$type" "$id" "$own" "$down"; return $? ;; esac
+  if [ "${type%%:*}" = hard ]; then
+    local hrc=0
+    ho_stop_hard "$type" "$id" "$own" "$down" || hrc=$?
+    ho_stop_left_tickets
+    return "$hrc"
+  fi
   local tail=""
   [ -z "$own" ] || tail=" $own"
   if [ "$type" = soft:ticket ] && [ "$scope" != all ]; then

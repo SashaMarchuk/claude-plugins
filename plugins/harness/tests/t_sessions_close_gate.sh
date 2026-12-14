@@ -167,6 +167,15 @@ assert_contains "I: the line holds the fixed phrase" "$(jq -r 'select(.kind == "
 assert_eq "I: the line holds the session ID and no screen text" "yes" \
   "$(jq -e --arg s "$(rec e3 .session_id)" 'select(.kind == "session-close-reread" and .name == "e3") | .session_id == $s and (keys - ["ts", "run", "kind", "actor", "name", "session_id", "result"] | length == 0)' "$run/ledger.jsonl" >/dev/null && echo yes || echo no)"
 assert_eq "I: a held close writes no re-read line" 0 "$(reread e2)"
+# home#257 (F20 of home#253): a screen that settles after a moment (the first read after typing
+# shows one key more) is read again, as delivery does; the next read is exact, so Enter goes.
+launch e4 >/dev/null; shown e4
+p=$(rec e4 .pid)
+rc=0; HO_FAKE_TERM_ECHO_EXTRA=x HO_FAKE_TERM_ECHO_EXTRA_READS=1 "$h" session "$run" close e4 >/dev/null 2>&1 || rc=$?
+assert_eq "F20: a settling screen is read again and the close goes through (0)" "0 closed" "$rc $(rec e4 .status)"
+assert_eq "F20: the exit command was typed once" 1 "$(sent_exit e4)"
+assert_eq "F20: its process has ended" yes "$(wait_gone "$p" && echo yes || echo no)"
+assert_eq "F20: no owner action for it" 0 "$(owner_actions e4)"
 
 # ---- A/B finding 4: dim suggested text on the idle input line (tmux) ---------------------------
 # Delivery reads dim suggested text in the runtime's suggestion style as an empty input line

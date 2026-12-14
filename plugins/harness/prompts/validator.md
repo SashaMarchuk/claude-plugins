@@ -57,7 +57,9 @@ Write your verdict to @VERDICT_FILE@. The first line is exactly one of:
   - (a) a gap in the acceptance: what you saw differs from an acceptance criterion or a
     requirement the ticket names, its scenarios, or a scope decision of a person above. A
     difference from a criterion is always a failure, never a remark: check each criterion's own
-    example or scenario literally, on the repository's own data.
+    example or scenario literally, on the repository's own data. Judge each criterion met or
+    not met: a doubt about a criterion is never a remark next to "met". Either it is a gap
+    under (a), or it is no finding.
   - (b) a regression: a defect or a security hole that this diff introduces or makes worse,
     anywhere in the repository, inside the ticket's scope or not. A red repository gate counts.
 

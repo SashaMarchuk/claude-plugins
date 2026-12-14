@@ -192,6 +192,38 @@ ho_ship_body() {
     echo
   } > "$body"
   ho_vf_block "$1" >> "$body" || { ho_ship_err "the Verification block cannot be built"; return 65; }
+  ho_ship_media >> "$body" || true
+}
+
+# ho_ship_media: home#257 (F14 of home#253): the images and videos the lane's commits add or
+# change (the UI check's screenshots, for example) as a "Media" section of the PR body, so a
+# person and a project's own PR rules see them without opening the run folder. Images show
+# inline from the pushed commit; other media are links. Nothing when the lane has none, or when
+# its base cannot be read. Only paths of letters, digits and . _ / - are linked, so a file name
+# a session chose never adds markdown or HTML of its own to the body. Needs ho_ship_load.
+HO_SHIP_MEDIA_MAX=20
+ho_ship_media() {
+  local base tip url names
+  base=$(ho_ship_base 2>/dev/null) || return 0
+  # The files of the PR's own diff: against the base as the remote has it now.
+  git -C "$S_WT" fetch -q "$S_REMOTE" "refs/heads/$base" 2>/dev/null || return 0
+  tip=$(git -C "$S_WT" rev-parse -q --verify FETCH_HEAD 2>/dev/null) || return 0
+  names=$(git -C "$S_WT" diff --name-only --no-renames --diff-filter=AM "$tip...$S_SHA" 2>/dev/null \
+    | grep -iE '^[A-Za-z0-9._/-]+\.(png|jpe?g|gif|webp|mp4|webm|mov)$' | awk -v m="$HO_SHIP_MEDIA_MAX" 'NR <= m') || return 0
+  [ -n "$names" ] || return 0
+  # https://github.com/<owner>/<repo>, from the remote the lane was pushed to.
+  url=$(git -C "$S_WT" config --get "remote.$S_REMOTE.url" 2>/dev/null \
+    | sed -nE 's#^(https://|ssh://git@|git@)github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' | sed 's/\.git$//') || url=""
+  printf '\n### Media\n\n'
+  printf '%s\n' "$names" | while IFS= read -r f; do
+    if [ -z "$url" ]; then printf -- '- `%s` (commit %s)\n' "$f" "$S_SHA"
+    else
+      case $(printf '%s' "$f" | tr '[:upper:]' '[:lower:]') in
+        *.mp4 | *.webm | *.mov) printf -- '- [%s](https://github.com/%s/blob/%s/%s)\n' "$f" "$url" "$S_SHA" "$f" ;;
+        *) printf -- '- %s\n\n  ![%s](https://github.com/%s/blob/%s/%s?raw=true)\n' "$f" "$f" "$url" "$S_SHA" "$f" ;;
+      esac
+    fi
+  done
 }
 
 # ---- pr ---------------------------------------------------------------------------------------

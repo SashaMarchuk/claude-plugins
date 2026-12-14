@@ -34,6 +34,7 @@ assert_eq "D10: after a passed verdict the PR opens" 0 "$(ship_rc pr "$lane")"
 pr=$(jq -r .pr "$run/ship/$lane.json")
 assert_eq "D10: the PR is a draft on the ticket branch into main" "true harness/$t-fix-the-login main" "$(prf "$pr" '"\(.isDraft) \(.headRefName) \(.baseRefName)"')"
 assert_contains "S8-07: the PR links its ticket and, on GitHub, closes it" "$(prf "$pr" .body)" "Closes #$t"
+assert_eq "F14: a PR that adds no media has no Media section" "" "$(prf "$pr" .body | grep -F '### Media' || true)"
 assert_eq "D10: a profile that never merges does not mark the PR ready" "" "$(grep '^pr	ready' "$HO_FAKE_GH_DIR/calls.log" || true)"
 
 # ---- H-046: a merge git does not confirm keeps the ticket open ---------------------------------
@@ -145,3 +146,23 @@ t10=$(issue "tenth")
 "$h" state "$run" stop --type hard:now >/dev/null
 assert_eq "H-085: under a hard stop nothing is pushed (75)" 75 "$(ship_rc push "$lane" --ticket "$t10" --title tenth)"
 assert_eq "H-085: the remote has no branch" none "$(remote_sha "harness/$t10-tenth")"
+
+# ---- home#257 (F14 of home#253): the media the PR adds are linked in its body ----------------
+mkrun draft-pr
+mkdir -p "$wt/shots"
+printf 'png' > "$wt/shots/search page.png"; printf 'png' > "$wt/shots/search-page.png"; printf 'mp4' > "$wt/shots/walk.mp4"
+git -C "$wt" add shots && git -C "$wt" commit -qm "screenshots"
+git -C "$wt" commit -q --allow-empty -m "finalize($lane): done"
+sha=$(git -C "$wt" rev-parse HEAD)
+"$h" loop "$run" ready "$lane" --worktree "$wt" >/dev/null
+# The remote reads as GitHub; git reaches it on disk through insteadOf.
+git -C "$proj" config remote.origin.url https://github.com/acme/app.git
+git -C "$proj" config "url.$base/remote.git.insteadOf" https://github.com/acme/app.git
+t11=$(issue "eleventh")
+ship push "$lane" --ticket "$t11" --title eleventh >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+b=$(prf "$(jq -r .pr "$run/ship/$lane.json")" .body)
+assert_contains "F14: the PR body has a Media section" "$b" "### Media"
+assert_contains "F14: an image shows inline from the pushed commit" "$b" "![shots/search-page.png](https://github.com/acme/app/blob/$sha/shots/search-page.png?raw=true)"
+assert_contains "F14: a video is a link" "$b" "[shots/walk.mp4](https://github.com/acme/app/blob/$sha/shots/walk.mp4)"
+assert_eq "F14: a file name outside the safe characters is not linked" "" "$(printf '%s' "$b" | grep -F 'search page.png' || true)"
+assert_eq "F14: a file the PR does not change is not linked" "" "$(printf '%s' "$b" | grep -F 'shared.txt' || true)"

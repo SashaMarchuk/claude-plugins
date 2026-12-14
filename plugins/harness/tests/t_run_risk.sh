@@ -128,6 +128,10 @@ assert_eq "home#173: the record marks it as a merge for a person" "true critical
 assert_contains "home#173: and says why" "$(rec "$t1" .why)" "payment rules"
 assert_eq "home#173: one owner action names the PR to merge" 1 \
   "$(jq -c 'select(.kind == "owner-action" and (.title | test("merge PR")))' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+assert_contains "F13: the owner action names the full verdict" \
+  "$(jq -r 'select(.kind == "owner-action" and (.title | test("merge PR"))) | .command' "$run/ledger.jsonl")" "$run/orch/$t1/verdict.md"
+assert_contains "F13: and keeps the reason whole" \
+  "$(jq -r 'select(.kind == "owner-action" and (.title | test("merge PR"))) | .why' "$run/ledger.jsonl")" "critical: it changes the payment rules"
 t2=$(cd "$proj" && "$h" tickets add "Add a greeting" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
 for i in $(seq 1 30); do
   drive "$t2" greeting.txt safe

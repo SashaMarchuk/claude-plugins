@@ -382,6 +382,10 @@ ho_deliver_queue_store() {
   return 2
 }
 
+# The lines of a screen that delivery and close judge; "session read <name> screen" shows the
+# same number by default (F7 of home#253), so a person sees what the reader judged.
+HO_SCREEN_JUDGED_LINES=60
+
 # ho_deliver_screen <record> <profile>: read the session's screen and print one word and a
 # reason: "empty", "draft <text>", "busy <mark>", "hold <class>" or "unknown <why>". Only "empty"
 # (and "busy" for --force-send) lets the typed fallback or the chord run (D42g). The rule is
@@ -442,7 +446,7 @@ ho_deliver_screen() {
   lnk=$(jq -r '.screen.link_osc // "" | strings' "$profile")
   case $lnk in '' | *[!0-9]*) lnk="" ;; *) lnk="$esc\\]$lnk;[ -:<-~]*;[ -~]*$esc\\\\" ;; esac
   cap=$(HO_TERM_BACKEND=$(jq -r '.backend // ""' "$rec") ho_term_capture "$(jq -r '.handle // ""' "$rec")" \
-    "$(jq -r '.term_tag // ""' "$rec")" "$(jq -r '.session_id // ""' "$rec")" 60 styled 2>/dev/null) || { echo "unknown the screen could not be read"; return 0; }
+    "$(jq -r '.term_tag // ""' "$rec")" "$(jq -r '.session_id // ""' "$rec")" "$HO_SCREEN_JUDGED_LINES" styled 2>/dev/null) || { echo "unknown the screen could not be read"; return 0; }
   [ -z "$lnk" ] || cap=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s$(printf '\001')$lnk$(printf '\001\001')g")
   plain=$(printf '%s\n' "$cap" | LC_ALL=C sed -E "s|$csi||g")
   case $plain in *"$esc"*) echo "unknown the screen holds escape codes that cannot be read"; return 0 ;; esac

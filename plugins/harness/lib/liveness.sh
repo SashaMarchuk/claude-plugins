@@ -655,7 +655,16 @@ ho_live_status_one() {
       output: (if (.mode // "") == "noninteractive" then $out else null end),
       transcript: (if $tr != "" then $tr else null end), transcript_state: $ts,
       transcript_age_seconds: $age, transcript_bytes: $bytes,
-      hooks: $hk.hooks, quiet: $hk.quiet, checked: $now}' "$rec" 2>/dev/null \
+      hooks: $hk.hooks, quiet: $hk.quiet,
+      # home#257 (F9 of home#253): "working" says the process is alive, not that it works. The
+      # hook log tells an idle one (its turn ended, no tool call open) from a busy one.
+      activity: (if $v != "working" then null
+        elif ($hk.hooks.state // "") != "present" then "unknown"
+        elif $hk.hooks.last_event == "Stop" and (($hk.hooks.open_tools // []) | length) == 0 then "idle"
+        else "busy" end),
+      idle_seconds: (if $v == "working" and $hk.hooks.last_event == "Stop" and (($hk.hooks.open_tools // []) | length) == 0
+        then $hk.hooks.last_event_age_seconds else null end),
+      checked: $now}' "$rec" 2>/dev/null \
     || jq -cn --arg name "$(basename "$rec" .json)" --arg now "$(ho_now)" \
       '{name: $name, liveness: "unknown", reason: "the record cannot be read", checked: $now}'
 }
@@ -720,15 +729,17 @@ ho_live_fence_filter() {
 # session's transcript, or of its screen, inside an untrusted fence. A screen is read only
 # while its pane or tab carries this launch's tag and the session ID. Nothing is typed.
 ho_live_read() {
-  local name=${1-} what=${2-} lines=40 rec out rc=0 handle tag sid
+  local name=${1-} what=${2-} lines=40 setl=0 rec out rc=0 handle tag sid
   [ $# -ge 2 ] || { ho_session_usage; return 64; }
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in
-      --lines) [ $# -ge 2 ] || { ho_session_usage; return 64; }; lines=$2; shift 2 ;;
+      --lines) [ $# -ge 2 ] || { ho_session_usage; return 64; }; lines=$2; setl=1; shift 2 ;;
       *) printf 'harness: unknown read argument %s\n' "$1" >&2; return 64 ;;
     esac
   done
+  # F7 of home#253: a screen shows by default the lines delivery and close judge.
+  [ "$setl" -eq 1 ] || [ "$what" != screen ] || lines=${HO_SCREEN_JUDGED_LINES:-60}
   case $lines in '' | *[!0-9]*) echo "harness: --lines must be a number" >&2; return 64 ;; esac
   lines=$((10#$lines))
   [ "$lines" -ge 1 ] && [ "$lines" -le 2000 ] || { echo "harness: --lines must be 1 to 2000" >&2; return 64; }

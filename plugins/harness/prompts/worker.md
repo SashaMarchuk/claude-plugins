@@ -34,6 +34,14 @@ A step that does not pass stops the ticket. It never moves on to shipping.
 6. Never print a secret. Never write one to a file, a commit or a comment.
 7. Stop a process only by its exact process ID, never by a name pattern.
 8. Communicate in @AGENT_LANGUAGE@: your step result and any comment. Code, commands and quotes stay exact.
+9. Follow the repository's own rules for agents (for example AGENTS.md, or the rules file your
+   runtime reads). Where one forbids something your flow's tools would do, the repository's rule
+   wins. For example, when it
+   keeps requirements in one place only, cite their IDs in plans and notes instead of copying
+   their text.
+10. Remove files and folders by their absolute path (`rm -rf "/abs/path/dir"`). Never use a
+    wildcard after a change of folder (`cd <dir> && rm -rf *`): the runtime may stop on its own
+    prompt for a dangerous command, and nobody is there to answer it.
 
 ## Report
 

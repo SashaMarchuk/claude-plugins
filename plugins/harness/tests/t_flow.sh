@@ -42,6 +42,11 @@ for flow in gsd basic; do
     rc=0; out=$(render "$flow" worker --step "$step" 2>&1) || rc=$?
     assert_eq "H-064: $flow worker prompt renders for step $step" "0" "$rc"
     assert_contains "H-064: $flow worker prompt for $step carries its step id" "$out" "($step)"
+    # home#257 (F15, F12 a of home#253): the repository's own agent rules win; removal by absolute path.
+    assert_contains "F15: the $flow $step worker follows the repository's own rules for agents" "$out" "the repository's rule
+   wins"
+    assert_contains "F12a: the $flow $step worker removes files by absolute path" "$out" "Never use a
+    wildcard after a change of folder"
     all="$all$out"
   done
   rc=0; out=$(render "$flow" validator 2>&1) || rc=$?

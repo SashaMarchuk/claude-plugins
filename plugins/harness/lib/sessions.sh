@@ -67,9 +67,11 @@ usage: harness session <run-dir> <verb> [args]
                       send one instruction: message first, typing as a checked fallback
   proof <name> <id>   whether the session's transcript proves that instruction delivered
   status [name]       liveness facts, one JSON line per session (working, starting, dead,
-                      closed, unknown); a silent session with a live process reads as working
+                      closed, unknown); a silent session with a live process reads as working,
+                      and its "activity" (idle, busy, unknown) says whether its turn has ended
   read <name> transcript|screen|output [--lines N]
-                      the tail of the session's transcript, screen, or output files (a session
+                      the tail of the session's transcript, screen (by default the 60 lines
+                      delivery and close judge), or output files (a session
                       without a terminal: <name>.out.err and <name>.out; its screen reads as
                       them), fenced as untrusted; reads only, never types
   turns               headless sessions (session.mode headless): start the next turn of each
@@ -2293,16 +2295,26 @@ ho_session_close_locked() {
     return 70
   fi
   sleep "$delay"
-  local screen rbusy="" seen="" keep
+  local screen rbusy="" seen="" keep rtry=1
   keep=$(ho_session_close_keep "$rec")
-  screen=$(HO_DELIVER_KEEP=${keep:+$keep.next} ho_deliver_screen "$rec" "$profile" reread "$hookproof")
-  case $screen in
-    busy"
+  # home#257 (F20 of home#253): as delivery does, a read that is neither the exit command nor a
+  # hold or busy mark (a frame caught mid-redraw) is read again, at most HO_DELIVER_REREAD_TRIES
+  # times in all; Enter still goes only on an exact match. The last read is the kept screen.
+  while :; do
+    screen=$(HO_DELIVER_KEEP=${keep:+$keep.next} ho_deliver_screen "$rec" "$profile" reread "$hookproof")
+    rbusy=""
+    case $screen in
+      busy"
 "* | idle"
 "*) rbusy=${screen%%"
 "*}; screen=${screen#*"
 "} ;;
-  esac
+    esac
+    [ "$rtry" -lt "${HO_DELIVER_REREAD_TRIES:-4}" ] || break
+    [ "${screen%% *}" != hold ] && [ "$rbusy" != busy ] && ! ho_deliver_line_is "$screen" "$exitcmd" || break
+    rtry=$((rtry + 1))
+    sleep "$delay"
+  done
   # Fixed phrases only: the ledger never gets screen text.
   case $screen in
     "hold limit" | "hold trust" | "hold password") seen="a ${screen#hold } hold appeared before Enter" ;;

@@ -354,7 +354,12 @@ ho_doctor_remote() {
     return 0
   fi
   case $state in
-    write) echo "remote access: write ($why)" ;;
+    write) echo "remote access: write ($why)"
+      # F18 of home#253: comments of that account are the harness's own.
+      # The tracker is GitHub when set so, or when nothing is set (then the GitHub remote decides).
+      local tsrc
+      tsrc=${HO_TICKETS_SOURCE:-$(ho_cfg '.tickets.source' '' 2>/dev/null || true)}
+      [ -n "$tsrc" ] && [ "$tsrc" != github ] || note "tickets: the harness posts as $login; a comment a person writes as $login counts as the harness's own. Such a person records a scope answer with: harness tickets answer <ticket> <GitHub login> <file>" ;;
     unchecked) echo "remote access: unchecked"; note "remote access: $why" ;;
     unknown) miss "remote access: profile $pname pushes, and $why. Install step: add the remote and log in with gh auth login, or choose the safe profile" ;;
     *) miss "remote access: profile $pname pushes, and $why. Install step: get write access, or choose the safe profile" ;;

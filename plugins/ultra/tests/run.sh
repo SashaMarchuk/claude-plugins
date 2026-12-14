@@ -447,6 +447,9 @@ check "C1: every tips command takes the brief from the prompt file" bash -c '
 PF=$(mktemp -d); printf 'review `touch %s/pwned` and $(touch %s/pwned2)\n' "$PF" "$PF" > "$PF/p.md"
 out=$(sh -c 'printf "%s" "$(cat "$1")"' _ "$PF/p.md")
 check "C1: \"\$(cat <prompt file>)\" passes backticks and \$( ) as text, running nothing" bash -c '[ ! -e "$0/pwned" ] && [ ! -e "$0/pwned2" ] && printf "%s" "$1" | grep -qF "\$(touch"' "$PF" "$out"
+check "S1: every tips command single-quotes the model argument" bash -c '! grep -nE -- "(--model|-m) <" "$0"/*.md' "$H"
+check "S1: the schema restricts saved model values to a safe pattern" bash -c 'grep -c "\"pattern\": \"\^\[A-Za-z0-9._:/@+#-\]+\$\"" "$0" | grep -qx 5' "$(dirname "$H")/../../../config.schema.json"
+check "S1: workers.md ignores an unsafe saved model value" has "$W" "otherwise ignore it with a one-line notice and use the session model"
 rm -rf "$PF"
 check "C3: a symbolic link on the path to the run folder is refused" has "$RS" "any folder on the path from the project root to the run folder"
 check "C4: claude-code and codex tips say run live 14.12" bash -c 'grep -qF "run live 14.12.2026" "$0" && grep -qF "run live 14.12.2026" "$1"' "$H/claude-code.md" "$H/codex.md"

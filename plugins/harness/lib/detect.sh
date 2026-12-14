@@ -44,7 +44,7 @@ ho_detect_where() {
 ho_config_detect() {
   [ $# -eq 0 ] || { ho_config_usage; exit "$HO_EXIT_USAGE"; }
   local proj name path sel sname shipped f v line rt cmd d home pat fmt n tr hit
-  local cpath trackers="$HO_ROOT/trackers.json" found="" rts="" signs="" installed="" tab
+  local ucfg cpath trackers="$HO_ROOT/trackers.json" found="" rts="" signs="" installed="" tab
   tab=$(printf '\t')
   proj=$(ho_project_root 2>/dev/null) || proj=$(git rev-parse --show-toplevel 2>/dev/null) || proj=$(pwd -P)
   shipped=$(ho_sel_shipped)
@@ -52,16 +52,21 @@ ho_config_detect() {
   cpath=$(HO_PROJECT_DIR=$proj ho_session_clean_path)
   echo "harness config detect: read-only, no model; nothing was written, installed or started"
 
-  # The committed configs (H-128, H-176): the project's own profile comes first.
+  # The committed configs (H-128, H-176): the project's own profile comes first. A value the
+  # file leaves out comes from the user config, else the shipped default, as config get reads it.
+  ucfg=$(ho_user_config 2>/dev/null) || ucfg=""
+  [ -f "$ucfg" ] || ucfg=/dev/null
   line=""
   while IFS="$(printf '\t')" read -r name path; do
     [ -n "$name" ] || continue
     f="$proj/$path"
     # Every value is the repository's text: only a plain name is printed, so a value cannot add
     # a line of its own to this output.
-    v=$(jq -r --slurpfile d "$shipped" '
+    v=$(jq -r --slurpfile d "$shipped" --slurpfile u "$ucfg" '
       def n: if type == "string" and test("\\A[A-Za-z0-9._/-]{1,80}\\z") then . else "(not a plain name)" end;
-      "flow \(.flow.use // null | if . == null then $d[0].flow.use + " (default)" else n end), requirements \(.requirements.format // null | if . == null then $d[0].requirements.format + " (default)" else n end), autonomy \(.autonomy.profile // null | if . == null then "safe (default)" else n end)"
+      def v($k; $def): (getpath($k) // null) as $p | ($u[0] // {} | getpath($k) // null) as $q
+        | if $p != null then ($p | n) elif $q != null then ($q | n) + " (your user config)" else $def + " (default)" end;
+      "flow \(v(["flow","use"]; $d[0].flow.use)), requirements \(v(["requirements","format"]; $d[0].requirements.format)), autonomy \(v(["autonomy","profile"]; "safe"))"
         + (if .runtime.main then ", runtime \(.runtime.main | n)" else "" end)
         + (if .tickets.source or .tickets.repo then ", tracker \(.tickets.source // "default" | n)\(if .tickets.repo then " " + (.tickets.repo | n) else "" end)" else "" end)' "$f" 2>/dev/null) \
       || v="cannot be read (config check names the fault)"
@@ -96,10 +101,12 @@ EOF_L
   else echo "runtimes on PATH: none"; fi
 
   # Flow systems in use in the project, and installed for a runtime on PATH.
-  for d in "$(ho_flows_dir)"/*/; do
-    name=$(basename "$d")
+  # The shipped flows and the project's own (.harness/flows), as harness flow list names them.
+  for name in $(ho_flow_list 2>/dev/null || true); do
+    ho_detect_safe "$name" || continue
+    d=$( (ho_flow_locate "$name") 2>/dev/null ) || continue
     f="$d/flow.json"
-    [ -f "$f" ] && ho_detect_safe "$name" || continue
+    [ -f "$f" ] || continue
     while IFS= read -r pat; do
       [ -n "$pat" ] || continue
       [ -e "$proj/$pat" ] && signs="$signs; $name (the project has $pat)"
@@ -115,7 +122,7 @@ EOF_S
         pat=${pat//\{config_dir\}/"$d"}; pat=${pat//\{home\}/"$home"}
         if [ -f "$pat" ] && [ ! -L "$pat" ]; then installed="$installed; $name for $rt"; break; fi
       done <<EOF_V
-$(jq -r '.system.version_paths // [] | .[] | strings | select(test("\\.\\.") | not)' "$f" 2>/dev/null)
+$(jq -r '.system.version_paths // [] | .[] | strings | select(test("\\A\\{(config_dir|home)\\}/") and (test("\\.\\.") | not))' "$f" 2>/dev/null)
 EOF_V
     done
   done

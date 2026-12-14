@@ -94,3 +94,15 @@ mkdir -p "$HO_USER_DIR/runtimes" "$base/rtbin"
 jq '.command = "myagent"' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$HO_USER_DIR/runtimes/my-agent.json"
 printf '#!/bin/sh\nexit 0\n' > "$base/rtbin/myagent"; chmod +x "$base/rtbin/myagent"
 assert_contains "H-175: a runtime profile from the user folder is detected" "$(PATH="$base/rtbin:$PATH" "$h" config detect 2>&1)" "my-agent"
+
+# ---- Codex review of PR #218 ------------------------------------------------------------------------
+# A value the committed config leaves out comes from the user config, as config get reads it.
+printf '%s\n' '{"schemaVersion": 2, "runtime": {"main": "codex"}}' > "$proj/.harness/config.json"
+jq '. + {"flow": {"use": "basic"}, "requirements": {"format": "none"}, "autonomy": {"profile": "draft-pr"}}' "$HO_USER_DIR/config.json" > "$base/u.json" && mv "$base/u.json" "$HO_USER_DIR/config.json"
+out=$("$h" config detect 2>&1)
+assert_contains "PR #218: a value left out comes from the user config" "$out" "committed config: config (.harness/config.json): flow basic (your user config), requirements none (your user config), autonomy draft-pr (your user config), runtime codex"
+# A project's own flow with a system and a project sign is detected.
+mkdir -p "$proj/.harness/flows" "$proj/.myflow"
+cp -R "$HO_PLUGIN_ROOT/flows/gsd" "$proj/.harness/flows/mysys"
+jq '.name = "mysys" | .system.project_signs = [".myflow"]' "$HO_PLUGIN_ROOT/flows/gsd/flow.json" > "$proj/.harness/flows/mysys/flow.json"
+assert_contains "PR #218: a project flow's sign is detected" "$("$h" config detect 2>&1)" "mysys (the project has .myflow)"

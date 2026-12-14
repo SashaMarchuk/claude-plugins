@@ -166,3 +166,23 @@ assert_contains "F14: an image shows inline from the pushed commit" "$b" "![shot
 assert_contains "F14: a video is a link" "$b" "[shots/walk.mp4](https://github.com/acme/app/blob/$sha/shots/walk.mp4)"
 assert_eq "F14: a file name outside the safe characters is not linked" "" "$(printf '%s' "$b" | grep -F 'search page.png' || true)"
 assert_eq "F14: a file the PR does not change is not linked" "" "$(printf '%s' "$b" | grep -F 'shared.txt' || true)"
+
+# ---- home#257 (F22 of home#253): the ship step's PR text goes into the PR body ---------------
+mkrun draft-pr
+t12=$(issue "twelfth")
+mkdir -p "$run/orch/$t12"
+printf 'pass\n\nTitle: feat: twelve\n\nBody:\n## What changed\n\nThe eval numbers: recall 0.91.\n' > "$run/orch/$t12/ship.result"
+ship push "$lane" --ticket "$t12" --title twelfth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+b=$(prf "$(jq -r .pr "$run/ship/$lane.json")" .body)
+assert_contains "F22: the ship step's body is in the PR" "$b" "The eval numbers: recall 0.91."
+assert_eq "F22: the result line and the title line are not" "" "$(printf '%s\n' "$b" | grep -E '^(pass|Title: feat)' || true)"
+assert_eq "F22: the worker's text comes before the Verification block" yes \
+  "$(printf '%s\n' "$b" | awk '/recall 0.91/ { w = NR } /^## Verification/ { v = NR } END { print (w && v && w < v) ? "yes" : "no" }')"
+t13=$(issue "thirteenth")
+mkrun draft-pr
+mkdir -p "$run/orch/$t13"
+printf 'pass\nTitle: x\nNo body heading here, just text.\n' > "$run/orch/$t13/ship.result"
+ship push "$lane" --ticket "$t13" --title thirteenth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+b=$(prf "$(jq -r .pr "$run/ship/$lane.json")" .body)
+assert_contains "F22: with no Body line the text after the result line is used" "$b" "No body heading here, just text."
+assert_eq "F22: its Title line is left out" "" "$(printf '%s\n' "$b" | grep -E '^Title: x' || true)"

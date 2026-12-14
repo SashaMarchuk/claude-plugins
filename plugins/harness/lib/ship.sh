@@ -190,9 +190,33 @@ ho_ship_body() {
       printf 'Ticket: local ticket %s\n' "$S_TICKET"
     fi
     echo
+    ho_ship_worker_text
   } > "$body"
   ho_vf_block "$1" >> "$body" || { ho_ship_err "the Verification block cannot be built"; return 65; }
   ho_ship_media >> "$body" || true
+}
+
+# ho_ship_worker_text: home#257 (F22 of home#253): the pull request text the ship step wrote in
+# its step result (the flow asks for it there): the lines after its "Body:" line, or, with no
+# such line, every line after the result line except a "Title:" line. It goes above the
+# Verification block. It is the text of the session that wrote the commits, which the push
+# publishes anyway; it is cut at HO_SHIP_TEXT_MAX characters. Nothing when the step wrote none.
+HO_SHIP_TEXT_MAX=40000
+ho_ship_worker_text() {
+  local f="$HO_RUN_DIR/orch/$S_TICKET/ship.result" txt
+  [ -f "$f" ] && [ ! -L "$f" ] || return 0
+  txt=$(LC_ALL=C tr -d '\000\r' < "$f" | awk '
+    NR == 1 { next }
+    !b && /^[[:space:]]*\**Body:?\**[[:space:]]*$/ { b = 1; n = 0; delete l; next }
+    { l[++n] = $0 }
+    END { for (i = 1; i <= n; i++) if (b || l[i] !~ /^[[:space:]]*\**Title:/) print l[i] }' \
+    | sed -e '/./,$!d') || return 0
+  [ -n "${txt//[[:space:]]/}" ] || return 0
+  if [ "${#txt}" -gt "$HO_SHIP_TEXT_MAX" ]; then
+    txt="${txt:0:$HO_SHIP_TEXT_MAX}
+[...] (cut at $HO_SHIP_TEXT_MAX characters; the full text is in the run folder)"
+  fi
+  printf '%s\n\n' "$txt"
 }
 
 # ho_ship_media: home#257 (F14 of home#253): the images and videos the lane's commits add or

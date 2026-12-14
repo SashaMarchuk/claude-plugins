@@ -58,7 +58,7 @@ Terminal-state rules:
 
 | Category | Who runs it | Gates |
 |---|---|---|
-| `/ultra` MACHINE gates | `run` (it may call the Skill tool for `/ultra:run`; non-interactive) | `pre-split` (GATE 1), `verify` (GATE 2), `pre-apply` (GATE 3, browser only) |
+| `/ultra` MACHINE gates | `run` (it may call the Skill tool for the `ultra` skill with `--fresh --verdict`; non-interactive) | `pre-split` (GATE 1), `verify` (GATE 2), `pre-apply` (GATE 3, browser only) |
 | USER gates | `confirm` (and `init` for the entry pair) | G-FILTER, G-NAMING, G-ONBOARD, G-MEMORIES, G-COST, G-AUTO-REOFFER |
 | LOGIN / IDENTITY gates | `confirm` / `resume` | G-INPUT, G-OUTPUT (at `init`), G-LOGIN, G-BROWSER |
 
@@ -104,7 +104,7 @@ it by hand and never write it from a skill body.
     "distill_model": "sonnet",
     "synth_model": "opus",
     "validator_model": "opus",               // brief==source audit; MUST differ from distill_model (runtime-enforced)
-    "ultra_gate_tier": "--large",
+    "ultra_gate_tier": "--high",
     "parallelism": 4,                         // worker terminals for preflight/distill
     "seed_parallelism": 1,                    // v0.1.0: SERIAL apply (=1). >1 reserved for the CDP-library future path.
     "seed_delay_ms": 1500,                    // pacing between submissions

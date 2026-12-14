@@ -430,6 +430,55 @@ else
   # the page + payloads were written and the #data block parses. Do NOT fail.
 fi
 
+# ------------------------------------------------------------------ ULTRA-098 (Ultra 2.0 caller contract)
+U_SKILL="$PLUGIN_DIR/../ultra/skills/ultra/SKILL.md"
+U_RUN_SKILL="$PLUGIN_DIR/skills/migrate-run/SKILL.md"
+if [[ -f "$U_SKILL" ]] && grep -q '^name: ultra$' "$U_SKILL"; then
+  report_pass "098: the called skill 'ultra' exists in the ultra plugin"
+else
+  report_fail "098: the called skill 'ultra' exists in the ultra plugin" "no skills/ultra/SKILL.md named ultra"
+fi
+U_DIR="$SANDBOX/u098"; mkdir -p "$U_DIR"
+(cd "$U_DIR" && bash "$PLUGIN_DIR/bin/state.sh" init u098 >/dev/null 2>&1)
+u_tier=$(jq -r .profile.ultra_gate_tier "$U_DIR/.planning/claude-migrate/u098/state.json" 2>/dev/null)
+if [[ "$u_tier" == "--high" ]]; then
+  report_pass "098: a new run stores a 2.0 level flag ($u_tier)"
+else
+  report_fail "098: a new run stores a 2.0 level flag" "got $u_tier"
+fi
+u_levels=$(grep -E '^\| (small|medium|large \(default\)|xl) ' "$PLUGIN_DIR/skills/config/SKILL.md" | awk -F'|' '{gsub(/ /,"",$7); print $7}' | tr '\n' ' ')
+if [[ "$u_levels" == "--low --medium --high --xhigh " ]]; then
+  report_pass "098: profile tiers map to --low, --medium, --high, --xhigh"
+else
+  report_fail "098: profile tiers map to the 2.0 levels" "got: $u_levels"
+fi
+u_calls=$(grep -cE '^\$ULTRA_TIER --fresh --verdict --task=migrate-gate[123]-' "$U_RUN_SKILL")
+if [[ "$u_calls" == 3 ]]; then
+  report_pass "098: all three gate calls pass --fresh --verdict"
+else
+  report_fail "098: all three gate calls pass --fresh --verdict" "found $u_calls"
+fi
+u_old=$(grep -nE -- '--(small|large|xl|extralarge)\b|Write (the report )?to <RUN_PATH>/validation|/ultra:run' "$U_RUN_SKILL" "$PLUGIN_DIR/skills/config/SKILL.md" "$PLUGIN_DIR/skills/migrate-help/SKILL.md" "$PLUGIN_DIR/bin/state.sh" "$PLUGIN_DIR/references/ultra-dep-preflight.md" || true)
+if [[ -z "$u_old" ]]; then
+  report_pass "098: no old tier flag, /ultra:run or 'Write report to' at a call site"
+else
+  report_fail "098: no old tier flag or 'Write report to' at a call site" "$u_old"
+fi
+if grep -qF 'the last line of Ultra'"'"'s answer is `Report: <path>`' "$U_RUN_SKILL" \
+   && grep -qF 'Copy that file to `<RUN_PATH>/validation/gate1-<timestamp>.md`' "$U_RUN_SKILL" \
+   && grep -qF 'the revise-list is the confirmed problems under the verdict line' "$U_RUN_SKILL"; then
+  report_pass "098/081: gates read the report path, copy the report, take the revise-list from the verdict block"
+else
+  report_fail "098/081: gate result reading" "report path / copy / revise-list text missing"
+fi
+
+if grep -qF 'A FAIL with no confirmed problem under the verdict line' "$U_RUN_SKILL" \
+   && grep -qF 'requeue nothing, set `status = blocked`, and tell the user to re-run the gate' "$U_RUN_SKILL"; then
+  report_pass "098/081: a FAIL with no confirmed problem requeues nothing and asks to re-run the gate"
+else
+  report_fail "098/081: a FAIL with no confirmed problem" "rule missing"
+fi
+
 # ------------------------------------------------------------------ summary
 echo
 echo "=============================================================="

@@ -2,7 +2,7 @@
 
 ## Purpose
 `antropic-chat-migrate` hard-depends on the companion `ultra` plugin. It invokes
-`/ultra:run` at three machine validation gates inside `skills/migrate-run/SKILL.md`
+the `ultra` skill at three machine validation gates inside `skills/migrate-run/SKILL.md`
 (GATE 1 pre-split, GATE 2 verify, GATE 3 pre-apply). Without `ultra` installed,
 runs cannot pass any gate and the migration cannot complete.
 
@@ -28,12 +28,12 @@ late discovery wastes the whole `init` + `split` + `preflight` investment.
 Check availability of the `ultra` skill using any of these signals (whichever the
 caller has access to):
 
-1. **From the skill tool harness:** Is a skill named `ultra` (e.g. `ultra:run`)
+1. **From the skill tool harness:** Is a skill named `ultra` (shown as `ultra` or `ultra:ultra`)
    in the current session's listed skills? If yes, proceed.
 2. **From the filesystem (hook or Bash context):**
-   - `test -d "${CLAUDE_PLUGIN_ROOT}/../ultra/skills/run"` - NB: this relies on
+   - `test -f "${CLAUDE_PLUGIN_ROOT}/../ultra/skills/ultra/SKILL.md"` - NB: this relies on
      the plugin cache layout; prefer (1).
-3. **From a probe invocation:** attempt `Skill: ultra:run ...`. If it returns
+3. **From a probe invocation:** attempt `Skill: ultra ...`. If it returns
    "skill not found" or equivalent, treat as unavailable.
 
 If `ultra` appears available -> continue.

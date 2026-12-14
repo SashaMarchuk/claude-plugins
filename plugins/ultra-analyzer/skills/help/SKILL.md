@@ -100,12 +100,12 @@ Always include these sections (truncate as needed for focused asks):
 
 ### Profile tiers (switch with `/ultra-analyzer:set-profile`)
 
-| Tier | /ultra gate | Worker model | Validator | Topic target | Parallel terminals |
+| Tier | Ultra gate level | Worker model | Validator | Topic target | Parallel terminals |
 |---|---|---|---|---|---|
-| small  | --small  | Haiku  | Haiku  | 15-25   | 1-2  |
+| small  | --low    | Haiku  | Haiku  | 15-25   | 1-2  |
 | medium | --medium | Sonnet | Haiku  | 25-45   | 2-3  |
-| large (default) | --large | Sonnet | Haiku | 45-70 | 3-5 |
-| xl     | --xl     | Opus   | Sonnet | 70-120  | 5-10 |
+| large (default) | --high | Sonnet | Haiku | 45-70 | 3-5 |
+| xl     | --xhigh  | Opus   | Sonnet | 70-120  | 5-10 |
 
 # Hard rules
 - NEVER invent commands that don't exist. Only list what's actually shipped in the plugin.

@@ -71,13 +71,13 @@
     },
     {
       "category": "development",
-      "description": "Provides /ultra:run (and /ultra:resume) — multi-agent swarm with adversarial validation, structured debates, devil's advocate, and anti-AI-slop checks. Always invoked as /ultra:run (never bare /ultra). Supports tiers (--small/--medium/--large/--xl), multi-terminal coordination, and wrapping other skills.",
+      "description": "Multi-agent analysis and review: independent workers, blind validation, a devil's advocate, debate on real disagreement and a closing check at the sources. Only analyses, never changes the project. Runs only when named, such as \"run ultra on this plan\" or /ultra:run.",
       "name": "ultra",
       "source": "./plugins/ultra"
     },
     {
       "category": "development",
-      "description": "Rigorous pipeline analyzer. Discover → Analyze → Validate → Synthesize, with resume-able state and /ultra:run validation gates at critical boundaries. Source-agnostic: MongoDB, filesystem, PDF corpora, web scrapes, logs, JSON/CSV. Requires the `ultra` plugin from the same marketplace (auto-installed via plugin `dependencies`).",
+      "description": "Rigorous pipeline analyzer. Discover → Analyze → Validate → Synthesize, with resume-able state and Ultra validation gates at critical boundaries. Source-agnostic: MongoDB, filesystem, PDF corpora, web scrapes, logs, JSON/CSV. Requires the `ultra` plugin from the same marketplace (auto-installed via plugin `dependencies`).",
       "name": "ultra-analyzer",
       "source": "./plugins/ultra-analyzer"
     }

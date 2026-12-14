@@ -4,7 +4,7 @@ Move your Claude.ai chats and projects to a new Claude account. Parse a data exp
 
 ## Requires
 
-**Hard dependency:** the [`ultra`](https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/ultra) plugin from the same marketplace. `/antropic-chat-migrate` invokes `/ultra:run` at three machine-gates (pre-split, verify, pre-apply); without it, runs halt at the first gate.
+**Hard dependency:** the [`ultra`](https://github.com/SashaMarchuk/claude-plugins/tree/main/plugins/ultra) plugin from the same marketplace. `/antropic-chat-migrate` invokes the `ultra` skill at three machine-gates (pre-split, verify, pre-apply); without it, runs halt at the first gate.
 
 On **Claude Code v2.1.110+**, installing `antropic-chat-migrate` from the marketplace auto-installs `ultra` via the plugin [`dependencies`](https://code.claude.com/docs/en/plugin-dependencies) field - no separate step. On **older Claude Code versions**, `dependencies` is ignored and you must install `ultra` manually (`/plugin install ultra@SashaMarchuk/claude-plugins`). Early skills (`init`, `help`) and the first gate (`run`) halt with a clear install command if `ultra` is not available, so the worst case is a one-shot redirect - not silent failure later in the pipeline.
 

@@ -1,0 +1,5 @@
+# Native `claude plugin eval` case file; prompt.md and graders/*.md in this dir are merged into it.
+schema_version: "1.0"
+name: ultra-both-off
+context:
+  scaffold_script: scaffold.sh

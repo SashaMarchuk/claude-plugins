@@ -26,7 +26,7 @@ Single source of truth. Located at `<cwd>/.planning/ultra-analyzer/<run>/state.j
   "status": "pending | running | blocked | passed | failed",
   "profile": {
     "tier": "large",
-    "ultra_gate_tier": "--large",
+    "ultra_gate_tier": "--high",
     "worker_model": "sonnet",
     "worker_model_complexity_S": "haiku",
     "validator_model": "haiku",

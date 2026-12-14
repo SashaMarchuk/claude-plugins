@@ -57,9 +57,13 @@ ho_config_detect() {
   while IFS="$(printf '\t')" read -r name path; do
     [ -n "$name" ] || continue
     f="$proj/$path"
+    # Every value is the repository's text: only a plain name is printed, so a value cannot add
+    # a line of its own to this output.
     v=$(jq -r --slurpfile d "$shipped" '
-      "flow \(.flow.use // ($d[0].flow.use + " (default)")), requirements \(.requirements.format // ($d[0].requirements.format + " (default)")), autonomy \(.autonomy.profile // "safe (default)")"
-        + (if .runtime.main then ", runtime \(.runtime.main)" else "" end)' "$f" 2>/dev/null) \
+      def n: if type == "string" and test("\\A[A-Za-z0-9._/-]{1,80}\\z") then . else "(not a plain name)" end;
+      "flow \(.flow.use // null | if . == null then $d[0].flow.use + " (default)" else n end), requirements \(.requirements.format // null | if . == null then $d[0].requirements.format + " (default)" else n end), autonomy \(.autonomy.profile // null | if . == null then "safe (default)" else n end)"
+        + (if .runtime.main then ", runtime \(.runtime.main | n)" else "" end)
+        + (if .tickets.source or .tickets.repo then ", tracker \(.tickets.source // "default" | n)\(if .tickets.repo then " " + (.tickets.repo | n) else "" end)" else "" end)' "$f" 2>/dev/null) \
       || v="cannot be read (config check names the fault)"
     printf 'committed config: %s (%s): %s\n' "$name" "$path" "$v"
     line=1
@@ -80,9 +84,8 @@ EOF_L
   else echo "user default: none"; fi
 
   # Runtimes on PATH (the login is checked by doctor, which starts each runtime's own check).
-  for f in "$HO_ROOT"/runtimes/*.json; do
-    rt=$(basename "$f" .json)
-    case $rt in *.*) continue ;; esac
+  for rt in $( { ls "$HO_ROOT"/runtimes/ "$(dirname "$(ho_user_config)")"/runtimes/ 2>/dev/null || true; } \
+      | sed -n 's/^\([a-z0-9][a-z0-9-]*\)\.json$/\1/p' | sort -u); do
     f=$(ho_rt_file "$rt" 2>/dev/null) || continue
     cmd=$(jq -r '.command // empty' "$f" 2>/dev/null)
     [ -n "$cmd" ] || continue
@@ -109,7 +112,7 @@ EOF_S
       home=$(ho_rt_home "")
       while IFS= read -r pat; do
         [ -n "$pat" ] || continue
-        pat=${pat//\{config_dir\}/$d}; pat=${pat//\{home\}/$home}
+        pat=${pat//\{config_dir\}/"$d"}; pat=${pat//\{home\}/"$home"}
         if [ -f "$pat" ] && [ ! -L "$pat" ]; then installed="$installed; $name for $rt"; break; fi
       done <<EOF_V
 $(jq -r '.system.version_paths // [] | .[] | strings | select(test("\\.\\.") | not)' "$f" 2>/dev/null)
@@ -138,7 +141,9 @@ EOF_T
     fi
     printf 'tracker: %s%s (from %s)\n' "$name" "${path:+ $path}" "$sname"
   else
-    echo "tracker: cannot be read (config check names the fault)"
+    # The engine's own reason, for example a committed tracker this machine has not approved.
+    v=$( { (ho_tk_source_resolve >/dev/null) 2>&1 || true; } | head -n 1 | sed 's/^harness[a-z ]*: //' | tr -d '[:cntrl:]' | cut -c1-400) || v=""
+    printf 'tracker: not usable yet: %s\n' "${v:-the tracker settings cannot be read}"
   fi
   if [ -f "$trackers" ]; then
     for rt in $rts; do
@@ -147,7 +152,7 @@ EOF_T
       home=$(ho_rt_home "")
       while IFS="$(printf '\t')" read -r pat fmt; do
         [ -n "$pat" ] || continue
-        f=${pat//\{project\}/$proj}; f=${f//\{config_dir\}/$d}; f=${f//\{home\}/$home}
+        f=${pat//\{project\}/"$proj"}; f=${f//\{config_dir\}/"$d"}; f=${f//\{home\}/"$home"}
         while IFS= read -r n; do
           ho_detect_safe "$n" || continue
           hit=$(jq -r --arg n "$n" '[.trackers[] | select(.match as $m | $n | test($m; "i"))] | first // empty

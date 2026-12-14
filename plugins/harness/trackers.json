@@ -4,13 +4,13 @@
   "trackers": [
     {"name": "GitHub", "match": "github", "source": "github"},
     {"name": "Jira", "match": "jira|atlassian"},
-    {"name": "Linear", "match": "linear"},
+    {"name": "Linear", "match": "^linear|[-_]linear"},
     {"name": "ClickUp", "match": "clickup"},
     {"name": "Asana", "match": "asana"},
     {"name": "YouTrack", "match": "youtrack"},
     {"name": "GitLab", "match": "gitlab"},
     {"name": "Trello", "match": "trello"},
-    {"name": "Shortcut", "match": "shortcut"},
+    {"name": "Shortcut", "match": "^shortcut([-_]?(app|api|mcp))?$"},
     {"name": "Azure DevOps", "match": "azure.?devops"},
     {"name": "Plane", "match": "^plane"}
   ]

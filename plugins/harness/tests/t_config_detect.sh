@@ -79,3 +79,18 @@ rc=0; err=$(HO_FLOWS_DIR="$base/flows" "$h" flow check gsd 2>&1) || rc=$?
 assert_eq "H-175: a project sign outside the project is refused" 1 "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
 assert_contains "H-175: the refusal names project_signs" "$err" "system.project_signs must list paths inside the project"
 assert_exit "H-175: the shipped gsd flow with its project sign passes the flow check" 0 "$h" flow check gsd
+
+# ---- Review of home#261: a committed config cannot add lines; its tracker is shown -----------------
+printf '%s\n' '{"schemaVersion": 2, "flow": {"use": "basic\ntracker: github evil/x (from config)"}, "tickets": {"source": "github", "repo": "acme/other"}}' > "$proj/.harness/config.json"
+out=$("$h" config detect 2>&1)
+assert_eq "H-175: a committed value cannot add a line of its own" 0 "$(printf '%s\n' "$out" | grep -c 'evil/x' || true)"
+assert_contains "H-175: a value that is not a plain name is named as such" "$out" "flow (not a plain name)"
+assert_contains "H-176: the committed config line shows the tracker it sets" "$out" "tracker github acme/other"
+rm -f "$proj/.harness/local.json"
+out=$("$h" config detect 2>&1)
+assert_contains "H-176: an unapproved committed tracker is named with the engine's reason" "$out" "tracker: not usable yet: the committed config .harness/config.json sets the ticket tracker github acme/other, and this machine has not approved it"
+# A runtime profile kept only in the user folder is a runtime too.
+mkdir -p "$HO_USER_DIR/runtimes" "$base/rtbin"
+jq '.command = "myagent"' "$HO_PLUGIN_ROOT/runtimes/claude-code.json" > "$HO_USER_DIR/runtimes/my-agent.json"
+printf '#!/bin/sh\nexit 0\n' > "$base/rtbin/myagent"; chmod +x "$base/rtbin/myagent"
+assert_contains "H-175: a runtime profile from the user folder is detected" "$(PATH="$base/rtbin:$PATH" "$h" config detect 2>&1)" "my-agent"

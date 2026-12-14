@@ -138,11 +138,12 @@ Decided: design.md D85
 
 #### Scenario: Nothing is detected before the yes
 - **WHEN** the setup asks its first question
-- **THEN** it has read only this machine's selection and the committed configs, and no detection has run
+- **THEN** it has read only this machine's selection and the committed configs (with a selection, also the readiness check), and no detection has run
 
 #### Scenario: The person declines the detection
 - **WHEN** the person chooses the detailed setup without detection
-- **THEN** nothing is read, and each question offers the shipped default as its recommendation
+- **THEN** no detection runs, and each question offers the shipped default as its recommendation
+- **AND** the readiness check of the chosen plan still runs before the final save
 
 #### Scenario: The detection is read-only and runs no model
 - **WHEN** `harness config detect` runs
@@ -166,12 +167,13 @@ Decided: design.md D85
 
 #### Scenario: A clone of a project that uses the harness
 - **WHEN** a person runs the setup in a fresh clone that holds `.harness/config.json`
-- **THEN** the first question offers that config with its flow, requirements format, autonomy profile and push, PR and merge values, and the person's yes selects it
+- **THEN** the first question offers that config with its flow, requirements format, autonomy profile and push, PR and merge values, and the ticket tracker it sets, and the person's yes selects it
 - **AND** no other question is asked, and the setup ends with the readiness verdict
 
 #### Scenario: The person wants to set it up differently
 - **WHEN** the person chooses the quick or the detailed setup instead
 - **THEN** the setup goes on as H-175 says, and the committed config is still offered in the flow question of the detailed setup
+- **AND** a new config never overwrites a committed config file: it is written as a config named for its owner
 
 ### Requirement: H-153 A separate evaluation proves the setup flow before every release
 The plugin SHALL have an evaluation of the setup flow over a fixed set of machine states. It SHALL be built right after the beta release `1.0.0-beta.1`, and from then on it SHALL run before every release. For each state it SHALL check the number of questions, that nothing the machine shows is asked, that no default is wrong, and that nothing is installed or written without a yes.

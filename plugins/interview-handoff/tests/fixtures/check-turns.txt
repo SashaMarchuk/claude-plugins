@@ -1,0 +1,4 @@
+#1 00:00:01 Me voice: Keep comments optional.
+#2 00:00:02 Me handed: Keep comments optional
+#3 00:00:03 Me handed: Add a Maybe button.
+#4 00:00:04 Me voice: No tracking. Keep the comment field on the page.

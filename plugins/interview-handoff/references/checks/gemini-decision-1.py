@@ -4,7 +4,8 @@
   python3 gemini-decision-1.py <turns.txt> <record-file> [<record-file> ...]
 
 Asks one yes/no question per sentence the person said ("Me" lines of a turns file made
-by a filter under references/records/; the opening paste and handed copies are skipped):
+by a filter under references/records/; the opening paste is skipped, and a handed copy
+only when its words are already in the spoken lines):
 is this sentence carried by the written record (the analysis plus the texts of the tasks
 it filed)? The model writes no text; it returns a probability per question. A turn's
 score is its lowest sentence. Output, one line per turn, lowest first:
@@ -48,11 +49,18 @@ def key():
     return k
 
 
+def words(s):
+    return " ".join(re.findall(r"\w+", s.lower()))
+
+
 def sentences(turns_path):
+    lines = [m for m in (re.match(r"#(\d+) \S* Me ([a-z_]+): (.*)", l)
+                         for l in open(turns_path, encoding="utf-8")) if m]
+    spoken = words(" ".join(m.group(3) for m in lines if m.group(2) not in ("opening", "handed")))
     out = []
-    for line in open(turns_path, encoding="utf-8"):
-        m = re.match(r"#(\d+) \S* Me ([a-z_]+): (.*)", line)
-        if not m or m.group(2) in ("opening", "handed"):
+    for m in lines:
+        # a handed line is a copy of speech; it is checked only when its words are not spoken
+        if m.group(2) == "opening" or (m.group(2) == "handed" and words(m.group(3)) in spoken):
             continue
         # every sentence with a word in it: a short one ("No tracking.") can be a whole decision
         parts = [s.strip() for s in re.split(r"(?<=[.?!…])\s+", m.group(3))]

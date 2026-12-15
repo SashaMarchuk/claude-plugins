@@ -335,6 +335,15 @@ if [[ -f "$CHECKS/gemini-decision-1.py" ]] && command -v python3 >/dev/null 2>&1
   if [[ $rc -eq 3 && "$out" == *"nothing sent"* ]]; then pass "checks/gemini-decision-1.py: no key, nothing sent (IH-082)"
   else fail "checks/gemini-decision-1.py: IH-082" "without a key it exited $rc"; fi
 else fail "checks/gemini-decision-1.py" "missing, or python3 not installed"; fi
+# The check asks every sentence, short ones too, and a handed line only when its words were not spoken.
+if command -v python3 >/dev/null 2>&1 && [[ -f "$CHECKS/gemini-decision-1.py" ]]; then
+  got=$(python3 -I -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+print("|".join(s for _,_,s in g.sentences(sys.argv[2])))' "$CHECKS/gemini-decision-1.py" "$FIX/check-turns.txt" 2>&1)
+  if [[ "$got" == "Keep comments optional.|Add a Maybe button.|No tracking.|Keep the comment field on the page." ]]; then
+    pass "checks/gemini-decision-1.py: short sentences and unspoken handed words are asked"
+  else fail "checks/gemini-decision-1.py: sentences" "got: $got"; fi
+fi
 # IH-058: record formats and checks named only in their own files.
 HITS=$(grep -ril 'codex\|rollout\|gemini' "$PLUGIN_DIR/commands" "$PLUGIN_DIR/skills" 2>/dev/null || true)
 if [[ -z "$HITS" ]]; then pass "agnosticism: no record format or check named under commands/ or skills/"

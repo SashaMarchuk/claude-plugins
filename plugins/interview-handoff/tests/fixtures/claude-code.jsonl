@@ -5,3 +5,4 @@
 {"type":"user","uuid":"u3","sessionId":"s","isMeta":true,"timestamp":"2026-12-15T08:00:07.000Z","message":{"role":"user","content":"meta note"}}
 {"type":"user","uuid":"u4","sessionId":"s","timestamp":"2026-12-15T08:00:08.000Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}
 {"type":"user","uuid":"u5","sessionId":"s","timestamp":"2026-12-15T08:00:09.000Z","message":{"role":"user","content":[{"type":"text","text":"The swipe page"}]}}
+{"type":"user","uuid":"u6","sessionId":"s","isCompactSummary":true,"timestamp":"2026-12-15T08:00:10.000Z","message":{"role":"user","content":"This session is being continued. Summary: ..."}}

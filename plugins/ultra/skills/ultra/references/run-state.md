@@ -29,7 +29,7 @@ Only the parent writes `state.json`. Each worker writes only its own file; in se
 
 ```json
 {
-  "ultra": "2.0.1",
+  "ultra": "2.1.0",
   "request": "the request as given",
   "level": "medium",
   "debate": "auto",

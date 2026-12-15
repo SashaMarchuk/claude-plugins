@@ -1,5 +1,14 @@
 # /ultra changelog
 
+## 2.1.0 — saved flows and the ultra-flow skill (home#269)
+
+- **Saved flows.** Save a flow under a name and run it with `--flow=<name>`, such as `ultra --flow=security-review review this branch`. A saved flow has the same form as a level: modules in order, each with a count and fast or strong, plus debate `auto` or `off`. Module switches still win: a module switched off in the settings is removed from a saved flow too.
+- **New skill `ultra-flow`.** It lists, shows, creates and removes saved flows, such as "save an ultra flow called security-review with a devil's advocate first, then a council of 4". It never starts a run. Module switches and the fast model stay in the plain settings.
+- **Where flows live.** In the `flows` setting of the marketplace settings layers: `user` (yours, in every project, the default), `project` (the committed project file, shared through git) or `project-local`. Each flow is stored whole, so two layers never mix its fields.
+- **Names never clash.** A built-in level or module name (`high`, `council`, ...) is refused. A name that any layer already holds is refused too, and the answer names that layer. To change a flow, remove it and create it again.
+- An unknown `--flow` name stops the run and lists the valid modules and the saved flow names.
+- Checked live on 15.12.2026 in all five CLIs: Claude Code, Codex, OpenCode and Pi in the build runs (save a project flow, refuse `high`, refuse a name the project already holds, run the saved flow, list, show, remove), and Antigravity by the owner.
+
 ## 2.0.1 — run state fix (home#254)
 
 - A run is marked closed only when every step's status is `done`. The release smoke test found a run marked closed while one step still read `running`.

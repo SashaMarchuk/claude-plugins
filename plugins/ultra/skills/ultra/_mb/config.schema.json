@@ -29,6 +29,10 @@
           }
         }
       }
+    },
+    "flows": {
+      "description": "Saved flows by name, managed by the ultra-flow skill. Each name holds a one-element array: [{\"steps\": \"devil:1:strong,council:4:fast\", \"debate\": \"auto\"}].",
+      "type": "object"
     }
   }
 }

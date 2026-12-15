@@ -263,7 +263,7 @@ Multi-agent analysis and review: independent workers, blind validation, a devil'
 
 | Field | Value |
 |---|---|
-| Version | `2.0.1+mb.5cf7e70e` |
+| Version | `2.1.0+mb.e4c5a49c` |
 | Source | `./plugins/ultra` |
 | Category | development |
 | Keywords | - |
@@ -279,11 +279,13 @@ Multi-agent analysis and review: independent workers, blind validation, a devil'
 | Skill | Description |
 |---|---|
 | `ultra` | Multi-agent analysis and review. Independent workers investigate one question, blind validators and a devil's advocate test the result, debate starts only on real disagreement, and a closing check verifies the report at its sources. Ultra only analyses and never changes the project. Use only when a user or a calling skill names Ultra, such as "run ultra on this plan" or "ultra --high review this design"; never start it on a loosely matching request. |
+| `ultra-flow` | Manage Ultra's saved flows. A saved flow is a named order of Ultra modules, with counts and model levels, that `ultra --flow=<name>` runs. This skill lists, shows, creates and removes them. Use when someone asks to save, list, show or delete an Ultra flow, such as "save an ultra flow called security-review with a devil's advocate first, then a council of 4". Not for running Ultra and not for other Ultra settings. |
 
 ### Default settings
 
 ```json
 {
+  "flows": {},
   "models": {
     "fast": {}
   },

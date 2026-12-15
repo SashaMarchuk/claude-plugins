@@ -163,6 +163,18 @@ out=$(tick)
 assert_contains "D141: more review threads than one read holds the merge (PR #224 review)" "$(facts)" "unknown: the PR reviews cannot be read"
 assert_eq "D141: no merge with threads left unread" 0 "$(merges)"
 setpr 'del(.threadCount)'
+# A history PR with more reviews than one read returns: an unread one could be a bot's.
+echo '[{"number": 0, "reviews": {"totalCount": 101, "nodes": []}, "reactions": {"nodes": []}}]' > "$HO_FAKE_GH_DIR/history.json"
+out=$(tick)
+assert_contains "D153: a history read cut short holds the merge (PR #224 review)" "$(facts)" "unknown: the PR reviews cannot be read"
+echo "$bot_hist" > "$HO_FAKE_GH_DIR/history.json"
+# A change request stays open after a later comment-only review of the bot.
+setpr --arg sha "$sha" '.reviewNodes += [{author: {__typename: "Bot", login: "review-bot"}, state: "CHANGES_REQUESTED", commit: {oid: $sha}},
+  {author: {__typename: "Bot", login: "review-bot"}, state: "COMMENTED", commit: {oid: $sha}}]'
+out=$(tick)
+assert_contains "D141: a change request is not undone by a later comment (PR #224 review)" "$(facts)" "findings: unresolved review findings from review-bot"
+assert_eq "D141: no merge while changes are requested" 0 "$(merges)"
+setpr --arg sha "$sha" '.reviewNodes += [{author: {__typename: "Bot", login: "review-bot"}, state: "APPROVED", commit: {oid: $sha}}]'
 # The thread is resolved: the bot's review on the head is clean, and the PR merges.
 setpr '.threadNodes[0].isResolved = true'
 out=$(tick)

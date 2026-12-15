@@ -1472,12 +1472,14 @@ ho_orch_facts() {
   printf '%s\n' "$out"
 }
 
-# The review-bot wait (D141, D153 of home; claude-plugins#196). A code-review bot (any vendor)
+# The review-bot wait (D141, D153 of home; plugin issue #196). A code-review bot (any vendor)
 # is an account of type Bot that left a PR review or a reaction on one of the repository's last
 # 20 other PRs (its history), or on this PR. Only GitHub's own objects are read, never a bot's
 # text: a bot is done with the head when it left a review on the head commit, or a thumbs-up on
 # the PR after the head was pushed or the PR marked ready. It has findings while a review thread
-# it opened is unresolved, or while its review on the head requests changes. With no history at
+# it opened is unresolved, or while its latest approving, change-requesting or dismissed review
+# requests changes (a comment-only review after it changes nothing). A list longer than one read
+# returns is unknown, since an unread item could be a bot or a finding. With no history at
 # all (a new repository), the merge waits HO_ORCH_REVIEW_FIRST seconds, about the time such a bot
 # takes to show it started (a reaction or a review); a bot that shows up is then waited for.
 # A bot that gives no result is never merged past (D141): after HO_ORCH_REVIEW_OWNER seconds one
@@ -1491,8 +1493,8 @@ HO_ORCH_REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) { reposit
     reactions(last: 100) { nodes { content createdAt user { login } } }
     reviewThreads(last: 100) { totalCount nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } }
   pullRequests(last: 21) { nodes { number
-    reviews(last: 50) { nodes { author { __typename login } } }
-    reactions(last: 50) { nodes { user { login } } } } } } }'
+    reviews(first: 100) { totalCount nodes { author { __typename login } } }
+    reactions(first: 100) { totalCount nodes { user { login } } } } } } }'
 
 # ho_orch_review <lane> <pr> <sha>: the review facts as one JSON object: review (none, clean,
 # waiting, findings or unknown), review_why, and review_overdue (true once a bot has kept the
@@ -1518,6 +1520,9 @@ ho_orch_review() {
     | if $p == null or ($r.pullRequests.nodes | type) != "array" then error("unreadable") else . end
     # More threads than one page holds: an unread one could be a finding, so it is not clean.
     | if ($p.reviewThreads.totalCount // 0) > ($p.reviewThreads.nodes | length) then error("too many threads") else . end
+    # The same for a history PR: an unread review or reaction could be from a bot (PR #224 review).
+    | if any($r.pullRequests.nodes[]; ((.reviews.totalCount // 0) > (.reviews.nodes | length))
+        or ((.reactions.totalCount // 0) > (.reactions.nodes | length))) then error("history cut") else . end
     | [$r.pullRequests.nodes[] | select(.number != $n)] as $hist
     | (([$hist[] | rbots, xbots] | add // []) + ($p | rbots + xbots) | unique) as $bots
     | (($now | fromdateiso8601) - ($since | fromdateiso8601)) as $age
@@ -1525,7 +1530,8 @@ ho_orch_review() {
         done: (any($p.reviews.nodes[]; ((.author.login? // "") | bot) == $b and .commit.oid? == $sha and .state != "PENDING" and .state != "DISMISSED")
                or any($p.reactions.nodes[]; .content == "THUMBS_UP" and ((.user.login? // "") | bot) == $b and .createdAt >= $since)),
         findings: (any($p.reviewThreads.nodes[]; (.isResolved | not) and ((.comments.nodes[0].author.login? // "") | bot) == $b)
-                   or ([$p.reviews.nodes[] | select(((.author.login? // "") | bot) == $b and .commit.oid? == $sha and .state != "PENDING")] | last | .state? == "CHANGES_REQUESTED"))}] as $s
+                   or ([$p.reviews.nodes[] | select(((.author.login? // "") | bot) == $b and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
+                       | last | .state? == "CHANGES_REQUESTED"))}] as $s
     | if ($bots | length) == 0 then
         (if ($hist | length) > 0 then {review: "none", review_why: "no review bot in the history of this repository"}
          elif $age < $first then {review: "waiting", review_why: "a new repository with no history: the merge waits \($first) s for a review bot to show"}

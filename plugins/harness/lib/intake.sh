@@ -1530,7 +1530,9 @@ ho_in_held() {
     rc=0; st=$(ho_in_state_of "$d") || rc=$?
     case $rc in
       0) [ "$st" = done ] || wait="$wait $d" ;;
-      66) why="it depends on #$d, which does not exist"; break ;;
+      # An adapter reports every failed read as a missing ticket, so there it only holds.
+      66) if ho_tk_ad; then echo "held $id ticket #$d cannot be read"; return 0; fi
+          why="it depends on #$d, which does not exist"; break ;;
       *) echo "held $id ticket #$d cannot be read"; return 0 ;;
     esac
   done

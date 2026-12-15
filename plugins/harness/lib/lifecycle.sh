@@ -166,7 +166,7 @@ ho_life_run_unlisted() {
     [ -z "$t" ] || ho_life_has "$t" "$1" || active="$active $t"
   done
   [ -n "$active" ] || return 0
-  done=$(ho_life_ids done 2>/dev/null) || return 1
+  done=$(ho_life_ids done 2>/dev/null) || done=""
   for t in $active; do ho_life_has "$t" "$done" || printf '%s\n' "$t"; done
 }
 

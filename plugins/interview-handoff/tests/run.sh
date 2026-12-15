@@ -307,10 +307,11 @@ elif grep -q "its notes, not the person's words" "$SKILL" && grep -q 'never inst
 else fail "SKILL: IH-078" "record-first rule missing"; fi
 # IH-079: filters exist and produce the person's turns verbatim (fixtures cover every kind).
 if command -v jq >/dev/null 2>&1; then
-  for f in codex-rollout claude-code; do
-    if [[ -f "$RECORDS/$f.jq" ]] && diff <(jq -n -r -f "$RECORDS/$f.jq" "$FIX/$f.jsonl" 2>&1) "$FIX/$f.expected" >/dev/null; then
-      pass "records/$f.jq: fixture turns verbatim (IH-079)"
-    else fail "records/$f.jq: IH-079" "output differs from tests/fixtures/$f.expected"; fi
+  for f in codex-rollout codex-text claude-code; do
+    rec=${f/codex-text/codex-rollout}
+    if [[ -f "$RECORDS/$rec.jq" ]] && diff <(jq -n -r -f "$RECORDS/$rec.jq" "$FIX/$f.jsonl" 2>&1) "$FIX/$f.expected" >/dev/null; then
+      pass "records/$rec.jq: fixture $f turns verbatim (IH-079)"
+    else fail "records/$rec.jq: IH-079" "output differs from tests/fixtures/$f.expected"; fi
   done
 else pass "records filters: jq not installed, fixture check skipped"; fi
 if grep -q 'turns file' "$SKILL" && grep -q 'references/records/' "$SKILL"; then

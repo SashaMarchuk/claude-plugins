@@ -54,9 +54,9 @@ def sentences(turns_path):
         m = re.match(r"#(\d+) \S* Me ([a-z_]+): (.*)", line)
         if not m or m.group(2) in ("opening", "handed"):
             continue
+        # every sentence with a word in it: a short one ("No tracking.") can be a whole decision
         parts = [s.strip() for s in re.split(r"(?<=[.?!…])\s+", m.group(3))]
-        kept = [s for s in parts if len(re.findall(r"\w+", s)) >= 4] or [m.group(3).strip()]
-        out += [(m.group(1), i, s) for i, s in enumerate(kept)]
+        out += [(m.group(1), i, s) for i, s in enumerate(p for p in parts if re.search(r"\w", p))]
     return out
 
 

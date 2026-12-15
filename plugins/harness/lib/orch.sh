@@ -1477,8 +1477,8 @@ ho_orch_facts() {
 # 20 other PRs (its history), or on this PR. Only GitHub's own objects are read, never a bot's
 # text: a bot is done with the head when it left a review on the head commit, or a thumbs-up on
 # the PR after the head was pushed or the PR marked ready. It has findings while a review thread
-# it opened is unresolved, or while its latest approving, change-requesting or dismissed review
-# requests changes (a comment-only review after it changes nothing). A list longer than one read
+# it opened is unresolved, or while its latest approving, change-requesting or dismissed review,
+# overall or on the head, requests changes (a comment-only review after it changes nothing). A list longer than one read
 # returns is unknown, since an unread item could be a bot or a finding. With no history at
 # all (a new repository), the merge waits HO_ORCH_REVIEW_FIRST seconds, about the time such a bot
 # takes to show it started (a reaction or a review); a bot that shows up is then waited for.
@@ -1522,9 +1522,9 @@ ho_orch_review() {
     # or a bot, so it is not clean (PR #224 review).
     | if any($p.reviewThreads, $p.reviews, $p.reactions; (.totalCount // 0) > (.nodes | length)) then error("too many items") else . end
     # The same for a history PR: an unread review or reaction could be from a bot (PR #224 review).
-    | if any($r.pullRequests.nodes[]; ((.reviews.totalCount // 0) > (.reviews.nodes | length))
+    | ([$r.pullRequests.nodes[] | select(.number != $n)] | .[-20:]) as $hist
+    | if any($hist[]; ((.reviews.totalCount // 0) > (.reviews.nodes | length))
         or ((.reactions.totalCount // 0) > (.reactions.nodes | length))) then error("history cut") else . end
-    | [$r.pullRequests.nodes[] | select(.number != $n)] as $hist
     | ([$p.reviewThreads.nodes[] | .comments.nodes[0].author? // {} | select(.__typename? == "Bot") | .login | bot]) as $tbots
     | (([$hist[] | rbots, xbots] | add // []) + ($p | rbots + xbots) + $tbots | unique) as $bots
     | (($now | fromdateiso8601) - ($since | fromdateiso8601)) as $age
@@ -1533,7 +1533,7 @@ ho_orch_review() {
                or any($p.reactions.nodes[]; .content == "THUMBS_UP" and ((.user.login? // "") | bot) == $b and .createdAt >= $since)),
         findings: (any($p.reviewThreads.nodes[]; (.isResolved | not) and ((.comments.nodes[0].author.login? // "") | bot) == $b)
                    or ([$p.reviews.nodes[] | select(((.author.login? // "") | bot) == $b and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
-                       | last | .state? == "CHANGES_REQUESTED"))}] as $s
+                       | (last | .state? == "CHANGES_REQUESTED") or (map(select(.commit.oid? == $sha)) | last | .state? == "CHANGES_REQUESTED")))}] as $s
     | if ($bots | length) == 0 then
         (if ($hist | length) > 0 then {review: "none", review_why: "no review bot in the history of this repository"}
          elif $age < $first then {review: "waiting", review_why: "a new repository with no history: the merge waits \($first) s for a review bot to show"}

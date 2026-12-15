@@ -176,6 +176,17 @@ assert_contains "D141: a bot known only by its open thread holds the merge (PR #
 setpr '.reviewNodes = .keepReviews | .reactionNodes = .keepReactions | del(.keepReviews, .keepReactions) | .threadNodes[0].isResolved = true'
 mv "$base/hist.keep" "$HO_FAKE_GH_DIR/history.json"
 assert_eq "D141: no merge so far" 0 "$(merges)"
+# The history is the 20 newest other PRs: a bot seen only on an older one is not waited for.
+jq -n '[{number: 0, reviews: {nodes: [{author: {__typename: "Bot", login: "old-bot"}}]}, reactions: {nodes: []}}]
+  + [range(1; 21) | {number: (100 + .), reviews: {nodes: []}, reactions: {nodes: []}}]' > "$HO_FAKE_GH_DIR/history.json"
+# (CI is held pending meanwhile, so the PR cannot merge in this step.)
+setpr '.keep = .reviewNodes | .keepX = .reactionNodes | .keepT = .threadNodes | .reviewNodes = [] | .reactionNodes = [] | .threadNodes = []
+  | .statusCheckRollup = [{name: "ci", status: "IN_PROGRESS", conclusion: ""}]'
+out=$(tick)
+assert_eq "H-145: a bot only on a PR older than the 20 newest is not waited for (PR #224 review)" "none" "$(jq -r .review "$run/orch/$t/facts.json")"
+setpr '.reviewNodes = .keep | .reactionNodes = .keepX | .threadNodes = .keepT | del(.keep, .keepX, .keepT)
+  | .statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]'
+echo "$bot_hist" > "$HO_FAKE_GH_DIR/history.json"
 # A history PR with more reviews than one read returns: an unread one could be a bot's.
 echo '[{"number": 0, "reviews": {"totalCount": 101, "nodes": []}, "reactions": {"nodes": []}}]' > "$HO_FAKE_GH_DIR/history.json"
 out=$(tick)
@@ -187,6 +198,10 @@ setpr --arg sha "$sha" '.reviewNodes += [{author: {__typename: "Bot", login: "re
 out=$(tick)
 assert_contains "D141: a change request is not undone by a later comment (PR #224 review)" "$(facts)" "findings: unresolved review findings from review-bot"
 assert_eq "D141: no merge while changes are requested" 0 "$(merges)"
+# A later approval of an older commit does not clear a change request on the head.
+setpr '.reviewNodes += [{author: {__typename: "Bot", login: "review-bot"}, state: "APPROVED", commit: {oid: "1111111111111111111111111111111111111111"}}]'
+out=$(tick)
+assert_contains "D141: an approval of an older commit leaves the head's change request (PR #224 review)" "$(facts)" "findings: unresolved review findings from review-bot"
 setpr --arg sha "$sha" '.reviewNodes += [{author: {__typename: "Bot", login: "review-bot"}, state: "APPROVED", commit: {oid: $sha}}]'
 # The thread is resolved: the bot's review on the head is clean, and the PR merges.
 setpr '.threadNodes[0].isResolved = true'

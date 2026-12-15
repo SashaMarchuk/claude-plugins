@@ -160,7 +160,8 @@ if [ "${1:-}" = api ]; then
         hf="$dir/history.json"
         [ -f "$hf" ] || hf=<(echo '[{"number": 0, "reviews": {"nodes": []}, "reactions": {"nodes": []}}]')
         jq -c --slurpfile h "$hf" '{data: {repository: {
-            pullRequest: {reviews: {nodes: (.reviewNodes // [])}, reactions: {nodes: (.reactionNodes // [])},
+            pullRequest: {reviews: {totalCount: (.reviewCount // (.reviewNodes // [] | length)), nodes: (.reviewNodes // [])},
+                          reactions: {nodes: (.reactionNodes // [])},
                           reviewThreads: {totalCount: (.threadCount // (.threadNodes // [] | length)), nodes: (.threadNodes // [])}},
             pullRequests: {nodes: $h[0]}}}}' "$dir/prs/$gpr.json"
         exit 0

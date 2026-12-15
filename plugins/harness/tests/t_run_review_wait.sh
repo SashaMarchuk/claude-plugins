@@ -163,6 +163,19 @@ out=$(tick)
 assert_contains "D141: more review threads than one read holds the merge (PR #224 review)" "$(facts)" "unknown: the PR reviews cannot be read"
 assert_eq "D141: no merge with threads left unread" 0 "$(merges)"
 setpr 'del(.threadCount)'
+# The same for the PR's own reviews: later reviews of people must not push a bot's out of the read.
+setpr '.reviewCount = 101'
+out=$(tick)
+assert_contains "D141: more PR reviews than one read holds the merge (PR #224 review)" "$(facts)" "unknown: the PR reviews cannot be read"
+setpr 'del(.reviewCount)'
+# A bot seen only through its open thread is still waited for, with no history and no review.
+cp "$HO_FAKE_GH_DIR/history.json" "$base/hist.keep"; echo '[{"number": 0, "reviews": {"nodes": []}, "reactions": {"nodes": []}}]' > "$HO_FAKE_GH_DIR/history.json"
+setpr '.reviewNodes as $r | .keepReviews = $r | .keepReactions = .reactionNodes | .reviewNodes = [] | .reactionNodes = [] | .threadNodes[0].isResolved = false'
+out=$(tick)
+assert_contains "D141: a bot known only by its open thread holds the merge (PR #224 review)" "$(facts)" "findings: unresolved review findings from review-bot"
+setpr '.reviewNodes = .keepReviews | .reactionNodes = .keepReactions | del(.keepReviews, .keepReactions) | .threadNodes[0].isResolved = true'
+mv "$base/hist.keep" "$HO_FAKE_GH_DIR/history.json"
+assert_eq "D141: no merge so far" 0 "$(merges)"
 # A history PR with more reviews than one read returns: an unread one could be a bot's.
 echo '[{"number": 0, "reviews": {"totalCount": 101, "nodes": []}, "reactions": {"nodes": []}}]' > "$HO_FAKE_GH_DIR/history.json"
 out=$(tick)

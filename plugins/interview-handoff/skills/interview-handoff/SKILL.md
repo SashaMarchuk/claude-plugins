@@ -162,7 +162,7 @@ Keep the resource in its own order. Do not reorder by timestamp: in a compressed
 
 ### 4. Analyse
 
-Follow `<plugin-root>/references/analysis.md`. In short: match each answer to its question, classify it, catch what was decided outside any question, follow the closures that cascade to other questions, respect a later statement over an earlier one, and flag anything that contradicts what was already recorded. **Account for every turn of the person** in the turns ledger, and carry each request's own words into wherever it is filed. When `check.coverage` is set, run that check over the turns file and the written record before you finish, and re-read every turn it flags.
+Follow `<plugin-root>/references/analysis.md`. In short: match each answer to its question, classify it, catch what was decided outside any question, follow the closures that cascade to other questions, respect a later statement over an earlier one, and flag anything that contradicts what was already recorded. **Account for every turn of the person** in the turns ledger, and carry each request's own words into wherever it is filed. When `check.match` is set, run it before the ledger: its turn-to-item guesses are a draft you check. When `check.coverage` is set, run it over the turns file and the written record before you finish, and re-read every turn it flags. Both are optional; without them you do the same work by reading.
 
 Ask once per resource whether everything in it can be taken as source of truth or needs further confirmation. Record that answer with the analysis and keep it there permanently. A resource marked as needing confirmation cannot settle a question, only narrow it.
 

@@ -98,11 +98,9 @@ label alice "$t8" ready
 out=$(tick --max 0)
 assert_contains "F23: more than 20 ids block the ticket" "$out" "blocked $t8 its Depends on lines name more than 20 tickets"
 
-# A tracker that cannot read the dependency holds the ticket for this tick (fail closed).
-t6=$(ticket "Unreadable" "" "$(body "Depends on: #$dep")")
+# A dependency the tracker cannot read holds the ticket for this tick (fail closed).
+t6=$(ticket "Unreadable" "" "$(body "Depends on: #$blocker")")
 label alice "$t6" ready
-out=$(HO_FAKE_GH_FAIL="issue view" tick --max 1 2>/dev/null || true)
-case $out in
-  *"start $t6"*) bad "F23: a dependency that cannot be read never lets the ticket start" "$out" ;;
-  *) ok "F23: a dependency that cannot be read never lets the ticket start" ;;
-esac
+out=$(HO_FAKE_GH_FAIL_ISSUE=$blocker tick --max 1)
+assert_contains "F23: a dependency that cannot be read holds the ticket" "$out" "held $t6 ticket #$blocker cannot be read"
+assert_eq "F23: and the ticket stays ready, unclaimed" '["harness:ready"]' "$(labels "$t6")"

@@ -1472,7 +1472,7 @@ ho_in_tick() {
   return 0
 }
 
-# Dependencies (F23 of home#253, claude-plugins#194). A line "Depends on: #N" in a ticket's
+# Dependencies (F23 of home#253, issue #194). A line "Depends on: #N" in a ticket's
 # description (several: "Depends on: #N, #M"; the # is optional, and any other text on the line
 # makes it no dependency line) holds the ready ticket, unclaimed and with no worker slot, until
 # every ticket it names is done. One line of text, so every tracker carries it. Done is the
@@ -1507,16 +1507,17 @@ ho_in_state_of() {
 }
 
 # ho_in_held <id>: 0 when the ready ticket must not be picked up now (one output line: "held
-# <id> ..." or "blocked <id> ..."); 1 when it may be. A ticket that cannot be read is held for
-# this tick (fail closed); its pickup on a later tick reads it again.
+# <id> ..." or "blocked <id> ..."); 1 when it may be. A dependency that cannot be read holds the
+# ticket for this tick (fail closed).
 ho_in_held() {
   local id=$1 deps rc=0 d st wait="" why="" hf old
   hf=$(ho_in_held_file "$id")
   deps=$(ho_in_deps "$id") || rc=$?
   case $rc in
     0) ;;
-    66) rm -f "$hf"; return 1 ;;
-    *) echo "held $id the ticket cannot be read"; return 0 ;;
+    # A ticket that cannot be read is left to its pickup, which reads it again and records the
+    # failure (D37-INTAKE-9).
+    *) return 1 ;;
   esac
   [ -n "$deps" ] || { rm -f "$hf"; return 1; }
   # shellcheck disable=SC2086 # one id per word

@@ -41,11 +41,11 @@ The plugin SHALL ask where to take the short context from, even when the project
 - **THEN** the plugin asks where to take it from
 
 ### Requirement: IH-014 Answers file off by default
-The answers file SHALL be off by default and enabled only through configuration confirmed with the user; when it is on, it SHALL be the file the interviewer writes into and therefore the resource `collect` reads.
+The answers file SHALL be off by default and enabled only through configuration confirmed with the user; when it is on, it SHALL be the file the interviewer writes into, and `collect` SHALL read it together with the session record, never instead of it (IH-078).
 
 #### Scenario: Answers file on
 - **WHEN** the answers file is enabled
-- **THEN** the interviewer writes into it and `collect` reads it as the resource
+- **THEN** the interviewer writes into it and `collect` reads it together with the session record
 
 ### Requirement: IH-017 Topic is the folder name
 The topic given at `run` SHALL be the folder name; when no topic is given, the plugin SHALL propose one from the first grilling round for the user to confirm, and `collect` with no topic SHALL take the most recent active handoff.

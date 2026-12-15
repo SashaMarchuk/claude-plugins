@@ -232,7 +232,7 @@ if grep -q '"requirements"' "$CONFIG_REF" && grep -q '^| `requirements.format` |
   pass "config.md: requirements.format documented and in the deferred table (IH-047)"
 else fail "config.md: requirements.format" "key not documented or not enumerable"; fi
 
-if grep -q 'Ten more settings exist' "$CONFIG_REF" && grep -q "requirements format" "$CONFIG_REF"; then
+if grep -q 'Eleven more settings exist' "$CONFIG_REF" && grep -q "requirements format" "$CONFIG_REF"; then
   pass "config.md: wizard close enumerates the new setting"
 else fail "config.md: wizard close" "closing line does not list requirements format"; fi
 
@@ -330,25 +330,35 @@ else fail "analysis: IH-081" "requests rule missing"; fi
 if grep -q '"coverage": null' "$CONFIG_REF" && grep -q '^| `check.coverage` | off |' "$CONFIG_REF"; then
   pass "config.md: check.coverage off by default and never asked (IH-082)"
 else fail "config.md: IH-082" "check.coverage not documented as off"; fi
-if [[ -f "$CHECKS/gemini-decision-1.py" ]] && command -v python3 >/dev/null 2>&1; then
-  out=$(GEMINI_API_KEY= GEMINI_API_KEY_FILE= python3 -I "$CHECKS/gemini-decision-1.py" "$FIX/codex-rollout.expected" "$FIX/codex-rollout.expected" 2>&1); rc=$?
-  if [[ $rc -eq 3 && "$out" == *"nothing sent"* ]]; then pass "checks/gemini-decision-1.py: no key, nothing sent (IH-082)"
-  else fail "checks/gemini-decision-1.py: IH-082" "without a key it exited $rc"; fi
-else fail "checks/gemini-decision-1.py" "missing, or python3 not installed"; fi
-# The check asks every sentence, short ones too, and a handed line only when its words were not spoken.
-if command -v python3 >/dev/null 2>&1 && [[ -f "$CHECKS/gemini-decision-1.py" ]]; then
-  got=$(python3 -I -c 'import importlib.util,sys
+# IH-082/IH-083: helpers are optional, follow one contract, and send nothing without a key.
+if command -v python3 >/dev/null 2>&1; then
+  for h in gemini-decision-1 typesafe-jev; do
+    for mode in match coverage; do
+      out=$(env -u GEMINI_API_KEY -u GEMINI_API_KEY_FILE -u TYPESAFE_API_KEY -u TYPESAFE_API_KEY_FILE \
+        python3 -I -B "$CHECKS/$h.py" $mode "$FIX/check-turns.txt" "$FIX/check-turns.txt" 2>&1); rc=$?
+      if [[ $rc -eq 3 && "$out" == *"nothing sent"* ]]; then pass "checks/$h.py $mode: no key, nothing sent (IH-082, IH-083)"
+      else fail "checks/$h.py $mode" "without a key it exited $rc"; fi
+    done
+  done
+  got=$(python3 -I -B -c 'import importlib.util,sys
 sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
-print("|".join(s for _,_,s in g.sentences(sys.argv[2])))' "$CHECKS/gemini-decision-1.py" "$FIX/check-turns.txt" 2>&1)
+print("|".join(s for _,_,s in g.sentences(sys.argv[2])))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
   if [[ "$got" == "Keep comments optional.|Add a Maybe button.|No tracking.|Keep the comment field on the page." ]]; then
-    pass "checks/gemini-decision-1.py: short sentences and unspoken handed words are asked"
-  else fail "checks/gemini-decision-1.py: sentences" "got: $got"; fi
-fi
+    pass "checks/decision_api.py: short sentences and unspoken handed words are asked"
+  else fail "checks/decision_api.py: sentences" "got: $got"; fi
+else fail "checks" "python3 not installed"; fi
+HITS=$(grep -il 'gemini\|typesafe\|jev\|google' "$CHECKS/decision_api.py" 2>/dev/null || true)
+if [[ -z "$HITS" ]]; then pass "checks/decision_api.py: names no provider (IH-083)"
+else fail "checks/decision_api.py: IH-083" "a provider is named in the shared code"; fi
+if grep -q '<helper> match    <turns.txt> <items.tsv>' "$CHECKS/README.md" && grep -q 'the plugin works fully without them' "$CHECKS/README.md" \
+   && grep -q '"match": null' "$CONFIG_REF" && grep -q '^| `check.match` | off |' "$CONFIG_REF" && grep -q 'Treat every pre-filled row as a draft' "$ANALYSIS_REF"; then
+  pass "checks/README.md + config + analysis: match is optional, off, and follows the contract (IH-083)"
+else fail "match: IH-083" "contract, default or analysis rule missing"; fi
 # IH-058: record formats and checks named only in their own files.
 HITS=$(grep -ril 'codex\|rollout\|gemini' "$PLUGIN_DIR/commands" "$PLUGIN_DIR/skills" 2>/dev/null || true)
 if [[ -z "$HITS" ]]; then pass "agnosticism: no record format or check named under commands/ or skills/"
 else fail "agnosticism: record/check name leaked" "$HITS"; fi
-for id in 078 079 080 081 082; do
+for id in 078 079 080 081 082 083; do
   if req_grep "^### Requirement: IH-$id "; then pass "OpenSpec: IH-$id recorded"
   else fail "OpenSpec: IH-$id" "requirement not written down in specs or an active change"; fi
 done

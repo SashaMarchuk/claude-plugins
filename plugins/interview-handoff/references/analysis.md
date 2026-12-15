@@ -58,6 +58,7 @@ The interviewer's notes and the analysis are both summaries, and a summary drops
 - One row per `Me` line, by its id: what it is (an answer to item N, a request outside the list, a decision, a fact, a question to the interviewer, filler) and where it goes. Consecutive ids of one thought share a row (`#93-#103`). A long turn that holds several requests gets one row per request.
 - Skip the `opening` line, which is the pasted package. A `handed` line is a copy of speech: it gets a row only when its words are not in any `voice` line.
 - A question the person asked that the interviewer did not answer is a row of its own, and it goes into the next round.
+- **A draft from a decision API, when set.** With `check.match` set, run it first (contract in `<plugin-root>/references/checks/README.md`): it pre-fills the item of each turn. Treat every pre-filled row as a draft. Check it against the turn, and match by hand every row under `check.threshold` and every `off`. Without it, match every row yourself. The result is the same, only the work differs.
 - **Count, then write.** Every `Me` id in the turns file appears in the ledger. State it in the analysis: "Turns of the person: N; accounted for: N." Fix a gap before the analysis is written.
 
 ## The request travels with its words
@@ -76,7 +77,7 @@ A request the person wanted done now that has not started is said to them at the
 
 ## An optional second reader
 
-When `check.coverage` names a check under `<plugin-root>/references/checks/`, run it after the ledger, over the turns file and the written record: the analysis without its ledger (the ledger quotes every turn, so it would pass everything) plus the texts of the tasks filed. It scores each turn: how likely everything in it is carried. Re-read every turn under `check.threshold` (default 0.7) against the record, and either add what is missing or note why it is carried. The check only points. It never marks anything carried by itself, and nothing is sent anywhere unless the person set it up. Off by default.
+When `check.coverage` names a helper under `<plugin-root>/references/checks/` (or the person's own command that follows the contract there), run it after the ledger, over the turns file and the written record: the analysis without its ledger (the ledger quotes every turn, so it would pass everything) plus the texts of the tasks filed. It scores each turn: how likely everything in it is carried. Re-read every turn under `check.threshold` (default 0.7) against the record, and either add what is missing or note why it is carried. The check only points. It never marks anything carried by itself, and nothing is sent anywhere unless the person set it up. Off by default.
 
 ## Closures that cascade
 

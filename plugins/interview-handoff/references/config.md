@@ -108,13 +108,18 @@ Everything else. None of it means anything outside this plugin.
   "requirements": {
     "format": "none",
     "custom": null
+  },
+
+  "check": {
+    "coverage": null,
+    "threshold": 0.7
   }
 }
 ```
 
 **`output.path`** is where packages and analyses land. There is no forced default. On first run the person is asked, and `docs/handoff/{topic}` is offered as the recommendation.
 
-**`package.answersFile`** adds a file for the interviewer to write into. Off by default, and confirmed with the person before it is added. When it is on, that file becomes the resource `collect` reads.
+**`package.answersFile`** adds a file for the interviewer to write into. Off by default, and confirmed with the person before it is added. When it is on, `collect` reads it together with the session record, never instead of it.
 
 **`questions.style`** is `live` by default: the package carries open items and the interviewer words each question during the session, following the method it was pointed at. Set it to `written` to have the plugin write finished question text instead, which is more rigid but survives an interviewer that cannot follow a method.
 
@@ -134,6 +139,8 @@ Everything else. None of it means anything outside this plugin.
 - **`custom`**: `requirements.custom` holds the person's own instruction, in their words, for what `collect` should do with confirmed decisions. It is followed with the same guards as a template.
 
 When the chosen template is not in the current project, ask explicitly before using it there, naming the format: "This project has no <format>. Use it here?". On a no, write the analysis only and record the no for that project, so it is not asked again. Autopilot never answers this question: whether a project adopts a format is not a setting. Which change a topic writes into is not config either: it lives in the context document.
+
+**`check.coverage`** is off (null) by default. Set it to the name of a file under `references/checks/` to have `collect` ask an outside model which of the person's turns the written record may have missed. That file says what it needs (usually a key in an environment variable) and where the data goes. It is never asked about: turning it on sends the interview to someone else, so only the person sets it, through config mode. **`check.threshold`** is the score under which a turn is re-read, 0.7 by default.
 
 ## Running with nothing configured
 
@@ -185,7 +192,7 @@ Open with this:
 
 **Close** by naming every value actually written and the exact file each landed in. Name only what was written: answering Q2 with the recommendation means the language is left to detection, nothing is stored for it, and only one file is created. Do not describe a write that did not happen. Then:
 
-> Nine more settings exist: the interview method, where finished session records are found, an answers file for your interviewer, the classification labels, automatic compression, where the context document starts from, whether the interviewer words the questions live or I write them out, who prepares the recommendation on each item, and whether confirmed decisions are also carried into your project's requirements format, such as a spec folder. Each keeps its default until the first moment it matters, and I will ask then. To change any one of them at any time, run the config command and name the setting in your own words.
+> Ten more settings exist: the interview method, where finished session records are found, an answers file for your interviewer, the classification labels, automatic compression, where the context document starts from, whether the interviewer words the questions live or I write them out, who prepares the recommendation on each item, whether confirmed decisions are also carried into your project's requirements format, such as a spec folder, and an optional check by an outside model that what you said was all carried. Each keeps its default until the first moment it matters, and I will ask then; the outside check is never asked about, only set by you. To change any one of them at any time, run the config command and name the setting in your own words.
 
 ### Autopilot
 
@@ -216,6 +223,7 @@ Never asked by the first run. This order is also their re-run order.
 | `questions.style` | `live` | Never asked proactively: the default is the recommended path. Offered when the person says the questions did not suit them, or when their interviewer turns out not to follow a method. Shown and re-asked on a config re-run, like every other stored value. |
 | `questions.recommendedBy` | `plugin` | Never asked proactively. Offered when the person says the recommendations are off, or wants the interviewer to form them live. Shown and re-asked on a config re-run. |
 | `requirements.format` | `none` | Never asked proactively, and never detected. Offered only when the person asks for decisions to go into their requirements, or names a format. Then: a template from `references/formats/` or `custom` with their own instruction. Autopilot never turns it on. |
+| `check.coverage` | off | Never asked, never offered: turning it on sends the interview to an outside model. Set only by the person in config mode, naming a file under `references/checks/`. `check.threshold` (0.7) is shown with it. |
 
 ### Re-run
 

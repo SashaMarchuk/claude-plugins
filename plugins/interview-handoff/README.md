@@ -36,6 +36,10 @@ Whatever holds the result of an interview. A session record, a file the intervie
 
 Noisy voice records are compressed before analysis, with your say-so, losslessly, and the original is always kept whole.
 
+**Your words are taken from the record, not from anyone's notes.** When a session record exists, `collect` reads it even if the interviewer also wrote an answers file. Your turns are pulled out verbatim into a turns file (filters for Codex rollouts and Claude Code sessions ship in `references/records/`), every turn gets a row in the analysis with a stated count, each request is filed with your own words, and the analysis ends with every request and its state: started, queued or not filed. In three real rounds the notes-only analysis lost or thinned 27 of 156 statements without showing it; the ledger makes such a gap countable.
+
+**An optional second reader.** `check.coverage` can name an outside decision model that scores how likely each of your turns is carried by what was written (Gemini Decision 1 ships, free tier, key in `GEMINI_API_KEY`). It only points at turns to re-read and is off by default: turning it on sends the interview to Google. Its measured hit rate is in `references/checks/`.
+
 ## Configuration
 
 Nothing is required. With no configuration at all it asks what it needs and writes the answers down. Three settings are shared with your other plugins, because they are useful beyond this one: the language to talk to you in, where your session records live, and how you like to be questioned. Everything else stays in this plugin's own file. See `references/config.md`.

@@ -1,0 +1,10 @@
+{"timestamp":"2026-12-15T07:14:20.000Z","ordinal":1,"type":"realtime_item","payload":{"type":"realtime_session_started"}}
+{"timestamp":"2026-12-15T07:14:33.000Z","ordinal":2,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"# Package\nquestions here"}]}}}
+{"timestamp":"2026-12-15T07:14:45.000Z","ordinal":3,"type":"realtime_item","payload":{"type":"transcript_segment","role":"assistant","text":" First item?"}}
+{"timestamp":"2026-12-15T07:15:36.000Z","ordinal":4,"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":"Add a comment field\nunder each design."}}
+{"timestamp":"2026-12-15T07:15:40.000Z","ordinal":5,"type":"realtime_item","payload":{"type":"frame","channels":{"voice_transcript":{"role":"user","text":"And a Maybe button."}}}}
+{"timestamp":"2026-12-15T07:15:41.000Z","ordinal":6,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation>\n  <input>Add a comment field</input>\n  <transcript_delta>user: Add a comment field</transcript_delta>\n</realtime_delegation>"}]}}}
+{"timestamp":"2026-12-15T07:15:42.000Z","ordinal":7,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"<realtime_delegation><source>transcript_tail_flush</source><input>note</input></realtime_delegation>"}]}}}
+{"timestamp":"2026-12-15T07:16:00.000Z","ordinal":8,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"show the full page"}]}}
+{"timestamp":"2026-12-15T07:16:00.000Z","ordinal":10,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"show the full page"}]}}}
+{"timestamp":"2026-12-15T07:16:05.000Z","ordinal":9,"type":"realtime_item","payload":{"type":"new_kind","role":"user","text":"unknown kind words"}}

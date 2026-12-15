@@ -136,9 +136,18 @@ A resource is whatever holds the result of the interview. A session record is on
 - Configured source set: read it and say which item you took before doing anything with it.
 - Not set: ask, with the resource actually in hand. If the place was already named in this conversation, confirm it rather than asking again. When the answer names somewhere that could recur, a folder or a standing tool, offer in one line to remember it. A one-off paste is never recorded as standing.
 - The user hands over content directly: take it.
-- If the package includes an answers file and the user configured the interviewer to write there, **that file is the resource.** Do not go looking for anything else.
+- An answers file the interviewer wrote is **its notes, not the person's words.** Read it, but whenever a session record of the interview exists, read the record too, and match from the record. Notes and the analysis built only from them lost or bent about one statement in six in real rounds.
 
-### 2. Offer to compress, then process the original
+### 2. Take the person's words out of the record, verbatim
+
+A session record is long, and most of it is not the person speaking. Before any analysis, pull out what was said, whole and in order, into a **turns file**:
+
+- The record's format has a file under `<plugin-root>/references/records/`: run its filter, as that file says. It prints one line per piece: an id, the time, who spoke (`Me` the person, `AI` the interviewer), the kind, and the text, nothing cut and nothing summarised.
+- No file describes the format: write the same lines yourself from the record, and say in the analysis that you did.
+- Save it next to the analysis as `turns-<round>.txt`. It is raw material: keep it out of version control unless the person says otherwise, and link it from the analysis.
+- Every step below reads the turns file. Never the notes alone, and never a summary of the record.
+
+### 3. Offer to compress, then process the original
 
 Live recognition repeats the same phrase several times over, each time longer. Left alone it drowns the analysis.
 
@@ -151,23 +160,23 @@ Two rules that do not bend:
 
 Keep the resource in its own order. Do not reorder by timestamp: in a compressed record dozens of lines share one.
 
-### 3. Analyse
+### 4. Analyse
 
-Follow `<plugin-root>/references/analysis.md`. In short: match each answer to its question, classify it, catch what was decided outside any question, follow the closures that cascade to other questions, respect a later statement over an earlier one, and flag anything that contradicts what was already recorded.
+Follow `<plugin-root>/references/analysis.md`. In short: match each answer to its question, classify it, catch what was decided outside any question, follow the closures that cascade to other questions, respect a later statement over an earlier one, and flag anything that contradicts what was already recorded. **Account for every turn of the person** in the turns ledger, and carry each request's own words into wherever it is filed. When `check.coverage` is set, run that check over the turns file and the written record before you finish, and re-read every turn it flags.
 
 Ask once per resource whether everything in it can be taken as source of truth or needs further confirmation. Record that answer with the analysis and keep it there permanently. A resource marked as needing confirmation cannot settle a question, only narrow it.
 
-### 4. Write and offer the next round
+### 5. Write and offer the next round
 
 Write the analysis as its own file for this round, in the configured location. **It is never rewritten later.** Then rewrite the context document to point at it.
 
-Show what is still open and every contradiction found. Ask what to do. Offer at least: run another round, answer some of it right now in this session, or stop here. Never decide this yourself.
+Show what is still open, every contradiction found, and the **requests list**: every request of the round with where it went and its state (started, queued or not filed). Say out loud each request the person wanted done now that has not started. Ask what to do. Offer at least: run another round, answer some of it right now in this session, or stop here. Never decide this yourself.
 
 If the resource answered nothing that was asked, say so and offer the round that was already planned, unchanged. Processing a resource never resets or blocks the flow.
 
-Running `collect` twice on the same resource must not double-count it. Recognise a resource you have already processed and say so instead of analysing it again. If step 5 never ran for it, offer step 5 alone.
+Running `collect` twice on the same resource must not double-count it. Recognise a resource you have already processed and say so instead of analysing it again. If step 6 never ran for it, offer step 6 alone.
 
-### 5. Carry confirmed decisions into the project's requirements format
+### 6. Carry confirmed decisions into the project's requirements format
 
 Only when the person has turned `requirements.format` on. It is `none` by default, and then this step does not run, nothing is detected and formats are not mentioned. When the chosen template is not in this project, ask explicitly before using it here, as `<plugin-root>/references/config.md` says; autopilot never answers that question. With `custom`, follow the person's instruction in `requirements.custom`. If the round confirmed nothing the format accepts, skip this step silently.
 

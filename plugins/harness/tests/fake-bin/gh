@@ -6,7 +6,8 @@
 # Supported: label create; issue create|view|list (at most --limit, default 30, as gh does)|
 # edit (labels, assignees, --body-file)|comment|close; api user, api repos/<r>/issues (open issues, per_page, --paginate),
 # api repos/<r>/collaborators/<login>/permission, api repos/<r>/issues/<n>/events,
-# api graphql (the issue's userContentEdits: -f query=... -f owner= -f name= -F number=).
+# api graphql (the issue's userContentEdits: -f query=... -f owner= -f name= -F number=; and the
+# review-bot read of a PR, -F n=<pr>, see the graphql branch).
 # Clock: every recorded event and edit gets the next second of a counter in $HO_FAKE_GH_DIR/clock,
 # so their times grow with each call, as on GitHub.
 # Edits: issue edit --body-file records {editedAt, editor: {login}} in $HO_FAKE_GH_DIR/edits/<n>.json
@@ -103,13 +104,13 @@ pick() { # pick <comma-separated fields>
 
 if [ "${1:-}" = api ]; then
   shift
-  path="" paginate=0 gnum=""
+  path="" paginate=0 gnum="" gpr="" greview=0
   while [ $# -gt 0 ]; do
     case $1 in
       --paginate) paginate=1; shift ;;
       -f | -F)
         [ $# -ge 2 ] || fail "api: $1 needs key=value"
-        case $2 in number=*) gnum=${2#number=} ;; esac
+        case $2 in number=*) gnum=${2#number=} ;; n=*) gpr=${2#n=} ;; query=*reviewThreads*) greview=1 ;; esac
         shift 2 ;;
       -*) fail "api: unsupported flag $1" ;;
       *) [ -z "$path" ] || fail "api: one path only"; path=$1; shift ;;
@@ -148,6 +149,21 @@ if [ "${1:-}" = api ]; then
         | map({number, title, state: (.state | ascii_downcase), labels: [.labels[] | {name: .}]})
         | [range(0; ([length, 1] | max); $per) as $i | .[$i:($i + $per)]] | if $all == 1 then .[] else .[0] end' ;;
     graphql)
+      if [ "$greview" = 1 ]; then
+        # The review-bot read of lib/orch.sh: the PR's reviews, reactions and review threads from
+        # the PR file (.reviewNodes, .reactionNodes, .threadNodes, as GraphQL nodes), and the
+        # repository's other PRs from $dir/history.json (GraphQL pullRequests nodes). Without
+        # that file the history is one earlier PR with no bot. HO_FAKE_GH_FAIL_REVIEW fails it.
+        [ -z "${HO_FAKE_GH_FAIL_REVIEW:-}" ] || { printf 'fake gh: HTTP 502 (simulated review read)\n' >&2; exit 1; }
+        [ -f "$dir/prs/$gpr.json" ] || fail "no pull request $gpr"
+        hf="$dir/history.json"
+        [ -f "$hf" ] || hf=<(echo '[{"number": 0, "reviews": {"nodes": []}, "reactions": {"nodes": []}}]')
+        jq -c --slurpfile h "$hf" '{data: {repository: {
+            pullRequest: {reviews: {nodes: (.reviewNodes // [])}, reactions: {nodes: (.reactionNodes // [])},
+                          reviewThreads: {nodes: (.threadNodes // [])}},
+            pullRequests: {nodes: $h[0]}}}}' "$dir/prs/$gpr.json"
+        exit 0
+      fi
       issue_file "$gnum" >/dev/null
       ef="$dir/edits/$gnum.json"
       [ -f "$ef" ] || ef=/dev/null

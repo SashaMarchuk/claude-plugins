@@ -1493,7 +1493,7 @@ ho_in_deps() {
   local txt
   txt=$(ho_tickets show "$1" 2>/dev/null) || return
   printf '%s\n' "$txt" | LC_ALL=C awk '
-    /^----- END TICKET DATA / || /^--- comment [0-9]+ by / { exit }
+    /^----- END TICKET DATA / || /^--- comment [0-9]+[ :]/ { exit }
     { l = tolower($0); sub(/\r$/, "", l) }
     l ~ /^[ \t]*depends on:[ \t]*#?[0-9]+([ \t]*,[ \t]*#?[0-9]+)*[ \t]*\.?[ \t]*$/ {
       sub(/^[^:]*:/, "", l); n = split(l, a, /[^0-9]+/)

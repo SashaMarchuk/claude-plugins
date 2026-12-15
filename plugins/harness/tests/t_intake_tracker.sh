@@ -97,3 +97,12 @@ trk person-status "$t9" "Ready for AI" alice@example.invalid
 out=$(tick)
 assert_contains "F23: on an adapter, a dependency that cannot be read holds the ticket" "$out" "held $t9 ticket #999 cannot be read"
 assert_eq "F23: the ticket keeps its ready status" "Ready for AI" "$(status "$t9")"
+
+# PR #219 review (P2): an adapter's comment boundary ("--- comment N ---") ends the description,
+# so a Depends on line in a writer's comment holds nothing.
+t10=$(trk new "Comment dependency" "$base/b.md" Backlog alice@example.invalid)
+printf 'Depends on: #%s\n' "$t10" > "$base/c10.md"
+trk person-comment "$t10" "$base/c10.md" alice@example.invalid
+trk person-status "$t10" "Ready for AI" alice@example.invalid
+out=$(tick)
+assert_contains "F23: on an adapter, a Depends on line in a comment holds nothing" "$out" "start $t10"

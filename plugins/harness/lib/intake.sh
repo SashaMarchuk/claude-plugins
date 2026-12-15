@@ -1251,8 +1251,11 @@ ho_in_unpause() {
     # The pause holds while its urgent ticket waits for the slot (ready) or runs (in progress); a
     # state that cannot be read keeps it too. A blocked urgent ticket waits for a person, so the
     # paused lane goes on meanwhile (H-032); the urgent ticket pauses a lane again if it needs one.
+    # An urgent ticket held by its Depends on line (F23) waits on other tickets: it keeps no pause,
+    # so the paused lane, which may be the one it waits on, goes on.
     case $u in '' | *[!0-9]*) ;; *)
       st=$(ho_tk_gh_state "$u" 2>/dev/null) || continue
+      [ -f "$(ho_in_held_file "$u")" ] && [ " $st " = " ready " ] && st=held
       case " $st " in *" ready "* | *" in-progress "*) continue ;; esac ;;
     esac
     rm -f "$f" || continue
@@ -1416,8 +1419,8 @@ ho_in_tick() {
     act=$(ho_in_active_urgent)
     for id in $urg; do
       if [ -n "$act" ] && [ "$act" != "$id" ]; then echo "urgent-waiting $id"; continue; fi
-      # A held urgent ticket pauses no worker (F23).
-      ho_in_held "$id" && continue
+      # A held urgent ticket pauses no worker and lets go of a pause it made (F23).
+      if ho_in_held "$id"; then ho_in_unpause; continue; fi
       if [ "$started" -ge "$free" ]; then
         ho_in_pause_newest "$id" || return
         echo "urgent-waiting $id"

@@ -528,6 +528,13 @@ if command -v node >/dev/null 2>&1 && [ -f "$PLUGIN/skills/ultra-flow/_mb/resolv
   fr unset --plugin ultra --layer user /flows/security-review >/dev/null
   check "104: remove in one layer shows the lower layer's flow again" \
     test "$(fr --plugin ultra | jq -r '.provenance["/flows/security-review"]')" = project
+  fr set --plugin ultra --layer project --shared /flows/shared-one '[{"steps":"devil:1:strong","debate":"off"}]' >/dev/null
+  fr unset --plugin ultra --layer project /flows/shared-one >/dev/null
+  p1=$(fr --plugin ultra | jq -r '.provenance["/flows/shared-one"]')
+  fr unset --plugin ultra --layer project --shared /flows/shared-one >/dev/null
+  p2=$(fr --plugin ultra | jq -r '.provenance["/flows/shared-one"]')
+  check "104: a shared-slot flow survives a plain unset and goes with --shared ($p1, $p2)" test "$p1:$p2" = "project:null"
+  check "104: remove retries with --shared when the provenance still names the layer" has "$FS" 'run the same command again with `--shared`'
   rm -rf "$F"
 else
   echo "  note: node 20+ or the ultra-flow _mb/ kit missing: saved-flow resolver checks skipped"

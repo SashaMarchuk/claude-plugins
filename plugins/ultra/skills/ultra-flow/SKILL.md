@@ -74,5 +74,5 @@ With no flows, say so and give one example request. To show one flow, print the 
 ## Remove
 
 1. Resolve the settings. If `provenance["/flows/<name>"]` does not exist, say that no flow has that name, list the names, and stop.
-2. Run `node "<skill-dir>/_mb/resolve.mjs" unset --plugin ultra --layer <that layer> /flows/<name>`.
+2. Run `node "<skill-dir>/_mb/resolve.mjs" unset --plugin ultra --layer <that layer> /flows/<name>`. If the provenance still names that layer afterwards, the flow sits in the layer's shared settings: run the same command again with `--shared`.
 3. Resolve again and report. If a lower layer holds the same name, that flow now shows instead: say so, with its layer.

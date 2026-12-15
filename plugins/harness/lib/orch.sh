@@ -1489,7 +1489,7 @@ HO_ORCH_REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) { reposit
   pullRequest(number: $n) {
     reviews(last: 100) { nodes { author { __typename login } state commit { oid } } }
     reactions(last: 100) { nodes { content createdAt user { login } } }
-    reviewThreads(last: 100) { nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } }
+    reviewThreads(last: 100) { totalCount nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } }
   pullRequests(last: 21) { nodes { number
     reviews(last: 50) { nodes { author { __typename login } } }
     reactions(last: 50) { nodes { user { login } } } } } } }'
@@ -1516,6 +1516,8 @@ ho_orch_review() {
     def xbots: [.reactions.nodes[]? | .user.login? // "" | select(endswith("[bot]")) | bot];
     .data.repository as $r | $r.pullRequest as $p
     | if $p == null or ($r.pullRequests.nodes | type) != "array" then error("unreadable") else . end
+    # More threads than one page holds: an unread one could be a finding, so it is not clean.
+    | if ($p.reviewThreads.totalCount // 0) > ($p.reviewThreads.nodes | length) then error("too many threads") else . end
     | [$r.pullRequests.nodes[] | select(.number != $n)] as $hist
     | (([$hist[] | rbots, xbots] | add // []) + ($p | rbots + xbots) | unique) as $bots
     | (($now | fromdateiso8601) - ($since | fromdateiso8601)) as $age

@@ -157,6 +157,12 @@ assert_contains "D141: open findings hold the merge with an owner action" "$out"
 assert_contains "D141: the owner action names the findings" \
   "$(jq -r 'select(.kind == "owner-action") | .title' "$run/ledger.jsonl")" "left findings on PR #1"
 assert_eq "D141: no merge with open findings" 0 "$(merges)"
+# More threads than one read returns: an unread thread could be a finding, so it holds.
+setpr '.threadNodes[0].isResolved = true | .threadCount = 101'
+out=$(tick)
+assert_contains "D141: more review threads than one read holds the merge (PR #224 review)" "$(facts)" "unknown: the PR reviews cannot be read"
+assert_eq "D141: no merge with threads left unread" 0 "$(merges)"
+setpr 'del(.threadCount)'
 # The thread is resolved: the bot's review on the head is clean, and the PR merges.
 setpr '.threadNodes[0].isResolved = true'
 out=$(tick)

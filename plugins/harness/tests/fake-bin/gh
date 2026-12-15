@@ -151,7 +151,8 @@ if [ "${1:-}" = api ]; then
     graphql)
       if [ "$greview" = 1 ]; then
         # The review-bot read of lib/orch.sh: the PR's reviews, reactions and review threads from
-        # the PR file (.reviewNodes, .reactionNodes, .threadNodes, as GraphQL nodes), and the
+        # the PR file (.reviewNodes, .reactionNodes, .threadNodes, as GraphQL nodes; .threadCount sets the
+        # threads' totalCount), and the
         # repository's other PRs from $dir/history.json (GraphQL pullRequests nodes). Without
         # that file the history is one earlier PR with no bot. HO_FAKE_GH_FAIL_REVIEW fails it.
         [ -z "${HO_FAKE_GH_FAIL_REVIEW:-}" ] || { printf 'fake gh: HTTP 502 (simulated review read)\n' >&2; exit 1; }
@@ -160,7 +161,7 @@ if [ "${1:-}" = api ]; then
         [ -f "$hf" ] || hf=<(echo '[{"number": 0, "reviews": {"nodes": []}, "reactions": {"nodes": []}}]')
         jq -c --slurpfile h "$hf" '{data: {repository: {
             pullRequest: {reviews: {nodes: (.reviewNodes // [])}, reactions: {nodes: (.reactionNodes // [])},
-                          reviewThreads: {nodes: (.threadNodes // [])}},
+                          reviewThreads: {totalCount: (.threadCount // (.threadNodes // [] | length)), nodes: (.threadNodes // [])}},
             pullRequests: {nodes: $h[0]}}}}' "$dir/prs/$gpr.json"
         exit 0
       fi

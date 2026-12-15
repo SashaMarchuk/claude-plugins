@@ -62,11 +62,11 @@ The interviewer's notes and the analysis are both summaries, and a summary drops
 
 ## The request travels with its words
 
-A request is filed with the person's own words for it, quoted, in the task itself: the names, numbers, examples, hooks and conditions they gave. A pointer ("full words in the notes") is not enough, because whoever does the task may never open the notes. One task per request, or one task that lists each request with its quote.
+A request is filed with the person's **whole turns** for it, copied from the turns file by their ids, not a shortened quote and not a pointer ("full words in the notes" is not enough: whoever does the task may never open the notes). Copy them mechanically, for example `grep -E '^#(335|365) ' <turns file>`. In real rounds every detail that went missing (a post's hooks, a README's diagram, a "Maybe" button) was inside a long turn that was shortened on its way to the task. Speech-recognition errors stay as they are; add a short note where a word is clearly misheard. One task per request, or one task that lists each request with its turns.
 
 ## Requests and their state
 
-The analysis ends with the **requests list**: every request of the round (answers that ask for something to be done, requests outside the list, anything to do now), each with where it was filed and its state:
+The analysis ends with the **requests list**: every request of the round (answers that ask for something to be done, requests outside the list, anything to do now), each with the ids of the turns it comes from, where it was filed and its state:
 
 - **started**, naming what shows it: the session, claim or run that took it, observed after the hand-off. Writing "launched" is not evidence.
 - **queued**: filed, not started.
@@ -76,7 +76,7 @@ A request the person wanted done now that has not started is said to them at the
 
 ## An optional second reader
 
-When `check.coverage` names a check under `<plugin-root>/references/checks/`, run it after the ledger, over the turns file and the written record (the analysis plus the texts of the tasks filed). It scores each turn: how likely everything in it is carried. Re-read every turn under `check.threshold` (default 0.7) against the record, and either add what is missing or note why it is carried. The check only points. It never marks anything carried by itself, and nothing is sent anywhere unless the person set it up. Off by default.
+When `check.coverage` names a check under `<plugin-root>/references/checks/`, run it after the ledger, over the turns file and the written record: the analysis without its ledger (the ledger quotes every turn, so it would pass everything) plus the texts of the tasks filed. It scores each turn: how likely everything in it is carried. Re-read every turn under `check.threshold` (default 0.7) against the record, and either add what is missing or note why it is carried. The check only points. It never marks anything carried by itself, and nothing is sent anywhere unless the person set it up. Off by default.
 
 ## Closures that cascade
 

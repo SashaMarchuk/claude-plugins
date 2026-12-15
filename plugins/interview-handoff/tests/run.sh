@@ -321,7 +321,8 @@ else fail "SKILL: IH-079" "turns-file step missing"; fi
 if grep -q 'Turns of the person: N; accounted for: N' "$ANALYSIS_REF"; then pass "analysis: turns ledger with a stated count (IH-080)"
 else fail "analysis: IH-080" "ledger count rule missing"; fi
 # IH-081: words travel with the request; requests list with states.
-if grep -q 'Writing "launched" is not evidence' "$ANALYSIS_REF" && grep -q 'A pointer ("full words in the notes") is not enough' "$ANALYSIS_REF" \
+if grep -q 'Writing "launched" is not evidence' "$ANALYSIS_REF" && grep -q 'not a pointer ("full words in the notes" is not enough' "$ANALYSIS_REF" \
+   && grep -q "the person's \*\*whole turns\*\* for it, copied from the turns file by their ids" "$ANALYSIS_REF" \
    && grep -q 'requests list' "$SKILL"; then
   pass "analysis + SKILL: requests keep their words and show their state (IH-081)"
 else fail "analysis: IH-081" "requests rule missing"; fi

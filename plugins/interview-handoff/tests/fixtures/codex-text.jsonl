@@ -5,3 +5,6 @@
 {"timestamp":"2026-12-15T09:00:04.000Z","ordinal":5,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Item 1: comments?"}]}}
 {"timestamp":"2026-12-15T09:00:05.000Z","ordinal":6,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Keep the comments optional."}]}}
 {"timestamp":"2026-12-15T09:00:06.000Z","ordinal":7,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"Keep the comments optional."}]}}}
+{"timestamp":"2026-12-15T09:00:07.000Z","ordinal":8,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Item 2: Maybe button?"}]}}
+{"timestamp":"2026-12-15T09:00:08.000Z","ordinal":9,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Keep the comments optional."}]}}
+{"timestamp":"2026-12-15T09:00:09.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"No ordinal here."}]}}

@@ -51,6 +51,33 @@ The largest decisions often are not answers to anything asked. Somebody starts t
 
 Sweep for these separately from the question matching. Anything that reads as a decision, a constraint, a rejection or a rule goes into the analysis as its own item, with the verbatim words, whether or not it maps to a question.
 
+## Every turn of the person is accounted for
+
+The interviewer's notes and the analysis are both summaries, and a summary drops things without saying so. In three real rounds the notes kept almost every statement, but the analysis built from them dropped or thinned 27 of 156, and none of the 27 showed as missing. So the analysis carries a **turns ledger**, built from the turns file (collect step 2):
+
+- One row per `Me` line, by its id: what it is (an answer to item N, a request outside the list, a decision, a fact, a question to the interviewer, filler) and where it goes. Consecutive ids of one thought share a row (`#93-#103`). A long turn that holds several requests gets one row per request.
+- Skip the `opening` line, which is the pasted package. A `handed` line is a copy of speech: it gets a row only when its words are not in any `voice` line.
+- A question the person asked that the interviewer did not answer is a row of its own, and it goes into the next round.
+- **Count, then write.** Every `Me` id in the turns file appears in the ledger. State it in the analysis: "Turns of the person: N; accounted for: N." Fix a gap before the analysis is written.
+
+## The request travels with its words
+
+A request is filed with the person's own words for it, quoted, in the task itself: the names, numbers, examples, hooks and conditions they gave. A pointer ("full words in the notes") is not enough, because whoever does the task may never open the notes. One task per request, or one task that lists each request with its quote.
+
+## Requests and their state
+
+The analysis ends with the **requests list**: every request of the round (answers that ask for something to be done, requests outside the list, anything to do now), each with where it was filed and its state:
+
+- **started**, naming what shows it: the session, claim or run that took it, observed after the hand-off. Writing "launched" is not evidence.
+- **queued**: filed, not started.
+- **not filed**, with the reason.
+
+A request the person wanted done now that has not started is said to them at the end of the collect, not left in the file. In one real round three requests to do now were filed and marked as launched, and none had started the next day.
+
+## An optional second reader
+
+When `check.coverage` names a check under `<plugin-root>/references/checks/`, run it after the ledger, over the turns file and the written record (the analysis plus the texts of the tasks filed). It scores each turn: how likely everything in it is carried. Re-read every turn under `check.threshold` (default 0.7) against the record, and either add what is missing or note why it is carried. The check only points. It never marks anything carried by itself, and nothing is sent anywhere unless the person set it up. Off by default.
+
 ## Closures that cascade
 
 One answer often settles other questions that were never asked. Check the whole open set against each new answer, not only the question it was aimed at. Say which question closed which, and on whose words.
@@ -91,4 +118,4 @@ A long session produces a large analysis. Work it in parts rather than trying to
 
 An interviewer told to write its answers into a file wrote nothing, twice, across two full sessions, with explicit instructions both times. The session record was the only thing that survived on both occasions.
 
-So the answers file is off unless the user turns it on. When they do turn it on, it stops being a convenience and becomes the resource: that is the file `collect` reads, and nothing else needs looking for.
+So the answers file is off unless the user turns it on. When they do turn it on, it is read together with the session record, never instead of it: the notes are the interviewer's summary, and the record holds the person's own words.

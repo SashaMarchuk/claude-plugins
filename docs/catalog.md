@@ -194,7 +194,7 @@ Universal /g-event skill for scheduling, updating, and cancelling Google Calenda
 
 | Field | Value |
 |---|---|
-| Version | `0.5.2` |
+| Version | `0.6.0` |
 | Source | `./plugins/interview-handoff` |
 | Category | productivity |
 | Keywords | - |

@@ -232,7 +232,7 @@ if grep -q '"requirements"' "$CONFIG_REF" && grep -q '^| `requirements.format` |
   pass "config.md: requirements.format documented and in the deferred table (IH-047)"
 else fail "config.md: requirements.format" "key not documented or not enumerable"; fi
 
-if grep -q 'Nine more settings exist' "$CONFIG_REF" && grep -q "requirements format" "$CONFIG_REF"; then
+if grep -q 'Ten more settings exist' "$CONFIG_REF" && grep -q "requirements format" "$CONFIG_REF"; then
   pass "config.md: wizard close enumerates the new setting"
 else fail "config.md: wizard close" "closing line does not list requirements format"; fi
 
@@ -294,6 +294,56 @@ for id in 075 076 077; do
   if req_grep "^### Requirement: IH-$id "; then pass "OpenSpec: IH-$id recorded"
   else fail "OpenSpec: IH-$id" "requirement not written down in specs or an active change"; fi
 done
+
+# ============================================================ Verbatim turns, ledger, requests, optional check (IH-078..082)
+RECORDS="$PLUGIN_DIR/references/records"
+CHECKS="$PLUGIN_DIR/references/checks"
+FIX="$SCRIPT_DIR/fixtures"
+# IH-078: the notes never replace the record.
+if grep -q 'Do not go looking for anything else' "$SKILL"; then
+  fail "SKILL: IH-078" "collect again treats the answers file as the only resource"
+elif grep -q "its notes, not the person's words" "$SKILL" && grep -q 'never instead of it' "$ANALYSIS_REF" "$CONFIG_REF"; then
+  pass "SKILL + analysis + config: the record is read, the notes never replace it (IH-078)"
+else fail "SKILL: IH-078" "record-first rule missing"; fi
+# IH-079: filters exist and produce the person's turns verbatim (fixtures cover every kind).
+if command -v jq >/dev/null 2>&1; then
+  for f in codex-rollout claude-code; do
+    if [[ -f "$RECORDS/$f.jq" ]] && diff <(jq -n -r -f "$RECORDS/$f.jq" "$FIX/$f.jsonl" 2>&1) "$FIX/$f.expected" >/dev/null; then
+      pass "records/$f.jq: fixture turns verbatim (IH-079)"
+    else fail "records/$f.jq: IH-079" "output differs from tests/fixtures/$f.expected"; fi
+  done
+else pass "records filters: jq not installed, fixture check skipped"; fi
+if grep -q 'turns file' "$SKILL" && grep -q 'references/records/' "$SKILL"; then
+  pass "SKILL: collect writes and reads a turns file (IH-079)"
+else fail "SKILL: IH-079" "turns-file step missing"; fi
+# IH-080: ledger with a stated count.
+if grep -q 'Turns of the person: N; accounted for: N' "$ANALYSIS_REF"; then pass "analysis: turns ledger with a stated count (IH-080)"
+else fail "analysis: IH-080" "ledger count rule missing"; fi
+# IH-081: words travel with the request; requests list with states.
+if grep -q 'Writing "launched" is not evidence' "$ANALYSIS_REF" && grep -q 'A pointer ("full words in the notes") is not enough' "$ANALYSIS_REF" \
+   && grep -q 'requests list' "$SKILL"; then
+  pass "analysis + SKILL: requests keep their words and show their state (IH-081)"
+else fail "analysis: IH-081" "requests rule missing"; fi
+# IH-082: optional check, off by default, never asked, sends nothing without a key.
+if grep -q '"coverage": null' "$CONFIG_REF" && grep -q '^| `check.coverage` | off |' "$CONFIG_REF"; then
+  pass "config.md: check.coverage off by default and never asked (IH-082)"
+else fail "config.md: IH-082" "check.coverage not documented as off"; fi
+if [[ -f "$CHECKS/gemini-decision-1.py" ]] && command -v python3 >/dev/null 2>&1; then
+  out=$(GEMINI_API_KEY= GEMINI_API_KEY_FILE= python3 -I "$CHECKS/gemini-decision-1.py" "$FIX/codex-rollout.expected" "$FIX/codex-rollout.expected" 2>&1); rc=$?
+  if [[ $rc -eq 3 && "$out" == *"nothing sent"* ]]; then pass "checks/gemini-decision-1.py: no key, nothing sent (IH-082)"
+  else fail "checks/gemini-decision-1.py: IH-082" "without a key it exited $rc"; fi
+else fail "checks/gemini-decision-1.py" "missing, or python3 not installed"; fi
+# IH-058: record formats and checks named only in their own files.
+HITS=$(grep -ril 'codex\|rollout\|gemini' "$PLUGIN_DIR/commands" "$PLUGIN_DIR/skills" 2>/dev/null || true)
+if [[ -z "$HITS" ]]; then pass "agnosticism: no record format or check named under commands/ or skills/"
+else fail "agnosticism: record/check name leaked" "$HITS"; fi
+for id in 078 079 080 081 082; do
+  if req_grep "^### Requirement: IH-$id "; then pass "OpenSpec: IH-$id recorded"
+  else fail "OpenSpec: IH-$id" "requirement not written down in specs or an active change"; fi
+done
+if req_grep 'a session record format only inside its own file under `references/records/`'; then
+  pass "OpenSpec: IH-058 amended for references/records/ and references/checks/"
+else fail "OpenSpec: IH-058" "agnosticism requirement does not allow references/records/"; fi
 
 # ============================================================ Manifest / registry
 if json_valid "$MANIFEST"; then pass "plugin.json: valid JSON"

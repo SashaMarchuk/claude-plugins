@@ -128,14 +128,22 @@ def coverage(p, key, turns_path, records):
         print("%.2f\t#%s\t%s" % (v, t, s[:120]))
 
 
-def match(p, key, turns_path, items_path):
+def match_input(turns_path):
+    """The text a match request sends, and the turn ids it asks about."""
     lines = read_turns(turns_path)
-    transcript = "\n".join(m.group(0) for m in lines if m.group(3) not in ("opening", "handed"))
+    kept = person_turns(lines)
+    keep = {id(m) for m in kept}
+    # the interviewer's lines and the person's turns that are asked about, handed text included
+    return ("\n".join(m.group(0) for m in lines if m.group(2) == "AI" or id(m) in keep),
+            [m.group(1) for m in kept])
+
+
+def match(p, key, turns_path, items_path):
+    transcript, ids = match_input(turns_path)
     items = read_items(items_path)
     crit = {"i_" + k: "item %s: %s" % (k, v) for k, v in items.items()}
     crit["off"] = "something outside the list: a new request, decision or remark"
     crit["none"] = "filler or a procedural remark (next question, wait, repeat that)"
-    ids = [m.group(1) for m in person_turns(lines)]
     ans = p.batched(key, transcript, {"t" + i: {"type": "choice", "instructions": MATCH % i,
                                                 "criteria": crit} for i in ids})
     for i in ids:

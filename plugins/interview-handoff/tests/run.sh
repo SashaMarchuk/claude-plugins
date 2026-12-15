@@ -347,6 +347,11 @@ print("|".join(s for _,_,s in g.sentences(sys.argv[2])))' "$CHECKS/decision_api.
     pass "checks/decision_api.py: short sentences and unspoken handed words are asked"
   else fail "checks/decision_api.py: sentences" "got: $got"; fi
 else fail "checks" "python3 not installed"; fi
+  mi=$(python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+t,ids=g.match_input(sys.argv[2]);print(",".join(ids)+"|"+str("Add a Maybe button." in t)+"|"+str(t.count("Keep comments optional")))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
+  if [[ "$mi" == "1,3,4|True|1" ]]; then pass "checks/decision_api.py: match sends the text of every turn it asks about, no duplicate copies"
+  else fail "checks/decision_api.py: match input" "got: $mi"; fi
 HITS=$(grep -il 'gemini\|typesafe\|jev\|google' "$CHECKS/decision_api.py" 2>/dev/null || true)
 if [[ -z "$HITS" ]]; then pass "checks/decision_api.py: names no provider (IH-083)"
 else fail "checks/decision_api.py: IH-083" "a provider is named in the shared code"; fi

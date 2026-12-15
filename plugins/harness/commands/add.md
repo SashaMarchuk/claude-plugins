@@ -10,6 +10,7 @@ The ticket goes into the project's configured tracker (GitHub issues by default,
 1. Draft the ticket silently first. Get the structure the plugin writes:
    `"${CLAUDE_PLUGIN_ROOT}/bin/harness" tickets template`
    Fill each heading from the request and a quick look at the repository: Outcome, Scope (repository, folders, what stays out), Acceptance criteria (each one checkable), Checks (the commands or tests that prove them).
+   When the work builds on another open ticket, add the line `Depends on: #<number>` (several: `Depends on: #12, #14`) to the body: the harness holds this ticket until each named ticket is done.
 
 2. Grill before you create anything. For every heading you could not fill with confidence, ask the person with AskUserQuestion: at most 4 questions per round, with concrete options where you can. Go on until every heading is filled, or until the person picks "use your best judgment". In that case, write their words under a `## Defaults accepted` heading.
 

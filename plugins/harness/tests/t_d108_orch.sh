@@ -69,3 +69,10 @@ printf '{"ticket": "77", "keep": "w4"}\n' > "$HO_RUN_DIR/orch/77.json"
 status_json='{"liveness": "working", "hooks": {"last_event": "PreToolUse", "open_tools": [{"tool": "Bash"}]}}'
 done_rc=1 ho_orch_drop_keep 77 || true
 assert_eq "F8: a busy session of a held close keeps its slot" yes "$([ -f "$HO_RUN_DIR/slots/worker/w4.json" ] && echo yes || echo no)"
+
+# ---- PR #219 review (P1): a failed done listing never ends a run with active work ----
+mkdir -p "$PWD/run219/orch"
+printf '{"ticket": "7", "phase": "wait-merge"}\n' > "$PWD/run219/orch/7.json"
+ho_life_ids() { return 1; }
+assert_eq "home#278: with the done listing failing, an active ticket in no open listing stays work" 7 "$(HO_RUN_DIR=$PWD/run219 ho_life_run_unlisted "")"
+unset -f ho_life_ids

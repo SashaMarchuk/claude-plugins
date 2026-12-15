@@ -1251,8 +1251,11 @@ ho_in_unpause() {
     # The pause holds while its urgent ticket waits for the slot (ready) or runs (in progress); a
     # state that cannot be read keeps it too. A blocked urgent ticket waits for a person, so the
     # paused lane goes on meanwhile (H-032); the urgent ticket pauses a lane again if it needs one.
+    # An urgent ticket held by its Depends on line (F23) waits on other tickets: it keeps no pause,
+    # so the paused lane, which may be the one it waits on, goes on.
     case $u in '' | *[!0-9]*) ;; *)
       st=$(ho_tk_gh_state "$u" 2>/dev/null) || continue
+      [ -f "$(ho_in_held_file "$u")" ] && [ " $st " = " ready " ] && st=held
       case " $st " in *" ready "* | *" in-progress "*) continue ;; esac ;;
     esac
     rm -f "$f" || continue
@@ -1416,6 +1419,8 @@ ho_in_tick() {
     act=$(ho_in_active_urgent)
     for id in $urg; do
       if [ -n "$act" ] && [ "$act" != "$id" ]; then echo "urgent-waiting $id"; continue; fi
+      # A held urgent ticket pauses no worker and lets go of a pause it made (F23).
+      if ho_in_held "$id"; then ho_in_unpause; continue; fi
       if [ "$started" -ge "$free" ]; then
         ho_in_pause_newest "$id" || return
         echo "urgent-waiting $id"
@@ -1437,6 +1442,7 @@ ho_in_tick() {
     # minutes) is seen before the next claim (D25a).
     if [ "$started" -lt "$free" ]; then
       ho_in_halted || return
+      ho_in_held "$id" && continue
       if ho_in_pickup "$id"; then started=$((started + 1)); fi
     else
       waiting="$waiting $id"
@@ -1456,6 +1462,8 @@ ho_in_tick() {
     [ "$ahead" -lt "$HO_IN_AHEAD_MAX" ] && [ "$looked" -lt "$HO_IN_AHEAD_LOOK" ] || break
     looked=$((looked + 1))
     ho_in_halted || return
+    cur=$id
+    ho_in_held "$id" && continue
     HO_IN_AHEAD=1
     ho_in_pickup "$id" || true
     HO_IN_AHEAD=0
@@ -1464,6 +1472,94 @@ ho_in_tick() {
   done
   # A cursor that cannot be written only makes the next tick read from the start again.
   { mkdir -p "$HO_RUN_DIR/intake" && printf '%s\n' "$cur" | ho_atomic_write "$(ho_in_ahead_cursor)"; } || true
+  return 0
+}
+
+# Dependencies (F23 of home#253, issue #194). A line "Depends on: #N" in a ticket's
+# description (several: "Depends on: #N, #M"; the # is optional, and any other text on the line
+# makes it no dependency line) holds the ready ticket, unclaimed and with no worker slot, until
+# every ticket it names is done. One line of text, so every tracker carries it. Done is the
+# release: under a profile that does not merge, a person marks the dependency done. A line that
+# names the ticket itself, a ticket that does not exist or more than HO_IN_DEPS_MAX tickets blocks
+# the ticket with one comment, and a person fixes the line. Tickets that wait on each other (a
+# cycle) are simply held: the run's lifecycle sees that none of them moves and waits on a person.
+# A held ticket's record, intake/held/<id>, holds the tickets it waits on, one per line.
+HO_IN_DEPS_MAX=20
+ho_in_held_file() { printf '%s/intake/held/%s\n' "$HO_RUN_DIR" "$1"; }
+
+# ho_in_deps <id>: the tickets the description of <id> names on its "Depends on:" lines, one per
+# line. Exit as "tickets show": 66 no such ticket, 69 the tracker cannot be read.
+ho_in_deps() {
+  local txt
+  txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  printf '%s\n' "$txt" | LC_ALL=C awk '
+    /^----- END TICKET DATA / || /^--- comment [0-9]+[ :]/ { exit }
+    { l = tolower($0); sub(/\r$/, "", l) }
+    l ~ /^[ \t]*depends on:[ \t]*#?[0-9]+([ \t]*,[ \t]*#?[0-9]+)*[ \t]*\.?[ \t]*$/ {
+      sub(/^[^:]*:/, "", l); n = split(l, a, /[^0-9]+/)
+      for (i = 1; i <= n; i++) if (a[i] != "" && !seen[a[i]]++) print a[i]
+    }'
+}
+
+# ho_in_state_of <id>: the state "tickets show" names for the ticket. Exit as "tickets show".
+ho_in_state_of() {
+  local txt
+  txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  [ -n "$txt" ] || return 69
+  printf '%s\n' "${txt%%$'\n'*}" | sed -n 's/^### Ticket [0-9]* (state: \(.*\))$/\1/p'
+}
+
+# ho_in_held <id>: 0 when the ready ticket must not be picked up now (one output line: "held
+# <id> ..." or "blocked <id> ..."); 1 when it may be. A dependency that cannot be read holds the
+# ticket for this tick (fail closed).
+ho_in_held() {
+  local id=$1 deps rc=0 d st wait="" why="" hf old
+  hf=$(ho_in_held_file "$id")
+  deps=$(ho_in_deps "$id") || rc=$?
+  case $rc in
+    0) ;;
+    # A ticket that cannot be read is left to its pickup, which reads it again and records the
+    # failure (D37-INTAKE-9).
+    *) return 1 ;;
+  esac
+  [ -n "$deps" ] || { rm -f "$hf"; return 1; }
+  # shellcheck disable=SC2086 # one id per word
+  [ "$(printf '%s\n' $deps | wc -l | tr -d ' ')" -le "$HO_IN_DEPS_MAX" ] || why="its Depends on lines name more than $HO_IN_DEPS_MAX tickets"
+  for d in $deps; do
+    [ -z "$why" ] || break
+    d=$(ho_tk_id "$d" 2>/dev/null) || { why="its Depends on line names a number that is not a ticket id"; break; }
+    [ "$d" != "$id" ] || { why="its Depends on line names this ticket itself"; break; }
+    case " $wait " in *" $d "*) continue ;; esac
+    rc=0; st=$(ho_in_state_of "$d") || rc=$?
+    case $rc in
+      0) [ "$st" = done ] || wait="$wait $d" ;;
+      # An adapter reports every failed read as a missing ticket, so there it only holds.
+      66) if ho_tk_ad; then echo "held $id ticket #$d cannot be read"; return 0; fi
+          why="it depends on #$d, which does not exist"; break ;;
+      *) echo "held $id ticket #$d cannot be read"; return 0 ;;
+    esac
+  done
+  if [ -n "$why" ]; then
+    rm -f "$hf"
+    ho_in_set_state "$id" blocked || { echo "held $id $why"; return 0; }
+    ho_tk_status_comment "$id" orchestrator ready blocked "$why" \
+      "a person fixes the Depends on line in the description, then a person with write access sets the ready label again" || true
+    ho_ledger_append dependency-blocked ticket "$id" reason "$why"
+    echo "blocked $id $why"
+    return 0
+  fi
+  if [ -z "$wait" ]; then
+    [ ! -f "$hf" ] || ho_ledger_append dependency-released ticket "$id"
+    rm -f "$hf"; return 1
+  fi
+  old=$(cat "$hf" 2>/dev/null) || old=""
+  # shellcheck disable=SC2086 # one id per word
+  if [ "$old" != "$(printf '%s\n' $wait)" ]; then
+    if mkdir -p "$(dirname "$hf")" && printf '%s\n' $wait | ho_atomic_write "$hf"; then
+      ho_ledger_append dependency-held ticket "$id" waits_on "$(printf '%s' "${wait# }")"
+    fi
+  fi
+  echo "held $id waits on$(printf ' #%s' $wait)"
   return 0
 }
 
@@ -1513,6 +1609,7 @@ usage: harness intake <run-dir> <verb>
                       start|blocked|needs-review|unblocked|kept-blocked|kept-in-progress|
                       kept-done|error <id>, change-applied|change-ignored <id>,
                       change-ticket <id> <new-id>, resume <id>, urgent-waiting <id>,
+                      held <id> <why> (a "Depends on:" line, F23), blocked <id> <why>,
                       pause <id> for <urgent-id>, unpause <id>, closed|close-failed <session>,
                       not-due <seconds>, tracker-error, stopped, ended
   poll [--max N]      tick until the run is stopped or has ended

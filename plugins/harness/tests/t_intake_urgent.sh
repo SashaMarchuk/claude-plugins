@@ -89,5 +89,25 @@ label alice "$t7" ready
 out=$(tick)
 assert_eq "D3 an urgent ticket never waits for itself" "" "$(printf '%s\n' "$out" | grep -x "urgent-waiting $t7" || true)"
 assert_contains "H-031 the writer's ready label unblocks the urgent ticket" "$out" "unblocked $t7"
+
+# PR #219 review (F23): an urgent ticket that paused a lane and then names that lane's ticket on a
+# Depends on line lets the pause go, so neither waits for the other.
+"$h" tickets "done" "$t7" >/dev/null 2>&1 || true
+t8=$(ticket "Lane the urgent one needs")
+label alice "$t8" ready
+tick >/dev/null
+hold w8
+t9=$(ticket "Urgent, later dependent")
+label alice "$t9" ready
+urgent alice "$t9"
+out=$(tick)
+assert_contains "F23 setup: the urgent ticket pauses the running lane" "$out" "pause $t8 for $t9"
+printf '## Outcome\nExport reports as CSV.\n\n## Acceptance criteria\nA test exports one report.\n\nDepends on: #%s\n' "$t8" > "$base/dep.md"
+as alice issue edit "$t9" --repo fake/repo --body-file "$base/dep.md" >/dev/null
+out=$(tick)
+assert_contains "F23: the urgent ticket is now held" "$out" "held $t9 waits on #$t8"
+assert_contains "F23: and lets go of the pause it made" "$out" "unpause $t8"
+assert_exit "F23: the lane it waits on may begin its next step" 0 "$h" state "$run" begin --ticket "$t8" --step execute
+free w8
 jq '.tickets.urgent.pause = "now"' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 assert_exit "H-084 an unknown pause type is refused (exit 78)" 78 tick

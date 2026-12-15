@@ -144,15 +144,18 @@ assert_eq "home#173: its PR carries that change, so it waits for a person too" "
 assert_eq "home#173: the critical change did not reach main" no \
   "$(git -C "$base/remote.git" cat-file -e main:policy.txt 2>/dev/null && echo yes || echo no)"
 assert_eq "home#173: gh was never asked to merge" 0 "$(grep -c '^pr	merge' "$HO_FAKE_GH_DIR/calls.log" || true)"
-# A person merges the critical PR; the ticket built on it still waits for a person (a merge can
-# be squashed or reverted later; Codex security review of #187).
+# A person merges the critical PR with a merge commit. F27 of home#253 (home#278): the remote
+# base now holds the critical commit, so it is not part of the later PR, and the ticket built on
+# it is judged on its own: the engine merges it. A squash merge, or a base that cannot be read,
+# still holds it (the concern of the Codex security review of #187; tests/t_risk_base.sh).
 pr1=$(jq -r .pr "$run/ship/$(rec "$t1" .lane).json")
 gh pr merge "$pr1" --merge >/dev/null
-for i in $(seq 1 6); do
+for i in $(seq 1 10); do
   drive "$t2" greeting.txt safe
   out=$(tick)
-  [ "$(rec "$t1" .phase)" = done ] && break
+  [ "$(rec "$t1" .phase)" = done ] && [ "$(rec "$t2" .phase)" = done ] && break
 done
 assert_eq "home#173: after a person merges the critical PR, its ticket is done" done "$(rec "$t1" .phase)"
-assert_eq "home#173: the ticket built on it still waits for a person" "wait-merge true" "$(rec "$t2" '"\(.phase) \(.human_merge)"')"
-assert_eq "home#173: only the person merged" 1 "$(grep -c '^pr	merge' "$HO_FAKE_GH_DIR/calls.log" | tr -d ' ')"
+assert_eq "F27: the ticket built on it is no longer held once main holds the critical commit" "done false" "$(rec "$t2" '"\(.phase) \(.human_merge)"')"
+assert_eq "F27: the engine merged it (the person merged only the critical PR)" 2 "$(grep -c '^pr	merge' "$HO_FAKE_GH_DIR/calls.log" | tr -d ' ')"
+assert_eq "F27: its hold is recorded as ended" 1 "$(grep -c '"critical-hold-ended"' "$run/ledger.jsonl")"

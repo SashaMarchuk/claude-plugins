@@ -30,6 +30,7 @@
 # so a regression to it is visible in the stored comments. Any other call exits 2.
 # HO_FAKE_GH_FAIL="<group> <command>" (for example "issue comment") makes that one call
 # fail with exit 1 and change nothing, as a GitHub outage would.
+# HO_FAKE_GH_FAIL_ISSUE=<n> does the same for "issue view <n>" only.
 set -euo pipefail
 
 dir=${HO_FAKE_GH_DIR:-$HOME/fake-gh}
@@ -44,6 +45,10 @@ printf '%s\n' "$line" >> "$dir/calls.log"
 fail() { printf 'fake gh: %s\n' "$*" >&2; exit 2; }
 if [ -n "${HO_FAKE_GH_FAIL:-}" ] && [ "${1:-} ${2:-}" = "$HO_FAKE_GH_FAIL" ]; then
   printf 'fake gh: HTTP 503: service unavailable (simulated for %s)\n' "$HO_FAKE_GH_FAIL" >&2
+  exit 1
+fi
+if [ -n "${HO_FAKE_GH_FAIL_ISSUE:-}" ] && [ "${1:-} ${2:-} ${3:-}" = "issue view $HO_FAKE_GH_FAIL_ISSUE" ]; then
+  printf 'fake gh: HTTP 503: service unavailable (simulated for issue %s)\n' "$HO_FAKE_GH_FAIL_ISSUE" >&2
   exit 1
 fi
 issue_file() {

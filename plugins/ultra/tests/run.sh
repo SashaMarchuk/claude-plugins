@@ -472,6 +472,67 @@ check "039: the plan line names the mode and the reason" has "$W" "The plan line
 check "025: a restart keeps the first prompt file" has "$W" 'writes its own as `<worker>.retry.prompt.md`'
 check "051: run-state lists .retry.prompt.md, .out and .stderr" bash -c 'grep -qF "<worker>.retry.prompt.md" "$0" && grep -qF "<worker>.out, <worker>.stderr" "$0"' "$RS"
 
+# ============================================================ saved flows (ULTRA-100..102, 104; 2.1.0)
+FS="$PLUGIN/skills/ultra-flow/SKILL.md"
+fs_ok=1
+for f in "$PLUGIN/skills/ultra-flow"/*; do
+  case $(basename "$f") in SKILL.md|_mb) ;; *) fs_ok=0; echo "  stray: $f" ;; esac
+done
+check "104: ultra-flow folder holds only SKILL.md and the generated _mb/" test $fs_ok = 1
+n=$(wc -l < "$FS" | tr -d ' ')
+check "104: ultra-flow SKILL.md is at most 80 lines (has $n)" test "$n" -le 80
+fm=$(awk 'NR==1&&/^---$/{f=1;next} f&&/^---$/{exit} f' "$FS")
+check "104: ultra-flow frontmatter is name and description only" \
+  test "$(printf '%s\n' "$fm" | grep -oE '^[a-z-]+:' | tr -d ':' | sort | tr '\n' ' ')" = "description name "
+check "104: ultra-flow is named ultra-flow" has "$FS" "name: ultra-flow"
+fv=$(grep -niE '\b(claude|codex|anthropic|openai|gemini|google|antigravity|agy|opencode|cursor|copilot)\b' "$FS")
+check "099: no CLI or vendor name in ultra-flow" test -z "$fv"
+check "090: no host variables or home paths in ultra-flow" bash -c '! grep -nE "\\\$\\{?(CLAUDE_|CODEX_|PLUGIN_ROOT)|/Users/|/home/[a-z]" "$0"' "$FS"
+after=$(awk '/<!-- mb:config:end -->/{f=1;next} f&&NF{print;exit}' "$FS")
+case $after in "**For this skill, never follow the fallback file.**"*"save nothing and write no file by hand"*"Exit 4 still stops"*) ok=1 ;; *) ok=0 ;; esac
+check "104: no-runtime sentence follows the generated block in ultra-flow" test $ok = 1
+check "104: ultra-flow lists, shows, creates and removes" \
+  bash -c 'grep -qF "## List and show" "$0" && grep -qF "## Create" "$0" && grep -qF "## Remove" "$0"' "$FS"
+check "104: entries are one-element arrays written whole at /flows/<name>" \
+  bash -c 'grep -qF "holds a one-element array" "$0" && grep -qF "Always write the whole entry at \`/flows/<name>\`" "$0"' "$FS"
+check "104: no user present never asks" has "$FS" "With no user present, never ask"
+check "101: every level, old tier and module name is reserved" bash -c \
+  'for w in low medium high xhigh extra-high small large xl extralarge council blind devil debate outside-view; do grep -qF "\`$w\`" "$0" || { echo "  missing $w"; exit 1; }; done' "$FS"
+check "101: a refusal says why" has "$FS" '"`high` is a built-in level name: choose another name"'
+check "102: a name in any layer is refused, the layer named" \
+  bash -c 'grep -qF "in any layer and the target layer too, refuse. Name the layer that holds the name." "$0" && grep -qF "ask for another name" "$0"' "$FS"
+check "102: locked paths are refused" has "$FS" 'a path in `locked` covers `/flows`'
+check "save checks match the run: 12 workers, blind or devil" \
+  bash -c 'grep -qF "more than 12 workers in total" "$0" && grep -qF "neither \`blind\` nor \`devil\`" "$0"' "$FS"
+check "104: a denied write never moves the flow silently" has "$FS" "Never save to another layer without the user's yes"
+check "100: --flow=<name> runs a saved flow" bash -c \
+  'grep -qF "| \`--flow=<steps>\`, \`--flow=<name>\` |" "$0" && grep -qF "**Saved flow.**" "$0" && grep -qF "read element 0 of the setting \`flows.<name>\`" "$0"' "$SKILL"
+check "100: an unknown saved name still lists council, blind and devil" has "$SKILL" 'names the valid modules (`council`, `blind`, `devil`) and the saved flow names'
+check "100: defaults ship an empty flows map; schema has flows" \
+  bash -c 'test "$(jq -c .flows "$0")" = "{}" && test "$(jq -r .properties.flows.type "$1")" = object' "$PLUGIN/config.defaults.json" "$PLUGIN/config.schema.json"
+check "104: ultra-flow has trigger and no-trigger evals" \
+  test -f "$PLUGIN/evals/ultra-flow-trigger/prompt.md" -a -f "$PLUGIN/evals/ultra-flow-no-trigger/prompt.md"
+
+if command -v node >/dev/null 2>&1 && [ -f "$PLUGIN/skills/ultra-flow/_mb/resolve.mjs" ]; then
+  F=$(mktemp -d); ( cd "$F" && git init -q . )
+  fr() { ( cd "$F" && XDG_CONFIG_HOME="$F/xdg" node "$PLUGIN/skills/ultra-flow/_mb/resolve.mjs" "$@" 2>/dev/null ); }
+  fr set --plugin ultra --layer project /flows/security-review '[{"steps":"devil:1:strong,council:4:fast,blind:2:strong","debate":"auto"}]' >/dev/null; rc=$?
+  out=$(fr --plugin ultra)
+  check "100: a project flow is saved and resolves whole (exit $rc)" \
+    test "$(printf '%s' "$out" | jq -r '"\(.settings.flows["security-review"][0].steps) \(.provenance["/flows/security-review"])"')" = "devil:1:strong,council:4:fast,blind:2:strong project"
+  check "100: the project flow lands in the committed project file" test -f "$F/.$MKT/config.json"
+  fr set --plugin ultra --layer user /flows/security-review '[{"steps":"council:2:fast,devil:1:fast","debate":"off"}]' >/dev/null
+  out=$(fr --plugin ultra)
+  check "102: a second layer replaces the entry whole (no mixed fields), provenance names it" \
+    test "$(printf '%s' "$out" | jq -c '[.settings.flows["security-review"], .provenance["/flows/security-review"]]')" = '[[{"debate":"off","steps":"council:2:fast,devil:1:fast"}],"user"]'
+  fr unset --plugin ultra --layer user /flows/security-review >/dev/null
+  check "104: remove in one layer shows the lower layer's flow again" \
+    test "$(fr --plugin ultra | jq -r '.provenance["/flows/security-review"]')" = project
+  rm -rf "$F"
+else
+  echo "  note: node 20+ or the ultra-flow _mb/ kit missing: saved-flow resolver checks skipped"
+fi
+
 # ============================================================ summary
 echo
 echo "=============================================================="

@@ -1,7 +1,7 @@
 {
   "$schema": "../../tools/schemas/plugin-src.schema.json",
   "name": "ultra",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Multi-agent analysis and review: independent workers, blind validation, a devil's advocate, debate on real disagreement and a closing check at the sources. Only analyses, never changes the project. Runs only when named, such as \"run ultra on this plan\" or /ultra:run.",
   "author": {
     "name": "Sasha Marchuk",

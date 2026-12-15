@@ -7,7 +7,7 @@
 - **Where flows live.** In the `flows` setting of the marketplace settings layers: `user` (yours, in every project, the default), `project` (the committed project file, shared through git) or `project-local`. Each flow is stored whole, so two layers never mix its fields.
 - **Names never clash.** A built-in level or module name (`high`, `council`, ...) is refused. A name that any layer already holds is refused too, and the answer names that layer. To change a flow, remove it and create it again.
 - An unknown `--flow` name stops the run and lists the valid modules and the saved flow names.
-- Live checks (save, run, refuse `high`, refuse a clash): LIVE_TABLE
+- Checked live on 15.12.2026 in Claude Code, Codex, OpenCode and Pi: save a project flow, refuse `high`, refuse a name the project already holds, and run the saved flow. Antigravity is not yet run live: its weekly quota resets on 21.12.
 
 ## 2.0.1 — run state fix (home#254)
 

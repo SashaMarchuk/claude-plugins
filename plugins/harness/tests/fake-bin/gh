@@ -157,9 +157,9 @@ if [ "${1:-}" = api ]; then
         # that file the history is one earlier PR with no bot. HO_FAKE_GH_FAIL_REVIEW fails it.
         [ -z "${HO_FAKE_GH_FAIL_REVIEW:-}" ] || { printf 'fake gh: HTTP 502 (simulated review read)\n' >&2; exit 1; }
         [ -f "$dir/prs/$gpr.json" ] || fail "no pull request $gpr"
-        hf="$dir/history.json"
-        [ -f "$hf" ] || hf=<(echo '[{"number": 0, "reviews": {"nodes": []}, "reactions": {"nodes": []}}]')
-        jq -c --slurpfile h "$hf" '{data: {repository: {
+        hist='[{"number": 0, "reviews": {"nodes": []}, "reactions": {"nodes": []}}]'
+        [ ! -f "$dir/history.json" ] || hist=$(cat "$dir/history.json")
+        jq -c --argjson h "[$hist]" '{data: {repository: {
             pullRequest: {reviews: {totalCount: (.reviewCount // (.reviewNodes // [] | length)), nodes: (.reviewNodes // [])},
                           reactions: {nodes: (.reactionNodes // [])},
                           reviewThreads: {totalCount: (.threadCount // (.threadNodes // [] | length)), nodes: (.threadNodes // [])}},

@@ -89,7 +89,7 @@ None. Every capability here is added by `harness-stable-beta`, which is archived
 
 - Moving sessions to Claude Code or Codex background sessions. They need a way to send a prompt from a script, and an answer to the idle stop after about an hour.
 - A model reading the screen to decide anything about a terminal action.
-- Detecting a review bot at every pull request.
+- Detecting a review bot at every pull request. (Reversed on 2026-12-16 by home D153: the merge reads the repository's recent pull requests to find its bots; H-145.)
 - A stored machine fingerprint.
 
 ## Impact

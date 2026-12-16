@@ -1498,7 +1498,7 @@ HO_ORCH_REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) { reposit
 
 # ho_orch_review <lane> <pr> <sha>: the review facts as one JSON object: review (none, clean,
 # waiting, findings or unknown), review_why, and review_overdue (true once a bot has kept the
-# merge waiting past HO_ORCH_REVIEW_OWNER).
+# merge waiting, or the read failing, past HO_ORCH_REVIEW_OWNER).
 ho_orch_review() {
   local lane=$1 pr=$2 sha=$3 since raw out
   if [ "$(ho_cfg '.external_review' react 2>/dev/null)" = ignore ]; then
@@ -1543,19 +1543,23 @@ ho_orch_review() {
       elif all($s[]; .done) then {review: "clean", review_why: "\($bots | join(", ")) reviewed the head with no open findings"}
       else {review: "waiting", review_why: "waiting for the review of \([$s[] | select(.done | not) | .bot] | join(", ")) on the head",
             review_overdue: ($age >= $owner)} end' 2>/dev/null) || out=""
-  [ -n "$out" ] || out='{"review":"unknown","review_why":"the PR reviews cannot be read"}'
+  # A read that keeps failing (expired gh login, a list too long for one read) is overdue too.
+  [ -n "$out" ] || out=$(jq -cn --arg since "$since" --arg now "$(ho_now)" --argjson owner "$HO_ORCH_REVIEW_OWNER" \
+    '{review: "unknown", review_why: "the PR reviews cannot be read",
+      review_overdue: ((($now | fromdateiso8601) - ($since | fromdateiso8601)) >= $owner)}')
   printf '%s\n' "$out"
 }
 
 # ho_orch_review_held <ticket>: 0 when the newest merge facts hold the merge for a review bot,
-# with one owner action per PR head for findings, or for a bot overdue (D141: never merged past).
+# with one owner action per PR head for findings, for a bot overdue (D141: never merged past), or
+# for a read that keeps failing.
 ho_orch_review_held() {
   local t=$1 f lane pr sha state why
   f="$(ho_orch_dir)/$t/facts.json"
   state=$(jq -r '.review // ""' "$f" 2>/dev/null)
   case $state in
     findings) ;;
-    waiting) [ "$(jq -r '.review_overdue // false' "$f" 2>/dev/null)" = true ] || return 1 ;;
+    waiting | unknown) [ "$(jq -r '.review_overdue // false' "$f" 2>/dev/null)" = true ] || return 1 ;;
     *) return 1 ;;
   esac
   why=$(jq -r '.review_why // ""' "$f" 2>/dev/null)
@@ -1567,6 +1571,10 @@ ho_orch_review_held() {
     if [ "$state" = findings ]; then
       ho_ledger_append owner-action title "a review bot left findings on PR #$pr of ticket $t" why "$why" \
         command "fix the findings or resolve their threads; the harness merges once no finding is open" verify "the ticket is done after the merge"
+    elif [ "$state" = unknown ]; then
+      ho_ledger_append owner-action title "the review bots of PR #$pr of ticket $t cannot be read" \
+        why "$why, for more than $((HO_ORCH_REVIEW_OWNER / 60)) minutes; the harness never merges without a clean read" \
+        command "check that gh is signed in and can read the PR; or review and merge the PR yourself" verify "the ticket is done after the merge"
     else
       ho_ledger_append owner-action title "a review bot has not reviewed PR #$pr of ticket $t" \
         why "$why, for more than $((HO_ORCH_REVIEW_OWNER / 60)) minutes; the harness never merges without it" \

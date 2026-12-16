@@ -141,6 +141,12 @@ assert_eq "D141: still no merge" 0 "$(merges)"
 out=$(HO_FAKE_GH_FAIL_REVIEW=1 tick)
 assert_contains "D141: an unreadable review read holds the merge" "$(facts)" "unknown: the PR reviews cannot be read"
 assert_eq "D141: no merge on an unreadable read" 0 "$(merges)"
+age_clock 2000-01-01T00:00:00Z
+out=$(HO_FAKE_GH_FAIL_REVIEW=1 tick); HO_FAKE_GH_FAIL_REVIEW=1 tick >/dev/null
+assert_contains "D141: a read that keeps failing writes an owner action" "$out" "review bot (owner action)"
+assert_eq "D141: one owner action per head for a failing read" 1 \
+  "$(jq -c 'select(.kind == "owner-action" and (.title | test("cannot be read")))' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+age_clock "$recent"
 # Past the owner limit: one owner action, and still no merge.
 age_clock 2000-01-01T00:00:00Z
 out=$(tick); tick >/dev/null

@@ -19,6 +19,7 @@
     "tickets.source": {"kind": "same"},
     "tickets.repo": {"kind": "same"},
     "external_review_bots": {"kind": "add"},
+    "external_review": {"kind": "order", "order": ["ask", "react", "ignore"], "absent": "react"},
     "external_review.mode": {"kind": "order", "order": ["ask", "react", "ignore"]},
     "external_review.reviewer": {"kind": "from", "safe": "auto"},
     "external_review.wait.first_signal_seconds": {"kind": "lower"},

@@ -149,8 +149,8 @@ Re-validated 2026-11-30 (item B4): built as written (design.md D70)
 ## ADDED Requirements
 
 ### Requirement: H-145 A code-review bot is seen from the repository's pull-request history
-The harness SHALL treat as the repository's code-review bots every account of type Bot that left a pull-request review or a reaction on one of the repository's last 20 other pull requests, or on the pull request being merged. It SHALL name no vendor and SHALL read no bot's text. A read that fails SHALL count as unknown, never as "no bot". The bot list SHALL decide only the wait, not trust (H-061).
-Source: owner 2026-12-15 (home D141) and 2026-12-16 (home D153): «чекати на бота, якщо він взагалі є. Це можна історично побачити»
+The harness SHALL treat as a code-review bot every Bot account that left a review or a reaction on one of the repository's 20 newest other pull requests, or a review, a reaction or a review thread on the pull request being merged. It SHALL name no vendor and read no bot's text. A failed or incomplete read SHALL be unknown, never "no bot". They SHALL decide only the wait, not trust (H-061).
+Source: home D141 (2026-12-15), D153 (2026-12-16)
 Decided: design.md D69, as replaced on 2026-12-16
 
 #### Scenario: A bot in the history
@@ -162,12 +162,13 @@ Decided: design.md D69, as replaced on 2026-12-16
 - **THEN** the merge does not wait for a bot
 
 #### Scenario: The history cannot be read
-- **WHEN** the read of the pull requests fails
+- **WHEN** the read of the pull requests fails, or a list holds more items than one read returns
 - **THEN** the merge waits and is tried again at the next tick
+- **AND** after 30 minutes of such reads one owner action says so
 
 ### Requirement: H-146 The merge waits for each bot's clean result on the head commit
-A profile that merges SHALL merge only when each code-review bot gave its result on the head commit and no finding of it is open. A result SHALL be a review on the head commit, or a thumbs-up reaction on the pull request after the head was pushed or the pull request marked ready. A finding SHALL be an unresolved review thread the bot opened, or its review on the head that requests changes. The harness SHALL never merge past a bot that gave no result. Setting external review to ignore SHALL turn the wait off.
-Source: owner 2026-12-15 (home D141): «треба чекати щоб отримати підтвердження. Не можна просто так зливати»
+A merging profile SHALL merge only when each bot gave its result on the head commit and has no open finding. A result SHALL be a review on the head commit, or a thumbs-up on the pull request after the head was pushed or the pull request marked ready. A finding SHALL be an unresolved thread the bot opened, or a change request in its latest decisive review. The harness SHALL never merge past a bot that gave no result.
+Source: home D141 (2026-12-15)
 Decided: design.md D69, as replaced on 2026-12-16
 
 #### Scenario: The bot is still running
@@ -178,9 +179,17 @@ Decided: design.md D69, as replaced on 2026-12-16
 - **WHEN** the bot reviewed the head commit, or reacted with a thumbs-up after the head, and none of its threads is unresolved
 - **THEN** the merge goes on under the other merge conditions
 
+#### Scenario: A later comment does not clear a change request
+- **WHEN** the bot requested changes on the head and then posted a comment-only review, or approved an older commit
+- **THEN** the merge waits
+
 #### Scenario: The bot has findings
 - **WHEN** a review thread the bot opened is unresolved
 - **THEN** the merge waits, one owner action names the findings, and the merge goes on once the threads are resolved
+
+#### Scenario: External review is ignored
+- **WHEN** the config sets external review to ignore
+- **THEN** the merge does not wait for any bot, and a committed change to ignore is a raise (D37-FLOW-8)
 
 #### Scenario: The bot gives no result
 - **WHEN** the bot gave no result on the head commit for 30 minutes
@@ -188,7 +197,7 @@ Decided: design.md D69, as replaced on 2026-12-16
 
 ### Requirement: H-147 With no history, the merge waits the time a bot takes to show
 When the repository has no other pull request, the merge SHALL wait 3 minutes after the head was pushed or the pull request marked ready. A bot that shows a review or a reaction within that time SHALL be waited for as in H-146. With no bot after that time, the merge SHALL go on.
-Source: owner 2026-12-16 (home D153): «А якщо історії немає, то почекати якусь к-сть часу через скільки б кодекс чи інша система б написала щось туди»
+Source: home D153 (2026-12-16)
 Decided: design.md D69, as replaced on 2026-12-16
 
 #### Scenario: A new repository

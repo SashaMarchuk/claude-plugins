@@ -25,7 +25,7 @@ The result: DROP 2, NARROW 5, BUILD 1. The work left is about 5.5 to 6.5 agent-d
 **Non-goals**
 - Moving sessions into Claude Code or Codex background sessions.
 - A model that reads a terminal screen to decide an action.
-- Per-pull-request detection of a review bot.
+- Per-pull-request detection of a review bot. (Reversed on 2026-12-16 by home D153; see D69.)
 - A stored machine fingerprint.
 
 ## Decisions
@@ -98,7 +98,7 @@ The analysis record is the /ultra run of home#216 (its final verdicts). Each dec
 ### Scenarios the agent added in group 1
 
 The record names which scenarios to keep or remove. To state the narrowed behaviour, the agent added these, each taken from the record's own "keep" or "change" text:
-- H-145: "The setup suggests the reviewer", "No history study at each pull request", "A reviewer that posts a check run", "GitHub settings are recommended".
+- H-145: "The setup suggests the reviewer", "No history study at each pull request", "A reviewer that posts a check run", "GitHub settings are recommended". (These scenarios were replaced on 2026-12-16 with D69's new text; the round limit, the unapproved-bot offer and the GitHub settings advice are not part of the new requirements.)
 - H-148: "A launch is proven by its process", "A dialog is proven by a hook event", "An idle prompt is proven by a hook event", "A screen read is sampled twice".
 - H-151: "A new runtime or account appears" (veto point 4).
 - H-154: "What the check covers" (the layer-1 list of D68).
@@ -107,7 +107,7 @@ The record names which scenarios to keep or remove. To state the narrowed behavi
 ### Either/or choices in the re-validation
 
 The record left three choices open. The agent took the option that changes the owner's answer of 2026-11-26 the least.
-- H-147 (wait with no reviewer): kept, with the default `no_reviewer_seconds` 0 instead of 30. A person can still turn the wait on. The other option: remove H-147.
+- H-147 (wait with no reviewer): kept, with the default `no_reviewer_seconds` 0 instead of 30 (replaced on 2026-12-16: a repository with no history waits 3 minutes, home D153). A person can still turn the wait on. The other option: remove H-147.
 - H-134, scenario "The app answers again": reworded, not removed. The harness opens no view by itself, and the person may attach. The other option: remove the scenario.
 - H-151, scenario "A flow system version changed": kept, as one note line when `harness doctor` passes, instead of removing it. The other option: remove the scenario. A scenario was also added: a new runtime or account that the config does not use is not asked about (veto point 4).
 

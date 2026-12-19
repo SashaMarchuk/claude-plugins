@@ -1675,6 +1675,15 @@ ho_orch_ship() {
   esac
 }
 
+# ho_orch_pr_merged <lane>: 0 when gh reports the lane's PR merged. A failed read is "not merged":
+# the caller then tries its own merge, as before.
+ho_orch_pr_merged() {
+  local pr
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$1.json" 2>/dev/null) || pr=""
+  [ -n "$pr" ] || return 1
+  [ "$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = MERGED ]
+}
+
 # A PR that waits: a profile that merges tries again with fresh facts (CI may turn green later);
 # otherwise each tick asks git whether a person merged it (H-046).
 ho_orch_wait_merge() {
@@ -1688,9 +1697,13 @@ ho_orch_wait_merge() {
     ho_orch_set "$t" '.human_merge = false | .risk = "safe" | del(.why)'
     ho_ledger_append critical-hold-ended ticket "$t" reason "the critical ticket it held is in the remote base now"
   fi
+  # PR #224 review: an owner action may ask a person to merge the PR (a silent review bot, a
+  # failed CI check). Once GitHub reports the PR merged, git confirms it below instead of another
+  # merge attempt, which the same hold would refuse at every tick.
   if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
-      && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ]; then
+      && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ] \
+      && ! ho_orch_pr_merged "$lane"; then
     ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in

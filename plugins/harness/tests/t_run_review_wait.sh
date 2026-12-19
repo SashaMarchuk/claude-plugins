@@ -93,11 +93,12 @@ bot_hist='[{"number": 0, "reviews": {"nodes": [{"author": {"__typename": "Bot", 
 # A new repository first: no earlier PR at all.
 echo '[]' > "$HO_FAKE_GH_DIR/history.json"
 # Drive the ticket the way sessions would, until its PR is open and CI is green.
+drive() {
 for i in $(seq 1 20); do
   wt=$(rec "$t" '.worktree // ""' 2>/dev/null || true)
   for s in plan execute; do
     if [ -s "$run/orch/$t/$s.prompt.md" ] && [ ! -f "$run/orch/$t/$s.result" ]; then
-      [ "$s" = plan ] || { printf 'hello\n' > "$wt/greeting.txt"; git -C "$wt" add greeting.txt; git -C "$wt" commit -qm "add greeting"; }
+      [ "$s" = plan ] || { printf "hello\n" > "$wt/greeting-$t.txt"; git -C "$wt" add "greeting-$t.txt"; git -C "$wt" commit -qm "add greeting"; }
       printf 'pass\n' > "$run/orch/$t/$s.result"
     fi
   done
@@ -111,6 +112,8 @@ for i in $(seq 1 20); do
   out=$(tick)
   case $out in *"wait $t merge"* | *"end $t done"*) break ;; esac
 done
+}
+drive
 sha=$(rec "$t" .sha)
 setpr '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]'
 facts() { jq -r '"\(.review): \(.review_why)"' "$run/orch/$t/facts.json"; }
@@ -215,3 +218,22 @@ out=$(tick)
 for i in 1 2 3; do case $out in *"end $t done"*) break ;; esac; out=$(tick); done
 assert_contains "D141: a clean review on the head merges" "$out" "end $t done"
 assert_eq "D141: one merge" 1 "$(merges)"
+
+# PR #224 review: an owner action asks a person to merge (a silent bot here). A merge by hand
+# finishes the ticket: git confirms it, and the run does not try its own merge at every tick.
+t=$(cd "$proj" && "$h" tickets add "Add a farewell" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+pf="$HO_FAKE_GH_DIR/prs/2.json"
+# The first run ended with its queue empty; a new run takes the new ticket.
+out=$("$h" run start 2>"$base/err") || true
+run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
+assert_eq "a second run starts" yes "$([ -n "$run" ] && [ -f "$run/run.json" ] && echo yes || echo no)"
+drive
+setpr '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]'
+age_clock 2000-01-01T00:00:00Z
+out=$(tick)
+assert_contains "D141: the second PR waits for the silent bot with an owner action" "$out" "review bot (owner action)"
+gh pr merge 2 --merge >/dev/null
+out=$(tick)
+for i in 1 2 3; do case $out in *"end $t done"*) break ;; esac; out=$(tick); done
+assert_contains "PR #224 review: a PR merged by a person during the bot wait ends the ticket" "$out" "end $t done"
+assert_eq "PR #224 review: the run made no merge of its own" 2 "$(merges)"

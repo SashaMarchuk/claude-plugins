@@ -40,8 +40,9 @@
 #   - The validator records its verdict itself, with "loop verdict" from inside its session, and
 #     the test counts it ran with "verify tests"; the prompt gives both commands.
 #   - Merge facts for "ship merge" are built by the engine from its own records: the verdict
-#     record, the recorded test counts, the changed paths from git and the PR's check rollup.
-#     A PR with no check results is not "green", so a full profile waits for a person there.
+#     record, the recorded test counts, the changed paths from git, the PR's check rollup and
+#     the review bot's result (ho_orch_review). A PR with no check results is not "green", so a
+#     full profile waits for a person there.
 #   - "run start" on an unfinished run that a person stopped refuses (75) and names
 #     /harness:resume: only resume lifts a stop.
 
@@ -1462,12 +1463,125 @@ ho_orch_facts() {
         | if any($c[]; (.conclusion // .state // "") | ascii_upcase | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) then "failed"
           elif ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
   paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
-  local risk
+  local risk review
   risk=$(ho_orch_risk "$t")
+  review=$(ho_orch_review "$lane" "$pr" "$sha")
   jq -n --arg v "$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)" --argjson tests "${tests:-null}" --arg ci "$ci" --argjson paths "${paths:-null}" \
-    --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" \
-    '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why}' > "$out"
+    --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" --argjson review "$review" \
+    '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why} + $review' > "$out"
   printf '%s\n' "$out"
+}
+
+# The review-bot wait (D141, D153 of home; plugin issue #196). A code-review bot (any vendor)
+# is an account of type Bot that left a PR review or a reaction on one of the repository's last
+# 20 other PRs (its history), or on this PR. Only GitHub's own objects are read, never a bot's
+# text: a bot is done with the head when it left a review on the head commit, or a thumbs-up on
+# the PR after the head was pushed or the PR marked ready. It has findings while a review thread
+# it opened is unresolved, or while its latest approving, change-requesting or dismissed review,
+# overall or on the head, requests changes (a comment-only review after it changes nothing). A list longer than one read
+# returns is unknown, since an unread item could be a bot or a finding. With no history at
+# all (a new repository), the merge waits HO_ORCH_REVIEW_FIRST seconds, about the time such a bot
+# takes to show it started (a reaction or a review); a bot that shows up is then waited for.
+# A bot that gives no result is never merged past (D141): after HO_ORCH_REVIEW_OWNER seconds one
+# owner action names it, and the merge goes on waiting. external_review: ignore turns the wait
+# off. A read that fails is "unknown", never "no bot".
+HO_ORCH_REVIEW_FIRST=180
+HO_ORCH_REVIEW_OWNER=1800
+HO_ORCH_REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
+  pullRequest(number: $n) {
+    reviews(last: 100) { totalCount nodes { author { __typename login } state commit { oid } } }
+    reactions(last: 100) { totalCount nodes { content createdAt user { login } } }
+    reviewThreads(last: 100) { totalCount nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } }
+  pullRequests(last: 21) { nodes { number
+    reviews(first: 100) { totalCount nodes { author { __typename login } } }
+    reactions(first: 100) { totalCount nodes { user { login } } } } } } }'
+
+# ho_orch_review <lane> <pr> <sha>: the review facts as one JSON object: review (none, clean,
+# waiting, findings or unknown), review_why, and review_overdue (true once a bot has kept the
+# merge waiting, or the read failing, past HO_ORCH_REVIEW_OWNER).
+ho_orch_review() {
+  local lane=$1 pr=$2 sha=$3 since raw out
+  if [ "$(ho_cfg '.external_review' react 2>/dev/null)" = ignore ]; then
+    printf '{"review":"none","review_why":"external_review is ignore"}\n'; return 0
+  fi
+  # The head's clock: the newest push, PR opening or ready mark of this lane in the ledger.
+  since=$(ho_ledger_events | jq -rs --arg l "$lane" \
+    'map(select(.lane == $l and (.kind | IN("ship-pushed", "ship-pr-opened", "ship-pr-ready"))) | .ts) | max // ""' 2>/dev/null) || since=""
+  case $pr in '' | *[!0-9]*) printf '{"review":"unknown","review_why":"the PR number is unknown"}\n'; return 0 ;; esac
+  [ -n "$since" ] || { printf '{"review":"unknown","review_why":"no push or ready time for the PR head"}\n'; return 0; }
+  raw=$(GH_REPO=${HO_TICKETS_REPO:-${GH_REPO:-}} gh api graphql -f query="$HO_ORCH_REVIEW_QUERY" \
+    -F owner='{owner}' -F name='{repo}' -F n="$pr" 2>/dev/null) || raw=""
+  out=$(printf '%s' "$raw" | jq -c --argjson n "$pr" --arg sha "$sha" --arg since "$since" --arg now "$(ho_now)" \
+    --argjson first "$HO_ORCH_REVIEW_FIRST" --argjson owner "$HO_ORCH_REVIEW_OWNER" '
+    def bot: (sub("\\[bot\\]$"; ""));
+    def rbots: [.reviews.nodes[]? | .author | select(.__typename? == "Bot") | .login | bot];
+    def xbots: [.reactions.nodes[]? | .user.login? // "" | select(endswith("[bot]")) | bot];
+    .data.repository as $r | $r.pullRequest as $p
+    | if $p == null or ($r.pullRequests.nodes | type) != "array" then error("unreadable") else . end
+    # More threads, reviews or reactions than one page holds: an unread one could be a finding
+    # or a bot, so it is not clean (PR #224 review).
+    | if any($p.reviewThreads, $p.reviews, $p.reactions; (.totalCount // 0) > (.nodes | length)) then error("too many items") else . end
+    # The same for a history PR: an unread review or reaction could be from a bot (PR #224 review).
+    | ([$r.pullRequests.nodes[] | select(.number != $n)] | .[-20:]) as $hist
+    | if any($hist[]; ((.reviews.totalCount // 0) > (.reviews.nodes | length))
+        or ((.reactions.totalCount // 0) > (.reactions.nodes | length))) then error("history cut") else . end
+    | ([$p.reviewThreads.nodes[] | .comments.nodes[0].author? // {} | select(.__typename? == "Bot") | .login | bot]) as $tbots
+    | (([$hist[] | rbots, xbots] | add // []) + ($p | rbots + xbots) + $tbots | unique) as $bots
+    | (($now | fromdateiso8601) - ($since | fromdateiso8601)) as $age
+    | [$bots[] as $b | {bot: $b,
+        done: (any($p.reviews.nodes[]; ((.author.login? // "") | bot) == $b and .commit.oid? == $sha and .state != "PENDING" and .state != "DISMISSED")
+               or any($p.reactions.nodes[]; .content == "THUMBS_UP" and ((.user.login? // "") | bot) == $b and .createdAt >= $since)),
+        findings: (any($p.reviewThreads.nodes[]; (.isResolved | not) and ((.comments.nodes[0].author.login? // "") | bot) == $b)
+                   or ([$p.reviews.nodes[] | select(((.author.login? // "") | bot) == $b and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
+                       | (last | .state? == "CHANGES_REQUESTED") or (map(select(.commit.oid? == $sha)) | last | .state? == "CHANGES_REQUESTED")))}] as $s
+    | if ($bots | length) == 0 then
+        (if ($hist | length) > 0 then {review: "none", review_why: "no review bot in the history of this repository"}
+         elif $age < $first then {review: "waiting", review_why: "a new repository with no history: the merge waits \($first) s for a review bot to show"}
+         else {review: "none", review_why: "no review bot showed within \($first) s"} end)
+      elif any($s[]; .findings) then
+        {review: "findings", review_why: "unresolved review findings from \([$s[] | select(.findings) | .bot] | join(", "))"}
+      elif all($s[]; .done) then {review: "clean", review_why: "\($bots | join(", ")) reviewed the head with no open findings"}
+      else {review: "waiting", review_why: "waiting for the review of \([$s[] | select(.done | not) | .bot] | join(", ")) on the head",
+            review_overdue: ($age >= $owner)} end' 2>/dev/null) || out=""
+  # A read that keeps failing (expired gh login, a list too long for one read) is overdue too.
+  [ -n "$out" ] || out=$(jq -cn --arg since "$since" --arg now "$(ho_now)" --argjson owner "$HO_ORCH_REVIEW_OWNER" \
+    '{review: "unknown", review_why: "the PR reviews cannot be read",
+      review_overdue: ((($now | fromdateiso8601) - ($since | fromdateiso8601)) >= $owner)}')
+  printf '%s\n' "$out"
+}
+
+# ho_orch_review_held <ticket>: 0 when the newest merge facts hold the merge for a review bot,
+# with one owner action per PR head for findings, for a bot overdue (D141: never merged past), or
+# for a read that keeps failing.
+ho_orch_review_held() {
+  local t=$1 f lane pr sha state why
+  f="$(ho_orch_dir)/$t/facts.json"
+  state=$(jq -r '.review // ""' "$f" 2>/dev/null)
+  case $state in
+    findings) ;;
+    waiting | unknown) [ "$(jq -r '.review_overdue // false' "$f" 2>/dev/null)" = true ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  why=$(jq -r '.review_why // ""' "$f" 2>/dev/null)
+  lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)
+  if ! ho_ledger_events | jq -e --arg t "$t" --arg pr "$pr" --arg sha "$sha" --arg s "$state" \
+      'select(.kind == "review-held" and .ticket == $t and .pr == $pr and .sha == $sha and .state == $s)' >/dev/null 2>&1; then
+    ho_ledger_append review-held ticket "$t" pr "$pr" sha "$sha" state "$state"
+    if [ "$state" = findings ]; then
+      ho_ledger_append owner-action title "a review bot left findings on PR #$pr of ticket $t" why "$why" \
+        command "fix the findings or resolve their threads; the harness merges once no finding is open" verify "the ticket is done after the merge"
+    elif [ "$state" = unknown ]; then
+      ho_ledger_append owner-action title "the review bots of PR #$pr of ticket $t cannot be read" \
+        why "$why, for more than $((HO_ORCH_REVIEW_OWNER / 60)) minutes; the harness never merges without a clean read" \
+        command "check that gh is signed in and can read the PR; or review and merge the PR yourself" verify "the ticket is done after the merge"
+    else
+      ho_ledger_append owner-action title "a review bot has not reviewed PR #$pr of ticket $t" \
+        why "$why, for more than $((HO_ORCH_REVIEW_OWNER / 60)) minutes; the harness never merges without it" \
+        command "ask the bot to review the head commit, or review and merge the PR yourself" verify "the ticket is done after the merge"
+    fi
+  fi
+  return 0
 }
 
 # ho_orch_ci_failed <ticket>: 0 when the newest merge facts say a check of the PR failed (E5 of
@@ -1556,8 +1670,18 @@ ho_orch_ship() {
     75) echo "wait $t stopped ship-merge" ;;
     *) ho_orch_set "$t" '.phase = "wait-merge"'
        if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+       elif ho_orch_review_held "$t"; then echo "wait $t merge review bot (owner action)"
        else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
   esac
+}
+
+# ho_orch_pr_merged <lane>: 0 when gh reports the lane's PR merged. A failed read is "not merged":
+# the caller then tries its own merge, as before.
+ho_orch_pr_merged() {
+  local pr
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$1.json" 2>/dev/null) || pr=""
+  [ -n "$pr" ] || return 1
+  [ "$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = MERGED ]
 }
 
 # A PR that waits: a profile that merges tries again with fresh facts (CI may turn green later);
@@ -1573,14 +1697,19 @@ ho_orch_wait_merge() {
     ho_orch_set "$t" '.human_merge = false | .risk = "safe" | del(.why)'
     ho_ledger_append critical-hold-ended ticket "$t" reason "the critical ticket it held is in the remote base now"
   fi
+  # PR #224 review: an owner action may ask a person to merge the PR (a silent review bot, a
+  # failed CI check). Once GitHub reports the PR merged, git confirms it below instead of another
+  # merge attempt, which the same hold would refuse at every tick.
   if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
-      && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ]; then
+      && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ] \
+      && ! ho_orch_pr_merged "$lane"; then
     ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in
       0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
       *) if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+         elif ho_orch_review_held "$t"; then echo "wait $t merge review bot (owner action)"
          else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
     esac
     return 0

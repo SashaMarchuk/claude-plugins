@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "name": "full",
-  "description": "No human gates. It pushes, opens the PR, marks it ready and merges only when every mechanical merge condition holds. Then it runs the project's post-merge steps, if any. Any doubt waits for a human. The merge waits for the PR's CI checks, not for review comments: a reviewer that posts no check (a review bot, for example) can finish after the merge. Use draft-pr when such reviews must be answered first.",
+  "description": "No human gates. It pushes, opens the PR, marks it ready and merges only when every mechanical merge condition holds. Then it runs the project's post-merge steps, if any. Any doubt waits for a human. The merge waits for the PR's CI checks and for a clean result from every code-review bot the repository's PR history shows; findings or a bot with no result wait for a person.",
   "gates": {},
   "push": true,
   "pr": "ready",

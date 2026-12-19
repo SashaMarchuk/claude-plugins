@@ -148,83 +148,65 @@ Re-validated 2026-11-30 (item B4): built as written (design.md D70)
 
 ## ADDED Requirements
 
-### Requirement: H-145 The repository's automatic reviewer is a setting that the first setup suggests
-The repository's automatic reviewer SHALL be a setting: `none` or one known review bot. The first setup SHALL suggest it, and the person confirms it. A data file SHALL list known review bots with their start and done signs. The reviewer SHALL decide only the wait, not trust (H-061).
-Source: owner 2026-11-26, RP3.1, RP3.2; re-validated 2026-11-30 (B3), open to his veto
-Decided: design.md D44, narrowed
+### Requirement: H-145 A code-review bot is seen from the repository's pull-request history
+The harness SHALL treat as a code-review bot every Bot account that left a review or a reaction on one of the repository's 20 newest other pull requests, or a review, a reaction or a review thread on the pull request being merged. It SHALL name no vendor and read no bot's text. A failed or incomplete read SHALL be unknown, never "no bot". They SHALL decide only the wait, not trust (H-061).
+Source: home D141 (2026-12-15), D153 (2026-12-16)
+Decided: design.md D69, as replaced on 2026-12-16
 
-#### Scenario: The setup suggests the reviewer
-- **WHEN** the first setup runs in a repository where the Codex review bot reviewed at least one of the last five pull requests
-- **THEN** the final save question suggests Codex as the repository's reviewer, and nothing is saved before the person's yes
+#### Scenario: A bot in the history
+- **WHEN** a Bot account left a review or a reaction on one of the repository's last 20 other pull requests
+- **THEN** the merge of a harness pull request waits for that bot's result (H-146)
 
-#### Scenario: The person names the reviewer
-- **WHEN** the project config sets the reviewer to none, or names one review bot
-- **THEN** the harness uses that setting for every pull request it opens
+#### Scenario: History with no bot
+- **WHEN** the repository has earlier pull requests and no Bot account reviewed or reacted on any of the last 20, nor on this one
+- **THEN** the merge does not wait for a bot
 
-#### Scenario: No history study at each pull request
-- **WHEN** the harness opens a pull request
-- **THEN** it reads the reviewer from the settings and does not read the repository's earlier pull requests
+#### Scenario: The history cannot be read
+- **WHEN** the read of the pull requests fails, or a list holds more items than one read returns
+- **THEN** the merge waits and is tried again at the next tick
+- **AND** after 30 minutes of such reads one owner action says so
 
-#### Scenario: A reviewer that posts a check run
-- **WHEN** the repository's reviewer posts a check run on the pull request
-- **THEN** the harness waits until every check on the head commit has finished before the review-comments step reads the comments
+### Requirement: H-146 The merge waits for each bot's clean result on the head commit
+A merging profile SHALL merge only when each bot gave its result on the head commit and has no open finding. A result SHALL be a review on the head commit, or a thumbs-up on the pull request after the head was pushed or the pull request marked ready. A finding SHALL be an unresolved thread the bot opened, or a change request in its latest decisive review. The harness SHALL never merge past a bot that gave no result.
+Source: home D141 (2026-12-15)
+Decided: design.md D69, as replaced on 2026-12-16
 
-#### Scenario: A detected bot that is not approved
-- **WHEN** the detected bot is not in the project's list of approved review bots
-- **THEN** the harness waits for it, records its comments in the ticket thread and does not apply them (H-061)
-- **AND** the first setup and the configuration skill offer to add the bot to the approved list, which takes effect only after the person's yes
+#### Scenario: The bot is still running
+- **WHEN** the bot has only posted a summary or a status comment, or reviewed an older commit, or reacted with anything but a thumbs-up
+- **THEN** the merge waits
 
-#### Scenario: GitHub settings are recommended
-- **WHEN** the setup saves a reviewer for a GitHub repository
-- **THEN** it recommends making the reviewer's check required and requiring all review conversations to be resolved before a merge, and it changes no GitHub setting by itself
+#### Scenario: The bot is clean
+- **WHEN** the bot reviewed the head commit, or reacted with a thumbs-up after the head, and none of its threads is unresolved
+- **THEN** the merge goes on under the other merge conditions
 
-### Requirement: H-146 The harness waits for a detected reviewer and then reacts
-When the repository has an automatic reviewer and external review is set to react or ask, the harness SHALL wait for the reviewer's result before the review-comments step reads the comments. The wait SHALL end when the reviewer is done, when no sign of a start comes within a first limit, or at a total limit. Both limits SHALL be settings, with the defaults of design.md D44.
+#### Scenario: A later comment does not clear a change request
+- **WHEN** the bot requested changes on the head and then posted a comment-only review, or approved an older commit
+- **THEN** the merge waits
 
-Source: owner decision 2026-11-26 (review page, item 3): RP3.1, RP3.3
-Decided: design.md D44; kept by re-validation B3
-
-#### Scenario: The reviewer finishes
-- **WHEN** the reviewer is done within the limits
-- **THEN** the review-comments step reads its comments and the harness reacts to them (H-061)
-
-#### Scenario: The reviewer never starts
-- **WHEN** no sign of a start comes from the reviewer within the first limit
-- **THEN** the harness writes one line in the ticket thread and goes on without that review
-
-#### Scenario: The reviewer starts but does not finish
-- **WHEN** the reviewer showed a start but was not done within the total limit
-- **THEN** the harness goes on, records that the review did not arrive, and moves the ticket to needs-review before any merge
+#### Scenario: The bot has findings
+- **WHEN** a review thread the bot opened is unresolved
+- **THEN** the merge waits, one owner action names the findings, and the merge goes on once the threads are resolved
 
 #### Scenario: External review is ignored
-- **WHEN** external review is set to ignore
-- **THEN** the harness does not wait for any reviewer and does nothing with its comments (H-063)
+- **WHEN** the config sets external review to ignore
+- **THEN** the merge does not wait for any bot, and a committed change to ignore is a raise (D37-FLOW-8)
 
-#### Scenario: A fix is pushed
-- **WHEN** the harness pushes a fix after a review, and fewer review rounds than the round limit have run
-- **THEN** it waits for the reviewer again on the new commit, and the review-comments step runs again on that commit
+#### Scenario: The bot gives no result
+- **WHEN** the bot gave no result on the head commit for 30 minutes
+- **THEN** one owner action names the bot, and the merge goes on waiting
 
-#### Scenario: The round limit is reached
-- **WHEN** the review rounds on a pull request reach the round limit and the reviewer still has new comments
-- **THEN** the harness pushes no more fixes for them and moves the ticket to needs-review
+### Requirement: H-147 With no history, the merge waits the time a bot takes to show
+When the repository has no other pull request, the merge SHALL wait 3 minutes after the head was pushed or the pull request marked ready. A bot that shows a review or a reaction within that time SHALL be waited for as in H-146. With no bot after that time, the merge SHALL go on.
+Source: home D153 (2026-12-16)
+Decided: design.md D69, as replaced on 2026-12-16
 
+#### Scenario: A new repository
+- **WHEN** the repository has no other pull request and no bot showed on this one
+- **THEN** the merge waits 3 minutes, then goes on
 
-### Requirement: H-147 With no reviewer, the harness waits a fixed time that the person sets
-With the reviewer set to `none` and external review set to react or ask, the harness SHALL wait a fixed time after it opens a pull request, then read any review comments. The time SHALL be a setting with default 0, which means no wait: the person confirmed in the setup that there is no reviewer.
-Source: owner 2026-11-26, RP3.2, RP3.3; re-validated 2026-11-30 (B3): default 0, not removal; open to his veto
-Decided: design.md D45, narrowed
-
-#### Scenario: The default
-- **WHEN** the reviewer setting is `none` and the person did not set the fixed wait
-- **THEN** the harness does not wait
-
-#### Scenario: The person sets a wait, and nothing arrives
-- **WHEN** the reviewer setting is `none`, the person set the fixed wait to 30 seconds, and no comment arrives within it
-- **THEN** the harness goes on after the wait
-
-#### Scenario: A known review bot starts during the wait
-- **WHEN** the reviewer setting is `none`, the fixed wait is above zero, and a known review bot shows a start within it
-- **THEN** the harness switches to the wait of H-146 for that pull request
+#### Scenario: A bot shows during the wait
+- **WHEN** a Bot account reacts or reviews on the pull request within the 3 minutes
+- **THEN** the merge waits for its result as in H-146
 
 ### Requirement: H-166 The validator fails a ticket only for a gap in its acceptance or a regression
 The verdict SHALL be `failed` only for (a) a gap from the ticket's acceptance criteria, named requirements and scenarios (checked literally) or a person's scope decision (H-167), or (b) a defect or security hole the diff introduces or worsens anywhere. Other findings SHALL go under `Outside acceptance` and SHALL NOT by themselves make it `failed` or `passed with remarks`.

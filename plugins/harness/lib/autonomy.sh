@@ -185,6 +185,8 @@ ho_au_merge_conditions() {
        (if .tests.total > 0 or $zero then empty else "zero tests ran" end)
      else "the test count is unknown" end),
     (if .ci == "green" then empty else "CI is not green" end),
+    (if .review == "clean" or .review == "none" then empty
+     else "no clean result from the review bot (\(.review // "unknown")\(if (.review_why // "") != "" then ": " + .review_why else "" end))" end),
     (if .risk == "safe" then empty else "the change is not judged safe to merge without a person (risk: \(.risk // "unknown")\(if (.risk_why // "") != "" then ", " + .risk_why else "" end))" end),
     (if (.open_questions | int) and .open_questions == 0 then empty else "an open question is not answered (or the count is unknown)" end),
     (if (.paths | type) == "array" and (.paths | all(type == "string" and (test("[\u0000-\u001f]") | not)))

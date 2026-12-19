@@ -88,6 +88,12 @@ assert_eq "D37-FLOW-8: on_not_ready assume to ask is a lowering" 0 \
   "$(raise_of '{"schemaVersion":2,"tickets":{"readiness":{"on_not_ready":"assume"}}}' '{"schemaVersion":2,"tickets":{"readiness":{"on_not_ready":"ask"}}}')"
 assert_eq "D37-FLOW-8: an added review bot is a raise" 73 \
   "$(raise_of '{"schemaVersion":2,"external_review_bots":["a"]}' '{"schemaVersion":2,"external_review_bots":["a","b"]}')"
+assert_eq "D141: external_review react to ignore turns off the review-bot wait, so it is a raise" 73 \
+  "$(raise_of '{"schemaVersion":2,"external_review":"react"}' '{"schemaVersion":2,"external_review":"ignore"}')"
+assert_eq "D141: external_review set to ignore where it was unset is a raise" 73 \
+  "$(raise_of '{"schemaVersion":2}' '{"schemaVersion":2,"external_review":"ignore"}')"
+assert_eq "D141: external_review ignore to ask is a lowering" 0 \
+  "$(raise_of '{"schemaVersion":2,"external_review":"ignore"}' '{"schemaVersion":2,"external_review":"ask"}')"
 assert_eq "D37-FLOW-8: a removed always-a-human path is a raise" 73 \
   "$(raise_of '{"schemaVersion":2,"autonomy":{"always_human_paths":["a/*","b/*"]}}' '{"schemaVersion":2,"autonomy":{"always_human_paths":["a/*"]}}')"
 assert_eq "D37-FLOW-8: a lowered wait limit is a raise" 73 \

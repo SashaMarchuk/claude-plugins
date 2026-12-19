@@ -17,7 +17,7 @@ Each of these changes an answer the owner gave on 2026-11-26. The agent made the
 - **Readiness check (H-154).** It becomes the engine command `harness doctor`. It runs the existing start check under a public name, adds the few missing checks, and shows each runtime's own `doctor` output. No separate skill and no naming test. A thin command that runs it is optional.
 - **Settings still fit this machine (H-151).** Every start runs `harness doctor`. A missing item stops the start. There is no machine fingerprint, no stored machine state and no `/harness:config --recheck`.
 - **Short first setup (H-152).** Unchanged: the setup scans first, asks at most five questions and writes nothing before the last yes. It is prompt work in `/harness:config`.
-- **Wait for the repository's automatic reviewer (H-145 to H-147).** The reviewer is one configured value, which the first setup suggests from the repository's recent pull requests. The harness no longer looks for a reviewer at every pull request. A reviewer that posts a check run is waited for by the rule the merge already uses: every check on the head commit has finished. The docs recommend two GitHub settings so a human merge is gated too.
+- **Wait for the repository's code-review bots (H-145 to H-147).** The merge waits for every bot the repository's pull-request history shows, until its clean result on the head commit; a repository with no history waits a short time for a bot to show. GitHub's own objects only, no vendor named (replaced 2026-12-16 by home D141 and D153). A reviewer that posts a check run is also waited for by the rule the merge already uses: every check on the head commit has finished.
 - **Handle review comments (H-061, H-062).** Built as written. The engine check exists; a review-comments step in the shipped flows now calls it.
 - **Check after each terminal action (H-148).** Exact checks only. Three more hook events give exact proof: a prompt was submitted, a dialog is waiting, the session is idle. The cheap model that reads the screen is dropped.
 - **Sessions survive the terminal app (H-133, H-134).** When tmux is installed, it hosts every session; iTerm2 only shows it. If the app is hung at start, the run starts with no view and one notice names the attach command.
@@ -89,7 +89,7 @@ None. Every capability here is added by `harness-stable-beta`, which is archived
 
 - Moving sessions to Claude Code or Codex background sessions. They need a way to send a prompt from a script, and an answer to the idle stop after about an hour.
 - A model reading the screen to decide anything about a terminal action.
-- Detecting a review bot at every pull request.
+- Detecting a review bot at every pull request. (Reversed on 2026-12-16 by home D153: the merge reads the repository's recent pull requests to find its bots; H-145.)
 - A stored machine fingerprint.
 
 ## Impact

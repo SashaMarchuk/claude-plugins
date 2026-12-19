@@ -10,5 +10,10 @@ Prepare ticket @TICKET_ID@ for shipping. Every earlier step has passed.
    body. Fix anything that is wrong or unclear, then commit.
 4. Do not push and do not open the pull request yourself, and do not use `/gsd-ship`, which
    pushes. The engine opens the pull request when the autonomy profile allows it.
+5. A conflict between @BRANCH@ and @BASE@ (for example two tickets that each update the same
+   shared state or planning file) is not a reason to fail this step, and do not merge @BASE@
+   into the branch yourself. The engine merges the branch after this step; a conflict there
+   gets the engine's own reconcile step, which merges the base and resolves it. Name the
+   conflict in the pull request body.
 
 Result: `pass` when the pull request text is written and the review found nothing open.

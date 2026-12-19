@@ -237,3 +237,8 @@ out=$(tick)
 for i in 1 2 3; do case $out in *"end $t done"*) break ;; esac; out=$(tick); done
 assert_contains "PR #224 review: a PR merged by a person during the bot wait ends the ticket" "$out" "end $t done"
 assert_eq "PR #224 review: the run made no merge of its own" 2 "$(merges)"
+# Night finding 9: the done ticket's owner actions about its merge no longer hold.
+assert_eq "finding 9: the owner action of the done ticket is resolved" 1 \
+  "$(jq -c --arg t "$t" 'select(.kind == "owner-action-resolved" and (.title | endswith("of ticket " + $t)))' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+st=$("$h" run status "$run" 2>/dev/null | sed -n '/^owner actions:/,$p')
+assert_eq "finding 9: run status no longer lists it" 0 "$(printf '%s\n' "$st" | grep -c "of ticket $t" || true)"

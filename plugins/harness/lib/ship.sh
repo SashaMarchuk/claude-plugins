@@ -461,7 +461,23 @@ ho_ship_merged() {
   if [ "$close" = false ]; then ho_tickets done "$S_TICKET" --keep-open >/dev/null || return $?
   else ho_tickets done "$S_TICKET" >/dev/null || return $?; fi
   ho_ledger_append ship-ticket-done lane "$lane" ticket "$S_TICKET" closed "$([ "$close" = false ] && echo false || echo true)"
+  ho_ship_resolve_actions "$S_TICKET"
   printf 'ticket %s done%s\n' "$S_TICKET" "$([ "$close" = false ] && echo ' (left open: close_on_merge false)')"
+}
+
+# ho_ship_resolve_actions <ticket>: the ticket is done, so the open owner actions about its
+# merge ("merge PR #N of ticket T", a review bot or a check on its PR) no longer hold: one
+# owner-action-resolved line each, so run status stops listing them (night finding 9: a PR a
+# person merged by hand kept its "merge PR" action after the ticket was done).
+ho_ship_resolve_actions() {
+  local title
+  ho_ledger_events | jq -rs --arg t "$1" '. as $all | to_entries[] | .key as $i | .value
+    | select(.kind == "owner-action" and ((.title // "") | endswith("of ticket " + $t) or contains("of ticket " + $t + " "))) | .title as $x
+    | select(any($all[$i + 1:][]; .kind == "owner-action-resolved" and .title == $x) | not) | $x' 2>/dev/null \
+    | awk '!seen[$0]++' | while IFS= read -r title; do
+      [ -n "$title" ] && ho_ledger_append owner-action-resolved title "$title" reason "ticket $1 is done"
+    done
+  return 0
 }
 
 # ---- merge <lane> --facts F: the remote merge under a profile that may merge -------------------

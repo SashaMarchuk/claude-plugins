@@ -70,7 +70,8 @@ ho_orch_bind() {
   ho_tk_bind_project_dir
 }
 
-# ho_orch_run_arg [run-dir]: the given run, else the newest unfinished run of this project.
+# ho_orch_run_arg [run-dir]: the given run, else the newest unfinished run of this project (stop;
+# a bare status reads ho_orch_newest instead).
 ho_orch_run_arg() {
   if [ -n "${1-}" ]; then printf '%s\n' "$1"; return 0; fi
   ho_rec_last
@@ -1967,6 +1968,8 @@ ho_orch_status() {
     st=$(ho_orch_h state "$HO_RUN_DIR" stop-state 2>/dev/null) || st=""
     printf 'stop: %s\n' "${st:-none}"
   fi
+  [ -z "${HO_ORCH_OLDER_OPEN-}" ] || printf 'an older run has not ended: %s (read it: harness run status %s)\n' \
+    "$(basename "$HO_ORCH_OLDER_OPEN")" "$HO_ORCH_OLDER_OPEN"
   echo "sessions:"
   ho_orch_h session "$HO_RUN_DIR" list 2>/dev/null | sed 's/^/  /'
   # F9 of home#253: a live session whose turn ended still reads "working"; one that also holds a
@@ -2108,7 +2111,7 @@ USAGE
 }
 
 ho_orch_main() {
-  local verb=${1-} run rc=0
+  local verb=${1-} run open="" rc=0
   [ $# -gt 0 ] && shift
   case $verb in
     new) ho_run_new "$@" ;;
@@ -2123,9 +2126,16 @@ ho_orch_main() {
       else ho_orch_wait "$@" || rc=$?; fi ;;
     status)
       HO_PROJECT_DIR=${HO_PROJECT_DIR:-$(ho_project_root 2>/dev/null || true)}
-      run=$(ho_orch_run_arg "${1-}" 2>/dev/null || ho_orch_newest) || { ho_orch_err "no run in this project"; exit 66; }
+      # Night finding 20 (home#346): a bare status reads the newest run, ended or not, never an
+      # older run that a hard stop left unfinished; such a run is named in one line instead.
+      if [ -n "${1-}" ]; then run=$1
+      else
+        run=$(ho_orch_newest) || { ho_orch_err "no run in this project"; exit 66; }
+        open=$(ho_rec_last 2>/dev/null) || open=""
+        [ "$open" != "$run" ] || open=""
+      fi
       HO_ORCH_READONLY=1 ho_orch_bind "$run" || exit $?
-      ho_orch_status || rc=$? ;;
+      HO_ORCH_OLDER_OPEN=$open ho_orch_status || rc=$? ;;
     stop)
       run=""
       # A run folder by path; a relative one too (home#253 F10), when it is a run's folder.

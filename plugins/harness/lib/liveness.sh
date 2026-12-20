@@ -614,9 +614,17 @@ EOF_P
 
 # ho_live_status_one <record>: one JSON line of facts. A running record whose process is gone
 # turns "dead" here, once, with one ledger line (H-090: the record is kept current, D42h).
+# Night finding 19: not while a live close of that session holds its close lock. The process
+# going away is then the end of that close, which marks the record closed itself; until then the
+# session reads "unknown", so no reader takes it for a death (recovery, a restart, a limit hit).
+# A closer that dies leaves a stale lock, and the next read marks the record dead as before.
 ho_live_status_one() {
   local rec=$1 verdict pid="" tr="" tstate=missing tage=null tbytes=null now t hooks
   verdict=$(ho_live_verdict "$rec")
+  if [ "$verdict" = dead ] && [ "$(jq -r '.status // ""' "$rec" 2>/dev/null)" = running ] \
+    && ho_session_close_under_way "$(basename "$rec" .json)"; then
+    verdict=unknown
+  fi
   # Only a running record is brought up to date here; a launching one belongs to its launch.
   if [ "$verdict" = working ]; then
     if [ "$(jq -r '.status // ""' "$rec" 2>/dev/null)" = running ]; then pid=$(ho_session_live_pid "$rec" 2>/dev/null || true)

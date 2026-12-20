@@ -440,6 +440,8 @@ ho_limits_wait() {
 #      notice not recorded before for this session (keyed by the screen's digest) is one
 #      limit-hit line, and opens the account's wait unless one is open: one wait-begin line,
 #      until the reset time the limits reader gives (ho_limits_until), never the screen's.
+#      The match is within the session's episode: after its newest limit-cleared line, written
+#      by a look that reads no notice after a delivered continue (#155).
 #   2. While the account's wait is open, nothing is sent to a session of that account and no
 #      session of it starts (session deliver and session launch exit 74, PR-5). A STOP ends the
 #      wait (wait-end result stopped); at the reset time plus limits.resume_margin_seconds it
@@ -684,12 +686,18 @@ ho_limits_screen_hit_known() {
 }
 
 # ho_limits_note_cleared <session>: one limit-cleared line when a look read the session's screen
-# with no notice (class none) and its newest screen limit hit is not cleared yet. A screen that
-# could not be read clears nothing.
+# with no notice (class none), its newest screen hit is not cleared yet, and a continue after that
+# hit was delivered (rc 0). The delivered continue is in the session's transcript, below the
+# notice, so the notice is no longer the last block above the box; the same notice later is a new
+# one. Before a delivered continue (the wait, a try that sent nothing, an uncertain outcome) and on
+# a screen that could not be read, nothing is cleared, as before.
 ho_limits_note_cleared() {
   ho_ledger_events | jq -se --arg n "$1" '
-    [.[] | select((.kind == "limit-hit" and (.source // "") != "files") or .kind == "limit-cleared") | select(.session == $n)]
-    | last | .kind == "limit-hit"' >/dev/null 2>&1 || return 0
+    [.[] | select(.session == $n and ((.kind == "limit-hit" and (.source // "") != "files")
+      or .kind == "limit-cleared" or .kind == "limit-continue"))] as $e
+    | ([$e | to_entries[] | select(.value.kind != "limit-continue") | .key] | last) as $h
+    | $h != null and $e[$h].kind == "limit-hit"
+      and any($e[$h + 1:][]; .kind == "limit-continue" and (.rc | tostring) == "0")' >/dev/null 2>&1 || return 0
   ho_ledger_append limit-cleared session "$1"
 }
 

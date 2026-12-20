@@ -94,12 +94,25 @@ assert_eq "H-114: the next look tries again and the continue is delivered" "2 0"
 hits() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-hit" and .session == $s)] | length' "$ledger"; }
 waits() { jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | length' "$ledger"; }
 cleared() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-cleared" and .session == $s)] | length' "$ledger"; }
+noscreen() { printf 'Working on the next step.\n%s\n%s> \n%s\n' "$R" "$IC" "$R" > "$(fout "$1")"; }
 start e1
-hit_and_reset e1
+limit_screen e1
+reading 100 "$(( $(date +%s) + 10 ))"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155: the first notice is one hit" 1 "$(hits e1)"
+# During the wait, before any continue, a screen read with no notice (a half-drawn screen) ends
+# nothing: the notice that shows again is the same hit.
+noscreen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+limit_screen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: before a delivered continue a screen with no notice ends no episode" "0 1" "$(cleared e1) $(hits e1)"
+u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger")
+i=0; while [ "$(date +%s)" -le "$u" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "setup #155: the continue after the first reset is delivered" "1 0" "$(conts e1) $(lastrc e1)"
 h0=$(hits e1); w0=$(waits)
-printf 'Working on the next step.\n%s\n%s> \n%s\n' "$R" "$IC" "$R" > "$(fout e1)"
+noscreen e1
 assert_eq "setup #155: the screen after the continue shows no notice" none "$("$h" screen "$run" classify "$(fout e1)" 2>/dev/null)"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 "$h" watch "$run" cycle >/dev/null 2>&1 || true

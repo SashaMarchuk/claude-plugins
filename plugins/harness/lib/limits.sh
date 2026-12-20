@@ -672,6 +672,27 @@ ho_limits_continue_outcome() {
     else "uncertain" end' 2>/dev/null || echo uncertain
 }
 
+# ho_limits_screen_hit_known <session> <digest>: 0 when that session's limit hit with this notice
+# digest is recorded in its current episode: after its newest limit-cleared line (claude-plugins
+# #155). A notice that stays on the screen after the continue (the status area may redraw under
+# it) is the same episode; a notice that a look saw gone and that shows again is a new hit.
+ho_limits_screen_hit_known() {
+  ho_ledger_events | jq -se --arg n "$1" --arg d "$2" '
+    [.[] | select((.kind == "limit-hit" or .kind == "limit-cleared") and .session == $n)]
+    | (([to_entries[] | select(.value.kind == "limit-cleared") | .key] | last) // -1) as $c
+    | any(.[$c + 1:][]; .kind == "limit-hit" and .digest == $d)' >/dev/null 2>&1
+}
+
+# ho_limits_note_cleared <session>: one limit-cleared line when a look read the session's screen
+# with no notice (class none) and its newest screen limit hit is not cleared yet. A screen that
+# could not be read clears nothing.
+ho_limits_note_cleared() {
+  ho_ledger_events | jq -se --arg n "$1" '
+    [.[] | select((.kind == "limit-hit" and (.source // "") != "files") or .kind == "limit-cleared") | select(.session == $n)]
+    | last | .kind == "limit-hit"' >/dev/null 2>&1 || return 0
+  ho_ledger_append limit-cleared session "$1"
+}
+
 # limits <run> look <session>: one look (see above). Prints wait <account> <until>, continued,
 # not-continued <rc> or clear.
 ho_limits_look() {
@@ -686,7 +707,7 @@ ho_limits_look() {
       # notice is not a new hit; only a different notice is.
       digest=$(cat "$HO_RUN_DIR/screen/$name.notice" 2>/dev/null) || digest=""
       [ -n "$digest" ] || digest=$(ho_screen_digest "$HO_RUN_DIR/screen/$name.txt" 2>/dev/null || echo none)
-      if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$digest" 'select(.kind == "limit-hit" and .session == $n and .digest == $d)' >/dev/null 2>&1; then
+      if ! ho_limits_screen_hit_known "$name" "$digest"; then
         ho_ledger_append limit-hit session "$name" account "$a" digest "$digest"
         ho_limits_wait_active "$a" >/dev/null || ho_limits_end_due
         ho_limits_open_until "$a" >/dev/null || ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
@@ -695,6 +716,8 @@ ho_limits_look() {
         ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
       fi
     else
+      # #155: the notice is gone from a screen that was read; the same notice later is a new hit.
+      [ "$class" != none ] || ho_limits_note_cleared "$name"
       # A runtime that says it in its files (limit_hit in runtime data).
       ho_limits_note_hit "$name" || true
     fi

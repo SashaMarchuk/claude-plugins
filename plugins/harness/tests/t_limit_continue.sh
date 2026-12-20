@@ -86,6 +86,34 @@ limit_screen p1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: the next look tries again and the continue is delivered" "2 0" "$(conts p1) $(lastrc p1)"
 
+# ---- #155: the same notice after the session went on is a new hit ---------------------------
+# Before, a notice was matched against every hit of the session in the whole run ledger, so the
+# same limit text a second time (a session limit with only a time) was ignored and no wait
+# opened. A look that reads the screen with no notice ends the episode (one limit-cleared line);
+# the same notice after that is a new hit with its own wait.
+hits() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-hit" and .session == $s)] | length' "$ledger"; }
+waits() { jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | length' "$ledger"; }
+cleared() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-cleared" and .session == $s)] | length' "$ledger"; }
+start e1
+hit_and_reset e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155: the continue after the first reset is delivered" "1 0" "$(conts e1) $(lastrc e1)"
+h0=$(hits e1); w0=$(waits)
+printf 'Working on the next step.\n%s\n%s> \n%s\n' "$R" "$IC" "$R" > "$(fout e1)"
+assert_eq "setup #155: the screen after the continue shows no notice" none "$("$h" screen "$run" classify "$(fout e1)" 2>/dev/null)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a look with no notice ends the episode once" 1 "$(cleared e1)"
+limit_screen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: the same notice in a new episode is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits e1) $(waits)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: the notice that stays is still one hit" "$((h0 + 1))" "$(hits e1)"
+# Let the new wait end and the session continue, so the next block starts its own session.
+hit_and_reset e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: the new episode gets its own continue after its reset" "2 0" "$(conts e1) $(lastrc e1)"
+
 # ---- H-114: a stale notice with a redrawn status area is not a new limit hit -----------------
 # After a delivered continue the notice may stay on the screen while the runtime's status area
 # under the box redraws (external review of the limit wait). A new hit is told by the notice
@@ -119,3 +147,4 @@ assert_eq "H-114: the stale notice opens no new wait" "clear" "$("$h" limits "$r
 { sed '$d' "$sf/limit-notice-short.txt"; printf '%s\n%s> \n%s\n' "$R" "$IC" "$R"; } > "$(fout s1)"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: a different notice is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits s1) $(waits)"
+

@@ -38,6 +38,7 @@ p=$(cat "$run/orch/$t/execute.prompt.md")
 assert_contains "M6: the corrective worker gets the failed step's findings" "$p" "The regression tests are absent."
 assert_contains "M6: the prompt names the failed step" "$p" "## Corrective round: step verify did not pass"
 assert_contains "M6: the findings are fenced as data, longer than their own backticks" "$p" '````text'
+assert_contains "night finding 14: a failed step's round also fixes the rule, not only the example" "$p" "Fix the rule it breaks, not only that example"
 
 printf 'HELLO\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "fix the findings"
 pass execute; out=$(tick)

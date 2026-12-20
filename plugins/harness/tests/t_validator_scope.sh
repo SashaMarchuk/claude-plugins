@@ -24,6 +24,8 @@ assert_contains "home#216 item 1: outside notes alone keep a pass a pass" "$out"
 assert_contains "615af8d: each criterion's own example is still checked literally" "$out" "example or scenario literally"
 assert_contains "615af8d: a difference from a criterion is still a failure" "$out" "always a failure, never"
 assert_contains "F19 of home#253: each criterion is met or not met, never met with a remark" "$out" "a doubt about a criterion is never a remark"
+assert_contains "night finding 14: each failure names the rule it breaks before its example" "$out" "first name the criterion, requirement or regression it breaks"
+assert_contains "night finding 14: the validator reports every failure in one verdict" "$out" "Report every failure under (a) or (b) in this one verdict"
 assert_contains "home#216 item 2: a dependency or lock file change is critical" "$out" "a dependency or the lock file"
 gone "home#216 item 2: process control is not a trigger of its own" "$out" "signals processes"
 assert_contains "home#216 item 2: money is critical" "$out" "touches money"
@@ -73,3 +75,10 @@ t2=$(ticket "No comments")
 assert_contains "home#216: a ticket with no comment of a person says so" "$("$h" intake "$run" text "$t2" --people)" \
   "No comment of a person on this ticket."
 assert_exit "home#216: intake text refuses an unknown option" 64 "$h" intake "$run" text "$t" --everyone
+
+# ---- night finding 14: a failed verify step names the rule before its example ----
+for fl in basic gsd; do
+  vo=$("$h" flow render "$fl" worker --step verify --set RUN_ID r --set TICKET_ID 41 --file TICKET_TEXT "$base/t41.txt" \
+    --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 || true)
+  assert_contains "night finding 14: the $fl verify step's fail line names the rule before its example" "$vo" "stated as the rule the code must follow"
+done

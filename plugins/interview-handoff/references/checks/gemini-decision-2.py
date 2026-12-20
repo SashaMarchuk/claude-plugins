@@ -11,8 +11,11 @@ Data leaves the machine: on the free tier Google may use it to improve its produ
 
 The same request and answer shape as decision-1, but decision-2 is not a drop-in for
 thresholds: its noul values span 0..1 (decision-1 stays in 0.01..0.99) and its score
-confidence is computed differently, so re-tune check.threshold. Not yet measured on
-real rounds.
+confidence is computed differently, so re-tune check.threshold.
+
+Measured on one real round (47 items, 159 turns): match gave the same item as the full
+collect for 114 turns (decision-1: 115); at confidence 0.7, 114 turns got an item and
+15 of them the wrong one (decision-1: 107 and 10).
 """
 import importlib.util
 import os

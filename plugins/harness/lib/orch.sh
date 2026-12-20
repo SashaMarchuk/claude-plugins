@@ -463,7 +463,7 @@ ho_orch_rearm() {
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
   # (item 3): it also starts a new count of automatic corrective rounds.
-  ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = 0'
+  ho_orch_set "$t" 'del(.reconciled, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = 0'
   q=$(ho_orch_get "$t" questions)
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
@@ -610,7 +610,7 @@ ho_orch_auto_round() {
     else
       # What ho_orch_block and ho_orch_rearm do around a person's round.
       ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
-      ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
+      ho_orch_set "$t" 'del(.reconciled, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
       ho_orch_corrective "$t" "$from" "$fst" true || return 1
       echo "corrective $t round $((n + 1)) of $max"
       return 0
@@ -1032,6 +1032,12 @@ ho_orch_step_result() {
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
+      # Night finding 8: after a reconcile step that a failed step started, that step runs again.
+      if [ "$s" = reconcile ] && [ -n "$(ho_orch_get "$t" reconcile_resume)" ]; then
+        next=$(ho_orch_get "$t" reconcile_resume)
+        ho_orch_set "$t" 'del(.reconcile_resume, .reconcile_from)'
+        ho_ledger_append orch-reconcile-resume ticket "$t" step "$next"
+      fi
       # home#186 (M6): a corrective round goes from its execution step straight back to the step
       # that failed; the steps between keep their results (they count as passed again).
       local rs
@@ -1083,6 +1089,9 @@ ho_orch_step_result() {
       case $first in fail:*) [ "$(ho_orch_get "$t" fail_by_engine)" = true ] || recorded=1 ;; esac
       ho_orch_close "$base"
       ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h | del(.fail_by_engine)' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
+      # Night finding 8: a step that failed while the lane conflicts with the integration branch
+      # gets the engine's reconcile step first, not a corrective round (see ho_orch_prereconcile).
+      if [ "$recorded" = 1 ] && ho_orch_prereconcile "$t" "$s"; then return 0; fi
       if [ "$recorded" = 1 ]; then ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
       else ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"; fi
       ;;
@@ -1254,9 +1263,50 @@ ho_orch_reconcile() {
   sha=$(ho_orch_get "$t" sha)
   tip=$(jq -r '.tip' "$HO_RUN_DIR/integration.json")
   ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .reconciled = true
-    | .reconcile_base = $b | .stale_sha = .sha | .validator_base = (.validator_runs // 0)' --arg b "$tip" || return 1
+    | del(.reconcile_resume, .reconcile_from) | .reconcile_base = $b | .stale_sha = .sha | .validator_base = (.validator_runs // 0)' --arg b "$tip" || return 1
   ho_ledger_append orch-reconcile ticket "$t" lane "$lane" sha "$sha" base "$tip"
   echo "reconcile $t $lane"
+}
+
+# ho_orch_base_conflict <ticket> <tip>: 0 only on proof that the lane's worktree HEAD and the
+# integration tip conflict: git merge-tree (git 2.38 or later) exits 1 for a merge with conflicts.
+# The conflicting files go to stdout. A tip that HEAD already holds, a git error or an old git
+# is no proof.
+ho_orch_base_conflict() {
+  local wt out rc=0
+  wt=$(ho_orch_get "$1" worktree)
+  [ -n "$wt" ] && [ -n "$2" ] || return 1
+  ! git -C "$wt" merge-base --is-ancestor "$2" HEAD 2>/dev/null || return 1
+  out=$(git -C "$wt" merge-tree --write-tree --name-only --no-messages "$2" HEAD 2>/dev/null) || rc=$?
+  [ "$rc" -eq 1 ] || return 1
+  printf '%s\n' "$out" | sed -n '2,51{/./p;}'
+}
+
+# ho_orch_prereconcile <ticket> <failed step>: night finding 8 (Codex night run 19-20.12). Two
+# GSD lanes each complete their phase in the same planning files, so the second lane conflicts
+# with the integration branch once the first has merged. A worker that fails its step on that
+# conflict (the ship step there) sent the ticket into a corrective round from the execution
+# step, which may not merge the base either: two rounds were lost and the ticket blocked. Now a
+# recorded failure of a step from the execution step on, while the engine proves that the lane
+# conflicts with the integration tip, starts the engine's reconcile step at once, pinned at that
+# tip: no corrective round is counted. When the reconcile step passes, the failed step runs
+# again (.reconcile_resume); a failure then is a failure of the step and goes the usual way.
+# One such reconcile per pass (.prereconciled); the merge-time reconcile (.reconciled) stays.
+ho_orch_prereconcile() {
+  local t=$1 s=$2 tip x files head
+  [ "$s" != reconcile ] && [ "$(ho_orch_get "$t" prereconciled)" != true ] || return 1
+  x=$(ho_orch_exec_step "$t" strict)
+  [ -n "$x" ] && [ "$(ho_orch_step_pos "$t" "$s")" -ge "$(ho_orch_step_pos "$t" "$x")" ] || return 1
+  tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  files=$(ho_orch_base_conflict "$t" "$tip") || return 1
+  head=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null) || return 1
+  printf '%s\n' "$files" | ho_atomic_write "$(ho_orch_dir)/$t/reconcile.files" || return 1
+  ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+  ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .prereconciled = true
+    | .reconcile_base = $b | .reconcile_resume = $s | .reconcile_from = $h | del(.failed_step, .failed_sha)' \
+    --arg b "$tip" --arg s "$s" --arg h "$head" || return 1
+  ho_ledger_append orch-reconcile ticket "$t" lane "$(ho_orch_get "$t" lane)" sha "$head" base "$tip" failed_step "$s"
+  echo "reconcile $t $(ho_orch_get "$t" lane) step $s"
 }
 
 # ho_orch_reconcile_prompt <ticket> <result file> <prompt>: the execution step's rendered prompt
@@ -1281,9 +1331,32 @@ ho_orch_reconcile_prompt() {
 
 # ho_orch_reconcile_text <ticket> <result file>: the reconcile step's instructions.
 ho_orch_reconcile_text() {
-  local t=$1 sha tip br files
+  local t=$1 sha tip br files rs
   sha=$(ho_orch_get "$t" stale_sha); tip=$(ho_orch_get "$t" reconcile_base)
   br=$(jq -r '.branch' "$HO_RUN_DIR/integration.json")
+  rs=$(ho_orch_get "$t" reconcile_resume)
+  if [ -n "$rs" ]; then
+    # Night finding 8: the reconcile step a failed step started (ho_orch_prereconcile).
+    sha=$(ho_orch_get "$t" reconcile_from)
+    files=$(sed -n '/./s/^/- /p' "$(ho_orch_dir)/$t/reconcile.files" 2>/dev/null | head -n 50)
+    cat <<EOF_PRERECONCILE
+## Your step: reconcile with the integration branch (reconcile)
+
+This is the engine's reconcile step, not a step of the flow. Step $rs of this ticket did not pass on commit $sha, and the engine found that this lane conflicts with the run's integration branch $br: other tickets merged into that branch since this lane began. A conflict with that branch is the engine's to resolve here, not a defect of this ticket. Do only this:
+
+1. In $(ho_orch_get "$t" worktree), on $(ho_orch_get "$t" branch), merge the integration branch at the pinned commit $tip: \`git merge --no-ff $tip\`. Do not rebase or reset, and do not change the integration branch or any other worktree.
+2. Resolve each conflict so both sides keep working: this ticket's change and the work already on the integration branch. Keep the tests of both sides.
+3. Run the project's tests and checks, as the earlier steps did, and fix what the merge broke. Do not fix the other findings of step $rs here.
+4. Commit the merge. $sha and $tip must both be ancestors of HEAD, and the worktree must be clean.
+5. If you cannot resolve the conflicts safely, run \`git merge --abort\` so the worktree is back at $sha, and write \`fail: <reason>\` as the result.
+
+Conflicting files, from the engine's check:
+${files:-- (see git status after the merge)}
+
+The result goes to $2 as described under Report: \`pass\`, then the merge commit, the files you resolved and the test counts. Step $rs then runs again on the new commit.
+EOF_PRERECONCILE
+    return 0
+  fi
   files=$(sed -n 's/^CONFLICT ([^)]*): Merge conflict in \(.*\)$/- \1/p' "$HO_RUN_DIR/gates/$(ho_orch_get "$t" lane)-$sha.merge.log" 2>/dev/null | head -n 50)
   cat <<EOF_RECONCILE
 ## Your step: reconcile with the integration branch (reconcile)

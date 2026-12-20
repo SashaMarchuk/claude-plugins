@@ -332,7 +332,7 @@ if grep -q '"coverage": null' "$CONFIG_REF" && grep -q '^| `check.coverage` | of
 else fail "config.md: IH-082" "check.coverage not documented as off"; fi
 # IH-082/IH-083: helpers are optional, follow one contract, and send nothing without a key.
 if command -v python3 >/dev/null 2>&1; then
-  for h in gemini-decision-1 typesafe-jev; do
+  for h in gemini-decision-2 gemini-decision-1 typesafe-jev; do
     for mode in match coverage; do
       out=$(env -u GEMINI_API_KEY -u GEMINI_API_KEY_FILE -u TYPESAFE_API_KEY -u TYPESAFE_API_KEY_FILE \
         python3 -I -B "$CHECKS/$h.py" $mode "$FIX/check-turns.txt" "$FIX/check-turns.txt" 2>&1); rc=$?

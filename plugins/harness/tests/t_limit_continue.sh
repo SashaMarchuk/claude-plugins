@@ -89,39 +89,44 @@ assert_eq "H-114: the next look tries again and the continue is delivered" "2 0"
 # ---- #155: the same notice after the session went on is a new hit ---------------------------
 # Before, a notice was matched against every hit of the session in the whole run ledger, so the
 # same limit text a second time (a session limit with only a time) was ignored and no wait
-# opened. A look that reads the screen with no notice ends the episode (one limit-cleared line);
-# the same notice after that is a new hit with its own wait.
+# opened. Once the session went on after a delivered continue (a hook event after it), its hit's
+# episode ends (one limit-cleared line): the same notice after that is a new hit with its own wait.
 hits() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-hit" and .session == $s)] | length' "$ledger"; }
 waits() { jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | length' "$ledger"; }
 cleared() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-cleared" and .session == $s)] | length' "$ledger"; }
 noscreen() { printf 'Working on the next step.\n%s\n%s> \n%s\n' "$R" "$IC" "$R" > "$(fout "$1")"; }
+hook() { jq -cn --arg s "$(rec "$1" .session_id)" --arg e "$2" --argjson t "$(date +%s)" '{session_id: $s, event: $e, t: $t}' >> "$run/hooks.jsonl"; }
 start e1
 limit_screen e1
 reading 100 "$(( $(date +%s) + 10 ))"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "setup #155: the first notice is one hit" 1 "$(hits e1)"
-# During the wait, before any continue, a screen read with no notice (a half-drawn screen) ends
-# nothing: the notice that shows again is the same hit.
-noscreen e1
+# During the wait, before any continue, a hook event and a screen read with no notice end nothing.
+hook e1 StopFailure; noscreen e1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 limit_screen e1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
-assert_eq "#155: before a delivered continue a screen with no notice ends no episode" "0 1" "$(cleared e1) $(hits e1)"
+assert_eq "#155: before a delivered continue nothing ends the episode" "0 1" "$(cleared e1) $(hits e1)"
 u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger")
 i=0; while [ "$(date +%s)" -le "$u" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "setup #155: the continue after the first reset is delivered" "1 0" "$(conts e1) $(lastrc e1)"
 h0=$(hits e1); w0=$(waits)
+# The notice stays after the continue, and one read sees no notice (a half-drawn screen), with no
+# hook event from the session: still the same hit (review of PR #233, case A).
 noscreen e1
-assert_eq "setup #155: the screen after the continue shows no notice" none "$("$h" screen "$run" classify "$(fout e1)" 2>/dev/null)"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
-"$h" watch "$run" cycle >/dev/null 2>&1 || true
-assert_eq "#155: a look with no notice ends the episode once" 1 "$(cleared e1)"
 limit_screen e1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: with no hook event after the continue a stale notice stays the same hit" "0 $h0 $w0" "$(cleared e1) $(hits e1) $(waits)"
+# The session runs a turn after the continue and the limit refuses it at once, with the same
+# text and no look in between that saw no notice (case B): a new hit with its own wait.
+sleep 1; hook e1 StopFailure
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a session that went on after its continue ends the episode once" 1 "$(cleared e1)"
 assert_eq "#155: the same notice in a new episode is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits e1) $(waits)"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
-assert_eq "#155: the notice that stays is still one hit" "$((h0 + 1))" "$(hits e1)"
+assert_eq "#155: the notice that stays is still one hit, cleared once" "$((h0 + 1)) 1" "$(hits e1) $(cleared e1)"
 # Let the new wait end and the session continue, so the next block starts its own session.
 hit_and_reset e1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true

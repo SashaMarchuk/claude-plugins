@@ -441,7 +441,7 @@ ho_limits_wait() {
 #      limit-hit line, and opens the account's wait unless one is open: one wait-begin line,
 #      until the reset time the limits reader gives (ho_limits_until), never the screen's.
 #      The match is within the session's episode: after its newest limit-cleared line, written
-#      by a look that reads no notice after a delivered continue (#155).
+#      once the session went on after a delivered continue (a hook event after it; #155).
 #   2. While the account's wait is open, nothing is sent to a session of that account and no
 #      session of it starts (session deliver and session launch exit 74, PR-5). A STOP ends the
 #      wait (wait-end result stopped); at the reset time plus limits.resume_margin_seconds it
@@ -675,9 +675,10 @@ ho_limits_continue_outcome() {
 }
 
 # ho_limits_screen_hit_known <session> <digest>: 0 when that session's limit hit with this notice
-# digest is recorded in its current episode: after its newest limit-cleared line (claude-plugins
-# #155). A notice that stays on the screen after the continue (the status area may redraw under
-# it) is the same episode; a notice that a look saw gone and that shows again is a new hit.
+# digest is recorded in its current episode: after its newest limit-cleared line (issue #155).
+# A notice that stays on the screen after the continue (the status area may redraw under it) is
+# the same episode; once the session went on after the continue (ho_limits_note_cleared), the
+# same notice is a new hit.
 ho_limits_screen_hit_known() {
   ho_ledger_events | jq -se --arg n "$1" --arg d "$2" '
     [.[] | select((.kind == "limit-hit" or .kind == "limit-cleared") and .session == $n)]
@@ -685,20 +686,32 @@ ho_limits_screen_hit_known() {
     | any(.[$c + 1:][]; .kind == "limit-hit" and .digest == $d)' >/dev/null 2>&1
 }
 
-# ho_limits_note_cleared <session>: one limit-cleared line when a look read the session's screen
-# with no notice (class none), its newest screen hit is not cleared yet, and a continue after that
-# hit was delivered (rc 0). The delivered continue is in the session's transcript, below the
-# notice, so the notice is no longer the last block above the box; the same notice later is a new
-# one. Before a delivered continue (the wait, a try that sent nothing, an uncertain outcome) and on
-# a screen that could not be read, nothing is cleared, as before.
+# ho_limits_note_cleared <session>: one limit-cleared line when the session went on after its
+# newest screen hit: a continue after that hit was delivered (rc 0), and the session wrote a hook
+# event (any, a StopFailure of a turn the limit refused included) at or after that continue's
+# ledger time. That turn put text below the notice, so a notice that is the last block above the
+# box after it is a new one, even with the same text (#155). Without both proofs nothing is
+# cleared, as before: a notice that stays on the screen while the status area redraws is the same
+# hit, and a screen read that saw no notice proves nothing.
 ho_limits_note_cleared() {
-  ho_ledger_events | jq -se --arg n "$1" '
+  local name=$1 at sid log
+  at=$(ho_ledger_events | jq -sr --arg n "$name" '
     [.[] | select(.session == $n and ((.kind == "limit-hit" and (.source // "") != "files")
       or .kind == "limit-cleared" or .kind == "limit-continue"))] as $e
     | ([$e | to_entries[] | select(.value.kind != "limit-continue") | .key] | last) as $h
-    | $h != null and $e[$h].kind == "limit-hit"
-      and any($e[$h + 1:][]; .kind == "limit-continue" and (.rc | tostring) == "0")' >/dev/null 2>&1 || return 0
-  ho_ledger_append limit-cleared session "$1"
+    | if $h == null or $e[$h].kind != "limit-hit" then empty else
+        [$e[$h + 1:][] | select(.kind == "limit-continue" and (.rc | tostring) == "0") | .ts] | first // empty
+        | try fromdateiso8601 catch empty
+      end' 2>/dev/null) || at=""
+  case $at in '' | *[!0-9]*) return 0 ;; esac
+  sid=$(jq -r '.session_id // "" | strings' "$HO_RUN_DIR/sessions/$name.json" 2>/dev/null) || sid=""
+  log=$(ho_live_hook_log)
+  [ -n "$sid" ] && [ -f "$log" ] || return 0
+  { grep -F -- "\"$sid\"" "$log" 2>/dev/null || true; } | jq -R -s -e --arg sid "$sid" --argjson t "$at" '
+    [split("\n")[] | select(length > 0) | (try fromjson catch null)
+      | select(type == "object" and .session_id == $sid and (.t | type) == "number" and .t >= $t)] | length > 0' >/dev/null 2>&1 \
+    || return 0
+  ho_ledger_append limit-cleared session "$name"
 }
 
 # limits <run> look <session>: one look (see above). Prints wait <account> <until>, continued,
@@ -709,6 +722,8 @@ ho_limits_look() {
     || { echo "harness: limits look needs a session of this run" >&2; return 64; }
   a=$(ho_limits_session_account "$name")
   if ! ho_limits_pending "$name"; then
+    # #155: a session that went on after its continue ends its hit's episode.
+    ho_limits_note_cleared "$name"
     class=$(ho_screen_watch "$name" --no-wait 2>/dev/null) || true
     if [ "$class" = limit ]; then
       # The notice digest of this look (ho_screen_watch): a status-area redraw under a stale
@@ -724,8 +739,6 @@ ho_limits_look() {
         ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
       fi
     else
-      # #155: the notice is gone from a screen that was read; the same notice later is a new hit.
-      [ "$class" != none ] || ho_limits_note_cleared "$name"
       # A runtime that says it in its files (limit_hit in runtime data).
       ho_limits_note_hit "$name" || true
     fi

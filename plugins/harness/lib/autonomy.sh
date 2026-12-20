@@ -79,9 +79,15 @@ ho_au_problems() {
 
 # ho_au_name: print "<profile name> TAB <source>" from the config lookup. A project config that
 # sets guardrails.never_push true and no profile of its own selects safe: a user's
-# autonomy.profile never overrides it (wave-4 follow-up #110; fail closed).
+# autonomy.profile never overrides it (wave-4 follow-up #110; fail closed). The profile that
+# `harness doctor --profile` plans comes first: the check is for the profile the setup will save,
+# and saving it replaces the legacy never_push shortcut (#178).
 ho_au_name() {
   local name np proj pf pnp
+  if [ -n "${HO_DOCTOR_PLAN:-}" ]; then
+    name=$(printf '%s' "$HO_DOCTOR_PLAN" | jq -r '.autonomy.profile // empty' 2>/dev/null) || return 78
+    if [ -n "$name" ]; then printf '%s\tdoctor --profile\n' "$name"; return 0; fi
+  fi
   if proj=$(ho_project_root 2>/dev/null); then
     pf=$(ho_sel_project_config "$proj") || return 78
     if [ -n "$pf" ]; then

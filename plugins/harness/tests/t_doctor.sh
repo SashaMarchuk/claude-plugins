@@ -99,6 +99,18 @@ rm -f "$user/runtimes/claude-code.json"
 # ---- remote access enough for the autonomy profile ------------------------------------------------
 doc
 assert_contains "H-154: a profile that pushes nothing needs no remote access" "$out" "remote access: not needed"
+# #178: --profile is the plan; a project's legacy guardrails.never_push true must not replace it.
+cp "$proj/.harness/config.json" "$base/np.keep"
+jq 'del(.autonomy) | .guardrails.never_push = true' "$base/np.keep" > "$proj/.harness/config.json"
+select_config "$proj"
+doc --profile draft-pr
+assert_eq "#178: doctor --profile draft-pr checks draft-pr despite never_push true (exit 69)" 69 "$rc"
+assert_contains "#178: it names the planned profile" "$out" "autonomy profile draft-pr"
+assert_contains "#178: it names the missing remote for draft-pr" "$out" "remote access: profile draft-pr pushes"
+doc
+assert_contains "#178: without --profile, never_push true still selects safe" "$out" "autonomy profile safe"
+cp "$base/np.keep" "$proj/.harness/config.json"
+select_config "$proj"
 jq '.autonomy.profile = "draft-pr"' "$proj/.harness/config.json" > "$base/c" && mv "$base/c" "$proj/.harness/config.json"
 select_config "$proj"
 doc

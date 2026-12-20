@@ -189,6 +189,21 @@ assert_contains "D42h: a session whose process is gone is resumed by its recorde
 assert_eq "D42h: a live session is left alone" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w8')"
 out=$("$h" recover "$r" reopen --yes)
 assert_eq "D42h: a reopened session is not reopened twice" "nothing to reopen" "$out"
+# Issue #154: a session that ran on a second runtime is reopened on that runtime, never on the
+# main one (its session ID exists only there).
+work "$r" w154 "$t"
+sid9=$(jq -r .session_id "$r/sessions/w154.json")
+die "$r" w154
+rsid9=11111111-2222-4333-8444-555555555555
+jq --arg r "$rsid9" '.runtime = "codex" | .runtime_session_id = $r | del(.runtime_session_pid)' "$r/sessions/w154.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/w154.json"
+: > "$HO_FAKE_CLAUDE_LOG"
+export HO_FAKE_CODEX_LOG="$base/codex.log"
+"$h" recover "$r" reopen --yes > /dev/null || true
+assert_eq "#154: the reopen does not resume a codex session on the main runtime" 0 "$(grep -cF -- "$sid9" "$HO_FAKE_CLAUDE_LOG" || true)"
+assert_contains "#154: the reopen resumes it on its own runtime, by that runtime's ID" "$(cat "$base/codex.log" 2>/dev/null)" "$rsid9"
+nr=$(ls "$r"/sessions/w154-o*.json | head -n 1)
+assert_eq "#154: the reopened session keeps its runtime" "codex" "$(jq -r .runtime "$nr")"
+unset HO_FAKE_CODEX_LOG
 # home#231: a hard stop closes a worker in the middle of its step; the resume reopens it. A worker
 # that ended by itself, and an orchestrator a hard stop closed, are not reopened here.
 hard_closed() { # <name> <role> <closed_reason>

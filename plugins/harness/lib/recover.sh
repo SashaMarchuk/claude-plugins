@@ -436,12 +436,20 @@ ho_rec_reopen() {
     # A session that a later reopen or recovery already replaced is not reopened twice.
     ho_ledger_events | jq -e --arg n "$name" 'select((.kind == "recover-attempt" or .kind == "reopen") and .from == $n and .rc == "0")' >/dev/null 2>&1 && continue
     role=$(jq -r .role "$f"); sid=$(jq -r '.session_id // ""' "$f"); cwd=$(jq -r '.cwd // ""' "$f"); ticket=$(jq -r '.ticket // "" | tostring' "$f")
+    # Issue #154: a session ID exists only in its own runtime, so the reopen runs on the runtime
+    # of the session it resumes, read-only if that was (as ho_rec_launch does, H-075); a step on a
+    # second runtime is never resumed on the main one.
+    local -a rtargs=()
+    local rrt
+    rrt=$(jq -r '.runtime // "" | strings' "$f" 2>/dev/null) || rrt=""
+    [ -z "$rrt" ] || rtargs=(--runtime "$rrt")
+    [ "$(jq -r '.read_only // false' "$f" 2>/dev/null)" != true ] || rtargs+=(--read-only)
     n=$((n + 1))
     rc=0
     ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
     nn="$(ho_rec_base "$name")-o$(date +%s)$n"
     ho_rec_h session "$HO_RUN_DIR" launch --role "$role" --name "$nn" --cwd "$cwd" --resume "$sid" \
-      ${ticket:+--ticket "$ticket"} >/dev/null 2>&1 || rc=$?
+      ${ticket:+--ticket "$ticket"} ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
     ho_ledger_append reopen from "$name" session_id "$sid" rc "$rc"
     { [ "$rc" -ne 0 ] || [ "$role" != worker ] || ! ho_rec_step_open "$ticket"; } || ho_rec_continue "$nn"
     printf 'reopen %s session %s rc %s\n' "$name" "$sid" "$rc"

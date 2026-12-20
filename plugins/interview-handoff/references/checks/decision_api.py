@@ -57,12 +57,14 @@ def sentences(turns_path):
 
 
 def read_items(path):
-    """items.tsv: one item per line, <id> TAB <short title>."""
+    """items.tsv: one item per line, <id> TAB <short title>. Ids are kept as written
+    (Cyrillic ids such as «А1» and «Б1» stay distinct); the API sees index keys only."""
     items = {}
     for line in open(path, encoding="utf-8"):
         if "\t" in line and line.strip():
             k, v = line.rstrip("\n").split("\t", 1)
-            items[re.sub(r"[^A-Za-z0-9_-]", "_", k.strip())[:60]] = v.strip()
+            if k.strip():
+                items[k.strip()] = v.strip()
     return items
 
 
@@ -141,7 +143,8 @@ def match_input(turns_path):
 def match(p, key, turns_path, items_path):
     transcript, ids = match_input(turns_path)
     items = read_items(items_path)
-    crit = {"i_" + k: "item %s: %s" % (k, v) for k, v in items.items()}
+    keys = {"i%d" % n: k for n, k in enumerate(items)}
+    crit = {c: "item %s: %s" % (k, items[k]) for c, k in keys.items()}
     crit["off"] = "something outside the list: a new request, decision or remark"
     crit["none"] = "filler or a procedural remark (next question, wait, repeat that)"
     ans = p.batched(key, transcript, {"t" + i: {"type": "choice", "instructions": MATCH % i,
@@ -152,7 +155,7 @@ def match(p, key, turns_path, items_path):
         conf = a.get("confidence")
         if conf is None:
             conf = (a.get("probabilities") or {}).get(c, 0)
-        print("#%s\t%s\t%.2f" % (i, c[2:] if c.startswith("i_") else c, conf))
+        print("#%s\t%s\t%.2f" % (i, keys.get(c, c), conf))
 
 
 USAGE = """usage:

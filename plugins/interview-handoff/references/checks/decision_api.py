@@ -140,22 +140,47 @@ def match_input(turns_path):
             [m.group(1) for m in kept])
 
 
+def match_windows(turns_path, limit):
+    """match_input cut into windows of whole lines, each at most limit characters (a
+    single longer line is a window of its own); each window asks only about its own turns."""
+    text, ids = match_input(turns_path)
+    asked = set(ids)
+    out, cur, size = [], [], 0
+    for line in text.split("\n"):
+        if cur and size + len(line) + 1 > limit:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(line)
+        size += len(line) + 1
+    if cur:
+        out.append(cur)
+    wins = []
+    for w in out:
+        own = [m.group(1) for m in (TURN.match(l) for l in w) if m and m.group(1) in asked]
+        if own:
+            wins.append(("\n".join(w), own))
+    return wins
+
+
 def match(p, key, turns_path, items_path):
-    transcript, ids = match_input(turns_path)
     items = read_items(items_path)
     keys = {"i%d" % n: k for n, k in enumerate(items)}
     crit = {c: "item %s: %s" % (k, items[k]) for c, k in keys.items()}
     crit["off"] = "something outside the list: a new request, decision or remark"
     crit["none"] = "filler or a procedural remark (next question, wait, repeat that)"
-    ans = p.batched(key, transcript, {"t" + i: {"type": "choice", "instructions": MATCH % i,
-                                                "criteria": crit} for i in ids})
-    for i in ids:
-        a = ans["t" + i]
-        c = a.get("choice", "")
-        conf = a.get("confidence")
-        if conf is None:
-            conf = (a.get("probabilities") or {}).get(c, 0)
-        print("#%s\t%s\t%.2f" % (i, keys.get(c, c), conf))
+    # a long round goes in windows, so it never exceeds one request of the provider
+    for n, (transcript, ids) in enumerate(match_windows(turns_path, p.budget // 5)):
+        if n:
+            time.sleep(p.pause)
+        ans = p.batched(key, transcript, {"t" + i: {"type": "choice", "instructions": MATCH % i,
+                                                    "criteria": crit} for i in ids})
+        for i in ids:
+            a = ans["t" + i]
+            c = a.get("choice", "")
+            conf = a.get("confidence")
+            if conf is None:
+                conf = (a.get("probabilities") or {}).get(c, 0)
+            print("#%s\t%s\t%.2f" % (i, keys.get(c, c), conf), flush=True)
 
 
 USAGE = """usage:

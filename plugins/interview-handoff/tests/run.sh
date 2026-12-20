@@ -352,6 +352,11 @@ sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.modu
 t,ids=g.match_input(sys.argv[2]);print(",".join(ids)+"|"+str("Add a Maybe button." in t)+"|"+str(t.count("Keep comments optional")))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
   if [[ "$mi" == "1,3,4|True|1" ]]; then pass "checks/decision_api.py: match sends the text of every turn it asks about, no duplicate copies"
   else fail "checks/decision_api.py: match input" "got: $mi"; fi
+  mw=$(python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+w=g.match_windows(sys.argv[2],60);print(";".join(",".join(i) for _,i in w)+"|"+str("\n".join(t for t,_ in w)==g.match_input(sys.argv[2])[0]))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
+  if [[ "$mw" == "1;3;4|True" ]]; then pass "checks/decision_api.py: a long round is sent in windows, each asks only about its own turns"
+  else fail "checks/decision_api.py: match windows" "got: $mw"; fi
   TMP_ITEMS=$(mktemp); ri=$(printf 'А1\tfirst\nБ1\tsecond\nB 2\tthird\n' > "$TMP_ITEMS" && python3 -I -B -c 'import importlib.util,sys
 sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
 print("|".join(g.read_items(sys.argv[2])))' "$CHECKS/decision_api.py" "$TMP_ITEMS" 2>&1)

@@ -1627,7 +1627,10 @@ ho_orch_ship_held() {
 ho_orch_ship() {
   local t=$1 lane rc=0 merge
   lane=$(ho_orch_get "$t" lane)
-  if [ ! -f "$HO_RUN_DIR/ship/$lane.json" ] || [ -z "$(jq -r '.pushed // .branch // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ]; then
+  # Issue #159: a lane whose finalize commit moved since its last push (a rearmed ticket that got
+  # a fix) is pushed again; ship push then starts a new shipment for it.
+  if [ ! -f "$HO_RUN_DIR/ship/$lane.json" ] || [ -z "$(jq -r '.pushed // .branch // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ] \
+      || [ "$(jq -r '.sha // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" != "$(jq -r '.sha // ""' "$HO_RUN_DIR/lanes/$lane.json" 2>/dev/null)" ]; then
     ho_orch_h ship "$HO_RUN_DIR" push "$lane" --ticket "$t" --title "$(ho_orch_get "$t" title)" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     case $rc in
       0) echo "pushed $t" ;;

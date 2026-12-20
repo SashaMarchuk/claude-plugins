@@ -186,3 +186,18 @@ ship push "$lane" --ticket "$t13" --title thirteenth >/dev/null; pass_ok; ship p
 b=$(prf "$(jq -r .pr "$run/ship/$lane.json")" .body)
 assert_contains "F22: with no Body line the text after the result line is used" "$b" "No body heading here, just text."
 assert_eq "F22: its Title line is left out" "" "$(printf '%s\n' "$b" | grep -E '^Title: x' || true)"
+
+# ---- issue #159: a push keeps the previous PR only while it is open ----------------------------
+mkrun draft-pr
+t14=$(issue "fourteenth")
+ship push "$lane" --ticket "$t14" --title fourteenth >/dev/null; pass_ok; ship pr "$lane" >/dev/null
+pr14=$(jq -r .pr "$run/ship/$lane.json")
+f14="$HO_FAKE_GH_DIR/prs/$pr14.json"; jq '.state = "CLOSED"' "$f14" > "$f14.t" && mv "$f14.t" "$f14"
+printf 'fix\n' >> "$wt/f$n.txt"; git -C "$wt" commit -qam fix; git -C "$wt" commit -q --allow-empty -m "finalize($lane): again"
+sha=$(git -C "$wt" rev-parse HEAD); "$h" loop "$run" ready "$lane" --worktree "$wt" >/dev/null
+ship push "$lane" --ticket "$t14" --title fourteenth >/dev/null
+assert_eq "#159: the push leaves a PR a person closed" null "$(jq -r .pr "$run/ship/$lane.json")"
+pass_ok
+ship pr "$lane" >/dev/null
+assert_eq "#159: ship pr opens a new PR for the new shipment" yes \
+  "$(p=$(jq -r '.pr // ""' "$run/ship/$lane.json"); [ -n "$p" ] && [ "$p" != "$pr14" ] && echo yes || echo no)"

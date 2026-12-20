@@ -1,7 +1,8 @@
 # The run wiring when the smoke test fails after the merge (H-051 reaction to a failed smoke test,
 # H-045 a ticket is done only after a confirmed merge and its post-merge steps; issue #133 item 3):
 # the orchestrator's tick blocks the ticket (lib/orch.sh ho_orch_ship_held), never closes it as
-# done, and later ticks neither merge again nor run the smoke test again.
+# done, and later ticks neither merge again nor run the smoke test again. Issue #159: a fix made
+# after that ships as a new shipment: a new push and a new PR.
 # The fake runtime, the fake terminal and the fake gh with a local bare remote.
 h="$HO_PLUGIN_ROOT/bin/harness"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -86,8 +87,10 @@ out=$("$h" run start 2>"$base/err") || true
 run=$(printf '%s\n' "$out" | sed -n 's/^run //p')
 assert_eq "H-051: the run starts" yes "$([ -n "$run" ] && [ -f "$run/run.json" ] && echo yes || echo no)"
 
-# Drive the ticket the way sessions would, until its PR is open and CI is green; the merge goes
-# through and the smoke test fails.
+# drive: run the ticket the way sessions would (step results, the validator's verdict, green CI on
+# every PR) until a tick blocks it or ends it done; out holds the last tick's output.
+drive() {
+local i s v vsid pf
 for i in $(seq 1 20); do
   wt=$(rec "$t" '.worktree // ""' 2>/dev/null || true)
   for s in plan execute; do
@@ -102,13 +105,17 @@ for i in $(seq 1 20); do
     HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" verify "$run" tests "t$t" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
     printf 'passed\nRisk: safe\nok\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$vsid "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" >/dev/null
   fi
-  pf="$HO_FAKE_GH_DIR/prs/1.json"
-  if [ -f "$pf" ] && [ "$(jq -r '.statusCheckRollup // [] | length' "$pf")" = 0 ]; then
-    jq '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
-  fi
+  for pf in "$HO_FAKE_GH_DIR"/prs/*.json; do
+    if [ -f "$pf" ] && [ "$(jq -r '.statusCheckRollup // [] | length' "$pf")" = 0 ]; then
+      jq '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
+    fi
+  done
   out=$(tick)
   case $out in *"blocked $t"* | *"end $t done"*) break ;; esac
 done
+}
+# The merge goes through and the smoke test fails.
+drive
 assert_contains "H-051: the tick blocks the ticket whose smoke test failed" "$out" "blocked $t the smoke test failed after the merge (reaction fix)"
 assert_eq "H-051: the merge reached the base" yes \
   "$(git -C "$base/remote.git" cat-file -e main:greeting.txt 2>/dev/null && echo yes || echo no)"
@@ -123,3 +130,22 @@ tick >/dev/null || true; tick >/dev/null || true
 assert_eq "H-051: later ticks do not merge again" "$merges" "$(grep -c '^pr	merge' "$HO_FAKE_GH_DIR/calls.log" || true)"
 assert_eq "H-051: later ticks do not run the smoke test again" 1 "$(ledger_n smoke-start)"
 assert_eq "H-051: later ticks do not leave the ticket again" "$left" "$(ledger_n orch-ticket-left)"
+
+# ---- issue #159: the fix after the failed smoke test ships as a new shipment -----------------------
+# A person fixes the lane by hand and unblocks the ticket. The rearmed lane gets a new finalize
+# commit; the ship step pushes it again, and the new shipment opens a new PR, because PR #1 is
+# merged already. The smoke test passes now, so the ticket ends done.
+wt=$(rec "$t" .worktree)
+printf 'hello again\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "fix greeting"
+jq '.smoke.list.s.command = "true"' "$user/config.json" > "$user/config.json.t" && mv "$user/config.json.t" "$user/config.json"
+first_sha=$(jq -r .sha "$run/ship/t$t.json")
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
+drive
+assert_eq "setup (#159): the rearmed lane has a new finalize commit" yes \
+  "$([ "$(jq -r .sha "$run/lanes/t$t.json")" != "$first_sha" ] && echo yes || echo no)"
+assert_eq "#159: the rearmed lane whose head moved is pushed again" 2 "$(ledger_n ship-pushed)"
+assert_eq "#159: the remote branch holds the new finalize commit" "$(jq -r .sha "$run/lanes/t$t.json")" \
+  "$(git -C "$base/remote.git" rev-parse -q --verify "refs/heads/$(jq -r .branch "$run/ship/t$t.json")" 2>/dev/null || echo none)"
+assert_eq "#159: the new shipment opens a new PR, not the merged PR #1" 2 "$(jq -r '.pr // ""' "$run/ship/t$t.json")"
+assert_eq "#159: the fix reached the base" "hello again" "$(git -C "$base/remote.git" show main:greeting.txt 2>/dev/null)"
+assert_contains "#159: the ticket ends done after the passing smoke test" "$out" "end $t done"

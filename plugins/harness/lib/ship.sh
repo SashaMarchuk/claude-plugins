@@ -142,10 +142,21 @@ ho_ship_push() {
     return 70
   fi
   mkdir -p "$HO_RUN_DIR/ship"
-  local f old='{}'
+  local f old='{}' oldpr st
   f=$(ho_ship_rec "$lane")
-  # A push after a fix keeps the open PR: the same branch moves to the new commit.
+  # A push after a fix keeps the open PR: the same branch moves to the new commit. Issue #159: a
+  # PR that is no longer open (merged, as the ship record or gh says, or closed) is not kept, so
+  # the new shipment opens its own PR. A state gh cannot read keeps the PR, as ho_orch_pr_merged
+  # reads a failed read as "not merged".
   [ ! -f "$f" ] || old=$(jq -c '{pr, url, base}' "$f" 2>/dev/null) || old='{}'
+  oldpr=$(printf '%s' "$old" | jq -r '.pr // ""' 2>/dev/null) || oldpr=""
+  if [ -n "$oldpr" ]; then
+    st=$(gh pr view "$oldpr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=""
+    if [ -n "$(jq -r '.merged // .smoke_failed // ""' "$f" 2>/dev/null)" ] || { [ -n "$st" ] && [ "$st" != OPEN ]; }; then
+      ho_ledger_append ship-pr-left lane "$lane" pr "$oldpr" state "${st:-unread}"
+      old='{}'
+    fi
+  fi
   jq -n --arg lane "$lane" --arg t "$ticket" --arg title "$title" --arg b "$branch" --arg r "$remote" --arg sha "$sha" --arg wt "$wt" --argjson old "$old" \
     '{schemaVersion: 2, lane: $lane, ticket: $t, title: $title, branch: $b, remote: $r, sha: $sha, worktree: $wt, pr: null, url: null, base: null, merged: null} + $old' \
     | ho_atomic_write "$f" || return 1

@@ -34,6 +34,18 @@ assert_eq "H-051: reaction fix fails the post-merge step (72)" 72 "$(ship_rc mer
 rm -f "$base/smoke-fail"
 assert_eq "H-051: with a fix due, a later merged call does not complete the shipment (72)" 72 "$(ship_rc merged "$lane")"
 assert_eq "H-045: the ticket with a fix due is not done" "OPEN harness:blocked" "$(istate "$t2")"
+# Issue #159: the fix is a new shipment. Its push does not copy the merged PR, so ship pr opens a
+# new PR (the merge here went by git, so the fake PR still reads OPEN: the ship record decides).
+pr2=$(jq -r .pr "$run/ship/$lane.json")
+printf 'fix\n' >> "$wt/f$n.txt"; git -C "$wt" commit -qam fix; git -C "$wt" commit -q --allow-empty -m "finalize($lane): fix"
+sha=$(git -C "$wt" rev-parse HEAD); "$h" loop "$run" ready "$lane" --worktree "$wt" >/dev/null
+ship push "$lane" --ticket "$t2" --title second >/dev/null
+assert_eq "#159: the push after a merged shipment keeps no PR and no failed smoke test" "null null" \
+  "$(jq -r '"\(.pr) \(.smoke_failed)"' "$run/ship/$lane.json")"
+pass_ok
+assert_eq "#159: ship pr opens a new PR for the fix" 0 "$(ship_rc pr "$lane")"
+assert_eq "#159: the new PR is not the merged one" yes \
+  "$([ "$(jq -r '.pr // ""' "$run/ship/$lane.json")" != "$pr2" ] && [ -n "$(jq -r '.pr // ""' "$run/ship/$lane.json")" ] && echo yes || echo no)"
 
 # ---- H-070: a project on a named config and no smoke command completes -----------------------------
 user_cfg

@@ -86,3 +86,56 @@ label alice "$tv" ready
 out=$(HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Who are the power users?"]}' tick --max 0)
 out2=$(HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Who are the power users?"]}' tick --max 0)
 assert_eq "H-012 H-105 a ticket past the first ten waiting is judged ahead and blocked" '["harness:blocked"]' "$(labels "$tv")"
+
+# #171: the check ahead of a slot can take a while. A stop of the run, or a ready label removed,
+# while it runs claims nothing: intake reads the stop and the ticket's state again after the
+# judge, and a not-ready or twice-unknown verdict then leaves the ticket as it is, with one
+# pickup-skipped ledger line. A fresh tracker and run, so no earlier ticket is read ahead.
+(
+  export HO_FAKE_GH_DIR="$base/gh171"
+  mkdir -p "$HO_FAKE_GH_DIR"
+  cp "$base/gh/perms.json" "$HO_FAKE_GH_DIR/perms.json"
+  r171=$(cd "$proj" && "$h" run new)
+  skips() { jq -c --arg t "$1" 'select(.kind == "pickup-skipped" and .ticket == $t)' "$r171/ledger.jsonl"; }
+  pickups() { jq -c --arg t "$1" 'select(.kind == "pickup" and .ticket == $t)' "$r171/ledger.jsonl" | grep -c . || true; }
+  # waiting-judge <dir> <action>: a judge that, while it runs, does the action once (the owner's
+  # step), then answers as the fake claude does. Only a judge run (-p) does it.
+  waiting_judge() {
+    mkdir -p "$1"
+    cat > "$1/claude" <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = -p ] && [ ! -e "$1/done" ]; then : > "$1/done"; $2; fi
+done
+exec "$HO_TESTS_DIR/fake-bin/claude" "\$@"
+SH
+    chmod +x "$1/claude"
+  }
+
+  # The ready label is removed while the judge runs; its verdict is no verdict, twice.
+  tl=$(ticket "Label removed during the check ahead" "" "make it better for power users")
+  label alice "$tl" ready
+  waiting_judge "$base/j171-label" "HO_FAKE_GH_USER=alice gh issue edit $tl --repo fake/repo --remove-label harness:ready >/dev/null"
+  n0=$(judge_calls)
+  out=$(run=$r171 age_poll; PATH="$base/j171-label:$PATH" HO_FAKE_CLAUDE_STDOUT='no verdict here' "$h" intake "$r171" tick --max 0)
+  assert_eq "#171 the check ahead ran (twice: no verdict)" "$((n0 + 2))" "$(judge_calls)"
+  assert_eq "#171 a ready label removed during the check ahead: the ticket is not claimed" '[]' "$(labels "$tl")"
+  assert_eq "#171 it is not blocked" "" "$(printf '%s\n' "$out" | grep "blocked $tl" || true)"
+  assert_eq "#171 it gets no comment" "0" "$(ncomments "$tl")"
+  assert_eq "#171 no pickup line" "0" "$(pickups "$tl")"
+  assert_eq "#171 one pickup-skipped line: no ready label" 1 \
+    "$(skips "$tl" | jq -c 'select(.reason == "no ready label")' | grep -c . || true)"
+
+  # The owner stops the run while the judge runs; its verdict is not ready.
+  ts=$(ticket "Stopped during the check ahead" "" "make it better for power users")
+  label alice "$ts" ready
+  waiting_judge "$base/j171-stop" "\"$h\" state \"$r171\" stop \"stop during the judge\" >/dev/null"
+  n0=$(judge_calls)
+  out=$(run=$r171 age_poll; PATH="$base/j171-stop:$PATH" HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Who are the power users?"]}' "$h" intake "$r171" tick --max 0) || true
+  assert_eq "#171 the check ahead ran" "$((n0 + 1))" "$(judge_calls)"
+  assert_eq "#171 a stop during the check ahead: the ticket keeps only the ready label" '["harness:ready"]' "$(labels "$ts")"
+  assert_eq "#171 it gets no comment" "0" "$(ncomments "$ts")"
+  assert_eq "#171 no pickup line" "0" "$(pickups "$ts")"
+  assert_eq "#171 one pickup-skipped line: run stopped" 1 \
+    "$(skips "$ts" | jq -c 'select(.reason == "run stopped" and .state == "ready")' | grep -c . || true)"
+)

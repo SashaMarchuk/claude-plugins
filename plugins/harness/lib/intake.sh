@@ -785,6 +785,28 @@ EOF_REPOS
       echo "ready-waiting $id"
       return 1
     fi
+    # #171: the judge can take a while. A stop or a run end, or a ready label removed, while it
+    # ran claims nothing: both are read again here, as the checks above ran before the judge.
+    local halt
+    if ! halt=$(ho_in_halted); then
+      ho_in_rm_q "$qf"
+      ho_ledger_append pickup-skipped ticket "$id" state "${state:-none}" reason "run $halt"
+      return 1
+    fi
+    # Local tickets need no read: their claim itself moves only a ticket that is still ready.
+    local why=""
+    if ho_tk_gh; then
+      why="no ready label"
+      state=$(ho_tk_gh_state "$id") || { ho_in_rm_q "$qf"; ho_in_err "cannot read the labels of #$id"; return 2; }
+    elif ho_tk_ad; then
+      why="no ready trigger"
+      state=$(ho_tk_ad_state "$id") || { ho_in_rm_q "$qf"; ho_in_err "cannot read ticket $id on the tracker"; return 2; }
+    fi
+    case " $state " in *" ready "*) ;; *)
+      ho_in_rm_q "$qf"
+      ho_ledger_append pickup-skipped ticket "$id" state "${state:-none}" reason "$why"
+      return 1 ;;
+    esac
   fi
 
   # 2. Claim and comment.

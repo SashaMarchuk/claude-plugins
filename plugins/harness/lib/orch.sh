@@ -887,7 +887,7 @@ EOF
     # Night finding 14 (home#352): a round that fixed only the example a finding gave came back
     # with the next example of the same defect (ticket #114: ten rounds, each a new input of the
     # same language or cache-key rule). The worker fixes the rule the finding breaks.
-    printf 'Each finding shows the defect on one example. Fix the rule it breaks, not only that example: find every place in this change where the same rule can fail (other inputs, other code paths, other files that do the same thing) and fix them all, and add a test for the rule with an input other than the finding'"'"'s own. The next check uses inputs of its own; a fix of the example alone comes back as a new finding and costs a new round.\n\n' >> "$prompt"
+    printf 'Each finding shows the defect on one example. Fix the rule it breaks, not only that example: find every place where the same rule can fail (other inputs, and other code paths that this ticket adds or changes) and fix them all; code this ticket does not touch stays as it is: name it in your result instead. When the finding is a defect in code, add a test for the rule with an input other than the finding'"'"'s own. The next check uses inputs of its own; a fix of the example alone comes back as a new finding and costs a new round.\n\n' >> "$prompt"
     { printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }

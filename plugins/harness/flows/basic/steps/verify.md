@@ -12,4 +12,7 @@ Prove that ticket @TICKET_ID@ does what it asks, on the code as it is now commit
 
 Result: `pass` when every acceptance check passes with evidence. `blocked: <the check and what a
 person must decide>` when one waits for a person. `fail: <reason>` otherwise.
+A `fail:` line names the acceptance check it breaks, stated as the rule the code must follow,
+before the example that shows it: the corrective round that follows fixes the rule, not only
+that example.
 This step does not replace the independent validator, which runs after it.

@@ -63,9 +63,10 @@ Write your verdict to @VERDICT_FILE@. The first line is exactly one of:
   - (b) a regression: a defect or a security hole that this diff introduces or makes worse,
     anywhere in the repository, inside the ticket's scope or not. A red repository gate counts.
 
-For each failure, name the rule the code breaks first, then your example of it: the worker of
-the next round fixes the rule, not only your example. Report every failure you find in this one
-verdict; do not stop at the first one. A failure that you could have found now and that a later
+For each failure, first name the criterion, requirement or regression it breaks, stated as the
+rule the code must follow, then your example of it: the worker of the next round fixes the rule,
+not only your example. Report every failure under (a) or (b) in this one verdict; do not stop at
+the first one. A failure that you could have found now and that a later
 validator finds costs the ticket a whole corrective round.
 
 Anything else you find never sets line 1 to `failed`: an edge case or input that no criterion,

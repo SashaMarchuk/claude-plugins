@@ -34,6 +34,7 @@ assert_contains "finding 4: the corrective worker gets the validator's findings"
 assert_contains "finding 4: the findings are fenced as data, longer than their own backticks" "$p" '````text'
 assert_contains "finding 4: the prompt names the judged commit" "$p" "$judged"
 assert_contains "night finding 14: the corrective worker fixes the rule, not only the example" "$p" "Fix the rule it breaks, not only that example"
+assert_contains "night finding 14: code the ticket does not touch stays as it is" "$p" "code this ticket does not touch stays as it is"
 assert_contains "night finding 14: it tests the rule with an input of its own" "$p" "add a test for the rule with an input other than the finding's own"
 
 printf 'Hello\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "capital H"

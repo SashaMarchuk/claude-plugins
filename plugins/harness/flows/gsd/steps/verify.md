@@ -17,3 +17,6 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
 Result: `pass` when every acceptance check is met (notes may follow on later lines).
 `fail: <the check and the gap>` when one has a gap. `blocked: <the check and what a person must
 decide>` when one waits for a person.
+A `fail:` line names the acceptance check it breaks, stated as the rule the code must follow,
+before the example that shows it: the corrective round that follows fixes the rule, not only
+that example.

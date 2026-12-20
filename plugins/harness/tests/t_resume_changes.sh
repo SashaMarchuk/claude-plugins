@@ -106,6 +106,13 @@ assert_contains "S5, L10: it says the run keeps what it started with" "$err" "ke
 assert_eq "S1: one ledger line per change" 2 "$(changed_n)"
 assert_eq "S1: the resume still goes on" 0 "$(cat "$base/resume.rc")"
 
+# A value that was empty at the start keeps its place (PR #226 review: a tab separator collapsed it).
+jq '.startedWith.version = "'"$(jq -r .version "$HO_PLUGIN_ROOT/.claude-plugin/plugin.json")"'" | .startedWith.runtime = "claude-code" | .startedWith.config = ""' "$run/run.json" > "$run/run.t" && mv "$run/run.t" "$run/run.json"
+err=$(resume)
+assert_contains "S1: a config chosen after a start with none is named in order" "$err" "started with config (none); it is .harness/config.json now"
+assert_eq "S1: its ledger line keeps the empty start value" '"" .harness/config.json' \
+  "$(jq -r 'select(.kind == "resume-changed" and .field == "config") | "\(.was | tojson) \(.now)"' "$run/ledger.jsonl" | tail -n 1)"
+
 # A run made before this record is not compared.
 jq 'del(.startedWith)' "$run/run.json" > "$run/run.t" && mv "$run/run.t" "$run/run.json"
 err=$(resume)

@@ -2055,10 +2055,12 @@ ho_orch_resume_changes() {
   [ -n "$was" ] || return 0
   now=$(ho_run_started_with "$HO_PROJECT_DIR")
   changed=$(jq -rn --argjson w "$was" --argjson n "$now" \
-    '["version", "runtime", "config"][] | select(($w[.] // "") != ($n[.] // "")) | "\(.)\t\($w[.] // "")\t\($n[.] // "")"') || return 0
+    '["version", "runtime", "config"][] | select(($w[.] // "") != ($n[.] // "")) | "\(.)\u001f\($w[.] // "")\u001f\($n[.] // "")"') || return 0
   [ -n "$changed" ] || return 0
   local k a b
-  while IFS=$'\t' read -r k a b; do
+  # A unit separator, not a tab: a tab in IFS is white space, so an empty value (no config at
+  # the start) would collapse and shift the next one (PR #226 review).
+  while IFS=$'\x1f' read -r k a b; do
     ho_ledger_append resume-changed field "$k" was "$a" now "$b"
     printf 'harness: run %s started with %s %s; it is %s now\n' "$HO_RUN_ID" "$k" "${a:-(none)}" "${b:-(none)}" >&2
   done <<< "$changed"

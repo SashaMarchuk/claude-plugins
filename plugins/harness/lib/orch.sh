@@ -1282,8 +1282,8 @@ ho_orch_base_conflict() {
   printf '%s\n' "$out" | sed -n '2,51{/./p;}'
 }
 
-# ho_orch_prereconcile <ticket> <failed step>: night finding 8 (Codex night run 19-20.12). Two
-# GSD lanes each complete their phase in the same planning files, so the second lane conflicts
+# ho_orch_prereconcile <ticket> <failed step>: night finding 8 (night run 19-20.12). Two
+# lanes each update the same shared state file of the flow, so the second lane conflicts
 # with the integration branch once the first has merged. A worker that fails its step on that
 # conflict (the ship step there) sent the ticket into a corrective round from the execution
 # step, which may not merge the base either: two rounds were lost and the ticket blocked. Now a

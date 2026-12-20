@@ -45,3 +45,24 @@ select_config "$proj"
 assert_eq "H-027: an unknown tickets.source stops the launch (78)" 78 "$(go worker)"
 assert_contains "H-027: the refusal names tickets.source" "$(cat "$base/err")" "tickets.source"
 assert_eq "H-027: no record is left for the refused launch" no "$([ -f "$run/sessions/t$(nn).json" ] && echo yes || echo no)"
+
+# Issue #179: a relative HO_TICKETS_ADAPTER or HO_TICKETS_DIR is made absolute against the
+# caller's folder before the launcher is written, because the launcher changes to the session's
+# working folder first. An absolute value stays as it is.
+printf '#!/bin/bash\nexit 0\n' > "$base/ad.sh" && chmod +x "$base/ad.sh"
+mkdir -p "$base/q/tickets"
+rc=0
+(cd "$base" && HO_TICKETS_SOURCE=adapter HO_TICKETS_ADAPTER=ad.sh HO_TICKETS_DIR=q/tickets \
+  "$h" session "$run" launch --role worker --name t179a --cwd "$proj/src" --prompt "$base/prompt.md" >/dev/null 2>"$base/err") || rc=$?
+assert_eq "#179: a launch with a relative adapter and ticket folder succeeds" 0 "$rc"
+assert_eq "#179: the launcher exports the adapter as an absolute path" "export HO_TICKETS_ADAPTER=$base/ad.sh" \
+  "$(grep '^export HO_TICKETS_ADAPTER=' "$(rec t179a .launcher)" | tr -d "'")"
+assert_eq "#179: the launcher exports the ticket folder as an absolute path" "export HO_TICKETS_DIR=$base/q/tickets" \
+  "$(grep '^export HO_TICKETS_DIR=' "$(rec t179a .launcher)" | tr -d "'")"
+rc=0
+(cd "$proj/src" && HO_TICKETS_SOURCE=adapter HO_TICKETS_ADAPTER="$base/ad.sh" HO_TICKETS_DIR="$base/q/tickets" \
+  "$h" session "$run" launch --role worker --name t179b --cwd "$proj/src" --prompt "$base/prompt.md" >/dev/null 2>"$base/err") || rc=$?
+assert_eq "#179: a launch with absolute values succeeds" 0 "$rc"
+assert_eq "#179: an absolute adapter and ticket folder stay as given" \
+  "export HO_TICKETS_ADAPTER=$base/ad.sh export HO_TICKETS_DIR=$base/q/tickets" \
+  "$(grep -E '^export HO_TICKETS_(ADAPTER|DIR)=' "$(rec t179b .launcher)" | tr -d "'" | paste -sd' ' -)"

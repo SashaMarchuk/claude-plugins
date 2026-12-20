@@ -892,9 +892,15 @@ ho_session_launcher_text() {
   # terminal tab opens a clean shell. The other ticket variables are passed on when the caller
   # set them (an override; the adapter program only ever comes from the caller, D61).
   printf 'export HO_TICKETS_SOURCE=%s HO_TICKETS_REPO=%s\n' "$(ho_q "${HO_TICKETS_SOURCE-}")" "$(ho_q "${HO_TICKETS_REPO-}")"
-  local tv
+  # Issue #179: the launcher changes to the session's working folder, so a relative adapter path
+  # or ticket folder is made absolute against the caller's folder first (the launch checked the
+  # adapter there; it is always a path, never a name looked up on PATH).
+  local tv tval
   for tv in HO_TICKETS_ADAPTER HO_TICKETS_DIR HO_STATE_PREFIX; do
-    [ -z "${!tv-}" ] || printf 'export %s=%s\n' "$tv" "$(ho_q "${!tv}")"
+    tval=${!tv-}
+    [ -n "$tval" ] || continue
+    case $tv:$tval in HO_STATE_PREFIX:*|*:/*) ;; *) tval=$PWD/$tval ;; esac
+    printf 'export %s=%s\n' "$tv" "$(ho_q "$tval")"
   done
   # H-089 (D37-SESSIONS-2): the mark the liveness hook needs; without it the hook does nothing.
   # A config read that fails keeps every event on, never silently none.

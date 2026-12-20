@@ -552,7 +552,7 @@ ho_orch_failed_step() {
 # execution step passes the failed step runs next (.resume_step): the steps between them keep
 # their results. The step and recovery limits apply to each step as before.
 ho_orch_corrective() {
-  local t=$1 from=$2 fst=${3-} auto=${4:-false} x sha d resume="" tree
+  local t=$1 from=$2 fst=${3-} auto=${4:-false} limit=${5-} x sha d resume="" tree
   x=$(ho_orch_exec_step "$t")
   d="$(ho_orch_dir)/$t"
   if [ -n "$fst" ]; then
@@ -572,7 +572,14 @@ ho_orch_corrective() {
     | (if $r == "" then del(.resume_step) else .resume_step = $r end)' \
     --arg s "$x" --arg f "$d/findings.md" --arg ff "${fst:-validator}" --arg sha "$sha" --arg r "$resume" --arg tree "$tree" || return 1
   ho_ledger_append orch-rearm ticket "$t" from "$from" next "corrective $x"
-  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto"
+  # Night finding 12 (home#352): `round` counts every round of the ticket and never resets, so
+  # after a person's ready label it read as if the limit was passed ("round 4" under a limit of
+  # 3). `auto_round` is the round within the current automatic budget (0 for a person's round,
+  # which resets it), and an automatic round also names that budget (`auto_limit`).
+  local -a budget=(auto_round "$(ho_orch_get "$t" auto_rounds)")
+  budget[1]=${budget[1]:-0}
+  [ -z "$limit" ] || budget+=(auto_limit "$limit")
+  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto" "${budget[@]}"
 }
 
 # ho_orch_auto_round <ticket> <from> <reason> [failed step]: home#216 (item 3). After a failed
@@ -611,7 +618,7 @@ ho_orch_auto_round() {
       # What ho_orch_block and ho_orch_rearm do around a person's round.
       ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
       ho_orch_set "$t" 'del(.reconciled, .reconcile_base) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
-      ho_orch_corrective "$t" "$from" "$fst" true || return 1
+      ho_orch_corrective "$t" "$from" "$fst" true "$max" || return 1
       echo "corrective $t round $((n + 1)) of $max"
       return 0
     fi

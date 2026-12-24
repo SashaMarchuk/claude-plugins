@@ -1291,19 +1291,42 @@ ho_orch_reconcile() {
 # ho_orch_base_conflict <ticket> <tip>: 0 only on proof that the lane's worktree HEAD and the
 # integration tip conflict: git merge-tree (git 2.38 or later) exits 1 for a merge with conflicts.
 # The conflicting files go to stdout. A tip that HEAD already holds, a git error or an old git
-# is no proof. A git config that defines a custom merge driver (merge.<name>.driver, from any
-# config file) is no proof either: the probe would run that command on the lane's attributes
-# before any validator judged the lane (PR #230, security review). The probe then never runs,
-# and a failed step goes the usual way.
+# is no proof. The probe runs before any validator judged the lane, so it never runs a command
+# of the lane's git config or attributes (PR #230, Codex security review: a custom merge driver,
+# or a clean filter under merge.renormalize, ran lane code): it runs in a new bare repository
+# with no config of its own (no system or global config either, and no git variables of the
+# caller), that reads the lane's objects through an alternates file. There no merge driver,
+# filter or renormalize setting exists, so only git's own text merge runs.
 ho_orch_base_conflict() {
-  local wt out rc=0
+  local wt out rc=0 objs head tip tmp
   wt=$(ho_orch_get "$1" worktree)
   [ -n "$wt" ] && [ -n "$2" ] || return 1
-  [ -z "$(git -C "$wt" config --get-regexp '^merge\..*\.driver$' 2>/dev/null)" ] || return 1
-  ! git -C "$wt" merge-base --is-ancestor "$2" HEAD 2>/dev/null || return 1
-  out=$(git -C "$wt" merge-tree --write-tree --name-only --no-messages "$2" HEAD 2>/dev/null) || rc=$?
+  head=$(git -C "$wt" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  tip=$(git -C "$wt" rev-parse -q --verify "$2^{commit}" 2>/dev/null) || return 1
+  objs=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  objs="$objs/objects"
+  [ -d "$objs" ] || return 1
+  tmp=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/ho-probe.XXXXXX") || return 1
+  if ho_orch_probe_git "$tmp/probe.git" init -q --bare "$tmp/probe.git" >/dev/null 2>&1 \
+    && printf '%s\n' "$objs" > "$tmp/probe.git/objects/info/alternates"; then
+    if ho_orch_probe_git "$tmp/probe.git" merge-base --is-ancestor "$tip" "$head" 2>/dev/null; then rc=0
+    else
+      out=$(ho_orch_probe_git "$tmp/probe.git" merge-tree --write-tree --name-only --no-messages "$tip" "$head" 2>/dev/null) || rc=$?
+    fi
+  fi
+  rm -rf "$tmp"
   [ "$rc" -eq 1 ] || return 1
   printf '%s\n' "$out" | sed -n '2,51{/./p;}'
+}
+
+# ho_orch_probe_git <git dir> <git args...>: git on that repository only, with no system or
+# global config and none of the caller's git variables (ho_orch_base_conflict).
+ho_orch_probe_git() {
+  local g=$1; shift
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR \
+    -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT \
+    -u GIT_ATTR_SOURCE GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TEMPLATE_DIR="" \
+    git --git-dir="$g" "$@"
 }
 
 # ho_orch_prereconcile <ticket> <failed step>: night finding 8 (night run 19-20.12). Two
@@ -1343,9 +1366,9 @@ ho_orch_prereconcile() {
 }
 
 # ho_orch_lane_clean <worktree>: 0 when the worktree has no uncommitted change, no untracked
-# file and no merge in progress.
+# file and no merge in progress. The lane's fsmonitor command is not run.
 ho_orch_lane_clean() {
-  [ -n "$1" ] && [ -z "$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
+  [ -n "$1" ] && [ -z "$(git -C "$1" -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
   ! git -C "$1" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1
 }
 

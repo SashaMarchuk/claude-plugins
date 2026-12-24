@@ -132,6 +132,54 @@ hit_and_reset e1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "#155: the new episode gets its own continue after its reset" "2 0" "$(conts e1) $(lastrc e1)"
 
+# ---- #155: the hook boundary of a continue is taken before it is sent ------------------------
+# Review of PR #233: the end of an episode was judged by the continue's ledger time, written after
+# delivery returned, at one-second resolution. A hook event the continued turn wrote during
+# delivery (its time before that ledger time) was missed, and an older event stamped in the same
+# second counted. The continue now records the hook log's size before the send (hookpos), and only
+# events after it count. Each case stamps its event on the wrong side of the ledger time, so only
+# the position decides.
+hookt() { jq -cn --arg s "$(rec "$1" .session_id)" --arg e "$2" --argjson t "$3" '{session_id: $s, event: $e, t: $t}' >> "$run/hooks.jsonl"; }
+cont_at() { jq -s -r --arg s "$1" '[.[] | select(.kind == "limit-continue" and .session == $s)] | last | .ts | fromdateiso8601 | tostring' "$ledger"; }
+# Case 1: an event written once the send began, stamped before the continue's ledger time (a
+# delivery that crossed a second boundary).
+start b2
+hit_and_reset b2
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155 boundary: the first boundary continue is delivered" "1 0" "$(conts b2) $(lastrc b2)"
+hookt b2 StopFailure "$(( $(cont_at b2) - 1 ))"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a hook event written during delivery ends the episode; the same notice is a new hit" "1 2" "$(cleared b2) $(hits b2)"
+# Case 2: an event written before the send, stamped at or after the continue's ledger time.
+start b1
+hit_and_reset b1
+hookt b1 StopFailure "$(( $(date +%s) + 30 ))"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155 boundary: the second continue is delivered" "1 0" "$(conts b1) $(lastrc b1)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a hook event written before the continue was sent ends no episode" "0 1" "$(cleared b1) $(hits b1)"
+
+# Case 3: the event lands in the hook log while delivery waits for its proof (the runtime holds
+# the typed line until the busy mark goes), stamped with its real time.
+fin() { printf '%s/%s.in' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+fbusy() { printf '%s/%s.busy' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+jq '.delivery.wait_seconds = 20' "$user/config.json" > "$base/c.json" && cp "$user/config.json" "$base/user-c.json" && mv "$base/c.json" "$user/config.json"
+start b3
+hit_and_reset b3
+: > "$(fbusy b3)"
+"$h" watch "$run" cycle >/dev/null 2>&1 &
+cyc=$!
+i=0; while ! grep -q 'Continue your task' "$(fin b3)" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.05; i=$((i + 1)); done
+typed=$(grep -q 'Continue your task' "$(fin b3)" 2>/dev/null && echo typed || echo not-typed)
+pending=$(conts b3)
+hook b3 StopFailure
+rm -f "$(fbusy b3)"
+wait "$cyc" || true
+mv "$base/user-c.json" "$user/config.json"
+assert_eq "setup #155 boundary: the hook event lands while the third continue is in delivery" "typed 0 1 0" "$typed $pending $(conts b3) $(lastrc b3)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a hook event written while delivery waits for proof ends the episode" "1 2" "$(cleared b3) $(hits b3)"
+
 # ---- H-114: a stale notice with a redrawn status area is not a new limit hit -----------------
 # After a delivered continue the notice may stay on the screen while the runtime's status area
 # under the box redraws (external review of the limit wait). A new hit is told by the notice

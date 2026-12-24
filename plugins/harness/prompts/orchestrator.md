@@ -12,7 +12,7 @@ another `harness` on PATH may be another build. The run folder is `$HO_RUN_DIR`.
 Repeat until the tick prints `lifecycle end`, `lifecycle ended` or `ended`:
 
 1. Run `"@HARNESS@" run tick "$HO_RUN_DIR"`. It prints one line per action: tickets taken
-   (`start`), sessions launched, steps sent into a session that stays open (`continued`), steps done, verdicts, merges, reconcile steps after a merge conflict (`reconcile`), shipping, waits and ends.
+   (`start`), sessions launched, steps sent into a session that stays open (`continued`), steps done, verdicts, merges, reconcile steps after a merge conflict or a failed step on a base conflict (`reconcile`), shipping, waits and ends.
 2. Act only on these lines:
    - `attention <ticket> <session> <liveness>`: a session of a running ticket reads dead, closed
      or unknown with no step result. Look with `"@HARNESS@" session "$HO_RUN_DIR" status <session>`

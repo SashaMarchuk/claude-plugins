@@ -1366,9 +1366,15 @@ ho_orch_prereconcile() {
 }
 
 # ho_orch_lane_clean <worktree>: 0 when the worktree has no uncommitted change, no untracked
-# file and no merge in progress. The lane's fsmonitor command is not run.
+# file and no merge in progress. git status runs the clean filter of each modified file, so a
+# filter from the repository's own config (local or worktree scope, or a file they include),
+# which may run tracked lane code, is no proof of a clean lane: the check then fails before
+# status runs (PR #230, Codex security review). A filter of the user's global or the system
+# config (such as git-lfs) is the user's own. The lane's fsmonitor command is not run.
 ho_orch_lane_clean() {
-  [ -n "$1" ] && [ -z "$(git -C "$1" -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
+  [ -n "$1" ] || return 1
+  ! git -C "$1" config --show-scope --get-regexp '^filter\.' 2>/dev/null | grep -qvE '^(global|system)[[:space:]]' || return 1
+  [ -z "$(git -C "$1" -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
   ! git -C "$1" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1
 }
 

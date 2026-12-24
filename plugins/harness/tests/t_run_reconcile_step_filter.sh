@@ -1,13 +1,15 @@
 # Codex security review of PR #230 (P2, second round): with merge.renormalize, git merge-tree
 # runs the clean filter that the lane's attributes name, so a filter command from the lane's
 # git config ran before any validator judged the lane. The probe runs in a repository with no
-# config: the filter never runs under merge-tree, and the conflict is still proven.
+# config: the filter never runs under merge-tree, and the conflict is still proven. The filter
+# here is in the user's global config, which the lane-clean check allows (a filter of the
+# repository's own config is refused before git status: t_run_reconcile_step_filter_status.sh).
 RUN_STEPS='["plan","execute","code-review"]'
 RUN_CONFIG_EDIT='.autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 3}}'
 . "$HO_TESTS_DIR/run-setup.sh"
 mark="$base/filter-ran"
-git -C "$wt" config merge.renormalize true
-git -C "$wt" config filter.projectfilter.clean "ps -o command= -p \$PPID >> '$mark'; cat"
+git config --global merge.renormalize true
+git config --global filter.projectfilter.clean "ps -o command= -p \$PPID >> '$mark'; cat"
 printf '* filter=projectfilter\n' > "$wt/.gitattributes"; git -C "$wt" add .gitattributes && git -C "$wt" commit -qm attributes
 iwt=$(jq -r .worktree "$run/integration.json")
 # other <text>: another lane's work lands on the integration branch, on the same file.

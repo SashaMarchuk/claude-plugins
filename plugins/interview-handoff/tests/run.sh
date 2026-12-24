@@ -332,7 +332,7 @@ if grep -q '"coverage": null' "$CONFIG_REF" && grep -q '^| `check.coverage` | of
 else fail "config.md: IH-082" "check.coverage not documented as off"; fi
 # IH-082/IH-083: helpers are optional, follow one contract, and send nothing without a key.
 if command -v python3 >/dev/null 2>&1; then
-  for h in gemini-decision-1 typesafe-jev; do
+  for h in gemini-decision-2 gemini-decision-1 typesafe-jev; do
     for mode in match coverage; do
       out=$(env -u GEMINI_API_KEY -u GEMINI_API_KEY_FILE -u TYPESAFE_API_KEY -u TYPESAFE_API_KEY_FILE \
         python3 -I -B "$CHECKS/$h.py" $mode "$FIX/check-turns.txt" "$FIX/check-turns.txt" 2>&1); rc=$?
@@ -352,6 +352,21 @@ sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.modu
 t,ids=g.match_input(sys.argv[2]);print(",".join(ids)+"|"+str("Add a Maybe button." in t)+"|"+str(t.count("Keep comments optional")))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
   if [[ "$mi" == "1,3,4|True|1" ]]; then pass "checks/decision_api.py: match sends the text of every turn it asks about, no duplicate copies"
   else fail "checks/decision_api.py: match input" "got: $mi"; fi
+  mw=$(python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+w=g.match_windows(sys.argv[2],60);print(";".join(",".join(i) for _,i in w)+"|"+str(all(t.split("\n")[-1].startswith("#"+i[-1]+" ") for t,i in w)))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
+  if [[ "$mw" == "1;3;4|True" ]]; then pass "checks/decision_api.py: a long round is sent in windows, each asks only about its own turns"
+  else fail "checks/decision_api.py: match windows" "got: $mw"; fi
+  TMP_TURNS=$(mktemp); mq=$(printf '#1 00:00:01 AI voice: Should the page keep the comment field for every answer?\n#2 00:00:02 Me voice: Yes.\n' > "$TMP_TURNS" && python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+w=g.match_windows(sys.argv[2],80);print(";".join(",".join(i) for _,i in w)+"|"+str(all("comment field" in t for t,_ in w)))' "$CHECKS/decision_api.py" "$TMP_TURNS" 2>&1); rm -f "$TMP_TURNS"
+  if [[ "$mq" == "2|True" ]]; then pass "checks/decision_api.py: an answer cut off from its question gets the question in its window"
+  else fail "checks/decision_api.py: match window context" "got: $mq"; fi
+  TMP_ITEMS=$(mktemp); ri=$(printf 'А1\tfirst\nБ1\tsecond\nB 2\tthird\n' > "$TMP_ITEMS" && python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+print("|".join(g.read_items(sys.argv[2])))' "$CHECKS/decision_api.py" "$TMP_ITEMS" 2>&1)
+  if [[ "$ri" == "А1|Б1|B 2" ]]; then pass "checks/decision_api.py: item ids kept as written, Cyrillic ids stay distinct"
+  else fail "checks/decision_api.py: read_items" "got: $ri"; fi; rm -f "$TMP_ITEMS"
 HITS=$(grep -il 'gemini\|typesafe\|jev\|google' "$CHECKS/decision_api.py" 2>/dev/null || true)
 if [[ -z "$HITS" ]]; then pass "checks/decision_api.py: names no provider (IH-083)"
 else fail "checks/decision_api.py: IH-083" "a provider is named in the shared code"; fi

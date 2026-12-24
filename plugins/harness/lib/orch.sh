@@ -860,9 +860,12 @@ ho_orch_launch_step1() {
     printf '\n## Path\n\nThe orchestrator\047s vote chose the %s path for this ticket (%s).\n' \
       "$(ho_orch_get "$t" path)" "$(ho_orch_get "$t" path_votes)" >> "$prompt"
   fi
-  # Changes accepted since the last step boundary go with the instructions (H-023).
+  # Changes accepted since the last step boundary go with the instructions (H-023). The engine's
+  # reconcile step is not a flow step and its worker does only the merge: a change stays pending
+  # (notes.pending) for the execution step, to which the ticket returns after it (D37-INTAKE-6;
+  # PR #230 review: a change handed to the reconcile worker was never applied).
   local line nf
-  while IFS= read -r line; do
+  [ "$s" = reconcile ] || while IFS= read -r line; do
     case $line in "change "*) nf=${line#change }
       [ -f "$nf" ] && { printf '\n## A change to the ticket, accepted since pickup\n\n'; cat "$nf"; } >> "$prompt" ;;
     esac
@@ -912,7 +915,7 @@ EOF
     ho_orch_h session "$HO_RUN_DIR" deliver "$kname" --file "$prompt" --id "$id" >/dev/null 2>"$d/launch.err" || rc=$?
     if [ "$rc" -eq 0 ]; then
       ho_orch_set "$t" '.session = $n | del(.keep, .keep_waits)' --arg n "$(ho_orch_get "$t" keep)"
-      ho_orch_notes_handed "$t" "$kname" "$s"
+      [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$kname" "$s"
       ho_ledger_append orch-step-start ticket "$t" step "$s" session "$kname" how deliver id "$id"
       echo "continued $t $s $kname"
       return 0
@@ -937,7 +940,7 @@ EOF
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
     0) ho_orch_set "$t" '.session = $n | .session_key = $k' --arg n "$sbase" --arg k "$key"
-       ho_orch_notes_handed "$t" "$name" "$s"
+       [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$name" "$s"
        ho_ledger_append orch-step-start ticket "$t" step "$s" session "$name" how launch
        echo "launched $t $s $name" ;;
     73) echo "wait $t worker-slot" ;;
@@ -1027,6 +1030,19 @@ ho_orch_step_result() {
   ! ho_orch_no_ui "$s" "$first" || first=pass
   case $first in
     pass | questions)
+      # PR #230 review: a reconcile step that a failed step started passes only when the lane
+      # holds the pinned tip and the failed commit, with a clean worktree.
+      if [ "$s" = reconcile ] && [ -n "$(ho_orch_get "$t" reconcile_resume)" ]; then
+        local rwt
+        rwt=$(ho_orch_get "$t" worktree)
+        if ! git -C "$rwt" merge-base --is-ancestor "$(ho_orch_get "$t" reconcile_base)" HEAD 2>/dev/null \
+          || ! git -C "$rwt" merge-base --is-ancestor "$(ho_orch_get "$t" reconcile_from)" HEAD 2>/dev/null \
+          || ! ho_orch_lane_clean "$rwt"; then
+          ho_orch_close "$base"
+          ho_orch_prereconcile_failed "$t" "step reconcile reported pass, but the lane does not hold the pinned commit $(ho_orch_get "$t" reconcile_base) and the failed commit, or its worktree is not clean"
+          return 0
+        fi
+      fi
       [ "$first" = questions ] && ho_orch_set "$t" '.questions = true'
       # H-028, D2: the step's real result is the worktree's commit after the step.
       ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
@@ -1092,6 +1108,10 @@ ho_orch_step_result() {
       # Night finding 8: a step that failed while the lane conflicts with the integration branch
       # gets the engine's reconcile step first, not a corrective round (see ho_orch_prereconcile).
       if [ "$recorded" = 1 ] && ho_orch_prereconcile "$t" "$s"; then return 0; fi
+      if [ "$recorded" = 1 ] && [ "$s" = reconcile ] && [ -n "$(ho_orch_get "$t" reconcile_resume)" ]; then
+        ho_orch_prereconcile_failed "$t" "step reconcile did not pass: ${first:0:200}"
+        return 0
+      fi
       if [ "$recorded" = 1 ]; then ho_orch_auto_round "$t" step "step $s did not pass: ${first:0:200}" "$s"
       else ho_orch_block "$t" blocked "step $s did not pass: ${first:0:200}"; fi
       ;;
@@ -1271,11 +1291,15 @@ ho_orch_reconcile() {
 # ho_orch_base_conflict <ticket> <tip>: 0 only on proof that the lane's worktree HEAD and the
 # integration tip conflict: git merge-tree (git 2.38 or later) exits 1 for a merge with conflicts.
 # The conflicting files go to stdout. A tip that HEAD already holds, a git error or an old git
-# is no proof.
+# is no proof. A git config that defines a custom merge driver (merge.<name>.driver, from any
+# config file) is no proof either: the probe would run that command on the lane's attributes
+# before any validator judged the lane (PR #230, security review). The probe then never runs,
+# and a failed step goes the usual way.
 ho_orch_base_conflict() {
   local wt out rc=0
   wt=$(ho_orch_get "$1" worktree)
   [ -n "$wt" ] && [ -n "$2" ] || return 1
+  [ -z "$(git -C "$wt" config --get-regexp '^merge\..*\.driver$' 2>/dev/null)" ] || return 1
   ! git -C "$wt" merge-base --is-ancestor "$2" HEAD 2>/dev/null || return 1
   out=$(git -C "$wt" merge-tree --write-tree --name-only --no-messages "$2" HEAD 2>/dev/null) || rc=$?
   [ "$rc" -eq 1 ] || return 1
@@ -1292,14 +1316,23 @@ ho_orch_base_conflict() {
 # tip: no corrective round is counted. When the reconcile step passes, the failed step runs
 # again (.reconcile_resume); a failure then is a failure of the step and goes the usual way.
 # One such reconcile per pass (.prereconciled); the merge-time reconcile (.reconciled) stays.
+# It is an automatic recovery of a failed step, so it runs only when the profile allows
+# automatic corrective rounds (corrective_rounds above 0): with 0 the ticket blocks, as before.
+# The lane's worktree must be clean, with no merge in progress, or the reconcile worker's merge
+# would refuse: such a lane goes the usual way too.
 ho_orch_prereconcile() {
-  local t=$1 s=$2 tip x files head
+  local t=$1 s=$2 tip x files head wt max
   [ "$s" != reconcile ] && [ "$(ho_orch_get "$t" prereconciled)" != true ] || return 1
+  max=$(ho_au_profile 2>/dev/null | jq -r '.corrective_rounds // 0' 2>/dev/null) || max=0
+  case $max in '' | *[!0-9]*) max=0 ;; esac
+  [ "$max" -gt 0 ] || return 1
   x=$(ho_orch_exec_step "$t" strict)
   [ -n "$x" ] && [ "$(ho_orch_step_pos "$t" "$s")" -ge "$(ho_orch_step_pos "$t" "$x")" ] || return 1
+  wt=$(ho_orch_get "$t" worktree)
+  ho_orch_lane_clean "$wt" || return 1
   tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
   files=$(ho_orch_base_conflict "$t" "$tip") || return 1
-  head=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null) || return 1
+  head=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 1
   printf '%s\n' "$files" | ho_atomic_write "$(ho_orch_dir)/$t/reconcile.files" || return 1
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .prereconciled = true
@@ -1307,6 +1340,34 @@ ho_orch_prereconcile() {
     --arg b "$tip" --arg s "$s" --arg h "$head" || return 1
   ho_ledger_append orch-reconcile ticket "$t" lane "$(ho_orch_get "$t" lane)" sha "$head" base "$tip" failed_step "$s"
   echo "reconcile $t $(ho_orch_get "$t" lane) step $s"
+}
+
+# ho_orch_lane_clean <worktree>: 0 when the worktree has no uncommitted change, no untracked
+# file and no merge in progress.
+ho_orch_lane_clean() {
+  [ -n "$1" ] && [ -z "$(git -C "$1" status --porcelain --untracked-files=all 2>/dev/null)" ] || return 1
+  ! git -C "$1" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1
+}
+
+# ho_orch_prereconcile_failed <ticket> <reason>: the reconcile step a failed step started
+# did not give a reconciled lane (its own fail line, or a pass that the engine's check refused).
+# The ticket goes the way the failed step would have gone without it: the failed step and its
+# commit come back (.failed_step, .failed_sha), the step's result gets the reason, and an
+# automatic corrective round starts within the profile's limits, else the ticket blocks. Only
+# while the lane is clean and back at the failed commit; otherwise it blocks for a person.
+ho_orch_prereconcile_failed() {
+  local t=$1 why=$2 rs from wt d
+  rs=$(ho_orch_get "$t" reconcile_resume); from=$(ho_orch_get "$t" reconcile_from)
+  wt=$(ho_orch_get "$t" worktree); d="$(ho_orch_dir)/$t"
+  ho_orch_set "$t" 'del(.reconcile_resume, .reconcile_from)'
+  if [ -z "$rs" ] || [ -z "$from" ] || [ ! -f "$d/$rs.result" ] || ! ho_orch_lane_clean "$wt" \
+    || [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$from" ]; then
+    ho_orch_block "$t" blocked "$why; the lane is not clean at the commit step ${rs:-?} failed on (${from:-?})"
+    return 0
+  fi
+  printf '\nThe engine\047s reconcile step after this failure did not reconcile the lane: %s\n' "$why" >> "$d/$rs.result"
+  ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h' --arg s "$rs" --arg h "$from"
+  ho_orch_auto_round "$t" step "step $rs did not pass: $(head -n 1 "$d/$rs.result" | cut -c1-200); $why" "$rs"
 }
 
 # ho_orch_reconcile_prompt <ticket> <result file> <prompt>: the execution step's rendered prompt

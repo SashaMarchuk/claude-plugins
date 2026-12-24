@@ -86,6 +86,100 @@ limit_screen p1
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: the next look tries again and the continue is delivered" "2 0" "$(conts p1) $(lastrc p1)"
 
+# ---- #155: the same notice after the session went on is a new hit ---------------------------
+# Before, a notice was matched against every hit of the session in the whole run ledger, so the
+# same limit text a second time (a session limit with only a time) was ignored and no wait
+# opened. Once the session went on after a delivered continue (a hook event after it), its hit's
+# episode ends (one limit-cleared line): the same notice after that is a new hit with its own wait.
+hits() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-hit" and .session == $s)] | length' "$ledger"; }
+waits() { jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | length' "$ledger"; }
+cleared() { jq -s --arg s "$1" '[.[] | select(.kind == "limit-cleared" and .session == $s)] | length' "$ledger"; }
+noscreen() { printf 'Working on the next step.\n%s\n%s> \n%s\n' "$R" "$IC" "$R" > "$(fout "$1")"; }
+hook() { jq -cn --arg s "$(rec "$1" .session_id)" --arg e "$2" --argjson t "$(date +%s)" '{session_id: $s, event: $e, t: $t}' >> "$run/hooks.jsonl"; }
+start e1
+limit_screen e1
+reading 100 "$(( $(date +%s) + 10 ))"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155: the first notice is one hit" 1 "$(hits e1)"
+# During the wait, before any continue, a hook event and a screen read with no notice end nothing.
+hook e1 StopFailure; noscreen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+limit_screen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: before a delivered continue nothing ends the episode" "0 1" "$(cleared e1) $(hits e1)"
+u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger")
+i=0; while [ "$(date +%s)" -le "$u" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155: the continue after the first reset is delivered" "1 0" "$(conts e1) $(lastrc e1)"
+h0=$(hits e1); w0=$(waits)
+# The notice stays after the continue, and one read sees no notice (a half-drawn screen), with no
+# hook event from the session: still the same hit (review of PR #233, case A).
+noscreen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+limit_screen e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: with no hook event after the continue a stale notice stays the same hit" "0 $h0 $w0" "$(cleared e1) $(hits e1) $(waits)"
+# The session runs a turn after the continue and the limit refuses it at once, with the same
+# text and no look in between that saw no notice (case B): a new hit with its own wait.
+sleep 1; hook e1 StopFailure
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a session that went on after its continue ends the episode once" 1 "$(cleared e1)"
+assert_eq "#155: the same notice in a new episode is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits e1) $(waits)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: the notice that stays is still one hit, cleared once" "$((h0 + 1)) 1" "$(hits e1) $(cleared e1)"
+# Let the new wait end and the session continue, so the next block starts its own session.
+hit_and_reset e1
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: the new episode gets its own continue after its reset" "2 0" "$(conts e1) $(lastrc e1)"
+
+# ---- #155: the hook boundary of a continue is taken before it is sent ------------------------
+# Review of PR #233: the end of an episode was judged by the continue's ledger time, written after
+# delivery returned, at one-second resolution. A hook event the continued turn wrote during
+# delivery (its time before that ledger time) was missed, and an older event stamped in the same
+# second counted. The continue now records the hook log's size before the send (hookpos), and only
+# events after it count. Each case stamps its event on the wrong side of the ledger time, so only
+# the position decides.
+hookt() { jq -cn --arg s "$(rec "$1" .session_id)" --arg e "$2" --argjson t "$3" '{session_id: $s, event: $e, t: $t}' >> "$run/hooks.jsonl"; }
+cont_at() { jq -s -r --arg s "$1" '[.[] | select(.kind == "limit-continue" and .session == $s)] | last | .ts | fromdateiso8601 | tostring' "$ledger"; }
+# Case 1: an event written once the send began, stamped before the continue's ledger time (a
+# delivery that crossed a second boundary).
+start b2
+hit_and_reset b2
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155 boundary: the first boundary continue is delivered" "1 0" "$(conts b2) $(lastrc b2)"
+hookt b2 StopFailure "$(( $(cont_at b2) - 1 ))"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a hook event written during delivery ends the episode; the same notice is a new hit" "1 2" "$(cleared b2) $(hits b2)"
+# Case 2: an event written before the send, stamped at or after the continue's ledger time.
+start b1
+hit_and_reset b1
+hookt b1 StopFailure "$(( $(date +%s) + 30 ))"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "setup #155 boundary: the second continue is delivered" "1 0" "$(conts b1) $(lastrc b1)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a hook event written before the continue was sent ends no episode" "0 1" "$(cleared b1) $(hits b1)"
+
+# Case 3: the event lands in the hook log while delivery waits for its proof (the runtime holds
+# the typed line until the busy mark goes), stamped with its real time.
+fin() { printf '%s/%s.in' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+fbusy() { printf '%s/%s.busy' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
+jq '.delivery.wait_seconds = 20' "$user/config.json" > "$base/c.json" && cp "$user/config.json" "$base/user-c.json" && mv "$base/c.json" "$user/config.json"
+start b3
+hit_and_reset b3
+: > "$(fbusy b3)"
+"$h" watch "$run" cycle >/dev/null 2>&1 &
+cyc=$!
+i=0; while ! grep -q 'Continue your task' "$(fin b3)" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.05; i=$((i + 1)); done
+typed=$(grep -q 'Continue your task' "$(fin b3)" 2>/dev/null && echo typed || echo not-typed)
+pending=$(conts b3)
+hook b3 StopFailure
+rm -f "$(fbusy b3)"
+wait "$cyc" || true
+mv "$base/user-c.json" "$user/config.json"
+assert_eq "setup #155 boundary: the hook event lands while the third continue is in delivery" "typed 0 1 0" "$typed $pending $(conts b3) $(lastrc b3)"
+"$h" watch "$run" cycle >/dev/null 2>&1 || true
+assert_eq "#155: a hook event written while delivery waits for proof ends the episode" "1 2" "$(cleared b3) $(hits b3)"
+
 # ---- H-114: a stale notice with a redrawn status area is not a new limit hit -----------------
 # After a delivered continue the notice may stay on the screen while the runtime's status area
 # under the box redraws (external review of the limit wait). A new hit is told by the notice
@@ -119,3 +213,4 @@ assert_eq "H-114: the stale notice opens no new wait" "clear" "$("$h" limits "$r
 { sed '$d' "$sf/limit-notice-short.txt"; printf '%s\n%s> \n%s\n' "$R" "$IC" "$R"; } > "$(fout s1)"
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: a different notice is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits s1) $(waits)"
+

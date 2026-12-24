@@ -440,6 +440,8 @@ ho_limits_wait() {
 #      notice not recorded before for this session (keyed by the screen's digest) is one
 #      limit-hit line, and opens the account's wait unless one is open: one wait-begin line,
 #      until the reset time the limits reader gives (ho_limits_until), never the screen's.
+#      The match is within the session's episode: after its newest limit-cleared line, written
+#      once the session went on after a delivered continue (a hook event after it; #155).
 #   2. While the account's wait is open, nothing is sent to a session of that account and no
 #      session of it starts (session deliver and session launch exit 74, PR-5). A STOP ends the
 #      wait (wait-end result stopped); at the reset time plus limits.resume_margin_seconds it
@@ -672,6 +674,70 @@ ho_limits_continue_outcome() {
     else "uncertain" end' 2>/dev/null || echo uncertain
 }
 
+# ho_limits_screen_hit_known <session> <digest>: 0 when that session's limit hit with this notice
+# digest is recorded in its current episode: after its newest limit-cleared line (issue #155).
+# A notice that stays on the screen after the continue (the status area may redraw under it) is
+# the same episode; once the session went on after the continue (ho_limits_note_cleared), the
+# same notice is a new hit.
+ho_limits_screen_hit_known() {
+  ho_ledger_events | jq -se --arg n "$1" --arg d "$2" '
+    [.[] | select((.kind == "limit-hit" or .kind == "limit-cleared") and .session == $n)]
+    | (([to_entries[] | select(.value.kind == "limit-cleared") | .key] | last) // -1) as $c
+    | any(.[$c + 1:][]; .kind == "limit-hit" and .digest == $d)' >/dev/null 2>&1
+}
+
+# ho_limits_note_cleared <session>: one limit-cleared line when the session went on after its
+# newest screen hit: a continue after that hit was delivered (rc 0), and the session wrote a hook
+# event (any, a StopFailure of a turn the limit refused included) after the hook-log boundary that
+# continue recorded. The boundary is the hook log's size in bytes taken before the instruction was
+# sent (hookpos), so an event written during delivery counts and an older one in the same second
+# does not (review of PR #233). A continue line with no boundary (written before it existed) falls
+# back to its ledger time. That turn put text below the notice, so a notice that is the last block
+# above the box after it is a new one, even with the same text (#155). Without both proofs nothing
+# is cleared, as before: a notice that stays on the screen while the status area redraws is the
+# same hit, and a screen read that saw no notice proves nothing.
+ho_limits_note_cleared() {
+  local name=$1 c pos at sid log
+  c=$(ho_ledger_events | jq -sr --arg n "$name" '
+    [.[] | select(.session == $n and ((.kind == "limit-hit" and (.source // "") != "files")
+      or .kind == "limit-cleared" or .kind == "limit-continue"))] as $e
+    | ([$e | to_entries[] | select(.value.kind != "limit-continue") | .key] | last) as $h
+    | if $h == null or $e[$h].kind != "limit-hit" then empty else
+        [$e[$h + 1:][] | select(.kind == "limit-continue" and (.rc | tostring) == "0")] | first // empty
+        | "\(.hookpos // "")\t\((try (.ts | fromdateiso8601) catch "") // "")"
+      end' 2>/dev/null) || c=""
+  pos=${c%%	*}; at=${c#*	}
+  case $pos in *[!0-9]*) pos="" ;; esac
+  case $at in *[!0-9]*) at="" ;; esac
+  [ -n "$pos" ] || [ -n "$at" ] || return 0
+  sid=$(jq -r '.session_id // "" | strings' "$HO_RUN_DIR/sessions/$name.json" 2>/dev/null) || sid=""
+  log=$(ho_live_hook_log)
+  [ -n "$sid" ] && [ -f "$log" ] || return 0
+  if [ -n "$pos" ]; then
+    # Only the bytes after the boundary: events written once the continue was being sent.
+    { tail -c "+$((pos + 1))" "$log" 2>/dev/null | grep -F -- "\"$sid\"" || true; } | jq -R -s -e --arg sid "$sid" '
+      [split("\n")[] | select(length > 0) | (try fromjson catch null)
+        | select(type == "object" and .session_id == $sid)] | length > 0' >/dev/null 2>&1 \
+      || return 0
+  else
+    { grep -F -- "\"$sid\"" "$log" 2>/dev/null || true; } | jq -R -s -e --arg sid "$sid" --argjson t "$at" '
+      [split("\n")[] | select(length > 0) | (try fromjson catch null)
+        | select(type == "object" and .session_id == $sid and (.t | type) == "number" and .t >= $t)] | length > 0' >/dev/null 2>&1 \
+      || return 0
+  fi
+  ho_ledger_append limit-cleared session "$name"
+}
+
+# ho_limits_hook_pos: the hook log's size in bytes now (0 when it does not exist yet); the
+# boundary a continue records before it is sent (ho_limits_note_cleared).
+ho_limits_hook_pos() {
+  local n=0 log
+  log=$(ho_live_hook_log)
+  [ ! -f "$log" ] || n=$(wc -c < "$log" 2>/dev/null | tr -d ' ') || n=0
+  case $n in '' | *[!0-9]*) n=0 ;; esac
+  printf '%s\n' "$n"
+}
+
 # limits <run> look <session>: one look (see above). Prints wait <account> <until>, continued,
 # not-continued <rc> or clear.
 ho_limits_look() {
@@ -680,13 +746,15 @@ ho_limits_look() {
     || { echo "harness: limits look needs a session of this run" >&2; return 64; }
   a=$(ho_limits_session_account "$name")
   if ! ho_limits_pending "$name"; then
+    # #155: a session that went on after its continue ends its hit's episode.
+    ho_limits_note_cleared "$name"
     class=$(ho_screen_watch "$name" --no-wait 2>/dev/null) || true
     if [ "$class" = limit ]; then
       # The notice digest of this look (ho_screen_watch): a status-area redraw under a stale
       # notice is not a new hit; only a different notice is.
       digest=$(cat "$HO_RUN_DIR/screen/$name.notice" 2>/dev/null) || digest=""
       [ -n "$digest" ] || digest=$(ho_screen_digest "$HO_RUN_DIR/screen/$name.txt" 2>/dev/null || echo none)
-      if ! ho_ledger_events | jq -e --arg n "$name" --arg d "$digest" 'select(.kind == "limit-hit" and .session == $n and .digest == $d)' >/dev/null 2>&1; then
+      if ! ho_limits_screen_hit_known "$name" "$digest"; then
         ho_ledger_append limit-hit session "$name" account "$a" digest "$digest"
         ho_limits_wait_active "$a" >/dev/null || ho_limits_end_due
         ho_limits_open_until "$a" >/dev/null || ho_ledger_append wait-begin reason limit account "$a" until "$(ho_limits_until "$a")"
@@ -712,13 +780,15 @@ ho_limits_look() {
     ho_ledger_append wait-end reason limit account "$a" result reset
   fi
   if ho_limits_pending "$name"; then
-    local id outcome
+    local id outcome hookpos
     id=$(ho_limits_continue_id "$name")
+    # Before the send: a hook event the continued turn writes during delivery is after it.
+    hookpos=$(ho_limits_hook_pos)
     rc=0
     HO_DELIVER_LIMIT_RESET=1 HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" session "$HO_RUN_DIR" deliver "$name" \
       --text "$HO_LIMITS_CONTINUE_TEXT" --id "$id" >/dev/null 2>&1 || rc=$?
     outcome=$(ho_limits_continue_outcome "$id" "$rc")
-    ho_ledger_append limit-continue session "$name" account "$a" rc "$rc" id "$id" outcome "$outcome"
+    ho_ledger_append limit-continue session "$name" account "$a" rc "$rc" id "$id" outcome "$outcome" hookpos "$hookpos"
     if [ "$rc" -eq 0 ]; then echo continued; else
       if [ "$outcome" = uncertain ]; then
         # Something may have reached the session: no new continue, one owner action (S8-24).

@@ -142,23 +142,27 @@ def match_input(turns_path):
 
 def match_windows(turns_path, limit):
     """match_input cut into windows of whole lines, each at most limit characters (a
-    single longer line is a window of its own); each window asks only about its own turns."""
+    single longer line is a window of its own); each window asks only about its own turns.
+    A window after the first also carries the lines just before it, up to a quarter of the
+    limit and at least one line, so an answer cut off from its question still has it."""
     text, ids = match_input(turns_path)
     asked = set(ids)
-    out, cur, size = [], [], 0
-    for line in text.split("\n"):
-        if cur and size + len(line) + 1 > limit:
-            out.append(cur)
-            cur, size = [], 0
-        cur.append(line)
-        size += len(line) + 1
-    if cur:
-        out.append(cur)
-    wins = []
-    for w in out:
-        own = [m.group(1) for m in (TURN.match(l) for l in w) if m and m.group(1) in asked]
+    lines = text.split("\n")
+    wins, start = [], 0
+    while start < len(lines):
+        ctx, size = start, 0
+        while ctx > 0 and (ctx == start or size + len(lines[ctx - 1]) + 1 <= limit // 4):
+            ctx -= 1
+            size += len(lines[ctx]) + 1
+        end = start
+        while end < len(lines) and (end == start or size + len(lines[end]) + 1 <= limit):
+            size += len(lines[end]) + 1
+            end += 1
+        own = [m.group(1) for m in (TURN.match(l) for l in lines[start:end])
+               if m and m.group(1) in asked]
         if own:
-            wins.append(("\n".join(w), own))
+            wins.append(("\n".join(lines[ctx:end]), own))
+        start = end
     return wins
 
 

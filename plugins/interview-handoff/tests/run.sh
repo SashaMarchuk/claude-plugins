@@ -354,9 +354,14 @@ t,ids=g.match_input(sys.argv[2]);print(",".join(ids)+"|"+str("Add a Maybe button
   else fail "checks/decision_api.py: match input" "got: $mi"; fi
   mw=$(python3 -I -B -c 'import importlib.util,sys
 sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
-w=g.match_windows(sys.argv[2],60);print(";".join(",".join(i) for _,i in w)+"|"+str("\n".join(t for t,_ in w)==g.match_input(sys.argv[2])[0]))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
+w=g.match_windows(sys.argv[2],60);print(";".join(",".join(i) for _,i in w)+"|"+str(all(t.split("\n")[-1].startswith("#"+i[-1]+" ") for t,i in w)))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
   if [[ "$mw" == "1;3;4|True" ]]; then pass "checks/decision_api.py: a long round is sent in windows, each asks only about its own turns"
   else fail "checks/decision_api.py: match windows" "got: $mw"; fi
+  TMP_TURNS=$(mktemp); mq=$(printf '#1 00:00:01 AI voice: Should the page keep the comment field for every answer?\n#2 00:00:02 Me voice: Yes.\n' > "$TMP_TURNS" && python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+w=g.match_windows(sys.argv[2],80);print(";".join(",".join(i) for _,i in w)+"|"+str(all("comment field" in t for t,_ in w)))' "$CHECKS/decision_api.py" "$TMP_TURNS" 2>&1); rm -f "$TMP_TURNS"
+  if [[ "$mq" == "2|True" ]]; then pass "checks/decision_api.py: an answer cut off from its question gets the question in its window"
+  else fail "checks/decision_api.py: match window context" "got: $mq"; fi
   TMP_ITEMS=$(mktemp); ri=$(printf 'А1\tfirst\nБ1\tsecond\nB 2\tthird\n' > "$TMP_ITEMS" && python3 -I -B -c 'import importlib.util,sys
 sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
 print("|".join(g.read_items(sys.argv[2])))' "$CHECKS/decision_api.py" "$TMP_ITEMS" 2>&1)

@@ -467,12 +467,16 @@ ho_orch_claim() {
   title=$(ho_orch_text "$t" | sed -n 's/^Title: //p' | head -n 1)
   local ibr
   ibr=$(jq -r .branch "$HO_RUN_DIR/integration.json")
+  local from
   mkdir -p "$HO_RUN_DIR/worktrees"
   # home#173: a new lane starts from a fresh base: the integration branch first takes what was
   # merged on the remote target since (a conflict leaves it as it was, with a ledger line).
-  [ -d "$wt" ] || ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
+  # While a merge job runs, the refresh would wait for its lock: the lane then starts from the last
+  # confirmed tip, with no refresh.
   if [ ! -d "$wt" ]; then
-    git -C "$HO_PROJECT_DIR" worktree add -q -b "$branch" "$wt" "$ibr" >/dev/null 2>&1 \
+    from=$(ho_orch_merge_base) || { ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
+      from=$(ho_orch_merge_base) || true; }
+    git -C "$HO_PROJECT_DIR" worktree add -q --no-track -b "$branch" "$wt" "$from" >/dev/null 2>&1 \
       || { ho_orch_err "cannot create the worktree of ticket $t"; return 1; }
   fi
   jq -n --arg t "$t" --arg lane "$lane" --arg wt "$wt" --arg br "$branch" --arg base "$ibr" --arg flow "$flow" --arg title "${title:-ticket $t}" \
@@ -1293,9 +1297,143 @@ ho_orch_validate() {
   esac
 }
 
+# The merge as a job of its own (home#401, finding 23). The gate on the merged tree takes minutes;
+# while it ran inside the tick, no other lane's result was taken and no ticket started. The tick
+# now starts "run merge-job" detached (one at a time in a run: the merges are serial anyway) and
+# reads its exit code at a later tick; a job that ends within HO_ORCH_MERGE_INLINE seconds is taken
+# in the same tick. The merge itself is unchanged: "loop merge" holds the merge lock, checks the
+# stop and the verdict again after the gate, and undoes an unconfirmed merge.
+#   <run>/orch/<ticket>/merge.pid   the job's PID and start time
+#   <run>/orch/<ticket>/merge.rc    its exit code, written last
+HO_ORCH_MERGE_INLINE=${HO_ORCH_MERGE_INLINE:-10}
+
+# ho_orch_merge_running: the ticket whose merge job is not taken yet, or nothing.
+ho_orch_merge_running() {
+  local f
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    jq -r 'select(.phase == "merge" and (.merge_job // "") != "") | .ticket' "$f" 2>/dev/null
+  done | head -n 1
+}
+
+# ho_orch_merge_pids <ticket>: the live processes of the ticket's merge job, from the process list.
+# The gate runs code of the ticket, which can write any file of the run folder, so no file says
+# that the job has ended (security review of PR #253). A process that ended and is not reaped
+# shows no arguments, so it does not count.
+ho_orch_merge_pids() {
+  LC_ALL=C ps -axww -o pid= -o command= 2>/dev/null | HO_X=" run merge-job " HO_Y="/$HO_RUN_ID $1" awk '
+    index($0, ENVIRON["HO_X"]) && substr($0, length($0) - length(ENVIRON["HO_Y"]) + 1) == ENVIRON["HO_Y"] { print $1 }'
+}
+
+# ho_orch_merge_base: where a new lane starts. While a merge job of this run lives, the branch holds
+# a merge the gate has not confirmed, and the gate's code can write integration.json: the last
+# confirmed tip is read from the job's command line, which it cannot change (security review of
+# PR #253). With no job it is the branch, or, when a cut-off merge was left on it, its first parent,
+# the recorded tip. Exit 0 with a live job, 1 without.
+ho_orch_merge_base() {
+  local tip ref br
+  tip=$(LC_ALL=C ps -axww -o command= 2>/dev/null | HO_X=" run merge-job " HO_Y="/$HO_RUN_ID " awk '
+    (i = index($0, ENVIRON["HO_X"])) && index($0, ENVIRON["HO_Y"]) {
+      r = substr($0, i + length(ENVIRON["HO_X"])); sub(/ .*/, "", r)
+      if (r ~ /^[0-9a-f]+$/ && length(r) >= 40) { print r; exit } }')
+  if [ -n "$tip" ]; then printf '%s\n' "$tip"; return 0; fi
+  br=$(jq -r .branch "$HO_RUN_DIR/integration.json")
+  tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || tip=""
+  ref=$(git -C "$HO_PROJECT_DIR" rev-parse -q --verify "refs/heads/$br^1" 2>/dev/null) || ref=""
+  if [ -n "$tip" ] && [ "$ref" = "$tip" ]; then printf '%s\n' "$tip"; else printf '%s\n' "$br"; fi
+  return 1
+}
+
+# ho_orch_merge_alive <ticket>: 0 while the job runs, or was started less than a minute ago and
+# has written neither its PID nor a code yet.
+ho_orch_merge_alive() {
+  local d
+  [ -z "$(ho_orch_merge_pids "$1")" ] || return 0
+  d="$(ho_orch_dir)/$1"
+  [ ! -s "$d/merge.pid" ] && [ ! -s "$d/merge.rc" ] && [ $(( $(date +%s) - $(ho_orch_get "$1" merge_job) )) -lt 60 ]
+}
+
+# ho_orch_merge_job <ticket>: the job. In this process: a TERM reaches ho_loop_locked's own trap,
+# which stops the gate and undoes the merge.
+ho_orch_merge_job() {
+  local t=$1 d rc=0 me
+  ho_tk_id "$t" >/dev/null 2>&1 || return 64
+  d="$(ho_orch_dir)/$t"
+  [ -d "$d" ] && [ "$(ho_orch_get "$t" phase)" = merge ] || return 65
+  me=$$
+  printf '%s %s\n' "$me" "$(ho_proc_start "$me")" | ho_atomic_write "$d/merge.pid" || return 1
+  ho_loop_merge "$(ho_orch_get "$t" lane)" >/dev/null 2>"$d/merge.err" || rc=$?
+  printf '%s\n' "$rc" | ho_atomic_write "$d/merge.rc"
+}
+
+# ho_orch_merge_stop: a hard stop ends a running merge job by its exact PID (its start time must
+# match). The job undoes its merge and exits 75; after "run resume" the merge runs again.
+ho_orch_merge_stop() {
+  local t p st
+  t=$(ho_orch_merge_running)
+  [ -n "$t" ] && [ -s "$(ho_orch_dir)/$t/merge.pid" ] || return 0
+  read -r p st < "$(ho_orch_dir)/$t/merge.pid"
+  ho_pid_ok "$p" && [ -n "$st" ] && [ "$(ho_proc_start "$p")" = "$st" ] || return 0
+  # The file alone names no process to stop: it must be one of the job's own.
+  ho_orch_merge_pids "$t" | grep -qx "$p" || return 0
+  ho_signal TERM "$p" || return 0
+  ho_ledger_append merge-job-stopped ticket "$t" pid "$p"
+  printf 'merge of ticket %s stopped\n' "$t"
+}
+
+# ho_orch_merge_run <ticket> <lane>: start the job, or look at it. Exit: the exit code of the
+# merge, or 200 when this tick has nothing more to do for the ticket (one output line).
+ho_orch_merge_run() {
+  local t=$1 lane=$2 d other i=0 n tip
+  d="$(ho_orch_dir)/$t"
+  if [ -z "$(ho_orch_get "$t" merge_job)" ]; then
+    other=$(ho_orch_merge_running)
+    [ -z "$other" ] || { echo "wait $t merge-turn"; return 200; }
+    # The last confirmed tip goes on the job's own command line, for ho_orch_merge_base.
+    tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || tip=""
+    rm -f "$d/merge.pid" "$d/merge.rc"
+    ho_orch_set "$t" '.merge_job = $n' --arg n "$(date +%s)" || return 200
+    local -a det=()
+    if command -v setsid >/dev/null 2>&1; then det=(setsid)
+    elif command -v perl >/dev/null 2>&1; then det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 126')
+    fi
+    mkdir -p "$HO_RUN_DIR/logs"
+    ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" run merge-job "$tip" "$HO_RUN_DIR" "$t" \
+        >> "$HO_RUN_DIR/logs/merge.log" 2>&1 < /dev/null & )
+  fi
+  # The code counts only when the job's own process has ended. The gate runs code of the ticket,
+  # which could write the file while the real gate still runs (security review of PR #253).
+  while ho_orch_merge_alive "$t"; do
+    [ "$i" -lt $((HO_ORCH_MERGE_INLINE * 10)) ] || { echo "merging $t $lane"; return 200; }
+    sleep 0.1; i=$((i + 1))
+  done
+  if [ ! -s "$d/merge.rc" ]; then
+    # The code may have been written between the two looks.
+    [ -s "$d/merge.rc" ] || {
+      n=$(ho_orch_get "$t" merge_lost); n=$(( ${n:-0} + 1 ))
+      ho_orch_set "$t" 'del(.merge_job) | .merge_lost = ($n | tonumber)' --arg n "$n"
+      ho_ledger_append merge-job-lost ticket "$t" lane "$lane" count "$n"
+      if [ "$n" -ge 3 ]; then ho_orch_block "$t" blocked "the merge job ended $n times with no exit code"
+      else echo "wait $t merge-job-lost"; fi
+      return 200
+    }
+  fi
+  n=$(head -n 1 "$d/merge.rc" | tr -d ' \r')
+  ho_orch_set "$t" 'del(.merge_job, .merge_lost)'
+  case $n in '' | *[!0-9]*) n=70 ;; esac
+  # A 0 is a merge only when the ledger and the integration branch confirm this commit too.
+  if [ "$n" -eq 0 ] && ! ho_orch_merge_confirmed "$t" "$lane"; then
+    ho_ledger_append merge-job-unconfirmed ticket "$t" lane "$lane"
+    echo "the merge job reported success, but no confirmed merge of this commit exists" > "$d/merge.err"
+    n=1
+  fi
+  return "$n"
+}
+
 ho_orch_merge() {
   local t=$1 lane rc=0
   lane=$(ho_orch_get "$t" lane)
+  if [ -n "$(ho_orch_get "$t" merge_job)" ]; then ho_orch_merge_done "$t" "$lane"; return; fi
   # A ticket blocked on the tracker is not merged either.
   ho_orch_merge_confirmed "$t" "$lane" || ho_orch_take_text "$t" "$(ho_orch_dir)/$t/ticket.txt" || return 0
   # D12: the profile decides whether even the local integration merge runs.
@@ -1311,7 +1449,14 @@ ho_orch_merge() {
     ho_ledger_append merge-already-confirmed lane "$lane" ticket "$t" sha "$(ho_orch_get "$t" sha)"
     ho_orch_set "$t" '.phase = "ship"'; echo "merged $t $lane"; return 0
   fi
-  rc=0; ho_orch_h loop "$HO_RUN_DIR" merge "$lane" >/dev/null 2>"$(ho_orch_dir)/$t/merge.err" || rc=$?
+  ho_orch_merge_done "$t" "$lane"
+}
+
+# ho_orch_merge_done <ticket> <lane>: run the job (ho_orch_merge_run) and act on its exit code.
+ho_orch_merge_done() {
+  local t=$1 lane=$2 rc=0
+  ho_orch_merge_run "$t" "$lane" || rc=$?
+  [ "$rc" -ne 200 ] || return 0
   # A no-op refusal may be a merge confirmed by another pass meanwhile.
   if [ "$rc" -eq 69 ] && ho_orch_merge_confirmed "$t" "$lane"; then
     ho_ledger_append merge-already-confirmed lane "$lane" ticket "$t" sha "$(ho_orch_get "$t" sha)"
@@ -1961,9 +2106,31 @@ ho_orch_wait_merge() {
   if [ "$rc" -eq 0 ]; then ho_orch_set "$t" '.phase = "done"'; echo "end $t done"; else echo "wait $t merge by a person"; fi
 }
 
+# ho_orch_merge_guard <ticket> <phase>: the records of the run folder are writable for the code the
+# gate runs, so none of them alone takes a ticket past its merge (security reviews of PR #253).
+# While a process of its merge job lives, the ticket is in the merge, whatever its record says; and
+# it ships only with a confirmed merge of its commit. Prints the phase that holds.
+ho_orch_merge_guard() {
+  local t=$1 phase=$2
+  if [ "$phase" != merge ] && [ -n "$(ho_orch_merge_pids "$t")" ]; then
+    ho_orch_set "$t" '.phase = "merge" | .merge_job = (.merge_job // $n)' --arg n "$(date +%s)" || return 1
+    ho_ledger_append merge-phase-restored ticket "$t" was "$phase" reason "its merge job still runs"
+    phase=merge
+  fi
+  case $phase in ship | wait-merge)
+    if ! ho_orch_merge_confirmed "$t" "$(ho_orch_get "$t" lane)"; then
+      ho_orch_set "$t" '.phase = "merge" | del(.merge_job)' || return 1
+      ho_ledger_append merge-phase-restored ticket "$t" was "$phase" reason "no confirmed merge of its commit"
+      phase=merge
+    fi ;;
+  esac
+  printf '%s\n' "$phase"
+}
+
 ho_orch_advance() {
   local t=$1 phase s
   phase=$(ho_orch_get "$t" phase)
+  phase=$(ho_orch_merge_guard "$t" "$phase") || { echo "error $t merge-guard"; return 0; }
   # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
   # to execution at the next boundary: a step about to start after the execution step, the
   # ready phase, a validation that has its verdict (or no validator), or the merge itself.
@@ -1976,7 +2143,8 @@ ho_orch_advance() {
           && { [ -z "$cs" ] || [ "$(ho_orch_step_pos "$t" "$cs")" -gt "$(ho_orch_step_pos "$t" "$(ho_orch_exec_step "$t")")" ]; }; then
           ho_orch_change_return "$t" "step ${cs:-none}"
         fi ;;
-      ready | merge) ho_orch_change_return "$t" "$phase" ;;
+      # A merge job that has begun is past the line (ho_in_merged says the same to intake).
+      ready | merge) [ -n "$(ho_orch_get "$t" merge_job)" ] || ho_orch_change_return "$t" "$phase" ;;
       validate)
         cs=$(ho_orch_get "$t" validator)
         if [ -z "$cs" ] || [ -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ]; then
@@ -2194,6 +2362,7 @@ ho_orch_work_done() {
         elif [ -f "$(ho_orch_dir)/$t/$s.result" ] && [ ! -L "$(ho_orch_dir)/$t/$s.result" ]; then
           ho_orch_settling "$srec" "$(ho_orch_dir)/$t/$s.result" || return 0
         fi ;;
+      merge) [ -z "$(ho_orch_get "$t" merge_job)" ] || ho_orch_merge_alive "$t" || return 0 ;;
       validate)
         [ -n "$(ho_orch_get "$t" validator)" ] || continue
         [ ! -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ] || return 0 ;;
@@ -2378,6 +2547,10 @@ ho_orch_main() {
       run=$(ho_orch_run_arg "$run") || exit 66
       ho_orch_bind "$run" || exit $?
       ho_orch_stop "$@" || rc=$? ;;
+    merge-job) # internal: started by the tick (ho_orch_merge_run)
+      [ $# -eq 3 ] || { ho_orch_usage; exit 64; }
+      ho_orch_bind "$2" || exit $?
+      ho_orch_merge_job "$3" || rc=$? ;;
     resume)
       run=""
       case ${1-} in /* | ./* | ../*) run=$1; shift ;; esac

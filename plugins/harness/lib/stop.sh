@@ -135,6 +135,7 @@ ho_stop_hard() {
   # A/B finding 5 (H-138, H-087): the watch script and its wake assertion end first, by their
   # exact PIDs, so it neither restarts the orchestrator closed below nor runs on after the stop.
   ho_watch_end "hard stop $id"
+  ho_orch_merge_stop
   names=$(ho_stop_sessions | tr '\n' ' ')
   printf 'sessions: %s\n' "${names:-none}"
   [ -z "${HO_SESSION_NAME-}" ] || [ ! -f "$HO_RUN_DIR/sessions/$HO_SESSION_NAME.json" ] || printf 'self %s (the calling session is not closed by its own stop)\n' "$HO_SESSION_NAME"

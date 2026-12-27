@@ -144,11 +144,8 @@ ho_orch_watch_start() {
 
 # ho_orch_orchestrator: launch the orchestrator unless one of this run is alive.
 ho_orch_orchestrator() {
-  local f name live
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] || continue
-    [ "$(jq -r '.role // ""' "$f" 2>/dev/null)" = orchestrator ] || continue
-    name=$(jq -r .name "$f")
+  local name live
+  for name in $(ho_sess_q 'select(type == "object" and .role == "orchestrator" and .status != "closed") | .name // empty'); do
     live=$(ho_orch_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
     case $live in working | starting) echo "orchestrator $name"; return 0 ;; esac
   done
@@ -163,11 +160,7 @@ ho_orch_orchestrator() {
   echo "orchestrator orchestrator"
 }
 ho_orch_known() {
-  local f
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] && [ "$(jq -r '.role // ""' "$f" 2>/dev/null)" = orchestrator ] && return 0
-  done
-  return 1
+  [ -n "$(ho_sess_q 'select(type == "object" and .role == "orchestrator") | "x"')" ]
 }
 
 # ho_orch_never_started <run>: 0 when the run has no integration branch record and no session
@@ -1292,7 +1285,7 @@ ho_orch_reconcile() {
 # integration tip conflict: git merge-tree (git 2.38 or later) exits 1 for a merge with conflicts.
 # The conflicting files go to stdout. A tip that HEAD already holds, a git error or an old git
 # is no proof. The probe runs before any validator judged the lane, so it never runs a command
-# of the lane's git config or attributes (PR #230, Codex security review: a custom merge driver,
+# of the lane's git config or attributes (PR #230, security review: a custom merge driver,
 # or a clean filter under merge.renormalize, ran lane code): it runs in a new bare repository
 # with no config of its own (no system or global config either, and no git variables of the
 # caller), that reads the lane's objects through an alternates file. There no merge driver,
@@ -1369,7 +1362,7 @@ ho_orch_prereconcile() {
 # file and no merge in progress. git status runs the clean filter of each modified file, so a
 # filter from the repository's own config (local or worktree scope, or a file they include),
 # which may run tracked lane code, is no proof of a clean lane: the check then fails before
-# status runs (PR #230, Codex security review). A filter of the user's global or the system
+# status runs (PR #230, security review). A filter of the user's global or the system
 # config (such as git-lfs) is the user's own. The lane's fsmonitor command is not run.
 ho_orch_lane_clean() {
   [ -n "$1" ] || return 1

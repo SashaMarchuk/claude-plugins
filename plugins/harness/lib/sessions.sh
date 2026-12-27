@@ -66,9 +66,13 @@ usage: harness session <run-dir> <verb> [args]
   deliver <name> (--text T | --file F) [--id ID] [--force-send]
                       send one instruction: message first, typing as a checked fallback
   proof <name> <id>   whether the session's transcript proves that instruction delivered
-  status [name]       liveness facts, one JSON line per session (working, starting, dead,
+  status [name | --role R | --all]
+                      liveness facts, one JSON line per session (working, starting, dead,
                       closed, unknown); a silent session with a live process reads as working,
-                      and its "activity" (idle, busy, unknown) says whether its turn has ended
+                      and its "activity" (idle, busy, unknown) says whether its turn has ended.
+                      Without a name: the sessions that are not closed. --role: the newest
+                      session of that role, whatever its name is now. --all: the closed ones too,
+                      from their records alone
   read <name> transcript|screen|output [--lines N]
                       the tail of the session's transcript, screen (by default the 60 lines
                       delivery and close judge), or output files (a session
@@ -406,6 +410,13 @@ ho_session_account_env_lines() {
   done
 }
 
+# ho_session_names_of <sid>: the names (the record files' names, which hold no space) of this run's
+# records with that session ID, one per line, in the order of the names.
+ho_session_names_of() {
+  ho_sess_q 'select(type == "object" and .session_id == $sid) | input_filename | sub(".*/"; "") | sub("\\.json$"; "")' --arg sid "$1" \
+    | LC_ALL=C grep -Ex '[A-Za-z0-9._-]+' || true
+}
+
 # ho_session_resume_account <sid> <account> <account-env>: the reader of the record's account and
 # account_env fields (issue #119). A resume must run on the account folder the session ran on,
 # or the runtime does not find its transcript. Every earlier record of this run with that
@@ -415,7 +426,8 @@ ho_session_account_env_lines() {
 ho_session_resume_account() {
   local sid=$1 acct=$2 aenv=$3 f now bad
   now=$(printf '%s\n' "$aenv" | jq -Rn '[inputs | select(length > 0) | split("\t") | {key: .[0], value: .[1]}] | from_entries')
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  for f in $(ho_session_names_of "$sid"); do
+    f="$HO_RUN_DIR/sessions/$f.json"
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     bad=$(jq -r --arg sid "$sid" --arg acct "$acct" --argjson now "$now" '
       select(type == "object" and .session_id == $sid and has("account_env"))
@@ -437,9 +449,9 @@ ho_session_resume_account() {
 # runtime tells it only once the session has taken its first prompt) or when they differ.
 ho_session_resume_rsid() {
   local sid=$1 f r found=""
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  for f in $(ho_session_names_of "$sid"); do
+    f="$HO_RUN_DIR/sessions/$f.json"
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    [ "$(jq -r '.session_id // ""' "$f" 2>/dev/null)" = "$sid" ] || continue
     r=$(ho_live_runtime_sid "$f")
     [ -n "$r" ] || continue
     if [ -n "$found" ] && [ "$r" != "$found" ]; then
@@ -830,9 +842,9 @@ ho_session_live_pid() {
 # other record of that session ID that knows its transcript folder; nothing when none is found.
 ho_session_transcript_size() {
   local sid=$1 self=$2 f best tr
-  best=$(for f in "$HO_RUN_DIR"/sessions/*.json; do
+  best=$(for f in $(ho_session_names_of "$sid"); do
+    f="$HO_RUN_DIR/sessions/$f.json"
     [ -f "$f" ] && [ "$f" != "$self" ] || continue
-    [ "$(jq -r 'if type == "object" then .session_id // "" else "" end' "$f" 2>/dev/null)" = "$sid" ] || continue
     [ -n "$(jq -r '.transcript_root // ""' "$f" 2>/dev/null)" ] || [ -s "${f%.json}.transcript_root" ] || continue
     printf '%s\n' "$f"
   done | ho_session_newest_of)
@@ -848,11 +860,13 @@ ho_session_transcript_size() {
 # on a tie (.created has whole seconds) an open record beats a closed one. Prints nothing for none.
 ho_session_newest_of() {
   local f
+  local -a recs=()
   while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$f" ] || continue
-    jq -c --arg f "$f" 'select(type == "object")
-      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
-  done | jq -rs '(map(.name)) as $names
+    [ -z "$f" ] || [ ! -f "$f" ] || recs+=("$f")
+  done
+  [ "${#recs[@]}" -gt 0 ] || return 0
+  ho_jq_recs 'select(type == "object")
+      | {f: input_filename, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")} | tojson' -- "${recs[@]}" | jq -rs '(map(.name)) as $names
     | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
     | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
 }
@@ -1585,7 +1599,8 @@ ho_session_launch_one() {
         launch_pid: $lp, launch_start: $ls, pid_ns: $ns, ticket: (if $ticket == "" then null else $ticket end)}' \
       | ho_atomic_write "$rec" || { rm -f "$rec"; return 1; }
     local f other=""
-    for f in "$sdir"/*.json; do
+    for f in $(ho_session_names_of "$sid"); do
+      f="$sdir/$f.json"
       [ -f "$f" ] && [ "$f" != "$rec" ] || continue
       if [ "$(jq -r --arg sid "$sid" 'if type == "object" and .session_id == $sid and .status != "closed" then "yes" else "" end' "$f" 2>/dev/null)" = yes ]; then
         other=$(basename "$f" .json)

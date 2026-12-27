@@ -138,7 +138,8 @@ ho_loop_author_ok() {
   local sid=$1 worker=$2 sdir="$HO_RUN_DIR/sessions" f roles
   [ -n "$sid" ] || { echo "the verdict names no author session"; return 1; }
   [ -d "$sdir" ] && [ ! -L "$sdir" ] || { echo "run $HO_RUN_ID has no session registry"; return 1; }
-  roles=$(for f in "$sdir"/*.json; do
+  # Every record file with that ID counts, whatever its name.
+  roles=$(ho_sess_q 'select(type == "object" and .session_id == $sid) | input_filename' --arg sid "$sid" | while IFS= read -r f; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue
       jq -r --arg sid "$sid" --arg run "$HO_RUN_ID" \
         'select(type == "object" and .session_id == $sid) | if .run == $run then (.role | tostring) else "of another run" end' "$f" 2>/dev/null || true

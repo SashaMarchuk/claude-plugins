@@ -219,15 +219,24 @@ ho_rec_launch() {
   return "$rc"
 }
 
+# ho_rec_live <record>: the liveness "session status" gives. A closed record of this run is
+# closed whatever its processes do (ho_live_verdict), so only the others cost a status call.
+ho_rec_live() {
+  local v
+  v=$(jq -r --arg run "$HO_RUN_ID" 'select(type == "object" and .run == $run and .status == "closed") | "closed"' "$1" 2>/dev/null) || v=""
+  [ -z "$v" ] || { echo closed; return 0; }
+  v=$(ho_rec_h session "$HO_RUN_DIR" status "$(jq -r '.name // ""' "$1" 2>/dev/null)" 2>/dev/null < /dev/null | jq -r '.liveness // "unknown"' 2>/dev/null) || v=""
+  printf '%s\n' "${v:-unknown}"
+}
+
 # ho_rec_newest <ticket>: the newest worker record of the ticket.
 ho_rec_newest() {
   local f best="" bt="" c
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] || continue
-    jq -e --arg t "$1" 'type == "object" and .role == "worker" and ((.ticket // "") | tostring) == $t' "$f" >/dev/null 2>&1 || continue
-    c=$(jq -r '.created // ""' "$f")
+  while IFS=$'\t' read -r c f; do
+    [ -n "$f" ] || continue
     if [ -z "$best" ] || [[ "$c" > "$bt" ]] || { [ "$c" = "$bt" ] && [[ "$f" > "$best" ]]; }; then best=$f; bt=$c; fi
-  done
+  done < <(ho_sess_q 'select(type == "object" and .role == "worker" and ((.ticket // "") | tostring) == $t)
+    | "\(.created // "-")\t\(input_filename)"' --arg t "$1")
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
@@ -265,7 +274,7 @@ ho_rec_tick_one() {
   ho_rec_wait_open && delta=0
   s=$(jq -c --argjson d "$delta" --argjson now "$now" '.clock += $d | .last_tick = $now' <<<"$s")
   rec=$(ho_rec_newest "$t") || { ho_rec_save "$t" "$s"; return 0; }
-  live=$(ho_rec_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"' 2>/dev/null) || live=unknown
+  live=$(ho_rec_live "$rec")
   case $(jq -r .phase <<<"$s") in
     blocked)
       # The late attempt (D37-SESSIONS-1).
@@ -391,7 +400,7 @@ ho_rec_tick() {
   local t
   ho_rec_settings || return 78
   ho_tk_bind_project_dir
-  for t in $(for f in "$HO_RUN_DIR"/sessions/*.json; do [ -f "$f" ] && jq -r 'select(type == "object" and .role == "worker") | .ticket // empty | tostring' "$f" 2>/dev/null; done | sort -u); do
+  for t in $(ho_sess_q 'select(type == "object" and .role == "worker") | .ticket // empty | tostring' | sort -u); do
     case $t in '' | *[!0-9]*) continue ;; esac
     ho_rec_tick_one "$t"
   done
@@ -420,10 +429,18 @@ ho_rec_reopen() {
     echo "harness: recovery.ask_first is on; run again with --yes to resume the run's sessions" >&2
     return "$HO_REC_EXIT_ASK"
   fi
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  # Of the closed records only two kinds can still be reopened (below): a worker that a hard stop
+  # closed, and one whose earlier reopen failed. The rest are left out in one read: with a few
+  # hundred closed records this pass took over 8 minutes and found nothing (home#401).
+  local list again
+  again=$(ho_ledger_events | jq -cs '[.[] | select(.kind == "reopen" and .rc != "0") | .from // empty] | unique' 2>/dev/null) || again='[]'
+  list=$(ho_sess_q 'select(type == "object") | select((.status // "") != "closed"
+      or (.role == "worker" and .closed_reason == "force-closed") or (.name as $n | $again | index([$n]) != null))
+    | input_filename' --argjson again "${again:-[]}")
+  while IFS= read -r f <&9; do
     [ -f "$f" ] || continue
     name=$(jq -r '.name // ""' "$f" 2>/dev/null); [ -n "$name" ] || continue
-    live=$(ho_rec_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
+    live=$(ho_rec_live "$f")
     # A session closed by an earlier reopen whose launch failed is tried again.
     if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$name" 'select(.kind == "reopen" and .from == $n and .rc != "0")' >/dev/null 2>&1; then live=dead; fi
     # home#231: a worker that a hard stop closed while its ticket's last step had begun with no
@@ -453,7 +470,9 @@ ho_rec_reopen() {
     ho_ledger_append reopen from "$name" session_id "$sid" rc "$rc"
     { [ "$rc" -ne 0 ] || [ "$role" != worker ] || ! ho_rec_step_open "$ticket"; } || ho_rec_continue "$nn"
     printf 'reopen %s session %s rc %s\n' "$name" "$sid" "$rc"
-  done
+  done 9<<EOF_LIST
+$list
+EOF_LIST
   [ "$n" -gt 0 ] || echo "nothing to reopen"
 }
 

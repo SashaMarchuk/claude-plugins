@@ -1292,9 +1292,8 @@ ho_in_pause_newest() {
     jq -cn --arg u "$u" --arg ty "$type" '{for: $u, type: $ty}' | ho_atomic_write "$HO_RUN_DIR/pauses/$t.json" || return 1
     ho_ledger_append urgent-pause ticket "$t" for "$u" type "$type"
     if [ "$type" = hard ]; then
-      for s in "$HO_RUN_DIR"/sessions/*.json; do
-        [ -f "$s" ] && [ "$(jq -r '.ticket // ""' "$s" 2>/dev/null)" = "$t" ] || continue
-        ho_session_close "$(basename "$s" .json)" >/dev/null 2>&1 || true
+      for s in $(ho_sess_q 'select(type == "object" and ((.ticket // "") | tostring) == $t and .status != "closed") | .name // empty' --arg t "$t"); do
+        ho_session_close "$s" >/dev/null 2>&1 || true
       done
     fi
     echo "pause $t for $u"

@@ -107,3 +107,39 @@ ho_signal_group() {
   if [ "${3-}" = pid-gone ] && ps -p "$g" > /dev/null 2>&1; then return 1; fi
   kill -s "$1" -- "-$g" 2>/dev/null # kill-guard: checked above
 }
+
+# ho_sess_q <jq filter> [jq args]: run the filter (raw output) over every session record of the
+# run in one jq process; input_filename is the record's path. A run keeps the record of every
+# session it ever had, so one jq per record made each pass slower as the run got older (#240).
+# jq stops at a record it cannot parse: then every record is read by itself, and only the bad one
+# is left out, as before. A filter must take any JSON value ("select(type == "object")" first).
+ho_sess_q() {
+  local flt=$1
+  shift
+  local -a recs=("${HO_RUN_DIR:-/nonexistent}"/sessions/*.json)
+  [ -e "${recs[0]}" ] || return 0
+  ho_jq_recs "$flt" "$@" -- "${recs[@]}"
+}
+
+# ho_jq_recs <jq filter> [jq args] -- <file>...: the same over the files named.
+ho_jq_recs() {
+  local flt=$1 out f
+  local -a args=() recs
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
+  shift
+  recs=("$@")
+  if out=$(jq -r ${args[@]+"${args[@]}"} "$flt" "${recs[@]}" 2>/dev/null); then
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return 0
+  fi
+  for f in "${recs[@]}"; do
+    [ ! -f "$f" ] || jq -r ${args[@]+"${args[@]}"} "$flt" "$f" 2>/dev/null || true
+  done
+}
+
+# ho_sess_open: the record paths that are not proven closed, one per line: every record of this
+# run but the closed ones. A record that cannot be read is not listed.
+ho_sess_open() {
+  ho_sess_q 'select(type == "object" and .run == $run and (.status // "") != "closed") | input_filename' --arg run "$HO_RUN_ID"
+}

@@ -287,21 +287,29 @@ ho_tk_gh_state() { # <id> -> the state labels present, without prefix, space-sep
   done
   printf '%s\n' "${out# }"
 }
-# The one GitHub state change (H-030, D2, S8-27): in one edit, add the new state label
-# and remove every other state label present. Labels that are not state labels stay.
+# The one GitHub state change (H-030, D2, S8-27): the new state label first, then every other state
+# label present goes. Labels that are not state labels stay. Two edits, in this order: gh sends the
+# added and the removed labels of one edit as separate requests, and a time-out between them left a
+# claimed ticket with no state label at all, which no poll ever sees (home#401, lead finding 30).
+# Now a first edit that fails leaves the old state; a second one that fails is tried again, and
+# leaves both labels, which every reader takes as the state furthest on.
+HO_TK_GH_TRIES=${HO_TK_GH_TRIES:-3}
 ho_tk_gh_set_state() { # <id> <state> [extra gh edit args...]
-  local id=$1 new=$2 labels s
+  local id=$1 new=$2 labels s i=1
+  local -a old=()
   shift 2
   labels=$(ho_tk_gh_labels "$id") || { ho_tk_err "cannot read the labels of #$id"; return 1; }
   for s in $HO_STATES; do
     [ "$s" = "$new" ] && continue
-    if printf '%s\n' "$labels" | grep -qxF "$HO_TK_PREFIX:$s"; then
-      set -- "$@" --remove-label "$HO_TK_PREFIX:$s"
-    fi
+    if printf '%s\n' "$labels" | grep -qxF "$HO_TK_PREFIX:$s"; then old+=(--remove-label "$HO_TK_PREFIX:$s"); fi
   done
   printf '%s\n' "$labels" | grep -qxF "$HO_TK_PREFIX:$new" || set -- "$@" --add-label "$HO_TK_PREFIX:$new"
-  [ $# -eq 0 ] && return 0
-  gh issue edit "$id" --repo "$HO_TK_REPO" "$@" >/dev/null
+  [ $# -eq 0 ] || gh issue edit "$id" --repo "$HO_TK_REPO" "$@" >/dev/null || return 1
+  [ "${#old[@]}" -gt 0 ] || return 0
+  until gh issue edit "$id" --repo "$HO_TK_REPO" "${old[@]}" >/dev/null; do
+    [ "$i" -lt "$HO_TK_GH_TRIES" ] || return 1
+    i=$((i + 1)); sleep 2
+  done
 }
 ho_tk_gh_require() { # <id> <state>
   local have

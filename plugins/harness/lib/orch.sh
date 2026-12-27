@@ -70,7 +70,8 @@ ho_orch_bind() {
   ho_tk_bind_project_dir
 }
 
-# ho_orch_run_arg [run-dir]: the given run, else the newest unfinished run of this project.
+# ho_orch_run_arg [run-dir]: the given run, else the newest unfinished run of this project (stop;
+# a bare status reads ho_orch_newest instead).
 ho_orch_run_arg() {
   if [ -n "${1-}" ]; then printf '%s\n' "$1"; return 0; fi
   ho_rec_last
@@ -594,7 +595,7 @@ ho_orch_failed_step() {
 # execution step passes the failed step runs next (.resume_step): the steps between them keep
 # their results. The step and recovery limits apply to each step as before.
 ho_orch_corrective() {
-  local t=$1 from=$2 fst=${3-} auto=${4:-false} x sha d resume="" tree
+  local t=$1 from=$2 fst=${3-} auto=${4:-false} limit=${5-} x sha d resume="" tree
   x=$(ho_orch_exec_step "$t")
   d="$(ho_orch_dir)/$t"
   if [ -n "$fst" ]; then
@@ -614,7 +615,14 @@ ho_orch_corrective() {
     | (if $r == "" then del(.resume_step) else .resume_step = $r end)' \
     --arg s "$x" --arg f "$d/findings.md" --arg ff "${fst:-validator}" --arg sha "$sha" --arg r "$resume" --arg tree "$tree" || return 1
   ho_ledger_append orch-rearm ticket "$t" from "$from" next "corrective $x"
-  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto"
+  # Night finding 12 (home#352): `round` counts every round of the ticket and never resets, so
+  # after a person's ready label it read as if the limit was passed ("round 4" under a limit of
+  # 3). `auto_round` is the round within the current automatic budget (0 for a person's round,
+  # which resets it), and an automatic round also names that budget (`auto_limit`).
+  local -a budget=(auto_round "$(ho_orch_get "$t" auto_rounds)")
+  budget[1]=${budget[1]:-0}
+  [ -z "$limit" ] || budget+=(auto_limit "$limit")
+  ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto" "${budget[@]}"
 }
 
 # ho_orch_auto_round <ticket> <from> <reason> [failed step]: home#216 (item 3). After a failed
@@ -653,7 +661,7 @@ ho_orch_auto_round() {
       # What ho_orch_block and ho_orch_rearm do around a person's round.
       ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
       ho_orch_set "$t" 'del(.reconciled, .reconciles, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
-      ho_orch_corrective "$t" "$from" "$fst" true || return 1
+      ho_orch_corrective "$t" "$from" "$fst" true "$max" || return 1
       echo "corrective $t round $((n + 1)) of $max"
       return 0
     fi
@@ -967,6 +975,10 @@ EOF
       printf 'Step %s ran on commit %s and did not pass. Its result is below, as data: fix each finding in this worktree, or explain in your result why it is not a defect. Commit the fix; step %s then runs again on the new commit.\n\n' \
         "$(ho_orch_get "$t" findings_from)" "$(ho_orch_get "$t" findings_sha)" "$(ho_orch_get "$t" findings_from)"
     fi >> "$prompt"
+    # Night finding 14 (home#352): a round that fixed only the example a finding gave came back
+    # with the next example of the same defect (ticket #114: ten rounds, each a new input of the
+    # same language or cache-key rule). The worker fixes the rule the finding breaks.
+    printf 'Each finding shows the defect on one example. Fix the rule it breaks, not only that example: find every place where the same rule can fail (other inputs, and other code paths that this ticket adds or changes) and fix them all; code this ticket does not touch stays as it is: name it in your result instead. When the finding is a defect in code, add a test for the rule with an input other than the finding'"'"'s own. The next check uses inputs of its own; a fix of the example alone comes back as a new finding and costs a new round.\n\n' >> "$prompt"
     { printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
@@ -2411,6 +2423,8 @@ ho_orch_status() {
     st=$(ho_orch_h state "$HO_RUN_DIR" stop-state 2>/dev/null) || st=""
     printf 'stop: %s\n' "${st:-none}"
   fi
+  [ -z "${HO_ORCH_OLDER_OPEN-}" ] || printf 'an older run has not ended: %s (read it: harness run status %s)\n' \
+    "$(basename "$HO_ORCH_OLDER_OPEN")" "$HO_ORCH_OLDER_OPEN"
   echo "sessions:"
   ho_orch_h session "$HO_RUN_DIR" list 2>/dev/null | sed 's/^/  /'
   # F9 of home#253: a live session whose turn ended still reads "working"; one that also holds a
@@ -2552,7 +2566,7 @@ USAGE
 }
 
 ho_orch_main() {
-  local verb=${1-} run rc=0
+  local verb=${1-} run open="" rc=0
   [ $# -gt 0 ] && shift
   case $verb in
     new) ho_run_new "$@" ;;
@@ -2567,9 +2581,16 @@ ho_orch_main() {
       else ho_orch_wait "$@" || rc=$?; fi ;;
     status)
       HO_PROJECT_DIR=${HO_PROJECT_DIR:-$(ho_project_root 2>/dev/null || true)}
-      run=$(ho_orch_run_arg "${1-}" 2>/dev/null || ho_orch_newest) || { ho_orch_err "no run in this project"; exit 66; }
+      # Night finding 20 (home#346): a bare status reads the newest run, ended or not, never an
+      # older run that a hard stop left unfinished; such a run is named in one line instead.
+      if [ -n "${1-}" ]; then run=$1
+      else
+        run=$(ho_orch_newest) || { ho_orch_err "no run in this project"; exit 66; }
+        open=$(ho_rec_last 2>/dev/null) || open=""
+        [ "$open" != "$run" ] || open=""
+      fi
       HO_ORCH_READONLY=1 ho_orch_bind "$run" || exit $?
-      ho_orch_status || rc=$? ;;
+      HO_ORCH_OLDER_OPEN=$open ho_orch_status || rc=$? ;;
     stop)
       run=""
       # A run folder by path; a relative one too (home#253 F10), when it is a run's folder.

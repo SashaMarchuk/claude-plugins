@@ -906,9 +906,15 @@ ho_session_launcher_text() {
   # terminal tab opens a clean shell. The other ticket variables are passed on when the caller
   # set them (an override; the adapter program only ever comes from the caller, D61).
   printf 'export HO_TICKETS_SOURCE=%s HO_TICKETS_REPO=%s\n' "$(ho_q "${HO_TICKETS_SOURCE-}")" "$(ho_q "${HO_TICKETS_REPO-}")"
-  local tv
+  # Issue #179: the launcher changes to the session's working folder, so a relative adapter path
+  # or ticket folder is made absolute against the caller's folder first (the launch checked the
+  # adapter there; it is always a path, never a name looked up on PATH).
+  local tv tval
   for tv in HO_TICKETS_ADAPTER HO_TICKETS_DIR HO_STATE_PREFIX; do
-    [ -z "${!tv-}" ] || printf 'export %s=%s\n' "$tv" "$(ho_q "${!tv}")"
+    tval=${!tv-}
+    [ -n "$tval" ] || continue
+    case $tv:$tval in HO_STATE_PREFIX:*|*:/*) ;; *) tval=$PWD/$tval ;; esac
+    printf 'export %s=%s\n' "$tv" "$(ho_q "$tval")"
   done
   # H-089 (D37-SESSIONS-2): the mark the liveness hook needs; without it the hook does nothing.
   # A config read that fails keeps every event on, never silently none.
@@ -2061,6 +2067,23 @@ ho_session_close_keeper_ended() {
   [ "$(jq -r '.run // ""' "$1" 2>/dev/null)" = "$HO_RUN_ID" ] && ho_run_ended
 }
 
+# ho_session_close_holder_live <held>: 0 when <held>, the text of a close lock's "pid" file
+# ("<pid> <process start>"), names a process that still runs with that same start time.
+ho_session_close_holder_live() {
+  local held=${1-} hpid hstart=""
+  hpid=${held%% *}
+  [ "$hpid" = "$held" ] || hstart=${held#* }
+  case $hpid in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$hpid" 2>/dev/null && [ "$(ho_proc_start "$hpid")" = "$hstart" ]
+}
+
+# ho_session_close_under_way <name>: 0 while a close of that session runs: its close lock names
+# a live closer (ho_session_close_holder_live). A lock whose closer is gone, or one with no
+# closer written yet, does not count (night finding 19: such a close records the end itself).
+ho_session_close_under_way() {
+  ho_session_close_holder_live "$(cat "$HO_RUN_DIR/sessions/$1.close.lock/pid" 2>/dev/null || true)"
+}
+
 # ho_session_close_lock <name> <me>: take the close lock of that session, a folder
 # <run>/sessions/<name>.close.lock whose file "pid" names the closer: its process ID and start
 # time. 0 taken; 1 another close that still runs holds it (its PID goes to standard output).
@@ -2068,15 +2091,14 @@ ho_session_close_keeper_ended() {
 # time), or one with no closer after a minute, is taken over in place under a takeover folder, as
 # the merge lock does (lib/loop.sh), with one ledger line. Never waits.
 ho_session_close_lock() {
-  local lock="$HO_RUN_DIR/sessions/$1.close.lock" me=$2 held hpid hstart n=0
+  local lock="$HO_RUN_DIR/sessions/$1.close.lock" me=$2 held hpid n=0
   while ! mkdir "$lock" 2>/dev/null; do
     n=$((n + 1))
     [ "$n" -le 3 ] || { printf '%s\n' "${hpid:-unknown}"; return 1; }
     held=$(cat "$lock/pid" 2>/dev/null || true)
-    hpid=${held%% *} hstart=""
-    [ "$hpid" = "$held" ] || hstart=${held#* }
+    hpid=${held%% *}
     case $hpid in '' | *[!0-9]*) hpid="" ;; esac
-    if [ -n "$hpid" ] && kill -0 "$hpid" 2>/dev/null && [ "$(ho_proc_start "$hpid")" = "$hstart" ]; then
+    if ho_session_close_holder_live "$held"; then
       printf '%s\n' "$hpid"
       return 1
     fi

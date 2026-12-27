@@ -57,6 +57,8 @@ assert_contains "item 3: the ready label starts a corrective round" "$out" "laun
 assert_eq "item 3: the ready label resets the automatic count" 0 "$(rec "$t" '.auto_rounds // 0')"
 assert_eq "item 3: the person's round is not marked automatic" "false" \
   "$(jq -rs '[.[] | select(.kind == "orch-corrective")] | last | .auto' "$run/ledger.jsonl")"
+assert_eq "night finding 12: a person's round is round 0 of the automatic budget, with no limit" "0 null" \
+  "$(jq -rs '[.[] | select(.kind == "orch-corrective")] | last | "\(.auto_round) \(.auto_limit)"' "$run/ledger.jsonl")"
 printf 'Hello!\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "exclamation"
 pass execute; out=$(tick)
 pass code-review; out=$(tick)
@@ -75,6 +77,8 @@ pass code-review; out=$(tick)
 verdict "v$t-6" 'failed\n1. a third line is missing.\n'
 out=$(tick)
 assert_contains "item 3: round 3 after the reset" "$out" "corrective $t round 3 of 3"
+assert_eq "night finding 12: the ledger names the round within the budget, not only the ticket's count" "6 3 3" \
+  "$(jq -rs '[.[] | select(.kind == "orch-corrective")] | last | "\(.round) \(.auto_round) \(.auto_limit)"' "$run/ledger.jsonl")"
 printf 'Hello!\nGoodbye\nEnd\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "third line"
 pass execute; out=$(tick)
 pass code-review; out=$(tick)

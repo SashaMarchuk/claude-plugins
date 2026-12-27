@@ -15,6 +15,7 @@
   - A second merge conflict in one pass blocked the ticket for a person. When the integration branch has moved since the last reconcile, the ticket is now reconciled again, at most three times in a pass.
   - A finished step waited for the intake of all waiting tickets. A ticket in a step now moves on before the intake.
   - The pull request text no longer repeats the `Closes #N` line when the ship step wrote one too.
+- **A hard stop looks once more before it forces a session closed (#170).** A session that ended its turn during the last check of the wait was closed by force, although it had parked. The engine now checks every session again when the wait is over.
 - Migration: update with `/plugin marketplace update sashamarchuk-plugins`, then `/plugin update harness`, with no reinstall. Nothing to change in a config. A script that read closed sessions from `session status` with no name adds `--all`. A run that started on an older version keeps its own watcher prompt (`<run>/watcher.md`).
 
 ## 1.0.12 — the merge waits for a code-review bot (home#290, claude-plugins#196)

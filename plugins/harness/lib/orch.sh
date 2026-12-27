@@ -467,17 +467,16 @@ ho_orch_claim() {
   title=$(ho_orch_text "$t" | sed -n 's/^Title: //p' | head -n 1)
   local ibr
   ibr=$(jq -r .branch "$HO_RUN_DIR/integration.json")
-  local itip
-  itip=$(jq -r '.tip // empty' "$HO_RUN_DIR/integration.json")
+  local from
   mkdir -p "$HO_RUN_DIR/worktrees"
   # home#173: a new lane starts from a fresh base: the integration branch first takes what was
   # merged on the remote target since (a conflict leaves it as it was, with a ledger line).
-  # While a merge job runs, the refresh would wait for its lock, and the branch holds a merge the
-  # gate has not confirmed: the lane then starts from the recorded tip, with no refresh.
-  [ -d "$wt" ] || [ -n "$(ho_orch_merge_running)" ] || { ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
-    itip=$(jq -r '.tip // empty' "$HO_RUN_DIR/integration.json"); }
+  # While a merge job runs, the refresh would wait for its lock: the lane then starts from the last
+  # confirmed tip, with no refresh.
   if [ ! -d "$wt" ]; then
-    git -C "$HO_PROJECT_DIR" worktree add -q --no-track -b "$branch" "$wt" "${itip:-$ibr}" >/dev/null 2>&1 \
+    from=$(ho_orch_merge_base) || { ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
+      from=$(ho_orch_merge_base) || true; }
+    git -C "$HO_PROJECT_DIR" worktree add -q --no-track -b "$branch" "$wt" "$from" >/dev/null 2>&1 \
       || { ho_orch_err "cannot create the worktree of ticket $t"; return 1; }
   fi
   jq -n --arg t "$t" --arg lane "$lane" --arg wt "$wt" --arg br "$branch" --arg base "$ibr" --arg flow "$flow" --arg title "${title:-ticket $t}" \
@@ -1326,6 +1325,25 @@ ho_orch_merge_pids() {
     index($0, ENVIRON["HO_X"]) && substr($0, length($0) - length(ENVIRON["HO_Y"]) + 1) == ENVIRON["HO_Y"] { print $1 }'
 }
 
+# ho_orch_merge_base: where a new lane starts. While a merge job of this run lives, the branch holds
+# a merge the gate has not confirmed, and the gate's code can write integration.json: the last
+# confirmed tip is read from the job's command line, which it cannot change (security review of
+# PR #253). With no job it is the branch, or, when a cut-off merge was left on it, its first parent,
+# the recorded tip. Exit 0 with a live job, 1 without.
+ho_orch_merge_base() {
+  local tip ref br
+  tip=$(LC_ALL=C ps -axww -o command= 2>/dev/null | HO_X=" run merge-job " HO_Y="/$HO_RUN_ID " awk '
+    (i = index($0, ENVIRON["HO_X"])) && index($0, ENVIRON["HO_Y"]) {
+      r = substr($0, i + length(ENVIRON["HO_X"])); sub(/ .*/, "", r)
+      if (r ~ /^[0-9a-f]+$/ && length(r) >= 40) { print r; exit } }')
+  if [ -n "$tip" ]; then printf '%s\n' "$tip"; return 0; fi
+  br=$(jq -r .branch "$HO_RUN_DIR/integration.json")
+  tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || tip=""
+  ref=$(git -C "$HO_PROJECT_DIR" rev-parse -q --verify "refs/heads/$br^1" 2>/dev/null) || ref=""
+  if [ -n "$tip" ] && [ "$ref" = "$tip" ]; then printf '%s\n' "$tip"; else printf '%s\n' "$br"; fi
+  return 1
+}
+
 # ho_orch_merge_alive <ticket>: 0 while the job runs, or was started less than a minute ago and
 # has written neither its PID nor a code yet.
 ho_orch_merge_alive() {
@@ -1366,11 +1384,13 @@ ho_orch_merge_stop() {
 # ho_orch_merge_run <ticket> <lane>: start the job, or look at it. Exit: the exit code of the
 # merge, or 200 when this tick has nothing more to do for the ticket (one output line).
 ho_orch_merge_run() {
-  local t=$1 lane=$2 d other i=0 n
+  local t=$1 lane=$2 d other i=0 n tip
   d="$(ho_orch_dir)/$t"
   if [ -z "$(ho_orch_get "$t" merge_job)" ]; then
     other=$(ho_orch_merge_running)
     [ -z "$other" ] || { echo "wait $t merge-turn"; return 200; }
+    # The last confirmed tip goes on the job's own command line, for ho_orch_merge_base.
+    tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || tip=""
     rm -f "$d/merge.pid" "$d/merge.rc"
     ho_orch_set "$t" '.merge_job = $n' --arg n "$(date +%s)" || return 200
     local -a det=()
@@ -1378,7 +1398,7 @@ ho_orch_merge_run() {
     elif command -v perl >/dev/null 2>&1; then det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 126')
     fi
     mkdir -p "$HO_RUN_DIR/logs"
-    ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" run merge-job "$HO_RUN_DIR" "$t" \
+    ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" run merge-job "$tip" "$HO_RUN_DIR" "$t" \
         >> "$HO_RUN_DIR/logs/merge.log" 2>&1 < /dev/null & )
   fi
   # The code counts only when the job's own process has ended. The gate runs code of the ticket,
@@ -2528,9 +2548,9 @@ ho_orch_main() {
       ho_orch_bind "$run" || exit $?
       ho_orch_stop "$@" || rc=$? ;;
     merge-job) # internal: started by the tick (ho_orch_merge_run)
-      [ $# -eq 2 ] || { ho_orch_usage; exit 64; }
-      ho_orch_bind "$1" || exit $?
-      ho_orch_merge_job "$2" || rc=$? ;;
+      [ $# -eq 3 ] || { ho_orch_usage; exit 64; }
+      ho_orch_bind "$2" || exit $?
+      ho_orch_merge_job "$3" || rc=$? ;;
     resume)
       run=""
       case ${1-} in /* | ./* | ../*) run=$1; shift ;; esac

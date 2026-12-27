@@ -19,14 +19,18 @@ until_file() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do sleep 0.1;
 
 work "$t" greeting.txt
 before=$(tip)
-t2=$(cd "$proj" && "$h" tickets add "Add a farewell" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
 out=$(tick)
 assert_contains "finding 23: a gate that runs on leaves the tick" "$out" "merging $t t$t"
 until_file "$base/gate-on" && ok "finding 23: the gate runs" || bad "finding 23: the gate runs" "no gate"
 assert_eq "finding 23: the merge is not confirmed yet" "$before" "$(tip)"
-out="$out
-$(tick)"
-assert_contains "finding 23: another ticket starts while the gate runs" "$out" "launched $t2 execute"
+# Added only now, so that its lane starts while the merge is not confirmed.
+t2=$(cd "$proj" && "$h" tickets add "Add a farewell" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+# The gate's code names the unconfirmed merge as the confirmed tip: the new lane must not take it.
+cp "$run/integration.json" "$base/integration.keep"
+jq --arg s "$(branch_at)" '.tip = $s' "$run/integration.json" > "$base/i.json" && cp "$base/i.json" "$run/integration.json"
+second=$(tick)
+cp "$base/integration.keep" "$run/integration.json"
+assert_contains "finding 23: another ticket starts while the gate runs" "$second" "launched $t2 execute"
 [ "$(branch_at)" != "$before" ] && ok "finding 23: the branch holds the unconfirmed merge meanwhile" || bad "finding 23: the branch holds the unconfirmed merge meanwhile" "it does not"
 assert_eq "finding 23: the new lane starts from the confirmed commit" "$before" "$(rec "$t2" .base_sha)"
 assert_eq "finding 23: one job for the merge, whatever the number of ticks" 1 "$(awk 'NF' "$run/orch/$t/merge.pid" | wc -l | tr -d ' ')"

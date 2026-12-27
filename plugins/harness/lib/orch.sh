@@ -398,6 +398,54 @@ $(ho_orch_steps "$t")
 EOF
 }
 
+# The short route (issue #245). A ticket that only plans or documents ran the whole flow of a
+# feature. When the project lists its planning and documentation paths (flow.docs_paths) and git
+# shows that everything the lane changed is a plain file under them, the engine leaves out the
+# steps code-review, verify and ui-check after the execution step. The independent validator, the
+# merge gate and the PR's checks stay. The diff alone decides, never a word of a session, and it is
+# read again before the lane is ready: any other path brings the left-out steps back.
+HO_ORCH_SHORT_STEPS="code-review verify ui-check"
+
+# ho_orch_docs_only <ticket>: 0 when every change of the lane since its common ancestor with the
+# base is a plain file (no link, no executable, no submodule) under flow.docs_paths. An entry that
+# ends in / is a folder, any other one file; a list with an entry in another form counts as unset.
+ho_orch_docs_only() {
+  local wt base list
+  list=$(ho_cfg '.flow.docs_paths | if type == "array" then tojson else null end' '' 2>/dev/null) || return 1
+  jq -e 'type == "array" and length > 0 and all(.[]; type == "string"
+    and test("^[A-Za-z0-9._][A-Za-z0-9._ -]*(/[A-Za-z0-9._][A-Za-z0-9._ -]*)*/?$") and (split("/") | any(. == "." or . == "..") | not))' <<<"$list" >/dev/null 2>&1 || return 1
+  wt=$(ho_orch_get "$1" worktree) base=$(ho_orch_get "$1" base)
+  base=$(git -C "$wt" merge-base "$base" HEAD 2>/dev/null) && [ -n "$base" ] || return 1
+  # A path that git must quote starts with a quotation mark, so it matches no entry.
+  git -C "$wt" -c core.quotePath=false diff --raw --no-abbrev --no-renames --no-ext-diff --no-textconv "$base" HEAD 2>/dev/null | jq -Rse --argjson l "$list" '
+    split("\n") | map(select(. != "")) | length > 0 and all(.[];
+      (split("\t")) as $f | ($f[0] | ltrimstr(":") | split(" ")) as $m | ($f[1:] | join("\t")) as $p
+      | all($m[0], $m[1]; . == "100644" or . == "000000")
+        and any($l[]; . as $e | if endswith("/") then ($p | startswith($e)) else $p == $e end))' >/dev/null 2>&1
+}
+
+# ho_orch_short <ticket> <next step>: the step that runs next; on the short route, past the steps it
+# leaves out (kept in .short for the later prompts). Prints nothing when none is left.
+ho_orch_short() {
+  local t=$1 next=$2 out=""
+  case " $HO_ORCH_SHORT_STEPS " in *" ${next:-none} "*) ;; *) printf '%s\n' "$next"; return 0 ;; esac
+  ho_orch_docs_only "$t" || { printf '%s\n' "$next"; return 0; }
+  while [ -n "$next" ]; do
+    case " $HO_ORCH_SHORT_STEPS " in *" $next "*) ;; *) break ;; esac
+    out="$out $next"; next=$(ho_orch_next_step "$t" "$next")
+  done
+  ho_orch_set "$t" '.short = ($s | split(" "))' --arg s "${out# }"
+  ho_ledger_append orch-short-route ticket "$t" left_out "${out# }" sha "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
+  printf '%s\n' "$next"
+}
+
+# ho_orch_short_text <ticket>: what the later sessions must know about the short route.
+ho_orch_short_text() {
+  local o
+  o=$(jq -r '(.short // []) | join(", ")' "$(ho_orch_rec "$1")" 2>/dev/null) || return 0
+  [ -z "$o" ] || printf '\n## Steps left out\n\nThe engine read the diff: every change of this branch is a plain file under the project'"'"'s planning and documentation paths. So these steps were left out by rule: %s. That is no gap. Nobody has reviewed the text before you.\n' "$o"
+}
+
 # ho_orch_session <base>: the newest open session of that base name (a recovery or a reopen
 # launches it again under a longer name: <base>-r<n>, <base>-o<n>).
 ho_orch_session() {
@@ -542,6 +590,12 @@ ho_orch_rearm() {
     # shellcheck disable=SC2086 # one step id per word
     next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
   fi
+  # Issue #245: a step the short route left out has no result, and needs none while the diff holds.
+  case $next in "next "*)
+    local sn
+    sn=$(ho_orch_short "$t" "${next#next }")
+    [ -n "$sn" ] && next="next $sn" || next=complete ;;
+  esac
   # home#186 (finding 4): every step has its result, but the commit they lead to has a verdict
   # that is not a pass. "complete" would make no new commit and read the same verdict again, so
   # the ticket returns to its execution step for a corrective round instead.
@@ -1055,6 +1109,7 @@ EOF
     { printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
   if [ "$s" = verify ]; then ho_orch_class_text "$t" >> "$prompt"; fi
+  [ "$s" != ship ] || ho_orch_short_text "$t" >> "$prompt"
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
@@ -1253,6 +1308,7 @@ ho_orch_step_result() {
       fi
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
+      [ "$s" != "$(ho_orch_exec_step "$t" strict)" ] || next=$(ho_orch_short "$t" "$next")
       # Night finding 8: after a reconcile step that a failed step started, that step runs again.
       if [ "$s" = reconcile ] && [ -n "$(ho_orch_get "$t" reconcile_resume)" ]; then
         next=$(ho_orch_get "$t" reconcile_resume)
@@ -1330,6 +1386,15 @@ ho_orch_ready() {
   lane=$(ho_orch_get "$t" lane); wt=$(ho_orch_get "$t" worktree)
   if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
     ho_orch_block "$t" blocked "the worker left uncommitted changes after the last step"; return 0
+  fi
+  # The short route holds only while the diff does (issue #245): else the left-out steps run now.
+  if [ -n "$(jq -r '(.short // [])[0] // ""' "$(ho_orch_rec "$t")")" ] && ! ho_orch_docs_only "$t"; then
+    local back
+    back=$(jq -r '.short[0]' "$(ho_orch_rec "$t")")
+    ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | del(.short)' --arg s "$back" || return 1
+    ho_ledger_append orch-full-route ticket "$t" step "$back"
+    echo "step-done $t short-route ended: the diff has other paths"
+    return 0
   fi
   subj=$(git -C "$wt" log -1 --format=%s 2>/dev/null)
   # H-055 after a change-return: the commit judged before the change is never judged again; a
@@ -1415,7 +1480,7 @@ ho_orch_validate() {
     --set WORKDIR "$(ho_orch_get "$t" worktree)" --set VERDICT_FILE "$d/verdict.md" \
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
-  ho_orch_class_text "$t" >> "$d/validator.prompt.md"
+  { ho_orch_class_text "$t"; ho_orch_short_text "$t"; } >> "$d/validator.prompt.md"
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?

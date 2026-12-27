@@ -82,6 +82,8 @@ fi
 . "$HO_ROOT/lib/notify.sh"
 # shellcheck source=../lib/orch.sh
 . "$HO_ROOT/lib/orch.sh"
+# shellcheck source=../lib/overrule.sh
+. "$HO_ROOT/lib/overrule.sh"
 # shellcheck source=../lib/doctor.sh
 . "$HO_ROOT/lib/doctor.sh"
 

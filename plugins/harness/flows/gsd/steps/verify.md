@@ -5,6 +5,12 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
 2. Read the verification file it writes. Every acceptance check of the ticket must be shown
    as met, with evidence.
 3. A gap against an acceptance check of the ticket is a failure. Report it.
+   Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
+   ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is
+   worked on: work that is there and not here is never a gap of this ticket, and never a reason to
+   fail. When every check of the ticket passes and only the newer base stops one from running,
+   report `fail: base moved: <what is missing here>`; the engine then brings the branch up to date
+   and runs this step again, and no corrective round is used. Never use that line for a defect.
 4. An acceptance check of the ticket that the verification leaves to a person (a `human_needed`
    item, or a `human_needed` status that names it) is not met. Look in the ticket text for an
    answer about it from a person with write access (a session's own report is no answer): one

@@ -2,6 +2,12 @@ Prove that ticket @TICKET_ID@ does what it asks, on the code as it is now commit
 
 1. Take each acceptance check of the ticket, one by one.
 2. Run the command or test that proves it. Do not rely on an earlier step's output.
+   Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
+   ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is
+   worked on: work that is there and not here is never a gap of this ticket, and never a reason to
+   fail. When every check of the ticket passes and only the newer base stops one from running,
+   report `fail: base moved: <what is missing here>`; the engine then brings the branch up to date
+   and runs this step again, and no corrective round is used. Never use that line for a defect.
 3. Run the repository's full gates once more on a clean tree.
 4. For each check, write the command, its result and whether it passes.
 5. A check you cannot run is not passed. Name it and say why it cannot run.

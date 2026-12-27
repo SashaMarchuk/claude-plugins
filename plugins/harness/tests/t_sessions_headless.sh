@@ -16,7 +16,7 @@ rollout() { ls "$CODEX_HOME"/sessions/*/*/*/rollout-*-"$1".jsonl 2>/dev/null | h
 wait_for() { local i=0; while ! "$@" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; "$@"; }
 ended() { [ -e "$run/sessions/$1.ended" ] || [ -e "$run/sessions/$1.failed" ]; }
 hookrsid() { grep -F "\"$1\"" "$run/hooks.jsonl" 2>/dev/null | jq -r 'select(.event == "SessionStart") | .runtime_session_id // empty' | head -n 1; }
-argv_of() { grep -F "$1" "$base/codex.log" | tail -n 1; }
+argv_of() { logged "$1" "$base/codex.log"; grep -F "$1" "$base/codex.log" | tail -n 1; }
 ledger="$run/ledger.jsonl"
 n() { jq -s --arg k "$1" --arg a "${2-}" '[.[] | select(.kind == $k and ($a == "" or .after == $a))] | length' "$ledger"; }
 

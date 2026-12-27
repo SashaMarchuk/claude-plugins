@@ -47,6 +47,12 @@ launch() {
 rec() { jq -r "$2" "${3:-$run}/sessions/$1.json"; }
 alive() { ps -o pid= -p "$1" >/dev/null 2>&1; }
 calls() { cat "$HO_FAKE_TERM_DIR/calls.log" 2>/dev/null || true; }
+# logged <text> [log]: until the fake's log holds the text, up to 30 s. A launch returns once the
+# session's process is recorded, which can be before the fake has written its first line.
+logged() {
+  local i=0
+  while ! grep -qF -- "$1" "${2:-$HO_FAKE_CLAUDE_LOG}" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+}
 # wait_gone <pid>: until the process is gone, up to 30 s (a generous cap, issue #109).
 wait_gone() {
   local i=0

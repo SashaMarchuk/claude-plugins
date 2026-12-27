@@ -16,6 +16,7 @@ assert_eq "H-100: the registry records the session as running" "running" "$(rec 
 assert_eq "Rebuild launcher: the session ID is a fixed UUID" "yes" "$(printf '%s' "$sid" | grep -Eq "$uuid_re" && echo yes || echo no)"
 assert_eq "S8-27: the registry holds the session's live process ID" "yes" "$(alive "$pid" && echo yes || echo no)"
 assert_contains "S8-27: the recorded process is the session started with that session ID" "$(ps -o command= -p "$pid")" "$sid"
+logged "$sid"
 args=$(head -n 1 "$HO_FAKE_CLAUDE_LOG")
 assert_contains "Rebuild launcher: the session starts with its fixed session ID" "$args" "--session-id	$sid"
 assert_contains "H-100: the prompt file's text reaches the session" "$args" "do the work"
@@ -59,6 +60,8 @@ assert_eq "H-142: the launcher marks that the hooks come from the run settings f
   "$(grep '^export HO_HOOK_VIA=' "$launcher" | tr -d "'")"
 # Running the configured command the way the runtime would writes a hook line.
 hl="$run/hooks.jsonl"
+# The fake session writes one line of its own; count only after it is there.
+logged "$sid" "$hl"
 n0=$(wc -l < "$hl" 2>/dev/null | tr -d ' ' || echo 0)
 cmd=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$sl")
 printf '{"session_id":"%s","tool_name":"Bash","tool_use_id":"toolu_launch"}' "$sid" \

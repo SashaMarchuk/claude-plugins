@@ -11,8 +11,16 @@ printf '## Outcome\nWork.\n## Scope\nAll.\n## Acceptance criteria\nDone.\n' > "$
 ticket() { local id; id=$("$h" tickets add "$1" "$base/body.md" | sed -n "s/.*created ticket \([0-9]*\).*/\1/p"); "$h" tickets claim "$id" > /dev/null; printf '%s\n' "$id"; }
 # home#231: a resumed worker gets its continue instruction in one try here (the fake keeps no proof).
 export HO_REC_CONTINUE_TRIES=1 HO_REC_CONTINUE_GAP=0
-# work <run> <name> <ticket>: a worker session of the ticket in the run.
-work() { "$h" session "$1" launch --role worker --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" --ticket "$3" > /dev/null; }
+# work <run> <name> <ticket>: a worker session of the ticket in the run. The launch can return before
+# the fake has written its transcript, and a session that dies without one is not resumed, by
+# design: wait for the file, up to 30 s, where the fake writes one.
+work() {
+  local i=0 sid
+  "$h" session "$1" launch --role worker --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" --ticket "$3" > /dev/null
+  [ "${HO_FAKE_CLAUDE_TRANSCRIPT:-}" = 1 ] || return 0
+  sid=$(jq -r .session_id "$1/sessions/$2.json")
+  while [ "$i" -lt 300 ] && ! ls "$HOME"/.claude/projects/*/"$sid.jsonl" >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
+}
 # die <run> <name>: the session's process ends (stopped by its exact PID), then reads dead.
 die() {
   local p i=0

@@ -25,6 +25,7 @@ assert_eq "home#186 item I: Codex has no pre-trust, and the ledger says why, not
 assert_eq "Codex terminal: a worker launches on codex (exit 0)" "0" "$rc"
 sid1=$(rec cx1 .session_id)
 assert_eq "Codex terminal: the record says interactive" "codex interactive" "$(rec cx1 '.runtime + " " + .mode')"
+logged '--no-alt-screen' "$base/codex.log"
 argv=$(grep -- '--no-alt-screen' "$base/codex.log" | head -n 1)
 assert_contains "Codex terminal: the UI runs inline, so its screen can be read" "$argv" "--no-alt-screen"
 assert_contains "Codex terminal: hooks passed as arguments run without the review dialog" "$argv" "--dangerously-bypass-hook-trust"

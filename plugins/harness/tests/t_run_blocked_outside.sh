@@ -58,8 +58,23 @@ assert_eq "finding 35: it was told again" null "$(rec "$t" .steps_unsent)"
 hold
 pass code-review; out=$(tick)
 assert_eq "finding 22: no validator starts on a blocked ticket" 0 "$(printf '%s\n' "$out" | grep -c "validator v$t" || true)"
+# The second read, the comments of people, fails while the first one works (operator finding 198):
+# the validator waits. Before, its prompt was empty and the ticket blocked with exit 65.
+real_bash=$(command -v bash)
+cat > "$base/bin/bash" <<SHIM
+#!$real_bash
+case " \$* " in *" --people "*) [ ! -e "$base/people-off" ] || exit 5 ;; esac
+exec "$real_bash" "\$@"
+SHIM
+chmod +x "$base/bin/bash"
+: > "$base/people-off"
 ready; out=$(tick)
+assert_contains "finding 198: comments that cannot be read make the validator wait" "$out" "wait $t ticket-text"
+assert_eq "finding 198: the ticket is not blocked for it" validate "$(rec "$t" .phase)"
+rm -f "$base/people-off"
+out=$(tick)
 assert_contains "finding 22: the ready label starts the validator" "$out" "launched $t validator"
+assert_contains "finding 198: its prompt has the comments' part" "$(cat "$run/orch/$t/people.txt")" "No comment of a person"
 
 # ---- a block of the engine that the tracker did not take is told again ----
 chmod a-w "$(dirname "$tf")" # it can be read, but takes no change

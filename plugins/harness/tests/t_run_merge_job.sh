@@ -41,6 +41,13 @@ out=$(tick)
 assert_contains "PR #253 security review: a result file written while the gate runs is not taken" "$out" "merging $t t$t"
 assert_eq "PR #253 security review: the ticket does not go on to ship" merge "$(rec "$t" .phase)"
 rm -f "$run/orch/$t/merge.rc"; cp "$base/real.pid" "$run/orch/$t/merge.pid"; cp "$base/ledger.keep" "$run/ledger.jsonl"
+# Nor is a ticket record that says the merge is behind it.
+for ph in ship wait-merge; do
+  jq --arg p "$ph" '.phase = $p | del(.merge_job)' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+  out=$(tick)
+  assert_contains "PR #253 security review: a record set to $ph while the gate runs is put back" "$out" "merging $t t$t"
+  assert_eq "PR #253 security review: nothing is pushed ($ph)" "" "$(ls "$run"/ship/t$t.json 2>/dev/null || true)"
+done
 : > "$base/go"
 until_file "$run/orch/$t/merge.rc" || true
 assert_eq "finding 23: the wait ends when the job has ended" due "$("$h" run wait "$run" 60)"
@@ -77,3 +84,10 @@ out=$(tick)
 assert_eq "PR #253 review: a job that ended and was not reaped is not still merging" "" "$(printf '%s\n' "$out" | grep "merging $t2" || true)"
 assert_eq "PR #253 security review: a success with no confirmed merge is refused" 1 "$(ledger_n merge-job-unconfirmed)"
 assert_eq "PR #253 security review: the ticket does not ship" "" "$(printf '%s\n' "$out" | grep "merged $t2" || true)"
+# With no job left, a record that says "ship" without a confirmed merge does not ship either.
+jq '.phase = "ship" | del(.merge_job)' "$run/orch/$t2.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t2.json"
+rm -f "$base/go"
+out=$(tick)
+assert_eq "PR #253 security review: ship without a confirmed merge goes back to the merge" "" "$(printf '%s\n' "$out" | grep "pushed $t2" || true)"
+assert_eq "PR #253 security review: and nothing is pushed" "" "$(ls "$run"/ship/t$t2.json 2>/dev/null || true)"
+: > "$base/go"

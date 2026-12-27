@@ -2086,9 +2086,31 @@ ho_orch_wait_merge() {
   if [ "$rc" -eq 0 ]; then ho_orch_set "$t" '.phase = "done"'; echo "end $t done"; else echo "wait $t merge by a person"; fi
 }
 
+# ho_orch_merge_guard <ticket> <phase>: the records of the run folder are writable for the code the
+# gate runs, so none of them alone takes a ticket past its merge (security reviews of PR #253).
+# While a process of its merge job lives, the ticket is in the merge, whatever its record says; and
+# it ships only with a confirmed merge of its commit. Prints the phase that holds.
+ho_orch_merge_guard() {
+  local t=$1 phase=$2
+  if [ "$phase" != merge ] && [ -n "$(ho_orch_merge_pids "$t")" ]; then
+    ho_orch_set "$t" '.phase = "merge" | .merge_job = (.merge_job // $n)' --arg n "$(date +%s)" || return 1
+    ho_ledger_append merge-phase-restored ticket "$t" was "$phase" reason "its merge job still runs"
+    phase=merge
+  fi
+  case $phase in ship | wait-merge)
+    if ! ho_orch_merge_confirmed "$t" "$(ho_orch_get "$t" lane)"; then
+      ho_orch_set "$t" '.phase = "merge" | del(.merge_job)' || return 1
+      ho_ledger_append merge-phase-restored ticket "$t" was "$phase" reason "no confirmed merge of its commit"
+      phase=merge
+    fi ;;
+  esac
+  printf '%s\n' "$phase"
+}
+
 ho_orch_advance() {
   local t=$1 phase s
   phase=$(ho_orch_get "$t" phase)
+  phase=$(ho_orch_merge_guard "$t" "$phase") || { echo "error $t merge-guard"; return 0; }
   # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
   # to execution at the next boundary: a step about to start after the execution step, the
   # ready phase, a validation that has its verdict (or no validator), or the merge itself.

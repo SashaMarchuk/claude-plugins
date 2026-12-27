@@ -1134,13 +1134,14 @@ ho_in_answers() {
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
   own=$(ho_tk_own_login)
   [ -n "$own" ] || return 0
+  # A block since the question (event "blocked": `tickets block`, a person's hold) closes it too.
   # The newest own question or status comment decides: a question is open; a status comment is
   # open only when it records a refused answer (cause answer-refused), so an old answer never
   # resumes a ticket that reached needs-review another way. q is its 0-based index.
   q=$(printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
     [.comments | to_entries[] | select(.value.author.login == $own)
       | {k: .key, m: ((.value.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re))}
-      | select(.m != null and (.m.event == "question" or .m.event == "status"))] | last
+      | select(.m != null and (.m.event == "question" or .m.event == "status" or .m.event == "blocked"))] | last
     | select(. != null and (.m.event == "question" or .m.cause == "answer-refused")) | .k')
   [ -n "$q" ] || return 0
   seen=$(jq -r '.seen // 0' "$af" 2>/dev/null) || seen=0

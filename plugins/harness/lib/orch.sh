@@ -417,6 +417,44 @@ ho_orch_text() { # <ticket> [--people]: the ticket text exactly as "tickets fenc
   ho_orch_h intake "$HO_RUN_DIR" text "$@" | sed '1{/^### Ticket /d;}'
 }
 
+# ho_orch_take_text <ticket> <file>: read the ticket for a move that starts work: its text goes to
+# the file. 0: go on. 1: the move waits or the ticket left the run (one output line).
+# - A read that fails or gives no text is never work with an empty ticket: the move waits for the
+#   next tick (home#401: a failed read gave a step an empty prompt, and the ticket blocked). After
+#   HO_ORCH_TEXT_WAITS such ticks one owner action is written; the ticket keeps waiting.
+# - A ticket that carries the blocked state was blocked outside this run's own moves (a person, or
+#   `tickets block`): the lane leaves the run's work as it is, with no comment of its own, until a
+#   person sets the ready label. Before, the next step started all the same, and its worker's
+#   question opened the ticket to any comment as an answer (home#401, findings 22 and 24).
+HO_ORCH_TEXT_WAITS=10
+ho_orch_take_text() {
+  local t=$1 f=$2 raw st n
+  raw=$(ho_orch_h intake "$HO_RUN_DIR" text "$t" 2>/dev/null) || raw=""
+  if [ -z "$raw" ]; then
+    n=$(ho_orch_get "$t" text_waits); n=$(( ${n:-0} + 1 ))
+    ho_orch_set "$t" '.text_waits = ($n | tonumber)' --arg n "$n"
+    [ "$n" -ne 1 ] || ho_ledger_append orch-ticket-unread ticket "$t"
+    [ "$n" -ne "$HO_ORCH_TEXT_WAITS" ] || ho_ledger_append owner-action title "ticket $t cannot be read" \
+      why "its text could not be read at $n ticks in a row, so its next step does not start" \
+      command "harness tickets show $t" verify "the command prints the ticket; the next tick then goes on by itself"
+    # A kept session (H-165) waits with the ticket for a while; then it ends as usual.
+    [ "$n" -ge "$HO_ORCH_TEXT_WAITS" ] || HO_ORCH_KEEP_HOLD=1
+    echo "wait $t ticket-text"
+    return 1
+  fi
+  [ -z "$(ho_orch_get "$t" text_waits)" ] || ho_orch_set "$t" 'del(.text_waits)'
+  st=$(printf '%s\n' "${raw%%$'\n'*}" | sed -n 's/^### Ticket [0-9]* (state: \(.*\))$/\1/p')
+  case " $st " in
+    *" blocked "*)
+      ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+      ho_orch_set "$t" '.phase = "blocked" | .why = $w' --arg w "the ticket was blocked on the tracker"
+      ho_ledger_append orch-ticket-left ticket "$t" state blocked reason "the ticket was blocked on the tracker"
+      echo "blocked $t the ticket was blocked on the tracker"
+      return 1 ;;
+  esac
+  printf '%s\n' "$raw" | sed '1{/^### Ticket /d;}' > "$f"
+}
+
 ho_orch_claim() {
   local t=$1 lane wt branch flow title d
   if [ -f "$(ho_orch_rec "$t")" ]; then ho_orch_rearm "$t"; return; fi
@@ -452,6 +490,8 @@ ho_orch_rearm() {
   local t=$1 phase steps next id when q
   phase=$(ho_orch_get "$t" phase)
   case $phase in blocked | done) ;; *) return 0 ;; esac
+  ho_orch_steps_again "$t"
+  ho_orch_set "$t" 'del(.block_unsent, .text_waits)'
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -612,6 +652,40 @@ ho_orch_auto_round() {
   ho_orch_block "$t" blocked "$why"
 }
 
+# ho_orch_block_tell <ticket> <blocked|review>: the tracker's side of a block.
+ho_orch_block_tell() {
+  if [ "$2" = review ]; then ho_orch_h tickets review "$1" >/dev/null 2>&1
+  else ho_orch_h tickets block "$1" "$(ho_orch_dir)/$1/why.md" >/dev/null 2>&1; fi
+}
+
+# ho_orch_steps_again <ticket>: the step records the tracker did not take, told again in their
+# order. Without its record a passed step runs a second time after a block and an unblock.
+ho_orch_steps_again() {
+  local t=$1 s r
+  while IFS=$'\t' read -r s r; do
+    [ -n "$s" ] || continue
+    ho_orch_h tickets step "$t" "$s" "$r" >/dev/null 2>&1 < /dev/null || return 0
+    ho_orch_set "$t" '.steps_unsent |= .[1:] | if .steps_unsent == [] then del(.steps_unsent) else . end'
+  done <<EOF_STEPS
+$(jq -r '.steps_unsent // [] | .[] | "\(.step)\t\(.result)"' "$(ho_orch_rec "$t")" 2>/dev/null)
+EOF_STEPS
+}
+
+# ho_orch_block_again <ticket>: a block the tracker did not take (it was down) is told again, only
+# while the tracker still shows the ticket in progress: a state a person set since then stays.
+# Before, such a ticket stayed "in progress" there with no worker, and a ready label on it was
+# taken away as a stray one (home#401).
+ho_orch_block_again() {
+  local t=$1 how st
+  how=$(ho_orch_get "$t" block_unsent)
+  [ -n "$how" ] || return 0
+  st=$(ho_orch_h intake "$HO_RUN_DIR" text "$t" 2>/dev/null | sed -n '1s/^### Ticket [0-9]* (state: \(.*\))$/\1/p') || st=""
+  [ -n "$st" ] || return 0
+  if [ "$st" = in-progress ]; then ho_orch_block_tell "$t" "$how" || return 0; fi
+  ho_orch_set "$t" 'del(.block_unsent)'
+  ho_ledger_append orch-block-sent ticket "$t" found "$st"
+}
+
 # ho_orch_block <ticket> <state blocked|review> <reason>: the ticket leaves the run's work.
 ho_orch_block() {
   local t=$1 how=$2 why=$3 f
@@ -619,8 +693,12 @@ ho_orch_block() {
   # H-165: no later step goes to a kept session; it closes (H-081).
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   printf 'Reason: %s\nNext: A person with write access checks the ticket and sets the ready label to take it again.\n' "$why" > "$f"
-  if [ "$how" = review ]; then ho_orch_h tickets review "$t" >/dev/null 2>&1 || true
-  else ho_orch_h tickets block "$t" "$f" >/dev/null 2>&1 || true; fi
+  ho_orch_set "$t" 'del(.block_unsent)'
+  ho_orch_block_tell "$t" "$how" || {
+    # The tracker still shows the ticket in progress: told again at the next ticks.
+    ho_orch_set "$t" '.block_unsent = $h' --arg h "$how"
+    ho_ledger_append orch-block-unsent ticket "$t" state "$how"
+  }
   ho_orch_set "$t" '.phase = $p | .why = $w' --arg p "$([ "$how" = review ] && echo done || echo blocked)" --arg w "$why"
   ho_ledger_append orch-ticket-left ticket "$t" state "$how" reason "$why"
   printf '%s %s %s\n' "$([ "$how" = review ] && echo needs-review || echo blocked)" "$t" "$why"
@@ -830,6 +908,7 @@ ho_orch_launch_step1() {
   esac
   rc=0; ho_orch_h limits "$HO_RUN_DIR" gate worker >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { echo "wait $t limits"; return 0; }
+  ho_orch_take_text "$t" "$d/ticket.txt" || return 0
   # The step gate (D25, H-086): a stop refuses the next step; accepted changes come with it (H-023).
   rc=0; notes=$(ho_orch_h state "$HO_RUN_DIR" begin --ticket "$t" --step "$s" 2>/dev/null) || rc=$?
   [ "$rc" -eq 0 ] || { echo "wait $t stopped $s"; return 0; }
@@ -842,7 +921,6 @@ ho_orch_launch_step1() {
   wt=$(ho_orch_get "$t" worktree)
   prompt="$d/$s.prompt.md"
   rc=0
-  ho_orch_text "$t" > "$d/ticket.txt"
   ho_orch_h flow render "$(ho_orch_get "$t" flow)" worker --step "$fs" \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
@@ -1038,7 +1116,13 @@ ho_orch_step_result() {
       fi
       [ "$first" = questions ] && ho_orch_set "$t" '.questions = true'
       # H-028, D2: the step's real result is the worktree's commit after the step.
-      ho_orch_h tickets step "$t" "$s" "commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)" >/dev/null 2>&1 || true
+      local sres
+      sres="commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)"
+      ho_orch_steps_again "$t"
+      if [ -n "$(ho_orch_get "$t" steps_unsent)" ] || ! ho_orch_h tickets step "$t" "$s" "$sres" >/dev/null 2>&1; then
+        ho_orch_set "$t" '.steps_unsent = ((.steps_unsent // []) + [{step: $s, result: $r}])' --arg s "$s" --arg r "$sres"
+        ho_ledger_append orch-step-unsent ticket "$t" step "$s"
+      fi
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
       # Night finding 8: after a reconcile step that a failed step started, that step runs again.
@@ -1186,7 +1270,7 @@ ho_orch_validate() {
   runs=$(ho_orch_get "$t" validator_runs); runs=$(( ${runs:-0} + 1 ))
   name="v$t"
   [ "$runs" -eq 1 ] || name="v$t-$runs"
-  ho_orch_text "$t" > "$d/ticket.txt"
+  ho_orch_take_text "$t" "$d/ticket.txt" || return 0
   # home#216: the comments of people on the ticket, its scope decisions, go to the validator as
   # part of the acceptance; of the harness's own account only answers recorded with
   # `tickets answer`.
@@ -1212,6 +1296,8 @@ ho_orch_validate() {
 ho_orch_merge() {
   local t=$1 lane rc=0
   lane=$(ho_orch_get "$t" lane)
+  # A ticket blocked on the tracker is not merged either.
+  ho_orch_merge_confirmed "$t" "$lane" || ho_orch_take_text "$t" "$(ho_orch_dir)/$t/ticket.txt" || return 0
   # D12: the profile decides whether even the local integration merge runs.
   ho_orch_h autonomy "$HO_RUN_DIR" check merge --for "$t" --local >/dev/null 2>&1 || rc=$?
   case $rc in
@@ -2030,6 +2116,8 @@ ho_orch_tick1() {
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)
+    ho_orch_steps_again "$t"
+    ho_orch_block_again "$t"
     n=0
     while [ "$n" -lt "$HO_ORCH_MOVES_MAX" ]; do
       case $(ho_orch_get "$t" phase) in done | blocked) break ;; esac

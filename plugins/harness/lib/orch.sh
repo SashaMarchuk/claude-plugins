@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The run wiring: harness run start|tick|wait|status|stop|resume (issue #110, T11 #44).
+# The run wiring: harness run start|tick|wait|status|stop|overrule|resume (issue #110, T11 #44).
 #
 # Control flow lives here, in engine verbs, never in a long prompt (design Rebuild, drop list).
 # The orchestrator session only calls "run tick" and "run wait" in a loop and judges what the
@@ -459,6 +459,13 @@ ho_orch_take_text() {
   esac
   [ -z "$pf" ] || printf '%s\n' "$people" | sed '1{/^### Ticket /d;}' > "$pf"
   printf '%s\n' "$raw" | sed '1{/^### Ticket /d;}' > "$f"
+  # The reasons of overruled checks (lib/overrule.sh) go inside the same fence, before its last line.
+  local of ff
+  of="$(ho_orch_dir)/$t/overruled.md"
+  [ -s "$of" ] && [ ! -L "$of" ] || return 0
+  for ff in "$f" ${pf:+"$pf"}; do
+    { sed '$d' "$ff"; printf '\n'; ho_tk_fence_filter < "$of"; tail -n 1 "$ff"; } > "$ff.t" && mv -f "$ff.t" "$ff" || return 1
+  done
 }
 
 ho_orch_claim() {
@@ -538,7 +545,8 @@ ho_orch_rearm() {
   # home#186 (finding 4): every step has its result, but the commit they lead to has a verdict
   # that is not a pass. "complete" would make no new commit and read the same verdict again, so
   # the ticket returns to its execution step for a corrective round instead.
-  [ "$next" != complete ] || ! ho_orch_failed_verdict "$t" || { ho_orch_corrective "$t" "$phase"; return 0; }
+  [ "$next" != complete ] || ! ho_orch_failed_verdict "$t" || [ "$(ho_orch_get "$t" overruled_sha)" = "$(ho_orch_get "$t" sha)" ] || { ho_orch_corrective "$t" "$phase"; return 0; }
+  # A verdict a person overruled (run overrule) is no such case: a new commit and a fresh validator.
   # home#186 (M6): the same for a step that did not pass (verify, a review, a UI check): resuming
   # at that step on the same commit gives the same failures, so the execution step runs first
   # with the step's findings, then the failed step again.
@@ -1202,7 +1210,7 @@ ho_orch_step_result() {
       local recorded=0
       case $first in fail:*) [ "$(ho_orch_get "$t" fail_by_engine)" = true ] || recorded=1 ;; esac
       ho_orch_close "$base"
-      ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h | del(.fail_by_engine)' --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
+      ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h | .failed_recorded = ($r == "1") | del(.fail_by_engine)' --arg r "$recorded" --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
       # Night finding 8: a step that failed while the lane conflicts with the integration branch
       # gets the engine's reconcile step first, not a corrective round (see ho_orch_prereconcile).
       if [ "$recorded" = 1 ] && ho_orch_prereconcile "$t" "$s"; then return 0; fi
@@ -1237,7 +1245,7 @@ ho_orch_ready() {
   sid=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$w.json" 2>/dev/null)
   HO_SESSION_NAME=$w HO_SESSION_ID=$sid ho_orch_h loop "$HO_RUN_DIR" ready "$lane" --worktree "$wt" --ticket "$t" >/dev/null 2>&1 || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha, .findings, .findings_from, .findings_sha, .resume_step, .failed_step, .failed_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
+    0) ho_orch_set "$t" '.phase = "validate" | .sha = $s | del(.change_step, .redone, .stale_sha, .findings, .findings_from, .findings_sha, .resume_step, .failed_step, .failed_sha, .failed_recorded, .overruled_sha)' --arg s "$(git -C "$wt" rev-parse HEAD)"; echo "ready $t $lane" ;;
     75) echo "wait $t stopped ready" ;;
     *) ho_orch_block "$t" blocked "loop ready refused the lane (exit $rc)" ;;
   esac
@@ -2590,6 +2598,9 @@ usage: harness run new [--workers N] [--standby on|off]   create a stamped run (
        harness run status [run-dir]   read only: run, stop, sessions, tickets, merges, limits
        harness run stop [run-dir] [--type T] [--ticket ID]... [--message TEXT] [reason]
                                       record a stop; a soft stop's text goes to each session it covers
+       harness run overrule [run-dir] <ticket> --reason TEXT | --reason-file FILE
+                                      a person takes back a failed check: a failed step counts as
+                                      passed, a failed verdict gets a fresh validator
        harness run resume [run-dir] [--yes]
                                       lift the stop, reopen sessions, orchestrator and watch script run
 exit: 64 usage, 66 no project or no unfinished run, 73 config gate, 74 limits gate,
@@ -2631,6 +2642,7 @@ ho_orch_main() {
       run=$(ho_orch_run_arg "$run") || exit 66
       ho_orch_bind "$run" || exit $?
       ho_orch_stop "$@" || rc=$? ;;
+    overrule) ho_overrule_main "$@" || rc=$? ;;
     merge-job) # internal: started by the tick (ho_orch_merge_run)
       [ $# -eq 3 ] || { ho_orch_usage; exit 64; }
       ho_orch_bind "$2" || exit $?

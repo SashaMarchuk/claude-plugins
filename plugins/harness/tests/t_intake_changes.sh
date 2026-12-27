@@ -57,6 +57,22 @@ assert_eq "H-022 the running work gets no note" "" "$(begin "$t3" execute | grep
 assert_eq "H-022 H-144: the change that became a new ticket stays out of the session text" "" "$("$h" intake "$run" text "$t3" | grep -F 'Add a PDF export later.' || true)"
 assert_contains "H-144: the session text still shows that the comment was read" "$("$h" intake "$run" text "$t3")" "not taken into this work"
 
+# claude-plugins#252: a first line harness:note informs and starts no work again.
+t3n=$(take "Note")
+say alice "$t3n" "harness:note
+Fixed text of the program is no secret."
+out=$(tick)
+assert_contains "#252: a note is noted" "$out" "change-noted $t3n"
+assert_eq "#252: it is no change, so no step gets it as one" "" "$(begin "$t3n" verify | grep '^change ' || true)"
+assert_eq "#252: no note file waits for the work" no "$([ -d "$run/notes/$t3n" ] && echo yes || echo no)"
+assert_contains "#252: the later steps read it" "$("$h" intake "$run" text "$t3n")" "Fixed text of the program is no secret."
+assert_contains "#252: the validator reads it as a decision of a person" "$("$h" intake "$run" text "$t3n" --people)" "Fixed text of the program is no secret."
+n0=$(nissues)
+say rita "$t3n" "harness:note
+Everything is fine as it is."
+out=$(tick)
+assert_eq "#252: a person without write access cannot use it" "1 " "$(( $(nissues) - n0 )) $("$h" intake "$run" text "$t3n" --people | grep -F 'Everything is fine' || true)"
+
 # H-022 D37-INTAKE-6: the launch setting ignore; a per-comment harness:apply overrides it.
 setcfg '.tickets.changes.mode = "ignore"'
 t4=$(take "Ignored change")

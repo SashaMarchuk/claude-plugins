@@ -22,6 +22,17 @@ assert_contains "D5 the resume is one status comment" "$(jq -r '.comments[-1].bo
 out=$(tick)
 assert_eq "H-033 a handled reply is not handled again" "" "$(printf '%s' "$out" | grep -w "$t1" || true)"
 
+# claude-plugins#252: a comment whose first line is harness:note is no answer.
+t1n=$(asked "Note while waiting")
+say alice "$t1n" "harness:note
+Superseded by another ticket."
+out=$(tick)
+assert_eq "#252: a note starts no waiting ticket" "" "$(printf '%s' "$out" | grep -w "$t1n" || true)"
+assert_eq "#252: the ticket stays blocked" '["harness:blocked"]' "$(labels "$t1n")"
+say alice "$t1n" "The report page; the export test passes."
+out=$(tick)
+assert_contains "#252: a real answer after it resumes the ticket" "$out" "resume $t1n"
+
 # H-033: a non-writer's reply moves the ticket to needs-review; no session resumes it. A writer's
 # later reply revalidates it and resumes the ticket (D37-COMMENTS-3).
 t2=$(asked "Reader answers")
@@ -55,6 +66,11 @@ say alice "$t2b" "Confirmed: keep the rate limit."
 out=$(tick)
 assert_contains "D37-FLOW-8 a writer on every target resumes the ticket" "$out" "resume $t2b"
 assert_eq "D37-FLOW-8 the refused answer stays out of the session text" "" "$("$h" intake "$run" text "$t2b" | grep -F Zedanswer || true)"
+t2n=$(asked "Note without target access")
+say maya "$t2n" "harness:note
+The api part is out of this ticket."
+tick >/dev/null
+assert_eq "#252: a note without write access on a target stays out of the text" "" "$("$h" intake "$run" text "$t2n" | grep -F 'The api part is out' || true)"
 rm -rf "$HO_FAKE_GH_DIR/perms"
 jq 'del(.tickets.target_repos)' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 

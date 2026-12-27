@@ -116,6 +116,10 @@ with the `Outside acceptance` heading inside it.
 
 ## Record it
 
+First read the comments of people once more, because one may have come while you worked:
+`"@HARNESS@" intake "$HO_RUN_DIR" text @TICKET_ID@ --people`. The rules under "Scope decisions of
+people" hold for a new one too. When the command fails, go on without it.
+
 The engine counts only what you record from this session (lane @LANE@, commit @SHA@):
 
 1. The test counts you saw when you ran the tests yourself:

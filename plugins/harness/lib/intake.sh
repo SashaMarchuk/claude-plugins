@@ -903,7 +903,10 @@ ho_in_brief() {
 # A harness report (own account, ending in a machine line) is never a change. For every other comment:
 #   - an author without confirmed write access: a new linked ticket in needs-review
 #     (H-021, D37-INTAKE-2); the running work does not change;
-#   - a writer: the first line harness:apply or harness:new-ticket chooses, else
+#   - a writer: the first line harness:note says that the comment changes no work (issue #252):
+#     the later steps and the validator read it as any comment of a person, and the ticket does not
+#     return to its execution step. It needs the same write access as an applied change, because a
+#     decision in it binds the validator. harness:apply or harness:new-ticket chooses, else
 #     tickets.changes.mode (apply by default, new-ticket, ignore; H-022, D37-INTAKE-6). apply
 #     after the ticket's lane merged in its current round (after its newest pickup) becomes a
 #     new linked ticket; a merge of an earlier round does not (home#186). An applied change that names a
@@ -1048,7 +1051,7 @@ ho_in_watch() {
       who=reader st=needs-review
     else
       who=writer st=ready
-      case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=$HO_IN_CHANGES ;; esac
+      case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; harness:note) mode=note ;; *) mode=$HO_IN_CHANGES ;; esac
       [ "$mode" = apply ] && ho_in_merged "$id" && mode=new-ticket
       # A writer's new ticket starts ready, labelled by the harness account, so the author's own
       # access is checked here as a pickup would (D37-FLOW-8 c, D37-INTAKE-9): on every target
@@ -1072,7 +1075,7 @@ EOF_NT
         ho_in_change_ticket "$id" "$k" "$login" "$tf" "$st" || { rm -f "$tf"; return 1; }
         ho_ledger_append change ticket "$id" comment "$k" by "$login" result "new-ticket" new "$HO_IN_NEW"
         echo "change-ticket $id $HO_IN_NEW" ;;
-      apply)
+      apply | note)
         # D37-FLOW-8, H-020: the author needs write access on every target the ticket works in
         # after the change: its active set from pickup (every configured target when unknown)
         # and each target the comment names, whether or not the comment names one.
@@ -1091,6 +1094,9 @@ EOF_REPOS
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result needs-review repo "$named"
           echo "needs-review $id"
           k=$total
+        elif [ "$mode" = note ]; then
+          ho_ledger_append change ticket "$id" comment "$k" by "$login" result noted
+          echo "change-noted $id"
         else
           mkdir -p "$HO_RUN_DIR/notes/$id" || { rm -f "$tf"; return 1; }
           note="$HO_RUN_DIR/notes/$id/$k.md"
@@ -1173,6 +1179,14 @@ ho_in_answers() {
       done <<EOF_AT
 $(ho_in_active_targets "$id" "$abody")
 EOF_AT
+    fi
+    # A comment that says it changes no work is no answer (issue #252): a note
+    # "superseded by #236" once started the retired ticket again. Without write access on every
+    # target its text stays out of the work, as such an answer does.
+    if printf '%s' "$json" | jq -e --argjson k "$((k - 1))" '(.comments[$k].body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | first // ""
+      | ascii_downcase | gsub("[ \t]"; "") == "harness:note"' >/dev/null 2>&1; then
+      [ -z "$trepo" ] || ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict not-applied repo "$trepo"
+      continue
     fi
     if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
       ho_tk_set_state "$id" in-progress || return 1
@@ -1656,7 +1670,7 @@ ho_intake_main() {
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
       local drop
-      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied")
+      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied" and .result != "noted")
           or (.kind == "answer" and .verdict == "not-applied" and .repo != null))))
         | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
             elif .result == "new-ticket" then "it became ticket #\(.new)"

@@ -202,6 +202,14 @@ ho_ship_body() {
 # Verification block. It is the text of the session that wrote the commits, which the push
 # publishes anyway; it is cut at HO_SHIP_TEXT_MAX characters. Nothing when the step wrote none.
 HO_SHIP_TEXT_MAX=40000
+# The engine writes the "Closes" line itself, so a line of the worker that says only that (with the
+# ticket's own number) is dropped: a PR of the evaluation run closed one ticket twice (home#401).
+ho_ship_no_closing_line() {
+  [ "${HO_TICKETS_SOURCE:-local}" = github ] || { cat; return; }
+  awk -v n="$S_TICKET" '{ x = tolower($0); gsub(/[[:space:]*.]/, "", x)
+    if (x ~ /^(close[sd]?|fix(es|ed)?|resolve[sd]?):?#[0-9]+$/) { sub(/^.*#/, "", x); if (x == n) next }
+    print }'
+}
 ho_ship_worker_text() {
   local f="$HO_RUN_DIR/orch/$S_TICKET/ship.result" txt
   [ -f "$f" ] && [ ! -L "$f" ] || return 0
@@ -210,7 +218,7 @@ ho_ship_worker_text() {
     !b && /^[[:space:]]*\**Body:?\**[[:space:]]*$/ { b = 1; n = 0; delete l; next }
     { l[++n] = $0 }
     END { for (i = 1; i <= n; i++) if (b || l[i] !~ /^[[:space:]]*\**Title:/) print l[i] }' \
-    | sed -e '/./,$!d') || return 0
+    | ho_ship_no_closing_line | sed -e '/./,$!d') || return 0
   [ -n "${txt//[[:space:]]/}" ] || return 0
   if [ "${#txt}" -gt "$HO_SHIP_TEXT_MAX" ]; then
     txt="${txt:0:$HO_SHIP_TEXT_MAX}

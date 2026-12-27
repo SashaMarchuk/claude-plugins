@@ -500,7 +500,7 @@ ho_orch_rearm() {
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
   # (item 3): it also starts a new count of automatic corrective rounds.
-  ho_orch_set "$t" 'del(.reconciled, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = 0'
+  ho_orch_set "$t" 'del(.reconciled, .reconciles, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = 0'
   q=$(ho_orch_get "$t" questions)
   steps=$(ho_orch_steps "$t" | while IFS=$'\t' read -r id when; do
     [ -n "$id" ] || continue
@@ -647,7 +647,7 @@ ho_orch_auto_round() {
     else
       # What ho_orch_block and ho_orch_rearm do around a person's round.
       ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
-      ho_orch_set "$t" 'del(.reconciled, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
+      ho_orch_set "$t" 'del(.reconciled, .reconciles, .reconcile_base, .prereconciled, .reconcile_resume, .reconcile_from) | .auto_rounds = ($n | tonumber) + 1' --arg n "$n" || return 1
       ho_orch_corrective "$t" "$from" "$fst" true || return 1
       echo "corrective $t round $((n + 1)) of $max"
       return 0
@@ -1466,7 +1466,7 @@ ho_orch_merge_done() {
     0) ho_orch_set "$t" '.phase = "ship"'; echo "merged $t $lane" ;;
     75) echo "wait $t stopped merge" ;;
     70) if ho_orch_merge_conflict "$t" "$lane"; then
-          if [ "$(ho_orch_get "$t" reconciled)" != true ]; then ho_orch_reconcile "$t" "$lane"; return 0; fi
+          if ho_orch_reconcile_may "$t"; then ho_orch_reconcile "$t" "$lane"; return 0; fi
           ho_orch_block "$t" blocked "the engine-checked merge refused the lane again after its reconcile step (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
         else
           ho_orch_block "$t" blocked "the engine-checked merge refused the lane (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
@@ -1497,16 +1497,28 @@ ho_orch_merge_conflict() {
 }
 
 # ho_orch_reconcile <ticket> <lane>: home#186 (finding 5). A merge refused by a conflict with
-# the integration branch gets one reconcile step per pass of the ticket (from its pickup or a
+# the integration branch gets a reconcile step in the pass of the ticket (from its pickup or a
 # person's ready label to the time it leaves the run, .reconciled): a new worker session merges
 # the integration branch, pinned at the tip the merge was refused on, into the lane, resolves the
 # conflicts and runs the checks. The judged commit is stale (H-055): a new finalize commit, a
-# fresh validator and the engine-checked merge with its gate follow. A second conflict blocks.
+# fresh validator and the engine-checked merge with its gate follow. Another conflict in the pass
+# gets another step only when the integration branch moved since the last one, at most
+# HO_ORCH_RECONCILES_MAX in a pass (home#401: with eight lanes the branch moved while a reconciled
+# lane was judged again, and the second conflict blocked it for a person); else it blocks.
+HO_ORCH_RECONCILES_MAX=3
+ho_orch_reconcile_may() {
+  local tip n
+  [ "$(ho_orch_get "$1" reconciled)" = true ] || return 0
+  n=$(ho_orch_get "$1" reconciles)
+  [ "${n:-1}" -lt "$HO_ORCH_RECONCILES_MAX" ] || return 1
+  tip=$(jq -r '.tip // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
+  [ -n "$tip" ] && [ "$tip" != "$(ho_orch_get "$1" reconcile_base)" ]
+}
 ho_orch_reconcile() {
   local t=$1 lane=$2 sha tip
   sha=$(ho_orch_get "$t" sha)
   tip=$(jq -r '.tip' "$HO_RUN_DIR/integration.json")
-  ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .reconciled = true
+  ho_orch_set "$t" '.phase = "step" | .step = "reconcile" | .session = "" | .validator = "" | .reconciled = true | .reconciles = ((.reconciles // 0) + 1)
     | del(.reconcile_resume, .reconcile_from) | .reconcile_base = $b | .stale_sha = .sha | .validator_base = (.validator_runs // 0)' --arg b "$tip" || return 1
   ho_ledger_append orch-reconcile ticket "$t" lane "$lane" sha "$sha" base "$tip"
   echo "reconcile $t $lane"
@@ -2256,12 +2268,44 @@ ho_orch_tick() {
   return "$rc"
 }
 
+# ho_orch_moves <ticket>: the ticket moves on until a move waits (one bounded pass): a finished
+# move (a step result, the ready commit, a pass verdict, the merge) is followed at once by the
+# next one, so a step's next step begins in the tick that took its result, not a "run wait" later
+# (A/B re-run of 1.0.1). Every move still goes through ho_orch_advance and its gates.
+# The moves' lines go through a file, never a pipe a launched process could hold open.
+ho_orch_moves() {
+  local t=$1 mv n=0 mf
+  mf="$(ho_orch_dir)/.moves"
+  ho_orch_steps_again "$t"
+  ho_orch_block_again "$t"
+  while [ "$n" -lt "$HO_ORCH_MOVES_MAX" ]; do
+    case $(ho_orch_get "$t" phase) in done | blocked) break ;; esac
+    ho_orch_advance "$t" > "$mf"
+    cat "$mf"
+    mv=$(tail -n 1 "$mf")
+    n=$((n + 1))
+    case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
+  done
+  rm -f "$mf"
+}
+
 ho_orch_tick1() {
   local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
   ho_orch_watcher
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 || ho_orch_watch_start
   ho_orch_h limits "$HO_RUN_DIR" check >/dev/null 2>&1 || true
+  # A ticket in a step moves first (home#401, finding 9 of the operator): the intake calls the
+  # tracker and the readiness judge for every waiting ticket, and a finished step waited minutes
+  # behind it. The other phases stay after the intake, which takes in a change of the ticket: a
+  # verdict and a merge must see it.
+  local moved=" " taken=" "
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    t=$(basename "$f" .json)
+    [ "$(ho_orch_get "$t" phase)" = step ] || continue
+    ho_orch_moves "$t"; moved="$moved$t "
+  done
   # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012). While a limit wait
   # holds, no ticket is taken: the readiness judge and the path vote would call the model.
   rc=0
@@ -2269,34 +2313,17 @@ ho_orch_tick1() {
   if lwait=$(ho_limits_any_wait_active); then echo "intake limit-wait $lwait"; fi
   [ -n "$lwait" ] || while IFS= read -r line; do
     case $line in
-      "start "* | "resume "*) t=${line#* }; ho_orch_claim "$t" && echo "${line%% *} $t" || echo "error $t claim" ;;
+      "start "* | "resume "*) t=${line#* }; ho_orch_claim "$t" && { echo "${line%% *} $t"; taken="$taken$t "; } || echo "error $t claim" ;;
       "") ;;
       *) echo "intake $line" ;;
     esac
   done < <(ho_orch_h intake "$HO_RUN_DIR" tick --max "$(ho_orch_free)" || echo "intake-exit $?")
-  # Each taken ticket moves on until a move waits (one bounded pass): a finished move (a step
-  # result, the ready commit, a pass verdict, the merge) is followed at once by the next one, so
-  # a step's next step begins in the tick that took its result, not a "run wait" later (A/B
-  # re-run of 1.0.1). Every move still goes through ho_orch_advance and its gates.
-  # The moves' lines go through a file, never a pipe a launched process could hold open.
-  local mv n mf
-  mf="$(ho_orch_dir)/.moves"
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)
-    ho_orch_steps_again "$t"
-    ho_orch_block_again "$t"
-    n=0
-    while [ "$n" -lt "$HO_ORCH_MOVES_MAX" ]; do
-      case $(ho_orch_get "$t" phase) in done | blocked) break ;; esac
-      ho_orch_advance "$t" > "$mf"
-      cat "$mf"
-      mv=$(tail -n 1 "$mf")
-      n=$((n + 1))
-      case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
-    done
+    case $moved in *" $t "*) case $taken in *" $t "*) ;; *) continue ;; esac ;; esac
+    ho_orch_moves "$t"
   done
-  rm -f "$mf"
   ho_orch_close_ended
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true

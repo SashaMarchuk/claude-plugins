@@ -336,7 +336,7 @@ EOF_PROMPTS
 # ho_flow_render <flow> <role> [--step <id>] [--set NAME VALUE]... [--file NAME PATH]...
 # ho_flow_run_rules: the machine's own rules for every worker and validator (home#401, finding 11):
 # the file run-rules.md in the user folder of the harness, written by the person who runs it. In
-# the Codex run the operator knew "never touch Docker on this Mac" and a worker used Docker: only
+# an evaluation run the operator knew "never touch Docker on this Mac" and a worker used Docker: only
 # the repository's rules and the ticket reached it. Never read from the project, the run folder or
 # a ticket. Prints the section for the prompt, or nothing without the file. A file that is there
 # and cannot be used (a link, not plain UTF-8 text, over 16 KB) fails the render: work never

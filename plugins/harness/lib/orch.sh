@@ -1327,7 +1327,9 @@ ho_orch_merge_alive() {
     return
   fi
   read -r p st < "$pf"
-  ho_pid_ok "$p" && [ -n "$st" ] && [ "$(ho_proc_start "$p")" = "$st" ]
+  ho_pid_ok "$p" && [ -n "$st" ] && [ "$(ho_proc_start "$p")" = "$st" ] || return 1
+  # A process that ended and is not reaped yet (a container whose PID 1 reaps nothing) has ended.
+  case $(ps -o stat= -p "$p" 2>/dev/null) in *Z* | '') return 1 ;; esac
 }
 
 # ho_orch_merge_job <ticket>: the job. In this process: a TERM reaches ho_loop_locked's own trap,

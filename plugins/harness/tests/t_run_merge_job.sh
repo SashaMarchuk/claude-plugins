@@ -61,7 +61,14 @@ assert_eq "finding 23: the unconfirmed merge is undone" "$confirmed" "$(branch_a
 # A success code with no confirmed merge behind it blocks the ticket.
 "$h" run resume "$run" >/dev/null 2>&1 || true
 jq '.phase = "merge" | .merge_job = "1"' "$run/orch/$t2.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t2.json"
-rm -f "$run/orch/$t2/merge.pid"; echo 0 > "$run/orch/$t2/merge.rc"
+# Its process has ended and nobody reaped it (review of PR #253): that is an ended job.
+perl -e 'my $p = fork; exit 0 unless $p; $| = 1; print "$p\n"; sleep 40' > "$base/zombie" &
+i=0; while [ ! -s "$base/zombie" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+z=$(cat "$base/zombie")
+i=0; while ! ps -o stat= -p "$z" | grep -q Z && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+printf '%s %s\n' "$z" "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$z" | sed 's/^ *//; s/ *$//')" > "$run/orch/$t2/merge.pid"
+echo 0 > "$run/orch/$t2/merge.rc"
 out=$(tick)
+assert_eq "PR #253 review: a job that ended and was not reaped is not still merging" "" "$(printf '%s\n' "$out" | grep "merging $t2" || true)"
 assert_eq "PR #253 security review: a success with no confirmed merge is refused" 1 "$(ledger_n merge-job-unconfirmed)"
 assert_eq "PR #253 security review: the ticket does not ship" "" "$(printf '%s\n' "$out" | grep "merged $t2" || true)"

@@ -203,7 +203,7 @@ ho_ship_body() {
 # publishes anyway; it is cut at HO_SHIP_TEXT_MAX characters. Nothing when the step wrote none.
 HO_SHIP_TEXT_MAX=40000
 # The engine writes the "Closes" line itself, so a line of the worker that says only that (with the
-# ticket's own number) is dropped: the PR of the Codex run closed one ticket twice (home#401).
+# ticket's own number) is dropped: a PR of the evaluation run closed one ticket twice (home#401).
 ho_ship_no_closing_line() {
   [ "${HO_TICKETS_SOURCE:-local}" = github ] || { cat; return; }
   awk -v n="$S_TICKET" '{ x = tolower($0); gsub(/[[:space:]*.]/, "", x)

@@ -1,0 +1,53 @@
+# home#401 (finding 23 of the Codex run of 26.12): the merge and its gate run as a job of their own,
+# so a long gate holds no other lane. The gate here waits for a file, never for a time.
+export HO_ORCH_MERGE_INLINE=1
+RUN_STEPS='["execute"]'
+RUN_CONFIG_EDIT='.limits.workers = 2 | .autonomy = {profile: "custom", custom: {gates: {}, push: true, pr: "ready", pr_open: "after-validator", merge: "always", post_merge: true, deploy_production: false, remarks: "note", allow_zero_tests: false, corrective_rounds: 0}}'
+. "$HO_TESTS_DIR/run-setup.sh"
+jq --arg c "touch '$base/gate-on'; while [ ! -e '$base/go' ]; do sleep 0.1; done; rm -f '$base/gate-on'; test -f README.txt" '.gate.list.t.command = $c' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
+tip() { jq -r .tip "$run/integration.json"; }
+branch_at() { git -C "$proj" rev-parse "refs/heads/$(jq -r .branch "$run/integration.json")"; }
+# work <ticket> <file>: the ticket's execution step makes that file and passes; then its verdict.
+work() {
+  local w; w=$(rec "$1" .worktree)
+  printf 'hello\n' > "$w/$2"; git -C "$w" add "$2" && git -C "$w" commit -qm "add $2"
+  printf 'pass\ndone\n' > "$run/orch/$1/execute.result"
+  out=$(tick)
+  printf 'passed\nRisk: safe\n' | HO_SESSION_NAME=v$1 HO_SESSION_ID=$(sid_of "v$1") "$h" loop "$run" verdict "t$1" --sha "$(rec "$1" .sha)" >/dev/null
+}
+until_file() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
+
+work "$t" greeting.txt
+before=$(tip)
+t2=$(cd "$proj" && "$h" tickets add "Add a farewell" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+out=$(tick)
+assert_contains "finding 23: a gate that runs on leaves the tick" "$out" "merging $t t$t"
+until_file "$base/gate-on" && ok "finding 23: the gate runs" || bad "finding 23: the gate runs" "no gate"
+assert_eq "finding 23: the merge is not confirmed yet" "$before" "$(tip)"
+out="$out
+$(tick)"
+assert_contains "finding 23: another ticket starts while the gate runs" "$out" "launched $t2 execute"
+[ "$(branch_at)" != "$before" ] && ok "finding 23: the branch holds the unconfirmed merge meanwhile" || bad "finding 23: the branch holds the unconfirmed merge meanwhile" "it does not"
+assert_eq "finding 23: the new lane starts from the confirmed commit" "$before" "$(rec "$t2" .base_sha)"
+assert_eq "finding 23: one job for the merge, whatever the number of ticks" 1 "$(awk 'NF' "$run/orch/$t/merge.pid" | wc -l | tr -d ' ')"
+: > "$base/go"
+until_file "$run/orch/$t/merge.rc" || true
+assert_eq "finding 23: the wait ends when the job has ended" due "$("$h" run wait "$run" 60)"
+out=$(tick)
+assert_contains "finding 23: the next tick takes the result" "$out" "merged $t t$t"
+[ "$(tip)" != "$before" ] && ok "finding 23: the merge is confirmed" || bad "finding 23: the merge is confirmed" "the tip did not move"
+
+# A hard stop ends the job by its PID; the merge is undone.
+rm -f "$base/go" "$base/gate-on"
+work "$t2" farewell.txt
+confirmed=$(tip)
+out=$(tick)
+assert_contains "finding 23: the second lane merges in a job too" "$out" "merging $t2 t$t2"
+until_file "$base/gate-on" || true
+jp=$(cut -d' ' -f1 "$run/orch/$t2/merge.pid")
+"$h" run stop "$run" --type hard:now >/dev/null 2>&1 || true
+until_file "$run/orch/$t2/merge.rc" || true
+assert_eq "finding 23: a hard stop ends the merge job (exit 75)" 75 "$(cat "$run/orch/$t2/merge.rc" 2>/dev/null)"
+wait_pids_gone "$jp"
+assert_eq "finding 23: its process is gone" "" "$(ps -o pid= -p "$jp" 2>/dev/null)"
+assert_eq "finding 23: the unconfirmed merge is undone" "$confirmed" "$(branch_at)"

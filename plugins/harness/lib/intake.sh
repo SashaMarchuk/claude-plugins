@@ -959,6 +959,8 @@ ho_in_watch_skip() {
 # because its first round had merged).
 ho_in_merged() {
   local lj lanes=""
+  # A merge job that runs has passed the line: its lane can no longer take a change (home#401).
+  jq -e '.phase == "merge" and (.merge_job // "") != ""' "$HO_RUN_DIR/orch/$1.json" >/dev/null 2>&1 && return 0
   for lj in "$HO_RUN_DIR"/lanes/*.json; do
     [ -f "$lj" ] || continue
     [ "$(jq -r '.ticket // ""' "$lj" 2>/dev/null)" = "$1" ] || continue

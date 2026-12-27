@@ -41,3 +41,14 @@ assert_contains "#261: the validator gets the class names" "$(cat "$run/orch/$t/
 printf 'failed\nRisk: safe\n1. an odd input.\n   Class: other-case; unlikely\n' | HO_SESSION_NAME=$v HO_SESSION_ID=$(sid_of "$v") "$h" loop "$run" verdict "t$t" --sha "$(rec "$t" .sha)" >/dev/null
 out=$(tick)
 assert_contains "#261: a repeated class in a verdict asks too" "$out" "blocked $t asked for a limit for the class other-case"
+
+# A class first seen in a failure that may start no round (here: the budget is used up) counts too.
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1); out=$(tick)
+again hello5
+jq '.auto_rounds = 3' "$run/orch/$t.json" > "$base/r" && cp "$base/r" "$run/orch/$t.json"
+fail_verify 'fail: another one.\nClass: late-case; unlikely\n'
+assert_contains "setup: the limit blocks this failure" "$(rec "$t" .why)" "the limit of 3 automatic corrective rounds is reached"
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1); out=$(tick)
+again hello6
+fail_verify 'fail: another one.\nClass: late-case; unlikely\n'
+assert_contains "#261: a class first seen past the limit is remembered" "$out" "blocked $t asked for a limit for the class late-case"

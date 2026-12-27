@@ -679,6 +679,17 @@ ho_orch_auto_round() {
   ho_orch_block "$t" blocked "$why"
 }
 
+# ho_orch_unstable <ticket> <step or validator> <file>: one ledger line for each `Unstable test:`
+# line of a passed check (issue #246), so a test that fails now and then is named and never hidden
+# behind a pass. The name is cut to plain characters.
+ho_orch_unstable() {
+  local n
+  while IFS= read -r n; do
+    [ -z "$n" ] || ho_ledger_append unstable-test ticket "$1" check "$2" test "$n"
+  done < <(LC_ALL=C tr -d '\r' < "$3" 2>/dev/null | LC_ALL=C sed -nE 's/^[[:space:]]*([-*][[:space:]]+)?Unstable test: *(.*)$/\2/p' \
+    | LC_ALL=C sed 's/[^][A-Za-z0-9_.:/ -]//g; s/[[:space:]]*$//' | cut -c1-160 | sort -u | head -n 20)
+}
+
 # ho_orch_classes <file>: "<class> <likely|unlikely>" for each line of that form in a verdict or a
 # step result (prompts/validator.md, the verify steps), nothing else of the text.
 ho_orch_classes() {
@@ -1198,6 +1209,7 @@ ho_orch_step_result() {
         fi
       fi
       [ "$first" = questions ] && ho_orch_set "$t" '.questions = true'
+      ho_orch_unstable "$t" "$s" "$res"
       # H-028, D2: the step's real result is the worktree's commit after the step.
       local sres
       sres="commit:$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD)"
@@ -1313,6 +1325,10 @@ ho_orch_validate() {
   if [ -f "$vf" ] && [ ! -L "$vf" ]; then
     first=$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)
     ho_orch_close "$base"
+    case $first in passed | "passed with remarks")
+      jq -r '.text' "$vf" > "$d/passed.txt" 2>/dev/null && ho_orch_unstable "$t" validator "$d/passed.txt"
+      rm -f "$d/passed.txt" ;;
+    esac
     case $first in
       passed) ho_orch_set "$t" '.phase = "merge"'; echo "verdict $t passed" ;;
       "passed with remarks")
@@ -2560,6 +2576,9 @@ ho_orch_status() {
   # D65: readiness checks that ran without the tool limit (a ledger fact, never a ticket comment).
   ho_ledger_events | jq -rs '[.[] | select(.kind == "readiness-no-tool-limit")] | select(length > 0)
     | "checks: \(length) readiness check(s) ran without the tool limit (runtime \(.[-1].runtime // "?") has no no-tools mode)"'
+  # Issue #246: tests that failed once and then passed alone and in a second full run.
+  ho_ledger_events | jq -rs '[.[] | select(.kind == "unstable-test")] | group_by(.test)[]
+    | "unstable test: \(.[0].test) (\(length) time(s), ticket \([.[].ticket | tostring] | unique | join(", ")))"'
   echo "owner actions:"
   # An owner action with a later "owner-action-resolved" line of the same title no longer holds
   # and is not listed; a newer owner action of that title is listed again.

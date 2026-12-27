@@ -33,9 +33,7 @@ ho_stop_own_text() { printf '%s' "$1" | tr '\r\n' '  '; }
 # ho_stop_sessions: the names of this run's sessions that are not closed, one per line.
 ho_stop_sessions() {
   local f
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] || continue
-    jq -e --arg run "$HO_RUN_ID" 'type == "object" and .run == $run and (.status // "") != "closed"' "$f" >/dev/null 2>&1 || continue
+  ho_sess_open | while IFS= read -r f; do
     # The session that runs the stop is never closed by its own stop (as at the end of a run).
     [ "$(basename "$f" .json)" != "${HO_SESSION_NAME-}" ] || continue
     basename "$f" .json

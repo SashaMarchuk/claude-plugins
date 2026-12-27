@@ -119,9 +119,11 @@ ho_life_close() {
 # record of another run is never touched.
 ho_life_sweep() {
   local which=$1 f name role
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  local open
+  open=$(ho_sess_open)
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
-    [ "$(jq -r 'if type == "object" then (.run // "") else "" end' "$f" 2>/dev/null)" = "$HO_RUN_ID" ] || continue
+    # Read again: an earlier close of this pass may have closed it too.
     [ "$(jq -r '.status // ""' "$f" 2>/dev/null)" != closed ] || continue
     name=$(jq -r '.name // ""' "$f" 2>/dev/null)
     role=$(jq -r '.role // ""' "$f" 2>/dev/null)
@@ -137,17 +139,18 @@ ho_life_sweep() {
       ho_life_say "self $name: this session ends itself"
       continue
     fi
-    ho_life_close "$name"
-  done
+    ho_life_close "$name" < /dev/null
+  done <<EOF_OPEN
+$open
+EOF_OPEN
 }
 
 # ho_life_live_others: names of this run's sessions other than the orchestrator and the watcher
 # that may still run (working, starting or unknown).
 ho_life_live_others() {
   local f
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  ho_sess_open | while IFS= read -r f; do
     [ -f "$f" ] || continue
-    [ "$(jq -r 'if type == "object" then (.run // "") else "" end' "$f" 2>/dev/null)" = "$HO_RUN_ID" ] || continue
     case $(jq -r '.role // ""' "$f" 2>/dev/null) in orchestrator | watcher) continue ;; esac
     case $(ho_live_verdict "$f") in dead | closed) ;; *) basename "$f" .json ;; esac
   done

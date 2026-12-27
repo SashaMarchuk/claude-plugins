@@ -117,12 +117,8 @@ ho_watch_outage_check() {
 # ho_watch_orch: the newest orchestrator record of the run (ho_session_newest_of: a restart in the
 # same second as its predecessor has the same .created; the open record wins the tie).
 ho_watch_orch() {
-  local f best
-  best=$(for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] || continue
-    jq -e 'type == "object" and .role == "orchestrator"' "$f" >/dev/null 2>&1 || continue
-    printf '%s\n' "$f"
-  done | ho_session_newest_of)
+  local best
+  best=$(ho_sess_q 'select(type == "object" and .role == "orchestrator") | input_filename' | ho_session_newest_of)
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
@@ -407,15 +403,19 @@ ho_watch_limit_looks() {
   [ $((now - $(jq -r '.last_limit_look // 0' <<<"$s"))) -ge "$every" ] || return 0
   ho_watch_save "$(jq -c --argjson now "$now" '.last_limit_look = $now' <<<"$s")"
   ho_limits_end_due
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  local list
+  list=$(ho_sess_open)
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
     # A headless session whose turn ended at the limit is looked at too: its continue
     # instruction after the reset is its next turn (lib/deliver.sh), so recovery spends no attempt.
     # A headless orchestrator comes back the one restart way instead (after "limit").
     [ "$(jq -r 'if type == "object" then (if .status == "running" or (.status == "dead" and .headless == true and .role != "orchestrator") then "yes" else "" end) else "" end' "$f" 2>/dev/null)" = yes ] || continue
-    ho_watch_h limits "$HO_RUN_DIR" look "$(basename "$f" .json)" 2>/dev/null \
+    ho_watch_h limits "$HO_RUN_DIR" look "$(basename "$f" .json)" 2>/dev/null < /dev/null \
       | sed -n -E "s/^(wait|continued|not-continued|stopped)/limits $(basename "$f" .json) &/p" || true
-  done
+  done <<EOF_OPEN
+$list
+EOF_OPEN
 }
 
 # watch <run> cycle: one pass: the outage check when due, the back steps, a dead orchestrator.
@@ -425,11 +425,12 @@ ho_watch_limit_looks() {
 ho_watch_permission_check() {
   local f n st since wait lim s key
   lim=$(ho_cfg_int '.liveness.permission_alert_minutes' 3 2>/dev/null) || lim=3
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  local list
+  list=$(ho_sess_open)
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
-    [ "$(jq -r '.status // ""' "$f" 2>/dev/null)" != closed ] || continue
     n=$(basename "$f" .json)
-    st=$(ho_watch_h session "$HO_RUN_DIR" status "$n" 2>/dev/null) || continue
+    st=$(ho_watch_h session "$HO_RUN_DIR" status "$n" 2>/dev/null < /dev/null) || continue
     since=$(printf '%s' "$st" | jq -r '.hooks.permission_since // empty' 2>/dev/null) || since=""
     wait=$(printf '%s' "$st" | jq -r '.hooks.permission_wait_seconds // empty' 2>/dev/null) || wait=""
     [ -n "$since" ] && [ -n "$wait" ] && [ "$wait" -ge $((lim * 60)) ] 2>/dev/null || continue
@@ -440,8 +441,10 @@ ho_watch_permission_check() {
     ho_ledger_append owner-action title "session $n waits on a permission prompt" \
       why "the session asked for a permission $((wait / 60)) min ago and nothing answered it" \
       command "open the session's terminal and answer the prompt" verify "the session works again"
-    ho_nt_event blocked - "session $n waits on a permission prompt for $((wait / 60)) min; open its terminal and answer it" >/dev/null 2>&1 || true
-  done
+    ho_nt_event blocked - "session $n waits on a permission prompt for $((wait / 60)) min; open its terminal and answer it" >/dev/null 2>&1 < /dev/null || true
+  done <<EOF_OPEN
+$list
+EOF_OPEN
 }
 
 ho_watch_cycle() {

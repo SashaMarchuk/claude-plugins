@@ -9,7 +9,8 @@ sends() { calls | grep -cE 'send-text|tmux key' || true; }
 launch w1 >/dev/null
 p1=$(rec w1 .pid)
 sid1=$(rec w1 .session_id)
-tr=$(st w1 | jq -r .transcript)
+# The fake writes its transcript a moment after the launch returns.
+i=0; while tr=$(st w1 | jq -r .transcript); [ "$tr" = null ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 assert_contains "H-090: the transcript is found by the recorded session ID" "$tr" "/$sid1.jsonl"
 assert_eq "H-090: the transcript root comes from the runtime data (default folder under HOME)" "$HOME/.claude" "$(rec w1 .transcript_root)"
 touch -t "$(date -v-3H '+%Y%m%d%H%M' 2>/dev/null || date -d '-3 hours' '+%Y%m%d%H%M')" "$tr"
@@ -99,7 +100,7 @@ assert_eq "H-090: with no readable process table a live session reads as unknown
 assert_eq "H-090: the unknown check does not change the record" running "$(rec w1 .status)"
 
 # ---- status of every session: one JSON line each ----
-assert_eq "H-090: status without a name lists every session" 5 "$(st | wc -l | tr -d ' ')"
+assert_eq "H-090: status --all lists every session" 5 "$(st --all | wc -l | tr -d ' ')"
 
 # ---- a launch that gave up while its session came up anyway is not dead ----
 sid6=11111111-2222-4333-8444-777777777777

@@ -137,7 +137,8 @@ r_main=$run; run=$r
 rc=0; launch w-unknown > /dev/null 2>&1 || rc=$?
 run=$r_main
 assert_eq "H-111: with a limit unknown a worker still starts" 0 "$rc"
-args=$(grep -F -- "--session-id	$(rec w-unknown .session_id "$r")" "$HO_FAKE_CLAUDE_LOG" | head -n 1)
+# The fake logs its arguments a moment after the launch returns.
+i=0; while args=$(grep -F -- "--session-id	$(rec w-unknown .session_id "$r")" "$HO_FAKE_CLAUDE_LOG" 2>/dev/null | head -n 1 || true); [ -z "$args" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 assert_contains "D28: the session starts with the status line settings file" "$args" "--settings	$r/status-line-settings.json"
 assert_contains "D28: the status line command is the harness record command" "$(jq -r .statusLine.command "$r/status-line-settings.json")" "limits record"
 assert_eq "home#231: a harness session shows no suggested prompt (iTerm2 reads it as typed text)" false "$(jq -r .promptSuggestionEnabled "$r/status-line-settings.json")"

@@ -6,6 +6,16 @@
 export CODEX_HOME="$base/codex-home" HO_FAKE_CODEX_LOG="$base/codex.log" HO_FAKE_CODEX_HOLD_MAX=600
 mkdir -p "$CODEX_HOME"
 printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "terminal": {"enter_delay_seconds": 0}}\n' > "$user/config.json"
+# The fake runtime logs its arguments a moment after the launch returns: wait for that line.
+ui_n() { grep -c -- '--no-alt-screen' "$HO_FAKE_CODEX_LOG" 2>/dev/null || true; }
+eval "ho_t_$(declare -f launch)"
+launch() {
+  local n rc=0 i=0
+  n=$(ui_n)
+  ho_t_launch "$@" || rc=$?
+  while [ "$rc" -eq 0 ] && [ "$(ui_n)" = "$n" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  return "$rc"
+}
 lastui() { grep -- '--no-alt-screen' "$HO_FAKE_CODEX_LOG" | tail -n 1; }
 effort_of() { jq -r --arg r "$1" '.roles[$r].codex.effort' "$HO_PLUGIN_ROOT/models.json"; }
 

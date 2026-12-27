@@ -1563,13 +1563,9 @@ ho_deliver_turn() {
 # the rest the latest .created wins, and on a tie (one second) an open record beats a closed one.
 ho_deliver_newest_turn() {
   local f
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    jq -c --arg sid "$1" --arg f "$f" 'select(type == "object" and .session_id == $sid)
-      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
-  done | jq -rs '(map(.name)) as $names
-    | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
-    | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
+  ho_sess_q 'select(type == "object" and .session_id == $sid) | input_filename' --arg sid "$1" | while IFS= read -r f; do
+    [ -L "$f" ] || printf '%s\n' "$f"
+  done | ho_session_newest_of
 }
 
 # ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's

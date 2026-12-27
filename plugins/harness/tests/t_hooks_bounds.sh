@@ -4,6 +4,9 @@
 # - The reader ignores a hook line timed in the future, so a forged far-future time cannot
 #   hold the quiet flag off for ever.
 # - The reader judges a session by the hook events it was launched with, not by today's config.
+# This file writes the hook log itself: the fake session's own Stop line, which comes a moment
+# after its launch, would end the open calls it writes.
+export HO_FAKE_CLAUDE_STOP_HOOK=0
 # shellcheck source=sessions-setup.sh
 . "$HO_TESTS_DIR/sessions-setup.sh"
 script="$HO_PLUGIN_ROOT/hooks/liveness-hook.sh"

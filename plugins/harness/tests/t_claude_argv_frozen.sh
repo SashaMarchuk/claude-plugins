@@ -36,4 +36,6 @@ assert_eq "home#186 D1: the Claude Code profile names no effort or hook trust ar
 jq '.models.roles.strong["claude-code"] = {"model": "opus", "effort": "NOT A WORD"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 rc=0; launch ce1 --model strong >/dev/null 2>&1 || rc=$?
 assert_eq "home#186 D1: a Claude Code launch ignores the role's effort (exit 0)" 0 "$rc"
+# The launch returns before the fake has written its line: wait for the line, up to 30 s.
+i=0; while [ "$i" -lt 300 ] && ! grep -qF -- "--session-id	$(rec ce1 .session_id)" "$HO_FAKE_CLAUDE_LOG" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 assert_contains "home#186 D1: the Claude Code launch uses the role's model" "$(grep -F -- "--session-id	$(rec ce1 .session_id)" "$HO_FAKE_CLAUDE_LOG" | head -n 1)" "--model	opus"

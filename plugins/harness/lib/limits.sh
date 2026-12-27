@@ -158,9 +158,7 @@ ho_limits_file_profiles() {
   local name f
   {
     ho_cfg '.runtime.main' '' 2>/dev/null || true
-    for f in "${HO_RUN_DIR:-/nonexistent}"/sessions/*.json; do
-      [ -f "$f" ] && jq -r 'if type == "object" then (.runtime // empty) else empty end' "$f" 2>/dev/null
-    done
+    ho_sess_q 'if type == "object" then (.runtime // empty) else empty end'
   } | sort -u | while IFS= read -r name; do
     case $name in '' | *[!a-z0-9-]*) continue ;; esac
     f=$(ho_rt_file "$name" 2>/dev/null) || continue
@@ -177,12 +175,9 @@ ho_limits_file_dirs() {
   rt=$(basename "$p" .json)
   var=$(jq -r 'if (.transcript.root_env // "") == (.config_dir.env // "-") then .config_dir.env else "" end' "$p" 2>/dev/null) || var=""
   {
-    for f in "${HO_RUN_DIR:-/nonexistent}"/sessions/*.json; do
-      [ -f "$f" ] || continue
-      jq -r --arg rt "$rt" --arg a "$a" --arg var "$var" --arg env "$(jq -r '.config_dir.env // ""' "$p")" '
-        select(type == "object" and .runtime == $rt and ((.account // "default") == $a))
-        | (if $var != "" then (.transcript_root // empty) else empty end), (.account_env[$env]? // empty) | strings' "$f" 2>/dev/null
-    done
+    ho_sess_q 'select(type == "object" and .runtime == $rt and ((.account // "default") == $a))
+        | (if $var != "" then (.transcript_root // empty) else empty end), (.account_env[$env]? // empty) | strings' \
+      --arg rt "$rt" --arg a "$a" --arg var "$var" --arg env "$(jq -r '.config_dir.env // ""' "$p")"
     [ "$a" != default ] || ho_rt_config_dir "$p" "" 2>/dev/null
   } | while IFS= read -r f; do case $f in /*) [ -d "$f" ] && printf '%s\n' "${f%/}" ;; esac; done | sort -u
 }

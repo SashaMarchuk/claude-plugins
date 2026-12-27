@@ -142,6 +142,8 @@ assert_eq "C2: the watch script runs in a process group of its own" "$wpid" "$(p
 assert_eq "C2: not in the process group of the shell that started the run" yes \
   "$([ "$(ps -o pgid= -p "$wpid" | tr -d ' ')" != "$(ps -o pgid= -p $$ | tr -d ' ')" ] && echo yes || echo no)"
 if [ "$(uname -s)" = Darwin ]; then
+  # The fake writes its line a little after the start returns (#182): wait for it, as below.
+  i=0; while ! grep -q -- " -i -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
   assert_eq "H-138, D42j: the attended controlling session gets one wake assertion bound to its exact process" 1 \
     "$(grep -c -- " -i -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" || true)"
   i=0; while ! grep -q -- " -i -w $(cut -d' ' -f1 "$run/watch/watch.pid" 2>/dev/null)\$" "$HO_FAKE_CAFFEINATE_LOG" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done

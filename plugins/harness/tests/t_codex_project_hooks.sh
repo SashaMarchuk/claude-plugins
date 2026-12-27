@@ -14,9 +14,19 @@ mkdir -p "$CODEX_HOME"
 printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "terminal": {"enter_delay_seconds": 0}}\n' > "$user/config.json"
 ledger="$run/ledger.jsonl"
 digest() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
-# argv_of <name>: the launch line of that session in the fake codex log.
-argv_of() { grep -F -- "$(rec "$1" .session_id)" "$base/codex.log" | grep -- '--no-alt-screen' | tail -n 1; }
-bypass() { case $(argv_of "$1") in *--dangerously-bypass-hook-trust*) echo yes ;; *) echo no ;; esac; }
+# argv_of <name>: the launch line of that session in the fake codex log. The launch may return before
+# the fake has written it: wait for the line, up to 30 s. With no line the answer is "no-launch-line",
+# never "no": an empty log once read as a session without the bypass.
+argv_of() {
+  local l="" i=0
+  while [ "$i" -lt 300 ]; do
+    l=$(grep -F -- "$(rec "$1" .session_id)" "$base/codex.log" 2>/dev/null | grep -- '--no-alt-screen' | tail -n 1)
+    [ -z "$l" ] || break
+    sleep 0.1; i=$((i + 1))
+  done
+  printf '%s\n' "$l"
+}
+bypass() { case $(argv_of "$1") in *--dangerously-bypass-hook-trust*) echo yes ;; '') echo no-launch-line ;; *) echo no ;; esac; }
 held() { jq -s '[.[] | select(.kind == "hook-trust-held")] | length' "$ledger"; }
 owner_actions() { jq -s '[.[] | select(.kind == "owner-action" and .title == "project hooks need your review")] | length' "$ledger"; }
 old_approve() { jq --argjson d "$1" '.session.project_hooks_approved = $d' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"; }

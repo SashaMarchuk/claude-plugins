@@ -172,8 +172,10 @@ ho_stop_hard() {
     dpids+=("$!")
     pending="$pending $n"
   done
-  # Poll every session until it is gone, parked, or the wait ends.
-  local seen rest st
+  # Poll every session until it is gone, parked, or the wait ends. After the wait each session is
+  # looked at once more: a poll takes seconds on a busy machine, and a session that parked right
+  # after its own check in the last poll was force-closed as not parked (#170).
+  local seen rest st last=0
   while [ -n "${pending// /}" ]; do
     rest=""
     for n in $pending; do
@@ -195,8 +197,8 @@ ho_stop_hard() {
     done
     pending=$rest
     [ -n "${pending// /}" ] || break
-    [ "$(date +%s)" -lt "$deadline" ] || break
-    sleep 0.5
+    [ "$last" -eq 0 ] || break
+    if [ "$(date +%s)" -ge "$deadline" ]; then last=1; else sleep 0.5; fi
   done
   escalated=$pending
   local bad=0

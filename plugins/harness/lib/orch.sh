@@ -702,7 +702,8 @@ ho_orch_corrective() {
 # limit wait holds, or in a flow with no execution step to go back to. Each of these blocks the
 # ticket as before.
 ho_orch_auto_round() {
-  local t=$1 from=$2 why=$3 fst=${4-} max n sha tree sst=0
+  local t=$1 from=$2 why=$3 fst=${4-} max n sha tree sst=0 again
+  again=$(ho_orch_class_seen "$t" "$fst" "$(ho_orch_get "$t" sha)")
   max=$(ho_au_profile 2>/dev/null | jq -r '.corrective_rounds // 0' 2>/dev/null) || max=0
   case $max in '' | *[!0-9]*) max=0 ;; esac
   if [ "$max" -gt 0 ]; then
@@ -719,7 +720,7 @@ ho_orch_auto_round() {
       why="$why; the limit of $max automatic corrective rounds is reached"
     elif [ -z "$tree" ] || [ "$tree" = "$(ho_orch_get "$t" round_tree)" ]; then
       why="$why; the last corrective round changed no file"
-    elif ho_orch_class_ask "$t" "$from" "$fst" "$sha"; then
+    elif [ -n "$again" ] && ho_orch_class_ask "$t" "$fst" "$sha" "$again"; then
       return 0
     else
       # What ho_orch_block and ho_orch_rearm do around a person's round.
@@ -750,42 +751,45 @@ ho_orch_classes() {
   LC_ALL=C tr -d '\r' < "$1" 2>/dev/null | LC_ALL=C sed -nE 's/^[[:space:]]*([-*][[:space:]]+)?Class: ([a-z0-9][a-z0-9-]{0,39}); (likely|unlikely)\.?[[:space:]]*$/\2 \3/p' | sort -u
 }
 
-# ho_orch_class_ask <ticket> <from> <failed step or ""> <commit>: the stop rule for unlikely cases
-# (issue #261). In an evaluation run two pieces of work used six rounds and two splits each on
-# one class of made-up input, with no real leak found. Each failure names its class and says how
-# likely the input is. When a failure names a class that an earlier failure of this ticket named
-# too, and calls it unlikely, a person is asked whether to set a limit, before another round starts:
-# 0 then (the ticket is blocked with that question, once per class). 1: the round starts as usual.
-# This never passes anything: the failure stays, and a likely case never asks. The question is
-# fixed text with the class name only (a-z 0-9 -); no word of the session goes to the tracker.
-ho_orch_class_ask() {
-  local t=$1 from=$2 fst=$3 sha=$4 d tmp c how again="" q
+# The stop rule for unlikely cases (issue #261). In an evaluation run two pieces of work used six
+# rounds and two splits each on one class of made-up input, with no real leak found. Each failure
+# names its class and says how likely the input is. When a failure names a class that an earlier
+# failure of this ticket named too, and calls it unlikely, a person is asked whether to set a limit
+# before another round starts. This never passes anything: the failure stays, and a likely case never
+# asks. The question is fixed text with the class name only (a-z 0-9 -); no word of the session goes
+# to the tracker.
+
+# ho_orch_class_seen <ticket> <failed step or ""> <commit>: keep the classes of this failure
+# (.classes), whether or not a round may start after it, and print the ones to ask about: unlikely
+# now, named by an earlier failure, and not asked about yet.
+ho_orch_class_seen() {
+  local t=$1 fst=$2 d tmp all
   d="$(ho_orch_dir)/$t"
   tmp="$d/failed.txt"
-  if [ -n "$fst" ]; then cat "$d/$fst.result"; else jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json"; fi > "$tmp" 2>/dev/null || return 1
-  while read -r c how; do
-    [ -n "$c" ] || continue
-    if [ "$how" = unlikely ] && jq -e --arg c "$c" '((.classes // []) | index($c)) != null and ((.classes_asked // []) | index($c)) == null' "$(ho_orch_rec "$t")" >/dev/null 2>&1; then
-      again="$again $c"
-    fi
-  done <<EOF_CLASSES
-$(ho_orch_classes "$tmp")
-EOF_CLASSES
-  ho_orch_set "$t" '.classes = ((.classes // []) + $c | unique)' --argjson c "$(ho_orch_classes "$tmp" | jq -R 'split(" ")[0]' | jq -sc unique)" || return 1
+  if [ -n "$fst" ]; then cat "$d/$fst.result"; else jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$3.json"; fi > "$tmp" 2>/dev/null || return 0
+  all=$(ho_orch_classes "$tmp" | jq -R 'split(" ") | {c: .[0], how: .[1]}' | jq -sc .)
   rm -f "$tmp"
-  [ -n "$again" ] || return 1
-  q="$d/questions.md"
+  jq -r --argjson a "$all" '(.classes // []) as $old | (.classes_asked // []) as $asked
+    | [$a[] | select(.how == "unlikely") | .c | select(. as $c | ($old | index($c)) != null and ($asked | index($c)) == null)] | unique | join(" ")' "$(ho_orch_rec "$t")" 2>/dev/null
+  ho_orch_set "$t" '.classes = ((.classes // []) + ($a | map(.c)) | unique)' --argjson a "$all"
+}
+
+# ho_orch_class_ask <ticket> <failed step or ""> <commit> <classes>: block the ticket with one
+# question for each class. 1 when the tracker did not take it: the round then starts as usual.
+ho_orch_class_ask() {
+  local t=$1 fst=$2 sha=$3 again=$4 c q
+  q="$(ho_orch_dir)/$t/questions.md"
   for c in $again; do
     printf '1. A second check of this ticket failed on an unlikely case of the same class: %s. Should there be a limit here? Say which cases of this class count as a failure and which do not, or answer "no limit". The full text of the check is in the run folder of run %s, orch/%s/%s.\n' \
       "$c" "$HO_RUN_ID" "$t" "${fst:-verdict}$([ -n "$fst" ] && echo .result || echo .md)"
   done > "$q"
-  ho_orch_h tickets ask "$t" "$q" >/dev/null 2>&1 || { ho_ledger_append orch-class-not-asked ticket "$t" classes "${again# }"; return 1; }
+  ho_orch_h tickets ask "$t" "$q" >/dev/null 2>&1 || { ho_ledger_append orch-class-not-asked ticket "$t" classes "$again"; return 1; }
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   ho_orch_set "$t" '.phase = "blocked" | .why = $w | .classes_asked = ((.classes_asked // []) + ($c | split(" ")) | unique)' \
-    --arg w "a second failure on an unlikely case of the class${again}: a person is asked for a limit" --arg c "${again# }" || return 1
-  ho_ledger_append orch-class-asked ticket "$t" classes "${again# }" sha "$sha" failed_step "${fst:-validator}"
-  ho_ledger_append orch-ticket-left ticket "$t" state blocked reason "asked for a limit for the class${again}"
-  echo "blocked $t asked for a limit for the class${again}"
+    --arg w "a second failure on an unlikely case of the class $again: a person is asked for a limit" --arg c "$again" || return 1
+  ho_ledger_append orch-class-asked ticket "$t" classes "$again" sha "$sha" failed_step "${fst:-validator}"
+  ho_ledger_append orch-ticket-left ticket "$t" state blocked reason "asked for a limit for the class $again"
+  echo "blocked $t asked for a limit for the class $again"
 }
 
 # ho_orch_class_text <ticket>: the class names of the ticket's earlier failures, for the next check.

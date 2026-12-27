@@ -665,6 +665,8 @@ ho_orch_auto_round() {
       why="$why; the limit of $max automatic corrective rounds is reached"
     elif [ -z "$tree" ] || [ "$tree" = "$(ho_orch_get "$t" round_tree)" ]; then
       why="$why; the last corrective round changed no file"
+    elif ho_orch_class_ask "$t" "$from" "$fst" "$sha"; then
+      return 0
     else
       # What ho_orch_block and ho_orch_rearm do around a person's round.
       ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
@@ -675,6 +677,57 @@ ho_orch_auto_round() {
     fi
   fi
   ho_orch_block "$t" blocked "$why"
+}
+
+# ho_orch_classes <file>: "<class> <likely|unlikely>" for each line of that form in a verdict or a
+# step result (prompts/validator.md, the verify steps), nothing else of the text.
+ho_orch_classes() {
+  LC_ALL=C tr -d '\r' < "$1" 2>/dev/null | LC_ALL=C sed -nE 's/^[[:space:]]*([-*][[:space:]]+)?Class: ([a-z0-9][a-z0-9-]{0,39}); (likely|unlikely)\.?[[:space:]]*$/\2 \3/p' | sort -u
+}
+
+# ho_orch_class_ask <ticket> <from> <failed step or ""> <commit>: the stop rule for unlikely cases
+# (claude-plugins#261). In the Codex run two pieces of work used six rounds and two splits each on
+# one class of made-up input, with no real leak found. Each failure names its class and says how
+# likely the input is. When a failure names a class that an earlier failure of this ticket named
+# too, and calls it unlikely, a person is asked whether to set a limit, before another round starts:
+# 0 then (the ticket is blocked with that question, once per class). 1: the round starts as usual.
+# This never passes anything: the failure stays, and a likely case never asks. The question is
+# fixed text with the class name only (a-z 0-9 -); no word of the session goes to the tracker.
+ho_orch_class_ask() {
+  local t=$1 from=$2 fst=$3 sha=$4 d tmp c how again="" q
+  d="$(ho_orch_dir)/$t"
+  tmp="$d/failed.txt"
+  if [ -n "$fst" ]; then cat "$d/$fst.result"; else jq -r '.text' "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$sha.json"; fi > "$tmp" 2>/dev/null || return 1
+  while read -r c how; do
+    [ -n "$c" ] || continue
+    if [ "$how" = unlikely ] && jq -e --arg c "$c" '((.classes // []) | index($c)) != null and ((.classes_asked // []) | index($c)) == null' "$(ho_orch_rec "$t")" >/dev/null 2>&1; then
+      again="$again $c"
+    fi
+  done <<EOF_CLASSES
+$(ho_orch_classes "$tmp")
+EOF_CLASSES
+  ho_orch_set "$t" '.classes = ((.classes // []) + $c | unique)' --argjson c "$(ho_orch_classes "$tmp" | jq -R 'split(" ")[0]' | jq -sc unique)" || return 1
+  rm -f "$tmp"
+  [ -n "$again" ] || return 1
+  q="$d/questions.md"
+  for c in $again; do
+    printf '1. A second check of this ticket failed on an unlikely case of the same class: %s. Should there be a limit here? Say which cases of this class count as a failure and which do not, or answer "no limit". The full text of the check is in the run folder of run %s, orch/%s/%s.\n' \
+      "$c" "$HO_RUN_ID" "$t" "${fst:-verdict}$([ -n "$fst" ] && echo .result || echo .md)"
+  done > "$q"
+  ho_orch_h tickets ask "$t" "$q" >/dev/null 2>&1 || { ho_ledger_append orch-class-not-asked ticket "$t" classes "${again# }"; return 1; }
+  ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
+  ho_orch_set "$t" '.phase = "blocked" | .why = $w | .classes_asked = ((.classes_asked // []) + ($c | split(" ")) | unique)' \
+    --arg w "a second failure on an unlikely case of the class${again}: a person is asked for a limit" --arg c "${again# }" || return 1
+  ho_ledger_append orch-class-asked ticket "$t" classes "${again# }" sha "$sha" failed_step "${fst:-validator}"
+  ho_ledger_append orch-ticket-left ticket "$t" state blocked reason "asked for a limit for the class${again}"
+  echo "blocked $t asked for a limit for the class${again}"
+}
+
+# ho_orch_class_text <ticket>: the class names of the ticket's earlier failures, for the next check.
+ho_orch_class_text() {
+  local cs
+  cs=$(jq -r '(.classes // []) | join(", ")' "$(ho_orch_rec "$1")" 2>/dev/null) || return 0
+  [ -z "$cs" ] || printf '\n## Classes of earlier failures\n\nEarlier checks of this ticket failed on these classes: %s. For a failure of the same kind, use the same name in its `Class:` line.\n' "$cs"
 }
 
 # ho_orch_block_tell <ticket> <blocked|review>: the tracker's side of a block.
@@ -989,6 +1042,7 @@ EOF
     printf 'Each finding shows the defect on one example. Fix the rule it breaks, not only that example: find every place where the same rule can fail (other inputs, and other code paths that this ticket adds or changes) and fix them all; code this ticket does not touch stays as it is: name it in your result instead. When the finding is a defect in code, add a test for the rule with an input other than the finding'"'"'s own. The next check uses inputs of its own; a fix of the example alone comes back as a new finding and costs a new round.\n\n' >> "$prompt"
     { printf '%stext\n' "$fence"; cat "$ff"; printf '\n%s\n' "$fence"; } >> "$prompt"
   fi
+  if [ "$s" = verify ]; then ho_orch_class_text "$t" >> "$prompt"; fi
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
@@ -1311,6 +1365,7 @@ ho_orch_validate() {
     --set WORKDIR "$(ho_orch_get "$t" worktree)" --set VERDICT_FILE "$d/verdict.md" \
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
+  ho_orch_class_text "$t" >> "$d/validator.prompt.md"
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?

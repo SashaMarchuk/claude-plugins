@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# harness run overrule: a person overrules a failed check of a ticket (claude-plugins#263).
+# harness run overrule: a person overrules a failed check of a ticket (issue #263).
 #
-# In the Codex run a verifier failed a ticket on a reading of a rule that the product owner had
+# In an evaluation run a verifier failed a ticket on a reading of a rule that the product owner had
 # settled. Its corrected report came after the engine had taken the first line, so a whole
 # corrective round ran for nothing. This verb takes the failure back, with a reason:
 #   - a failed step after the execution step (a review, verify, a UI check) counts as passed on
@@ -57,13 +57,14 @@ ho_overrule_locked() { # <ticket> <reason-file>
   [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$sha" ] && ho_orch_lane_clean "$wt" \
     || { ho_overrule_no "$t" "its lane is no longer clean at the judged commit ${sha:0:12}, so the corrective round has begun to change it"; return; }
   if [ "$phase" = step ]; then
-    base=$(ho_orch_get "$t" session)
-    if [ -n "$base" ]; then
-      s=$(ho_orch_session "$base")
-      if ho_ledger_events | jq -e --arg n "$s" 'select(.kind == "change-to-worker" and .session == $n)' >/dev/null 2>&1; then
-        ho_overrule_no "$t" "its worker $s was also given a change of the ticket"; return
-      fi
+    # Any worker of this round, by the ledger's order: a recovered one has another name, and the
+    # change it works on was recorded for the session before it.
+    if ho_ledger_events | jq -se --arg t "$t" '(map(.kind == "orch-corrective" and (.ticket | tostring) == $t) | rindex(true) // 0) as $r
+        | any(.[$r:][]; .kind == "change-to-worker" and (.ticket | tostring) == $t)' >/dev/null 2>&1; then
+      ho_overrule_no "$t" "a worker of this round was also given a change of the ticket"; return
     fi
+    base=$(ho_orch_get "$t" session)
+    [ -z "$base" ] || s=$(ho_orch_session "$base")
   fi
   # The tracker first: with it away nothing changes here. "tickets unblock" checks the write access.
   if [ "$phase" = blocked ]; then

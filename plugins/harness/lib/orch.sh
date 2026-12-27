@@ -1599,10 +1599,10 @@ ho_orch_probe_git() {
 # tip: no corrective round is counted. When the reconcile step passes, the failed step runs
 # again (.reconcile_resume); a failure then is a failure of the step and goes the usual way.
 # One such reconcile per pass (.prereconciled); the merge-time reconcile (.reconciled) stays.
-# claude-plugins#262: the same step brings a lane up to date when a step says that it failed only
+# issue #262: the same step brings a lane up to date when a step says that it failed only
 # because the base moved (`fail: base moved: ...`) and git proves that the lane does not hold the
-# integration tip, with or without a conflict. Before, that used up a corrective round (ticket 224
-# of the Codex run lost its last one). The line only selects this path: the failed step always
+# integration tip, with or without a conflict. Before, that used up a corrective round (one ticket of an evaluation
+# run lost its last one that way). The line only selects this path: the failed step always
 # runs again on the merged commit. It has its own limit, HO_ORCH_RECONCILES_MAX in a pass
 # (.base_updates), and each one needs a newer tip, because the lane then holds the last one.
 # It is an automatic recovery of a failed step, so it runs only when the profile allows

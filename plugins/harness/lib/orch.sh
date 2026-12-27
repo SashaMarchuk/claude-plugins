@@ -686,7 +686,7 @@ ho_orch_classes() {
 }
 
 # ho_orch_class_ask <ticket> <from> <failed step or ""> <commit>: the stop rule for unlikely cases
-# (claude-plugins#261). In the Codex run two pieces of work used six rounds and two splits each on
+# (issue #261). In an evaluation run two pieces of work used six rounds and two splits each on
 # one class of made-up input, with no real leak found. Each failure names its class and says how
 # likely the input is. When a failure names a class that an earlier failure of this ticket named
 # too, and calls it unlikely, a person is asked whether to set a limit, before another round starts:

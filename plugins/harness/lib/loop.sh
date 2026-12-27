@@ -362,10 +362,19 @@ ho_loop_recover() {
   return 0
 }
 
+# ho_loop_ij_guard <file> <snapshot>: 0 while the integration record is a plain file with the text it
+# had before the gate. Under the merge lock only the merge itself writes it, so any change came from
+# the gate's code (issue #260): the record is put back from the snapshot and 1 is returned.
+ho_loop_ij_guard() {
+  [ -L "$1" ] || [ ! -f "$1" ] || [ "$(cat "$1" 2>/dev/null)" != "$2" ] || return 0
+  printf '%s\n' "$2" | ho_atomic_write "$1" || true
+  return 1
+}
+
 # ---- merge <lane> ------------------------------------------------------------------------
 ho_loop_merge_locked() {
   local lane=$1 ij="$HO_RUN_DIR/integration.json" lj="$HO_RUN_DIR/lanes/$1.json"
-  local iwt branch old lwt lbranch lsha worker why vsnap gate mc stopped=0 rc=0 new gw log grc=0 gpid prof lticket
+  local iwt branch old lwt lbranch lsha worker why vsnap gate mc stopped=0 rc=0 new gw log grc=0 gpid prof lticket isnap touched=0
   # A stop refuses the merge, except for the lane of a ticket that a soft:ticket stop lets run to
   # its end (H-086, D25a); a lane with no ticket counts as new work.
   lticket=$(jq -r '.ticket // ""' "$lj" 2>/dev/null || true)
@@ -471,6 +480,7 @@ ho_loop_merge_locked() {
     git -C "$iwt" worktree prune >/dev/null 2>&1 || true
     ho_loop_undo 75 "$lane" "the merge was stopped by a signal before the gate started" "$new"; return
   fi
+  isnap=$(cat "$ij") || { ho_loop_undo "$HO_EXIT_UNCONFIRMED" "$lane" "integration.json cannot be read before the gate" "$new"; return; }
   ho_group_start /bin/bash -c 'cd "$1" && exec /bin/bash -c "$2"' ho-gate "$gw" "$gate" < /dev/null > "$log" 2>&1
   gpid=$HO_GROUP_PID
   while :; do
@@ -481,6 +491,7 @@ ho_loop_merge_locked() {
   done
   git -C "$iwt" worktree remove --force "$gw" >/dev/null 2>&1 || rm -rf "$gw"
   git -C "$iwt" worktree prune >/dev/null 2>&1 || true
+  ho_loop_ij_guard "$ij" "$isnap" || { touched=1; ho_loop_ledger merge-record-restored lane "$lane" file integration.json reason "it changed while the gate ran"; }
   [ "$ho_loop_sig" -eq 0 ] || { ho_loop_undo 75 "$lane" "the merge was stopped by a signal while the gate ran" "$new"; return; }
   if [ "$grc" -ne 0 ]; then
     ho_loop_undo "$HO_EXIT_GATE" "$lane" "the gate failed on the merged tree (exit $grc, log $log)" "$new"; return
@@ -489,6 +500,7 @@ ho_loop_merge_locked() {
   if [ "$(ho_loop_ref "$iwt" "refs/heads/$branch")" != "$new" ] || ! ho_loop_pristine "$iwt" >/dev/null; then
     ho_loop_refuse "$HO_EXIT_UNCONFIRMED" "$lane" "$branch moved or got dirty while the gate ran; the merge is not confirmed and the branch is left for a person"; return
   fi
+  [ "$touched" -eq 0 ] || { ho_loop_undo 65 "$lane" "integration.json changed while the gate ran; the record was put back" "$new"; return; }
   # H-055 again, under the merge lock after the gate: the verdict is the same one, still passed.
   if ! ho_loop_verdict_check "$lane" "$lsha" "$worker" || [ "$HO_LOOP_VSNAP" != "$vsnap" ]; then
     ho_loop_undo 65 "$lane" "the verdict for $lsha changed while the gate ran${HO_LOOP_VWHY:+ ($HO_LOOP_VWHY)}" "$new"; return
@@ -510,7 +522,7 @@ ho_loop_merge_locked() {
     for l in common files config run; do . "$HO_ROOT/lib/$l.sh"; done
     ho_run_open "$2"; shift 2; ho_ledger_append "$@"' ho-ledger "$HO_ROOT" "$HO_RUN_DIR" \
     merge-confirmed lane "$lane" sha "$lsha" branch "$branch" base "$old" tip "$new" || return 1
-  jq --arg tip "$new" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
+  printf '%s\n' "$isnap" | jq --arg tip "$new" '.tip = $tip' | ho_atomic_write "$ij" || return 1
   printf 'merged lane %s (%s) into %s at %s\n' "$lane" "$lsha" "$branch" "$new"
 }
 

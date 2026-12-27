@@ -1317,19 +1317,22 @@ ho_orch_merge_running() {
   done | head -n 1
 }
 
-# ho_orch_merge_alive <ticket>: 0 while the job's own process runs, or was started less than a
-# minute ago and has not written its PID yet.
+# ho_orch_merge_pids <ticket>: the live processes of the ticket's merge job, from the process list.
+# The gate runs code of the ticket, which can write any file of the run folder, so no file says
+# that the job has ended (security review of PR #253). A process that ended and is not reaped
+# shows no arguments, so it does not count.
+ho_orch_merge_pids() {
+  LC_ALL=C ps -axww -o pid= -o command= 2>/dev/null | HO_X=" run merge-job " HO_Y="/$HO_RUN_ID $1" awk '
+    index($0, ENVIRON["HO_X"]) && substr($0, length($0) - length(ENVIRON["HO_Y"]) + 1) == ENVIRON["HO_Y"] { print $1 }'
+}
+
+# ho_orch_merge_alive <ticket>: 0 while the job runs, or was started less than a minute ago and
+# has written neither its PID nor a code yet.
 ho_orch_merge_alive() {
-  local pf="$(ho_orch_dir)/$1/merge.pid" p st
-  if [ ! -s "$pf" ]; then
-    # A job that never wrote its PID and left a code has ended.
-    [ ! -s "$(ho_orch_dir)/$1/merge.rc" ] && [ $(( $(date +%s) - $(ho_orch_get "$1" merge_job) )) -lt 60 ]
-    return
-  fi
-  read -r p st < "$pf"
-  ho_pid_ok "$p" && [ -n "$st" ] && [ "$(ho_proc_start "$p")" = "$st" ] || return 1
-  # A process that ended and is not reaped yet (a container whose PID 1 reaps nothing) has ended.
-  case $(ps -o stat= -p "$p" 2>/dev/null) in *Z* | '') return 1 ;; esac
+  local d
+  [ -z "$(ho_orch_merge_pids "$1")" ] || return 0
+  d="$(ho_orch_dir)/$1"
+  [ ! -s "$d/merge.pid" ] && [ ! -s "$d/merge.rc" ] && [ $(( $(date +%s) - $(ho_orch_get "$1" merge_job) )) -lt 60 ]
 }
 
 # ho_orch_merge_job <ticket>: the job. In this process: a TERM reaches ho_loop_locked's own trap,
@@ -1350,9 +1353,11 @@ ho_orch_merge_job() {
 ho_orch_merge_stop() {
   local t p st
   t=$(ho_orch_merge_running)
-  [ -n "$t" ] && [ -s "$(ho_orch_dir)/$t/merge.pid" ] && [ ! -s "$(ho_orch_dir)/$t/merge.rc" ] || return 0
+  [ -n "$t" ] && [ -s "$(ho_orch_dir)/$t/merge.pid" ] || return 0
   read -r p st < "$(ho_orch_dir)/$t/merge.pid"
   ho_pid_ok "$p" && [ -n "$st" ] && [ "$(ho_proc_start "$p")" = "$st" ] || return 0
+  # The file alone names no process to stop: it must be one of the job's own.
+  ho_orch_merge_pids "$t" | grep -qx "$p" || return 0
   ho_signal TERM "$p" || return 0
   ho_ledger_append merge-job-stopped ticket "$t" pid "$p"
   printf 'merge of ticket %s stopped\n' "$t"

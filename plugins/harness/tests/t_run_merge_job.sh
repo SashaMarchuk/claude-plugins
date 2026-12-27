@@ -31,11 +31,16 @@ assert_contains "finding 23: another ticket starts while the gate runs" "$out" "
 assert_eq "finding 23: the new lane starts from the confirmed commit" "$before" "$(rec "$t2" .base_sha)"
 assert_eq "finding 23: one job for the merge, whatever the number of ticks" 1 "$(awk 'NF' "$run/orch/$t/merge.pid" | wc -l | tr -d ' ')"
 # The gate runs code of the ticket: a result file it writes itself is no result.
-echo 0 > "$run/orch/$t/merge.rc"
+# Nor are a PID file that names an ended process and a ledger line of its own.
+cp "$run/orch/$t/merge.pid" "$base/real.pid"
+sleep 0 & dead=$!; wait "$dead"
+cp "$run/ledger.jsonl" "$base/ledger.keep"
+echo 0 > "$run/orch/$t/merge.rc"; printf '%s x\n' "$dead" > "$run/orch/$t/merge.pid"
+jq -cn --arg l "t$t" --arg s "$(rec "$t" .sha)" '{kind: "merge-confirmed", lane: $l, sha: $s}' >> "$run/ledger.jsonl"
 out=$(tick)
 assert_contains "PR #253 security review: a result file written while the gate runs is not taken" "$out" "merging $t t$t"
 assert_eq "PR #253 security review: the ticket does not go on to ship" merge "$(rec "$t" .phase)"
-rm -f "$run/orch/$t/merge.rc"
+rm -f "$run/orch/$t/merge.rc"; cp "$base/real.pid" "$run/orch/$t/merge.pid"; cp "$base/ledger.keep" "$run/ledger.jsonl"
 : > "$base/go"
 until_file "$run/orch/$t/merge.rc" || true
 assert_eq "finding 23: the wait ends when the job has ended" due "$("$h" run wait "$run" 60)"

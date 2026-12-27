@@ -30,6 +30,12 @@ assert_contains "finding 23: another ticket starts while the gate runs" "$out" "
 [ "$(branch_at)" != "$before" ] && ok "finding 23: the branch holds the unconfirmed merge meanwhile" || bad "finding 23: the branch holds the unconfirmed merge meanwhile" "it does not"
 assert_eq "finding 23: the new lane starts from the confirmed commit" "$before" "$(rec "$t2" .base_sha)"
 assert_eq "finding 23: one job for the merge, whatever the number of ticks" 1 "$(awk 'NF' "$run/orch/$t/merge.pid" | wc -l | tr -d ' ')"
+# The gate runs code of the ticket: a result file it writes itself is no result.
+echo 0 > "$run/orch/$t/merge.rc"
+out=$(tick)
+assert_contains "PR #253 security review: a result file written while the gate runs is not taken" "$out" "merging $t t$t"
+assert_eq "PR #253 security review: the ticket does not go on to ship" merge "$(rec "$t" .phase)"
+rm -f "$run/orch/$t/merge.rc"
 : > "$base/go"
 until_file "$run/orch/$t/merge.rc" || true
 assert_eq "finding 23: the wait ends when the job has ended" due "$("$h" run wait "$run" 60)"
@@ -51,3 +57,11 @@ assert_eq "finding 23: a hard stop ends the merge job (exit 75)" 75 "$(cat "$run
 wait_pids_gone "$jp"
 assert_eq "finding 23: its process is gone" "" "$(ps -o pid= -p "$jp" 2>/dev/null)"
 assert_eq "finding 23: the unconfirmed merge is undone" "$confirmed" "$(branch_at)"
+
+# A success code with no confirmed merge behind it blocks the ticket.
+"$h" run resume "$run" >/dev/null 2>&1 || true
+jq '.phase = "merge" | .merge_job = "1"' "$run/orch/$t2.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t2.json"
+rm -f "$run/orch/$t2/merge.pid"; echo 0 > "$run/orch/$t2/merge.rc"
+out=$(tick)
+assert_eq "PR #253 security review: a success with no confirmed merge is refused" 1 "$(ledger_n merge-job-unconfirmed)"
+assert_eq "PR #253 security review: the ticket does not ship" "" "$(printf '%s\n' "$out" | grep "merged $t2" || true)"

@@ -1322,7 +1322,8 @@ ho_orch_merge_running() {
 ho_orch_merge_alive() {
   local pf="$(ho_orch_dir)/$1/merge.pid" p st
   if [ ! -s "$pf" ]; then
-    [ $(( $(date +%s) - $(ho_orch_get "$1" merge_job) )) -lt 60 ]
+    # A job that never wrote its PID and left a code has ended.
+    [ ! -s "$(ho_orch_dir)/$1/merge.rc" ] && [ $(( $(date +%s) - $(ho_orch_get "$1" merge_job) )) -lt 60 ]
     return
   fi
   read -r p st < "$pf"
@@ -1373,9 +1374,13 @@ ho_orch_merge_run() {
     ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" run merge-job "$HO_RUN_DIR" "$t" \
         >> "$HO_RUN_DIR/logs/merge.log" 2>&1 < /dev/null & )
   fi
-  while [ ! -s "$d/merge.rc" ] && [ "$i" -lt $((HO_ORCH_MERGE_INLINE * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+  # The code counts only when the job's own process has ended. The gate runs code of the ticket,
+  # which could write the file while the real gate still runs (security review of PR #253).
+  while ho_orch_merge_alive "$t"; do
+    [ "$i" -lt $((HO_ORCH_MERGE_INLINE * 10)) ] || { echo "merging $t $lane"; return 200; }
+    sleep 0.1; i=$((i + 1))
+  done
   if [ ! -s "$d/merge.rc" ]; then
-    if ho_orch_merge_alive "$t"; then echo "merging $t $lane"; return 200; fi
     # The code may have been written between the two looks.
     [ -s "$d/merge.rc" ] || {
       n=$(ho_orch_get "$t" merge_lost); n=$(( ${n:-0} + 1 ))
@@ -1389,6 +1394,12 @@ ho_orch_merge_run() {
   n=$(head -n 1 "$d/merge.rc" | tr -d ' \r')
   ho_orch_set "$t" 'del(.merge_job, .merge_lost)'
   case $n in '' | *[!0-9]*) n=70 ;; esac
+  # A 0 is a merge only when the ledger and the integration branch confirm this commit too.
+  if [ "$n" -eq 0 ] && ! ho_orch_merge_confirmed "$t" "$lane"; then
+    ho_ledger_append merge-job-unconfirmed ticket "$t" lane "$lane"
+    echo "the merge job reported success, but no confirmed merge of this commit exists" > "$d/merge.err"
+    n=1
+  fi
   return "$n"
 }
 
@@ -2302,7 +2313,7 @@ ho_orch_work_done() {
         elif [ -f "$(ho_orch_dir)/$t/$s.result" ] && [ ! -L "$(ho_orch_dir)/$t/$s.result" ]; then
           ho_orch_settling "$srec" "$(ho_orch_dir)/$t/$s.result" || return 0
         fi ;;
-      merge) [ -z "$(ho_orch_get "$t" merge_job)" ] || [ ! -s "$(ho_orch_dir)/$t/merge.rc" ] || return 0 ;;
+      merge) [ -z "$(ho_orch_get "$t" merge_job)" ] || ho_orch_merge_alive "$t" || return 0 ;;
       validate)
         [ -n "$(ho_orch_get "$t" validator)" ] || continue
         [ ! -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ] || return 0 ;;

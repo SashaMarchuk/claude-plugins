@@ -350,6 +350,11 @@ ho_tk_gh_show() {
     rm -f "$verr"; ho_tk_err "cannot read ticket #$id from $HO_TK_REPO (gh failed; the tracker may be down)"; return 69
   fi
   rm -f "$verr"
+  # An answer that is no ticket (empty, cut off) is an outage too, never a ticket with no text
+  # (home#401: it read as a ticket with no Depends on line).
+  if ! printf '%s' "$json" | jq -e 'type == "object" and (.labels | type) == "array" and (.comments | type) == "array"' >/dev/null 2>&1; then
+    ho_tk_err "cannot read ticket #$id from $HO_TK_REPO (the answer is no ticket)"; return 69
+  fi
   # Only the five state names reach the header line; any other label text stays out.
   state=$(printf '%s' "$json" | jq -r --arg p "$HO_TK_PREFIX:" --arg s "$HO_STATES" \
     '[.labels[].name | select(startswith($p)) | ltrimstr($p) | select(. as $x | $s | split(" ") | index($x))] | join(" ")')

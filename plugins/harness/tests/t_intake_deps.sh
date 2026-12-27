@@ -104,3 +104,39 @@ label alice "$t6" ready
 out=$(HO_FAKE_GH_FAIL_ISSUE=$blocker tick --max 1)
 assert_contains "F23: a dependency that cannot be read holds the ticket" "$out" "held $t6 ticket #$blocker cannot be read"
 assert_eq "F23: and the ticket stays ready, unclaimed" '["harness:ready"]' "$(labels "$t6")"
+
+# Finding 25 of the Codex run of 26.12 (home#401): one failed read of the ticket's own text let a
+# held ticket go to its pickup, which does not look at the Depends on line again, so it started
+# with its dependency still open. The text is read once more by the pickup, so only the first
+# read fails here (one failure, then the tracker answers).
+mkdir -p "$base/once"
+cat > "$base/once/gh" <<SHIM
+#!/usr/bin/env bash
+# The first read of the text of #$t6 fails (or prints nothing, with T_ONCE=empty); later calls pass.
+case " \$* " in *" issue view $t6 "*body*) hit=1 ;; *) hit="" ;; esac
+if [ -n "\$hit" ] && [ ! -e "$base/once/used" ]; then
+  : > "$base/once/used"
+  [ "\${T_ONCE:-}" = empty ] && exit 0
+  echo "simulated outage" >&2; exit 1
+fi
+exec "$HO_TESTS_DIR/fake-bin/gh" "\$@"
+SHIM
+chmod +x "$base/once/gh"
+out=$(tick --max 1)
+assert_eq "Codex run finding 25: the ticket has a hold record before the failed read" "$blocker " "$(held_rec "$t6")"
+for how in fail empty; do
+  rm -f "$base/once/used"
+  out=$(T_ONCE=$how PATH="$base/once:$PATH" tick --max 1 2>/dev/null)
+  assert_eq "Codex run finding 25: the read of the ticket's text did fail ($how)" yes "$([ -e "$base/once/used" ] && echo yes || echo no)"
+  assert_eq "Codex run finding 25: a held ticket whose text cannot be read is not started ($how)" "" "$(printf '%s\n' "$out" | grep "^start $t6" || true)"
+  assert_contains "Codex run finding 25: the tick reports the failed read ($how)" "$out" "error $t6"
+  assert_eq "Codex run finding 25: it stays ready, unclaimed ($how)" '["harness:ready"]' "$(labels "$t6")"
+  assert_eq "Codex run finding 25: its hold record stays ($how)" "$blocker " "$(held_rec "$t6")"
+done
+assert_contains "Codex run finding 25: the failed read is in the ledger" \
+  "$(jq -c --arg t "$t6" 'select(.kind == "pickup-error" and .ticket == $t)' "$run/ledger.jsonl")" '"step":"depends-on"'
+out=$(tick --max 1)
+assert_contains "Codex run finding 25: the next good read holds it as before" "$out" "held $t6 waits on #$blocker"
+as alice issue edit "$blocker" --repo fake/repo --add-label harness:done >/dev/null
+out=$(tick --max 1)
+assert_contains "Codex run finding 25: once the dependency is done it starts" "$out" "start $t6"

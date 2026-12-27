@@ -1492,6 +1492,7 @@ ho_in_held_file() { printf '%s/intake/held/%s\n' "$HO_RUN_DIR" "$1"; }
 ho_in_deps() {
   local txt
   txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  [ -n "$txt" ] || return 69 # an empty answer is a failed read, never "no dependency"
   printf '%s\n' "$txt" | LC_ALL=C awk '
     /^----- END TICKET DATA / || /^--- comment [0-9]+[ :]/ { exit }
     { l = tolower($0); sub(/\r$/, "", l) }
@@ -1510,17 +1511,19 @@ ho_in_state_of() {
 }
 
 # ho_in_held <id>: 0 when the ready ticket must not be picked up now (one output line: "held
-# <id> ..." or "blocked <id> ..."); 1 when it may be. A dependency that cannot be read holds the
-# ticket for this tick (fail closed).
+# <id> ...", "blocked <id> ..." or "error <id>"); 1 when it may be. A dependency that cannot be
+# read holds the ticket for this tick (fail closed), and so does the ticket's own text: its
+# pickup does not look at the Depends on line again, so one failed read let a held ticket start
+# (home#401). Its hold record stays as it was.
 ho_in_held() {
   local id=$1 deps rc=0 d st wait="" why="" hf old
   hf=$(ho_in_held_file "$id")
   deps=$(ho_in_deps "$id") || rc=$?
   case $rc in
     0) ;;
-    # A ticket that cannot be read is left to its pickup, which reads it again and records the
-    # failure (D37-INTAKE-9).
-    *) return 1 ;;
+    # Recorded and reported as a pickup that failed on an unreadable ticket (D37-INTAKE-9).
+    *) ho_ledger_append pickup-error ticket "$id" step depends-on
+       echo "error $id"; return 0 ;;
   esac
   [ -n "$deps" ] || { rm -f "$hf"; return 1; }
   # shellcheck disable=SC2086 # one id per word

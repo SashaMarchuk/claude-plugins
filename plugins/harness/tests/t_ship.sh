@@ -30,10 +30,15 @@ assert_eq "H-056: no PR without a test result for the pushed commit (65)" 65 "$(
 "$h" verify "$run" tests "$lane" --total 2 --passed 1 --failed 1 --skipped 0 >/dev/null || true
 assert_eq "H-056: no PR while the test check failed (65)" 65 "$(ship_rc pr "$lane")"
 "$h" verify "$run" tests "$lane" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
+mkdir -p "$run/orch/$t"
+printf 'pass\nTitle: Fix the login\nBody:\nWhat changed.\n\nCloses #%s\nCloses #99999\n' "$t" > "$run/orch/$t/ship.result"
 assert_eq "D10: after a passed verdict the PR opens" 0 "$(ship_rc pr "$lane")"
 pr=$(jq -r .pr "$run/ship/$lane.json")
 assert_eq "D10: the PR is a draft on the ticket branch into main" "true harness/$t-fix-the-login main" "$(prf "$pr" '"\(.isDraft) \(.headRefName) \(.baseRefName)"')"
 assert_contains "S8-07: the PR links its ticket and, on GitHub, closes it" "$(prf "$pr" .body)" "Closes #$t"
+assert_eq "operator 163 (home#401): the PR closes its ticket in one line, also when the ship step wrote that line" 1 "$(prf "$pr" .body | grep -c "^Closes #$t\$" || true)"
+assert_contains "operator 163: the rest of the step's text stays" "$(prf "$pr" .body)" "What changed."
+assert_contains "operator 163: a line about another ticket stays" "$(prf "$pr" .body)" "Closes #99999"
 assert_eq "F14: a PR that adds no media has no Media section" "" "$(prf "$pr" .body | grep -F '### Media' || true)"
 assert_eq "D10: a profile that never merges does not mark the PR ready" "" "$(grep '^pr	ready' "$HO_FAKE_GH_DIR/calls.log" || true)"
 

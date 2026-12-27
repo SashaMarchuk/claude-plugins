@@ -33,13 +33,22 @@ Flow `@FLOW_NAME@`:
 
 ## Method
 
-1. Read the diff of branch @BRANCH@ against @BASE@, in @WORKDIR@. Check every acceptance
+1. Read what the branch itself changed: `git diff @BASE@...@BRANCH@` (three dots: from their
+   common ancestor), in @WORKDIR@. Other tickets merge into @BASE@ while this one is worked on, so
+   a plain comparison of the two shows their work as if this branch had deleted it. That is never
+   a failure of this ticket: the engine merges the branch and runs the gate on the merged tree.
+   To judge how the change works with the newer @BASE@, test a merge of the two in a throwaway
+   worktree outside the lane, and remove it. Check every acceptance
    criterion against the code, not against status files, commit messages or the worker's notes.
 2. Run the repository's own gates yourself (tests, type checks, lint). Output you ran beats
    output you were told about.
 3. Look for silent failures, security problems (injection, secrets, access), work that no
    ticket asked for, and evidence that does not say what the worker claims. Name each one, and
    sort it as the verdict below says: a failure or an `Outside acceptance` note.
+   Ask of every number in the evidence whether it can be true, not only whether it repeats: the
+   same score for every candidate, a score at chance level, or a better system that gains nothing
+   points at a fault in the measurement. Such a result that an acceptance criterion rests on is
+   a gap under (a).
 4. Check that every step of the flow above that had to run did run and passed. A step that
    the worker checked for itself does not count as an independent check.
 5. Never ask a question and never wait for an answer. Never push, open a pull request or merge.

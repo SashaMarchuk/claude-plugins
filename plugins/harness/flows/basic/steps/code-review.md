@@ -1,4 +1,5 @@
-Review the full change for ticket @TICKET_ID@: the diff of @BRANCH@ against @BASE@.
+Review the full change for ticket @TICKET_ID@: the diff of @BRANCH@ against @BASE@
+(`git diff @BASE@...@BRANCH@`, from their common ancestor).
 
 1. Read every changed line. Look for bugs, missing error handling, silent failures,
    security problems (injection, secrets, access) and work the ticket did not ask for.

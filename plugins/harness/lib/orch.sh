@@ -413,12 +413,13 @@ ho_orch_session() {
   printf '%s\n' "$best"
 }
 
-ho_orch_text() { # <ticket> [--people]: the ticket text exactly as "tickets fence" prints it
+ho_orch_text() { # <ticket>: the ticket text exactly as "tickets fence" prints it
   ho_orch_h intake "$HO_RUN_DIR" text "$@" | sed '1{/^### Ticket /d;}'
 }
 
-# ho_orch_take_text <ticket> <file>: read the ticket for a move that starts work: its text goes to
-# the file. 0: go on. 1: the move waits or the ticket left the run (one output line).
+# ho_orch_take_text <ticket> <file> [people-file]: read the ticket for a move that starts work: its
+# text goes to the file, and the comments of people alone to the second one (that text is never
+# empty: with no comment it says so). 0: go on. 1: the move waits or the ticket left the run (one output line).
 # - A read that fails or gives no text is never work with an empty ticket: the move waits for the
 #   next tick (home#401: a failed read gave a step an empty prompt, and the ticket blocked). After
 #   HO_ORCH_TEXT_WAITS such ticks one owner action is written; the ticket keeps waiting.
@@ -428,8 +429,11 @@ ho_orch_text() { # <ticket> [--people]: the ticket text exactly as "tickets fenc
 #   question opened the ticket to any comment as an answer (home#401, findings 22 and 24).
 HO_ORCH_TEXT_WAITS=10
 ho_orch_take_text() {
-  local t=$1 f=$2 raw st n
+  local t=$1 f=$2 pf=${3-} raw people="" st n
   raw=$(ho_orch_h intake "$HO_RUN_DIR" text "$t" 2>/dev/null) || raw=""
+  if [ -n "$raw" ] && [ -n "$pf" ]; then
+    people=$(ho_orch_h intake "$HO_RUN_DIR" text "$t" --people 2>/dev/null) && [ -n "$people" ] || raw=""
+  fi
   if [ -z "$raw" ]; then
     n=$(ho_orch_get "$t" text_waits); n=$(( ${n:-0} + 1 ))
     ho_orch_set "$t" '.text_waits = ($n | tonumber)' --arg n "$n"
@@ -452,6 +456,7 @@ ho_orch_take_text() {
       echo "blocked $t the ticket was blocked on the tracker"
       return 1 ;;
   esac
+  [ -z "$pf" ] || printf '%s\n' "$people" | sed '1{/^### Ticket /d;}' > "$pf"
   printf '%s\n' "$raw" | sed '1{/^### Ticket /d;}' > "$f"
 }
 
@@ -1274,11 +1279,10 @@ ho_orch_validate() {
   runs=$(ho_orch_get "$t" validator_runs); runs=$(( ${runs:-0} + 1 ))
   name="v$t"
   [ "$runs" -eq 1 ] || name="v$t-$runs"
-  ho_orch_take_text "$t" "$d/ticket.txt" || return 0
   # home#216: the comments of people on the ticket, its scope decisions, go to the validator as
   # part of the acceptance; of the harness's own account only answers recorded with
   # `tickets answer`.
-  ho_orch_text "$t" --people > "$d/people.txt"
+  ho_orch_take_text "$t" "$d/ticket.txt" "$d/people.txt" || return 0
   rc=0
   ho_orch_h flow render "$(ho_orch_get "$t" flow)" validator \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \

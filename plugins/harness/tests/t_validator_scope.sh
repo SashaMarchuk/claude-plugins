@@ -100,3 +100,15 @@ for fl in basic gsd; do
       "measure that same quantity at the number and one unit past it"
   done
 done
+
+# ---- issues #288 and #294: a new limit is tried on ordinary valid input; criteria in conflict ----
+step_text() { "$h" flow render "$1" worker --step "$2" --set RUN_ID r --set TICKET_ID 41 --file TICKET_TEXT "$base/t41.txt" \
+  --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 | tr -s '\n ' ' '; }
+for s in "basic execute" "gsd execute" "gsd quick" "basic verify" "gsd verify"; do
+  vo=$(step_text ${s% *} ${s#* })
+  assert_contains "#288: the $s step runs a large valid input of each format against a new limit" "$vo" "adds a refusal, a limit or a filter, also run one realistic, large, valid input of each format it reads"
+  case $s in
+    *verify) assert_contains "#294: the $s step reports a check that runs only later as blocked" "$vo" "A check that can run only after this step (on the pull request, after the merge or the release) is reported as blocked" ;;
+    *) assert_contains "#294: the $s step asks a person about criteria in conflict" "$vo" "A criterion that contradicts an existing requirement, or another criterion, is a question for a person" ;;
+  esac
+done

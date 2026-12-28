@@ -457,7 +457,7 @@ ho_orch_short() {
 # entry is "<name> <exact version>: <purpose>", on one line; a value of another shape is left out.
 ho_orch_policy_freeze() {
   local risk list
-  risk=$(ho_cfg '.flow.low_risk | strings' ask 2>/dev/null) || risk=ask
+  risk=$(ho_cfg '.flow.low_risk' ask 2>/dev/null) || risk=ask
   list=$(ho_cfg '.flow.approved_packages | if type == "array" then tojson else null end' '[]' 2>/dev/null) || list='[]'
   list=$(jq -nc --arg r "$risk" --argjson l "$list" '{low_risk: (if $r == "decide" then "decide" else "ask" end),
     packages: [$l[] | strings | select(test("^[@A-Za-z0-9][A-Za-z0-9@._/+-]* [0-9][A-Za-z0-9.+_-]*: [^[:cntrl:]]{1,200}$"))]}

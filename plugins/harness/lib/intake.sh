@@ -1113,17 +1113,20 @@ EOF_REPOS
   # The harness's own comments posted during this watch are read too.
   jq -c --argjson n "$((total + extra))" '.seen = $n' "$wf" | ho_atomic_write "$wf"
 }
-# ho_in_unread_drop <id>: {"<comment number>": "<why>"} for the comments the watch has not read yet
+# ho_in_unread_drop <id> <snapshot file>: {"<comment number>": "<why>"} for the comments the watch has not read yet
 # and would not take into the work. A session reads the ticket again just before it records its
 # result (issue #252), so a comment can reach it before the watch has judged its author: the same
-# rules hold here, write access on every target the work touches included. Fails when the comments
-# cannot be read.
+# rules hold here, write access on every target the work touches included. The ticket as it was
+# judged is written to the snapshot file and shown from there: a second read could hold a comment
+# that nobody judged. Fails when the comments cannot be read.
 ho_in_unread_drop() {
   local id=$1 wf json own seen total k login body first mode repo why out='{}'
   wf=$(ho_in_watch_file "$id")
   ho_tk_settings || return 1
   { ho_tk_gh && [ -f "$wf" ]; } || { echo '{}'; return 0; }
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>/dev/null) || return 1
+  printf '%s' "$json" | jq -e '(.labels | type) == "array" and (.comments | type) == "array"' >/dev/null 2>&1 || return 1
+  printf '%s\n' "$json" > "$2" || return 1
   own=$(ho_tk_own_login)
   [ -n "$own" ] || return 1
   seen=$(jq -r '.seen // 0' "$wf" 2>/dev/null) || seen=0
@@ -1706,6 +1709,11 @@ ho_intake_main() {
       tid=$(ho_stop_ticket_arg "${1-}") || exit 64
       case ${2-} in '') ;; --people) people=1 ;; *) ho_in_usage; exit 64 ;; esac
       bf="$HO_RUN_DIR/intake/watch/$tid.body"
+      # The comments the watch has not judged yet pass the same rules (issue #252). This is read
+      # before the ledger: a comment the watch judges in between is then in one of the two.
+      local unread snap
+      snap=$(mktemp "${TMPDIR:-/tmp}/ho-ticket.XXXXXX") || exit 1
+      unread=$(ho_in_unread_drop "$tid" "$snap") || { rm -f "$snap"; ho_in_err "the newest comments of ticket $tid cannot be checked"; exit 69; }
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
       local drop
@@ -1714,15 +1722,13 @@ ho_intake_main() {
         | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
             elif .result == "new-ticket" then "it became ticket #\(.new)"
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
-      # The comments the watch has not judged yet pass the same rules (issue #252).
-      local unread
-      unread=$(ho_in_unread_drop "$tid") || { ho_in_err "the newest comments of ticket $tid cannot be checked"; exit 69; }
-      drop=$(jq -cn --argjson a "$unread" --argjson b "$drop" '$a + $b') || exit 1
+      drop=$(jq -cn --argjson a "$unread" --argjson b "$drop" '$a + $b') || { rm -f "$snap"; exit 1; }
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
       # Only the newest working brief: an older one may send work to a ticket closed since.
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
-      else HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_JSON_FILE=$snap HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_JSON_FILE=$snap HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi
+      rm -f "$snap" ;;
     context) ho_in_context || rc=$? ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

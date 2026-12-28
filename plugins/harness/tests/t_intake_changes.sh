@@ -90,6 +90,28 @@ for how in "" --people; do
   assert_eq "#252: an unread comment for a new ticket stays out${how:+ ($how)}" "" "$(printf '%s\n' "$x" | grep -F 'PDF export' || true)"
   assert_contains "#252: an unread note of a writer on every target is read${how:+ ($how)}" "$x" "The name stays short."
 done
+# A comment that arrives between the check and the output is not shown: one read serves both.
+mkdir -p "$base/race"
+cat > "$base/race/gh" <<'GH'
+#!/usr/bin/env bash
+# The real fake gh; after the first read of the ticket, maya comments.
+"$HO_RACE_GH" "$@"; rc=$?
+if [ "$1 $2" = "issue view" ] && [ ! -e "$HO_RACE_DONE" ]; then
+  : > "$HO_RACE_DONE"; echo "Late: the import is out of the work." > "$HO_RACE_DONE.body"
+  HO_FAKE_GH_USER=maya "$HO_RACE_GH" issue comment "$3" --repo fake/repo --body-file "$HO_RACE_DONE.body" >/dev/null
+fi
+exit "$rc"
+GH
+chmod +x "$base/race/gh"
+for how in "" --people; do
+  rm -f "$base/raced"
+  x=$(HO_RACE_GH=$(command -v gh) HO_RACE_DONE="$base/raced" PATH="$base/race:$PATH" "$h" intake "$run" text "$t3u" ${how:+"$how"})
+  assert_eq "#252: a comment after the check is not shown${how:+ ($how)}" "yes " "$([ -e "$base/raced" ] && echo yes) $(printf '%s\n' "$x" | grep -F 'out of the work' || true)"
+done
+# The person and the harness share one account: the worker's text holds the note.
+say harness-bot "$t3u" "harness:note
+The solo note."
+assert_contains "#252: the worker's text holds a note from the harness's own account" "$("$h" intake "$run" text "$t3u")" "The solo note."
 rm -rf "$HO_FAKE_GH_DIR/perms"
 setcfg 'del(.tickets.target_repos)'
 

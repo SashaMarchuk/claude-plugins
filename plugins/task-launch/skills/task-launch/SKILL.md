@@ -58,7 +58,7 @@ Read `~/.claude/task-launch/config.json` (JSON-parse only, never `eval`). Full s
 8. **Launch** per `defaults.launcher`:
    - `"iterm2"` (default) → run via Bash:
      `"<plugin-root>/scripts/launch_terminal.sh" "<folder>" "<prompt file>" "<coding_tool>"`
-     It opens ONE new session — a tab in the current iTerm2 window when one exists, otherwise a single fresh window (never an extra empty tab) — `cd`s to the folder, and starts `<coding_tool> "<prompt>"` interactively, auto-submitted.
+     It opens ONE new session — a tab in the iTerm2 window of the session that runs it (found by `$ITERM_SESSION_ID`; a fourth argument names another session by its ID or tty), otherwise a single fresh window (never an extra empty tab, never whatever window is in front) — `cd`s to the folder, and starts `<coding_tool> "<prompt>"` interactively, auto-submitted. Its last line says whether it opened a tab or a NEW window: pass that on to the user. When it says that the tabs could not be read, nothing was opened: run it once more, then tell the user.
    - custom → take `launcher.command`, substitute `{folder}`, `{prompt_file}`, `{tool}` with single-quoted absolute values, and run it via Bash. The command owns what it opens — another terminal app, a Codex session, anything — but it must open exactly ONE fresh session, in `{folder}`, seeded with the contents of `{prompt_file}`.
    Always a fresh session — never resume.
 9. **Report one line** — `launched <task name> in <folder>` — and stop. Do not follow the child session.
@@ -76,7 +76,7 @@ Same rules, N tasks — one terminal each, never two for one task.
 Interactively build `~/.claude/task-launch/config.json`:
 - **Task source:** default `clickup` via `clkup`; `assignee` defaults to the ClickUp id in `~/.claude/shared/identity.json`; `in_progress_statuses` defaults to `["in progress"]` (confirm — some spaces also use `ongoing`).
 - **Folder map:** collect a starter set of `<list name> → <absolute folder>`; it grows over time as the run flow offers to remember new folders.
-- **Launcher:** default `iterm2` — one new session per launch: a tab in the current window when one exists, else a single fresh window. Anything else → a custom one-line `launcher.command` with `{folder}` / `{prompt_file}` / `{tool}` placeholders (another terminal, an app, a Codex session — whatever can open one seeded session).
+- **Launcher:** default `iterm2` — one new session per launch: a tab in the window of the session that launches it, else a single fresh window. Anything else → a custom one-line `launcher.command` with `{folder}` / `{prompt_file}` / `{tool}` placeholders (another terminal, an app, a Codex session — whatever can open one seeded session).
 - **Coding tool:** default `claude` — any CLI that accepts the starter prompt as its first argument.
 - **Default launch mode:** one question — `all` (every in-progress task, one terminal each) or `one` (a single task per invocation). Store the answer as `defaults.launch_mode`.
 - **Other defaults:** `transcript_loader: find-call`, `calendar_lookback_working_days: 5`, `report: {require_approval: true, done_status: "Closed"}` — confirm `done_status`; status names vary per workspace.

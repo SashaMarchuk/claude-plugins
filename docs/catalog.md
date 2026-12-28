@@ -240,7 +240,7 @@ Open ONE fresh coding session for ONE in-progress task (default: Claude Code in 
 
 | Field | Value |
 |---|---|
-| Version | `0.2.1` |
+| Version | `0.2.2` |
 | Source | `./plugins/task-launch` |
 | Category | productivity |
 | Keywords | - |

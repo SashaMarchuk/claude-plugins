@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # harness run send-back: a person sends a pull request that waits back to work (issue #289).
 #
-# In the Codex run the person who does the merge review found a fault in a pull request that waited
+# In one run the person who does the merge review found a fault in a pull request that waited
 # for its merge. A review bot's finding there starts a corrective round (issue #276), but a person
 # had no such way, and the fault needed a new ticket. This verb starts the same round with the
 # person's finding: the execution step runs again with it, a fresh validator judges the new commit,

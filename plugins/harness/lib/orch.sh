@@ -2264,9 +2264,29 @@ ho_orch_ship_held() {
 }
 
 ho_orch_ship() {
-  local t=$1 lane rc=0 merge
+  local t=$1 lane rc=0 merge again pr sha
   lane=$(ho_orch_get "$t" lane)
-  if [ ! -f "$HO_RUN_DIR/ship/$lane.json" ] || [ -z "$(jq -r '.pushed // .branch // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ]; then
+  # Issue #243: a commit judged after the push goes to the same PR, and the ship record follows it.
+  # Only while the PR is open and its head is part of that commit: another person's commit on the
+  # branch, or a merge meanwhile, is for a person (git would refuse the push; this names the reason).
+  sha=$(ho_orch_get "$t" sha)
+  again=$(jq -r --arg s "$sha" 'select((.sha // "") != "" and $s != "" and .sha != $s) | "yes"' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || again=""
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || pr=""
+  if [ -n "$again" ] && [ -n "$pr" ]; then
+    local pst="" head=""
+    read -r pst head < <(gh pr view "$pr" --json state,headRefOid $(ho_ship_gh_repo) 2>/dev/null | jq -r '"\(.state // "") \(.headRefOid // "")"' 2>/dev/null) || true
+    if [ -z "$pst" ] || [ -z "$head" ]; then echo "wait $t pr-head"; return 0; fi
+    if [ "$pst" != OPEN ]; then
+      ho_orch_ship_held "$t" "$lane" \
+        || ho_orch_block "$t" review "PR #$pr is $(printf '%s' "$pst" | tr '[:upper:]' '[:lower:]') without the newer commit $sha; a person checks what of it is still needed"
+      return 0
+    fi
+    if ! git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
+      ho_orch_block "$t" review "the head of PR #$pr is $head, which the judged commit $sha does not hold; a person brings that commit into the lane or takes it off the branch"
+      return 0
+    fi
+  fi
+  if [ -n "$again" ] || [ ! -f "$HO_RUN_DIR/ship/$lane.json" ] || [ -z "$(jq -r '.pushed // .branch // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ]; then
     ho_orch_h ship "$HO_RUN_DIR" push "$lane" --ticket "$t" --title "$(ho_orch_get "$t" title)" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     case $rc in
       0) echo "pushed $t" ;;

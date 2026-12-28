@@ -202,12 +202,17 @@ ho_ship_body() {
 # Verification block. It is the text of the session that wrote the commits, which the push
 # publishes anyway; it is cut at HO_SHIP_TEXT_MAX characters. Nothing when the step wrote none.
 HO_SHIP_TEXT_MAX=40000
-# The engine writes the "Closes" line itself, so a line of the worker that says only that (with the
-# ticket's own number) is dropped: a PR of the evaluation run closed one ticket twice (home#401).
+# The engine writes the "Closes" line itself, always, so the PR never depends on the worker's text
+# for it. A line of the worker that says only that (with the ticket's own number) is dropped: a PR
+# of the evaluation run closed one ticket twice (home#401). A short note in brackets after the
+# number goes with it ("Closes #172 (dependency audit).", issue #277), unless the note names
+# another ticket. A line that says more, or names another ticket, stays.
 ho_ship_no_closing_line() {
   [ "${HO_TICKETS_SOURCE:-local}" = github ] || { cat; return; }
-  awk -v n="$S_TICKET" '{ x = tolower($0); gsub(/[[:space:]*.]/, "", x)
-    if (x ~ /^(close[sd]?|fix(es|ed)?|resolve[sd]?):?#[0-9]+$/) { sub(/^.*#/, "", x); if (x == n) next }
+  awk -v n="$S_TICKET" '{ x = tolower($0); sub(/^[[:space:]]*-[[:space:]]/, "", x); gsub(/[[:space:]*.]/, "", x)
+    if (x ~ /^(close[sd]?|fix(es|ed)?|resolve[sd]?):?#[0-9]+(\([^()]*\))?$/) {
+      sub(/^[^#]*#/, "", x); note = x; sub(/^[0-9]+/, "", note); sub(/\(.*$/, "", x)
+      if (x == n && note !~ /#|:\/\/|gh-[0-9]/) next }
     print }'
 }
 ho_ship_worker_text() {

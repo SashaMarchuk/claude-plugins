@@ -351,7 +351,10 @@ ho_tk_gh_show() {
   # a network or gh failure never reads as a missing ticket (#88).
   local verr
   verr=$(mktemp "${TMPDIR:-/tmp}/ho-gh-err.XXXXXX") || return 1
-  if ! json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>"$verr"); then
+  # HO_TK_SHOW_JSON_FILE: show this answer of gh, whose comments the caller has judged (issue #252).
+  if [ -n "${HO_TK_SHOW_JSON_FILE:-}" ] && [ -s "$HO_TK_SHOW_JSON_FILE" ]; then
+    json=$(cat "$HO_TK_SHOW_JSON_FILE") || json=""
+  elif ! json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>"$verr"); then
     if grep -qiE 'Could not resolve to an issue|HTTP 404|Not Found' "$verr"; then
       rm -f "$verr"; ho_tk_err "no ticket #$id"; return 66
     fi

@@ -219,6 +219,7 @@
   },
   "_comment_refusal": "A turn that the provider's content filter ended (lib/orch.sh ho_orch_refusal): the rollout holds a task_complete event whose payload.error.codex_error_info is cyber_policy, seen in a real rollout of 2026-12-27. The keys mean the same as in limit_hit.",
   "refusal": {
+    "error_line": "ERROR: This content was flagged for possible cybersecurity risk",
     "line_marks": ["cyber_policy"],
     "code_path": ["payload", "error", "codex_error_info"],
     "codes": ["cyber_policy"],

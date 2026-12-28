@@ -1268,11 +1268,17 @@ ho_orch_step_result() {
         *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
            # end): it marks it, so it never starts an automatic corrective round (home#216).
            ho_orch_set "$t" '.fail_by_engine = true' || return 1
-           # A session with no terminal has ended: its refusal (issue #242) is named, its step fails.
-           ! ho_limits_session_hit "$(ho_orch_session "$base")" refusal >/dev/null \
-             || ho_ledger_append provider-refusal ticket "$t" step "$s" session "$(ho_orch_session "$base")" code "" digest ""
+           # A session with no terminal has ended: when the provider's content filter ended it (issue
+           # #242), that is the reason, not whatever error line came last.
+           local rhit rcode
+           if rhit=$(ho_limits_session_hit "$(ho_orch_session "$base")" refusal); then
+             rcode=$(jq -r '.refusal.codes | join(", ")' "$(ho_rt_file "$(jq -r '.runtime // ""' "$srec")")" 2>/dev/null) || rcode=""
+             ho_ledger_append provider-refusal ticket "$t" step "$s" session "$(ho_orch_session "$base")" code "$rcode" digest "${rhit%%	*}"
+             printf "fail: the provider's content filter ended step %s on runtime %s (%s, exit %s); a person decides whether it runs again\\n" "$s" "$(jq -r '.runtime // ""' "$srec")" "$rcode" "$sx" > "$res"
+           else
            printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
-             "$(tail -n 3 "${srec%.json}.out.err" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | awk -v h="${HOME:-/nonexistent}" '{ n = index($0, h); while (n > 0 && length(h) > 1) { $0 = substr($0, 1, n - 1) "~" substr($0, n + length(h)); n = index($0, h) } print }' | cut -c1-200 | sed 's/^./; error output: &/')" > "$res" ;;
+             "$(tail -n 3 "${srec%.json}.out.err" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | awk -v h="${HOME:-/nonexistent}" '{ n = index($0, h); while (n > 0 && length(h) > 1) { $0 = substr($0, 1, n - 1) "~" substr($0, n + length(h)); n = index($0, h) } print }' | cut -c1-200 | sed 's/^./; error output: &/')" > "$res"
+           fi ;;
       esac
     fi
   fi

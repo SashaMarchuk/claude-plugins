@@ -558,6 +558,22 @@ ho_limits_session_hit() {
       dg="err:$(printf '%s' "$line" | cksum | awk '{ print $1 }')"
     fi
   fi
+  # error_line (the refusal): a session with no terminal can have no transcript on record, and then
+  # only its error output names the event. The runtime's own line counts, at the start of a line,
+  # near the end, after the session ended with an error. The prompt and the work of a session can
+  # quote the same words, and the runtime can print other errors after it (issue #242).
+  if [ -z "$dg" ] && [ -f "$err" ] && [ ! -L "$err" ]; then
+    local own rc
+    own=$(jq -r '.error_line // "" | strings' <<<"$spec")
+    rc=$(head -n 1 "${rec%.json}.exit" 2>/dev/null | tr -d ' \r') || rc=""
+    if [ -n "$own" ] && { [ -e "${rec%.json}.ended" ] || [ -e "${rec%.json}.failed" ]; } && [ -n "$rc" ] && [ "$rc" != 0 ]; then
+      line=$(tail -n 40 "$err" 2>/dev/null | HO_OWN=$own LC_ALL=C awk 'index($0, ENVIRON["HO_OWN"]) == 1 { l = $0 } END { print l }') || line=""
+      if [ -n "$line" ]; then
+        msg=$line
+        dg="err:$(printf '%s %s' "$name" "$line" | cksum | awk '{ print $1 }')"
+      fi
+    fi
+  fi
   [ -n "$dg" ] || return 1
   printf '%s\t%s\n' "$dg" "$(printf '%s' "$msg" | tr '\t\n' '  ' | cut -c1-300)"
 }

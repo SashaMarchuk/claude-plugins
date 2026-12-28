@@ -87,6 +87,11 @@ assert_eq "#250: an out-of-memory stop still lowers a changed cap by one" 3 "$(c
 set_cap "$r" 4
 assert_eq "#250: no one raises the cap above it again in this run" "65 3" "$rc $(cap)"
 assert_contains "#250: the refusal says why" "$out" "out-of-memory"
+# Review of PR #283: the change that comes between the lower cap and its ledger line.
+cp "$r/ledger.jsonl" "$base/led"; grep -v '"kind":"oom-check"' "$base/led" > "$r/ledger.jsonl"
+set_cap "$r" 4
+assert_eq "#250: the ceiling holds before the ledger names it" "65 3" "$rc $(cap)"
+cp "$base/led" "$r/ledger.jsonl"
 set_cap "$r" 1; set_cap "$r" 3
 assert_eq "#250: up to it the cap still moves" "0 3" "$rc $(cap)"
 

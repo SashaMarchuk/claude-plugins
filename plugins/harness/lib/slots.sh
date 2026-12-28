@@ -348,7 +348,8 @@ ho_slot_workers_max() {
   local cfg start oom
   cfg=$(ho_limit_value '.limits.workers' 1 'the worker cap') || return 78
   start=$(jq -r '.workers_configured // .workers' "$HO_RUN_DIR/limits.json") || return 65
-  oom=$(ho_ledger_events | jq -rs '[.[] | select(.kind == "oom-check" and .result == "confirmed") | .cap_to | tonumber?] | min // ""') || return 65
+  # From limits.json, and from the ledger for a run that an earlier version started.
+  oom=$(ho_ledger_events | jq -rs --slurpfile l "$HO_RUN_DIR/limits.json" '[($l[0].workers_ceiling // empty), (.[] | select(.kind == "oom-check" and .result == "confirmed") | .cap_to | tonumber?)] | min // ""') || return 65
   if [ "$start" -gt "$cfg" ]; then cfg=$start; fi
   if [ -n "$oom" ] && [ "$oom" -le "$cfg" ]; then printf '%s\tan out-of-memory stop of this run lowered it\n' "$oom"
   else printf '%s\tthe higher of limits.workers in the config and the cap the run started with\n' "$cfg"; fi

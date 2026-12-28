@@ -285,6 +285,7 @@ case "$group $cmd" in
       case $1 in
         --repo) shift 2 ;;
         --comment) save "$f" '.comments += [{author: $u, body: $b}]' --arg u "$user" --arg b "$2"; shift 2 ;;
+        --reason) save "$f" '.stateReason = $r' --arg r "$2"; shift 2 ;;
         *) fail "issue close: unsupported flag $1" ;;
       esac
     done

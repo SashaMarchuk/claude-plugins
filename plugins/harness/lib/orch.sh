@@ -2785,6 +2785,9 @@ usage: harness run new [--workers N] [--standby on|off]   create a stamped run (
        harness run overrule [run-dir] <ticket> --reason TEXT | --reason-file FILE
                                       a person takes back a failed check: a failed step counts as
                                       passed, a failed verdict gets a fresh validator
+       harness run supersede [run-dir] <ticket> [--title TEXT] [--body-file FILE]
+                                      a person replaces a blocked ticket by a follow-up: the branch
+                                      and the findings go with it, the dependents move to it
        harness run resume [run-dir] [--yes]
                                       lift the stop, reopen sessions, orchestrator and watch script run
 exit: 64 usage, 66 no project or no unfinished run, 73 config gate, 74 limits gate,
@@ -2827,6 +2830,7 @@ ho_orch_main() {
       ho_orch_bind "$run" || exit $?
       ho_orch_stop "$@" || rc=$? ;;
     overrule) ho_overrule_main "$@" || rc=$? ;;
+    supersede) ho_supersede_main "$@" || rc=$? ;;
     merge-job) # internal: started by the tick (ho_orch_merge_run)
       [ $# -eq 3 ] || { ho_orch_usage; exit 64; }
       ho_orch_bind "$2" || exit $?

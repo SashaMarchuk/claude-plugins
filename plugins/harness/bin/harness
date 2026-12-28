@@ -48,6 +48,8 @@ fi
 . "$HO_ROOT/lib/slots.sh"
 # shellcheck source=../lib/flow.sh
 . "$HO_ROOT/lib/flow.sh"
+# shellcheck source=../lib/planmerge.sh
+. "$HO_ROOT/lib/planmerge.sh"
 # shellcheck source=../lib/loop.sh
 . "$HO_ROOT/lib/loop.sh"
 # shellcheck source=../lib/autonomy.sh

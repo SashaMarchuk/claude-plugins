@@ -131,9 +131,11 @@ ho_vf_tests() {
 # ho_vf_tests_ok <lane>: 0 when the newest "tests" result for the lane's commit passed; else 1
 # with the reason in HO_VF_WHY (the test rule gates the PR, H-056).
 ho_vf_tests_ok() {
-  local sha r
+  local sha j r
   sha=$(ho_vf_sha "$1")
-  r=$(jq -rs --arg sha "$sha" 'map(select(.sha == $sha and .check == "tests")) | last | if . == null then "" else "\(.result)\t\(.reason)" end' "$(ho_vf_file "$1")" 2>/dev/null) || r=""
+  # A planning merge carries the results of the commit the validator judged (ho_loop_judged).
+  j=$(ho_loop_judged "$1" "$sha") || j=$sha
+  r=$(jq -rs --arg sha "$sha" --arg j "$j" 'map(select((.sha == $sha or .sha == $j) and .check == "tests")) | last | if . == null then "" else "\(.result)\t\(.reason)" end' "$(ho_vf_file "$1")" 2>/dev/null) || r=""
   case $r in
     passed*) return 0 ;;
     '') HO_VF_WHY="no test result is recorded for $sha (harness verify tests)" ;;
@@ -151,7 +153,7 @@ ho_vf_flow() { ho_cfg '.flow.use' ''; }
 
 # ho_vf_block <lane> [--expect L] [--ui] [--flow F]: print the block.
 ho_vf_block() {
-  local lane=${1-} expect="" ui=0 flow="" lj vf sha ticket worker vtext verdict verifier recs
+  local lane=${1-} expect="" ui=0 flow="" lj vf sha j ticket worker vtext verdict verifier recs
   shift || true
   while [ $# -gt 0 ]; do
     case $1 in
@@ -165,12 +167,13 @@ ho_vf_block() {
   lj="$HO_RUN_DIR/lanes/$lane.json"
   [ -f "$lj" ] || { ho_vf_err "lane $lane is not ready"; return 65; }
   sha=$(jq -r '.sha // ""' "$lj")
+  j=$(ho_loop_judged "$lane" "$sha") || j=$sha
   worker=$(jq -r '.worker_session // "none"' "$lj")
   ticket=$(jq -r '.ticket // ""' "$(ho_ship_rec "$lane")" 2>/dev/null) || ticket=""
   [ -n "$ticket" ] || ticket=$(jq -r '.ticket // "none"' "$lj")
   [ -n "$expect" ] || expect=$(ho_cfg '.verification.checks | if type == "array" then map(strings) | join(",") else "" end' '') || return 78
   [ -n "$flow" ] || flow=$(ho_vf_flow) || return 78
-  vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
+  vf="$HO_RUN_DIR/verdicts/$lane/$j.json"
   if [ -f "$vf" ] && [ ! -L "$vf" ]; then
     vtext=$(jq -r '.text // ""' "$vf")
     verdict=$(printf '%s\n' "$vtext" | head -n 1)
@@ -180,12 +183,12 @@ ho_vf_block() {
   fi
   recs="[]"
   # Only results recorded for this exact commit count; a result from before a fix does not.
-  [ ! -f "$(ho_vf_file "$lane")" ] || recs=$(jq -s --arg sha "$sha" 'map(select(.sha == $sha)) | group_by(.check) | map(last)' "$(ho_vf_file "$lane")")
+  [ ! -f "$(ho_vf_file "$lane")" ] || recs=$(jq -s --arg sha "$sha" --arg j "$j" 'map(select(.sha == $sha or .sha == $j)) | group_by(.check) | map(last)' "$(ho_vf_file "$lane")")
   local browser_off=0
   if [ "$ui" -eq 1 ]; then
     if [ -z "$flow" ] || ho_vf_steps "$flow" | grep -qx ui-check; then expect="${expect:+$expect,}browser"; else browser_off=1; fi
   fi
-  jq -rn --argjson recs "$recs" --arg expect "$expect" --arg ticket "$ticket" --arg sid "$worker" --arg sha "$sha" \
+  jq -rn --argjson recs "$recs" --arg expect "$expect" --arg ticket "$ticket" --arg sid "$worker" --arg sha "$sha" --arg j "$j" \
     --arg verdict "$verdict" --arg verifier "$verifier" --argjson off "$browser_off" '
     def none(l): if (l | length) == 0 then ["- none"] else l end;
     ($recs | map(select(.result != "not-done"))) as $done
@@ -195,7 +198,9 @@ ho_vf_block() {
        + (if $off == 1 then ["- browser check: not done, switched off by the flow configuration"] else [] end)) as $gaps
     | ["## Verification", "",
        "**Verdict: \($verdict)**", "",
-       "### Ticket and session", "- ticket: \($ticket)", "- worker session: \($sid)", "- commit: \($sha)", "",
+       "### Ticket and session", "- ticket: \($ticket)", "- worker session: \($sid)", "- commit: \($sha)"]
+      + (if $j == $sha then [] else ["- judged commit: \($j). The harness then merged the integration branch into it; only shared planning files were in conflict, and they were merged by rule. The gate ran on the result."] end)
+      + ["",
        "### Verifier and verdict", "- verifier: \($verifier)", "- verdict: \($verdict)", "",
        "### Checks done"]
       + none([$done[] | "- \(.check): \(.result)" + (if .reason != "" then " (\(.reason))" else "" end)

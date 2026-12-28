@@ -15,15 +15,17 @@ ho_pm_why() { sed -n '1s/^jq: error.*: refuse: //; 1s/^jq: error[^:]*: //; 1p' "
 
 # ho_pm_markdown <rules> <base> <tip> <lane>: the merged text on stdout, or 1 with why on stderr.
 ho_pm_markdown() {
-  local rules=$1 b=$2 t=$3 l=$4 tmp rc=0 f n="" front=""
+  local rules=$1 tmp rc=0 f src n="" front=""
+  shift
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
   # The front matter (--- on line 1 up to the next ---) is merged by key, the rest by line.
   for f in b t l; do
+    src=$1; shift
     awk -v h="$tmp/$f.front" -v r="$tmp/$f.body" 'BEGIN { printf "" > h; printf "" > r }
       NR == 1 && $0 == "---" { on = 1; next }
       on && $0 == "---" { on = 0; print "closed" > (h ".ok"); next }
-      { print > (on ? h : r) }' "${!f}" || rc=1
-    if [ "$(head -n 1 "${!f}")" = "---" ]; then
+      { print > (on ? h : r) }' "$src" || rc=1
+    if [ "$(head -n 1 "$src")" = "---" ]; then
       n="${n}y"; [ -f "$tmp/$f.front.ok" ] || { echo "the front matter does not end" >&2; rc=1; }
     else n="${n}n"; fi
   done

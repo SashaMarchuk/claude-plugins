@@ -698,7 +698,7 @@ ho_session_under_roots() {
     while :; do
       [ "$a" -ef "$root" ] && return 0
       [ "$a" = / ] && break
-      a=$(dirname "$a")
+      a=${a%/*}; a=${a:-/} # no process: this runs per level, root and PATH folder (#293)
     done
   done <<EOF_ROOTS
 $2
@@ -735,7 +735,7 @@ ho_session_runtime_path_ok() {
           return 65
         fi
         [ "$a" = / ] && break
-        a=$(dirname "$a")
+        a=${a%/*}; a=${a:-/} # no process: this runs per level, root and PATH folder (#293)
       done
     done <<EOF_ROOTS
 $roots

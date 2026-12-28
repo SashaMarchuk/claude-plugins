@@ -903,7 +903,10 @@ ho_in_brief() {
 # A harness report (own account, ending in a machine line) is never a change. For every other comment:
 #   - an author without confirmed write access: a new linked ticket in needs-review
 #     (H-021, D37-INTAKE-2); the running work does not change;
-#   - a writer: the first line harness:apply or harness:new-ticket chooses, else
+#   - a writer: the first line harness:note says that the comment changes no work (issue #252):
+#     the later steps and the validator read it as any comment of a person, and the ticket does not
+#     return to its execution step. It needs the same write access as an applied change, because a
+#     decision in it binds the validator. harness:apply or harness:new-ticket chooses, else
 #     tickets.changes.mode (apply by default, new-ticket, ignore; H-022, D37-INTAKE-6). apply
 #     after the ticket's lane merged in its current round (after its newest pickup) becomes a
 #     new linked ticket; a merge of an earlier round does not (home#186). An applied change that names a
@@ -1048,7 +1051,7 @@ ho_in_watch() {
       who=reader st=needs-review
     else
       who=writer st=ready
-      case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=$HO_IN_CHANGES ;; esac
+      case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; harness:note) mode=note ;; *) mode=$HO_IN_CHANGES ;; esac
       [ "$mode" = apply ] && ho_in_merged "$id" && mode=new-ticket
       # A writer's new ticket starts ready, labelled by the harness account, so the author's own
       # access is checked here as a pickup would (D37-FLOW-8 c, D37-INTAKE-9): on every target
@@ -1072,7 +1075,7 @@ EOF_NT
         ho_in_change_ticket "$id" "$k" "$login" "$tf" "$st" || { rm -f "$tf"; return 1; }
         ho_ledger_append change ticket "$id" comment "$k" by "$login" result "new-ticket" new "$HO_IN_NEW"
         echo "change-ticket $id $HO_IN_NEW" ;;
-      apply)
+      apply | note)
         # D37-FLOW-8, H-020: the author needs write access on every target the ticket works in
         # after the change: its active set from pickup (every configured target when unknown)
         # and each target the comment names, whether or not the comment names one.
@@ -1091,6 +1094,9 @@ EOF_REPOS
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result needs-review repo "$named"
           echo "needs-review $id"
           k=$total
+        elif [ "$mode" = note ]; then
+          ho_ledger_append change ticket "$id" comment "$k" by "$login" result noted
+          echo "change-noted $id"
         else
           mkdir -p "$HO_RUN_DIR/notes/$id" || { rm -f "$tf"; return 1; }
           note="$HO_RUN_DIR/notes/$id/$k.md"
@@ -1106,6 +1112,48 @@ EOF_REPOS
   done
   # The harness's own comments posted during this watch are read too.
   jq -c --argjson n "$((total + extra))" '.seen = $n' "$wf" | ho_atomic_write "$wf"
+}
+# ho_in_unread_drop <id> <snapshot file>: {"<comment number>": "<why>"} for the comments the watch has not read yet
+# and would not take into the work. A session reads the ticket again just before it records its
+# result (issue #252), so a comment can reach it before the watch has judged its author: the same
+# rules hold here, write access on every target the work touches included. The ticket as it was
+# judged is written to the snapshot file and shown from there: a second read could hold a comment
+# that nobody judged. Fails when the comments cannot be read.
+ho_in_unread_drop() {
+  local id=$1 wf json own seen total k login body first mode repo why out='{}'
+  wf=$(ho_in_watch_file "$id")
+  ho_tk_settings || return 1
+  { ho_tk_gh && [ -f "$wf" ]; } || { echo '{}'; return 0; }
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>/dev/null) || return 1
+  printf '%s' "$json" | jq -e '(.labels | type) == "array" and (.comments | type) == "array"' >/dev/null 2>&1 || return 1
+  printf '%s\n' "$json" > "$2" || return 1
+  own=$(ho_tk_own_login)
+  [ -n "$own" ] || return 1
+  seen=$(jq -r '.seen // 0' "$wf" 2>/dev/null) || seen=0
+  case $seen in '' | *[!0-9]*) seen=0 ;; esac
+  total=$(printf '%s' "$json" | jq '.comments | length') || return 1
+  k=$seen
+  while [ "$k" -lt "$total" ]; do
+    # The author that counts: of a recorded answer its author field; "" for another harness report.
+    login=$(printf '%s' "$json" | jq -r --argjson k "$k" --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
+      .comments[$k] | (.author.login // "-") as $l
+      | ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re)) as $m
+      | if $l == $own and $m != null then (if $m.event == "answer" and ($m.author | type) == "string" then $m.author else "" end) else $l end')
+    body=$(printf '%s' "$json" | jq -r --argjson k "$k" '.comments[$k].body // ""' | LC_ALL=C tr -d '\r')
+    k=$((k + 1))
+    [ -n "$login" ] || continue
+    first=$(printf '%s\n' "$body" | awk 'NF { print tolower($0); exit }' | tr -d ' \t') why=""
+    case $first in harness:apply | harness:note) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=${HO_IN_CHANGES:-$(ho_in_changes_mode)} ;; esac
+    [ "$mode" = apply ] || why="not read by the run yet; its first line or the change setting keeps it out of this work"
+    while IFS= read -r repo; do
+      [ -n "$repo" ] && [ -z "$why" ] || continue
+      [ "$(ho_tk_access "$login" "$repo")" = writer ] || why="its author has no confirmed write access to $repo, a target repository of this ticket"
+    done <<EOF_UT
+$(ho_in_active_targets "$id" "$body")
+EOF_UT
+    [ -z "$why" ] || out=$(printf '%s' "$out" | jq -c --arg k "$k" --arg w "$why" '.[$k] = $w') || return 1
+  done
+  printf '%s\n' "$out"
 }
 # ho_in_watch_all: every in-progress ticket this run picked up.
 ho_in_watch_all() {
@@ -1173,6 +1221,14 @@ ho_in_answers() {
       done <<EOF_AT
 $(ho_in_active_targets "$id" "$abody")
 EOF_AT
+    fi
+    # A comment that says it changes no work is no answer (issue #252): a note
+    # "superseded by #236" once started the retired ticket again. Without write access on every
+    # target its text stays out of the work, as such an answer does.
+    if printf '%s' "$json" | jq -e --argjson k "$((k - 1))" '(.comments[$k].body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | first // ""
+      | ascii_downcase | gsub("[ \t]"; "") == "harness:note"' >/dev/null 2>&1; then
+      [ -z "$trepo" ] || ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict not-applied repo "$trepo"
+      continue
     fi
     if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
       ho_tk_set_state "$id" in-progress || return 1
@@ -1653,19 +1709,26 @@ ho_intake_main() {
       tid=$(ho_stop_ticket_arg "${1-}") || exit 64
       case ${2-} in '') ;; --people) people=1 ;; *) ho_in_usage; exit 64 ;; esac
       bf="$HO_RUN_DIR/intake/watch/$tid.body"
+      # The comments the watch has not judged yet pass the same rules (issue #252). This is read
+      # before the ledger: a comment the watch judges in between is then in one of the two.
+      local unread snap
+      snap=$(mktemp "${TMPDIR:-/tmp}/ho-ticket.XXXXXX") || exit 1
+      unread=$(ho_in_unread_drop "$tid" "$snap") || { rm -f "$snap"; ho_in_err "the newest comments of ticket $tid cannot be checked"; exit 69; }
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
       local drop
-      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied")
+      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied" and .result != "noted")
           or (.kind == "answer" and .verdict == "not-applied" and .repo != null))))
         | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
             elif .result == "new-ticket" then "it became ticket #\(.new)"
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
+      drop=$(jq -cn --argjson a "$unread" --argjson b "$drop" '$a + $b') || { rm -f "$snap"; exit 1; }
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
       # Only the newest working brief: an older one may send work to a ticket closed since.
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
-      else HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_JSON_FILE=$snap HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_JSON_FILE=$snap HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi
+      rm -f "$snap" ;;
     context) ho_in_context || rc=$? ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

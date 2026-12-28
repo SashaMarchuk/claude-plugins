@@ -4,6 +4,9 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
    `/gsd-verify-work`: it is a conversation and waits for answers.
 2. Read the verification file it writes. Every acceptance check of the ticket must be shown
    as met, with evidence.
+   Where a check states a number (a limit, a size, a time), measure that same quantity at the
+   number and one unit past it. A test that shows only the refusal or its message does not show
+   that the number was kept.
 3. A gap against an acceptance check of the ticket is a failure. Report it.
    Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
    ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is

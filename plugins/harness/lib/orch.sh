@@ -2107,6 +2107,7 @@ ho_orch_facts() {
     | jq -r '(.statusCheckRollup // []) as $c
         | if any($c[]; (.conclusion // .state // "") | ascii_upcase | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) then "failed"
           elif ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
+  [ -n "$ci" ] || ci=unknown # the checks could not be read
   paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
   risk=$(ho_orch_risk "$t")
   review=$(ho_orch_review "$lane" "$pr" "$sha")

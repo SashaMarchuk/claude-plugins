@@ -1,5 +1,5 @@
-# Context check of /harness:feedback (H-140, D43, D60), loaded by lib/feedback.sh with
-# `jq -L lib 'include "feedback"; ...'`.
+# Context check of /harness:feedback (H-140, D43, D60). lib/feedback.sh puts this text before its
+# jq programs.
 #
 # The person's description is sent as written: D60 (owner decision 2026-11-27 on #92). The
 # added context is built from named fields only; the send gate checks each of its lines

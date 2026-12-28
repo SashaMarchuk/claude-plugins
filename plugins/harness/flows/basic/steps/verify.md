@@ -2,6 +2,9 @@ Prove that ticket @TICKET_ID@ does what it asks, on the code as it is now commit
 
 1. Take each acceptance check of the ticket, one by one.
 2. Run the command or test that proves it. Do not rely on an earlier step's output.
+   Where a check states a number (a limit, a size, a time), measure that same quantity at the
+   number and one unit past it. A test that shows only the refusal or its message does not show
+   that the number was kept.
    Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
    ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is
    worked on: work that is there and not here is never a gap of this ticket, and never a reason to

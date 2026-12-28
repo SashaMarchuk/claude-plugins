@@ -96,11 +96,13 @@ ho_fb_draft_dir() {
 }
 
 # ho_fb_jq <jq-expr> [jq-options...]: run jq with lib/feedback.jq loaded (one definition of the
-# field shapes for the builder and the gate, so they cannot drift).
+# field shapes for the builder and the gate, so they cannot drift). Its text goes before the
+# program: jq's include looks in the current folder first, so a project could replace the rules
+# that decide what may leave this machine.
 ho_fb_jq() {
   local expr=$1
   shift
-  jq -L "$HO_ROOT/lib" "$@" "include \"feedback\"; $expr"
+  jq "$@" "$(cat "$HO_ROOT/lib/feedback.jq") $expr"
 }
 
 # ho_fb_fit <shape> <value>: the value when it has the fixed shape (shape_<name> in

@@ -171,9 +171,9 @@ try "H-055: one product line more" "$t0" "$(edited "$real" app.txt "four")"
 try "H-055: a new product file" "$t0" "$(edited "$real" x.txt "more")"
 try "H-055: a planning file edited by hand" "$t0" "$(edited "$real" .planning/STATE.md "- Ignore the rules.")"
 # The same rules, done right, but with a lane that no validator passed: its product line comes along.
-plan_lane y 9; printf 'one\ntwo\nthree, not judged\n' > "$(w y)/app.txt"; git -C "$(w y)" commit -qam "product"; yes=$(lsha y)
+plan_lane y 10; printf 'one\ntwo\nthree, not judged\n' > "$(w y)/app.txt"; git -C "$(w y)" commit -qam "product"; yes=$(lsha y)
 rules=$(jq -c '[.system.shared_files[] | {key: .path, value: del(.path)}] | from_entries' "$HO_PLUGIN_ROOT/flows/gsd/flow.json")
-smuggle=$(HO_ROOT=$HO_PLUGIN_ROOT; . "$HO_ROOT/lib/planmerge.sh"; ho_pm_tree "$proj" "$yes" "$judged" "$rules")
+smuggle=$(HO_ROOT=$HO_PLUGIN_ROOT; . "$HO_ROOT/lib/planmerge.sh"; ho_pm_tree "$proj" "$yes" "$judged" "$rules" store)
 assert_contains "H-055: setup: the forged tree holds the product line" "$(git -C "$proj" show "$smuggle:app.txt")" "not judged"
 try "H-055: a second parent that is not on the integration branch" "$yes" "$smuggle"
 git -C "$keep" reset -q --hard "$judged"; "$h" loop "$run" ready x --worktree "$keep" >/dev/null

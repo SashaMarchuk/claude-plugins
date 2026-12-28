@@ -1,4 +1,4 @@
-# The merge rules for the shared planning files of a flow (claude-plugins#248), as pure functions.
+# The merge rules for the shared planning files of a flow (issue #248), as pure functions.
 # Three versions of a file: $b the common ancestor, $t the integration tip, $l the lane.
 # A rule either gives the merged value or stops with error("refuse: <why>"): never a guess.
 
@@ -36,11 +36,14 @@ def edits($b; $s):
       | .pi = $i + 1 | .pj = $j + 1);
 
 # merge_lines: a line one side changed takes that side; both sides' additions stay, the tip's first.
+# Two additions at one place, the lane's indented: it would hang under an entry of the tip.
 def merge_lines($b; $t; $l):
   if $t == $b then $l elif $l == $b or $t == $l then $t
   else edits($b; $t) as $et | edits($b; $l) as $el
     | [range(0; ($b | length) + 1) as $i
-        | (if $et.ins[$i] == $el.ins[$i] then $et.ins[$i][] else ($et.ins[$i][], $el.ins[$i][]) end),
+        | (if $et.ins[$i] != [] and $et.ins[$i] != $el.ins[$i] and (([$el.ins[$i][] | select(test("\\S"))][0] // "") | test("^\\s"))
+           then refuse("both sides added at one place, and the lane's lines are indented") else empty end),
+          (if $et.ins[$i] == $el.ins[$i] then $et.ins[$i][] else ($et.ins[$i][], $el.ins[$i][]) end),
           (if $i == ($b | length) then empty
            elif $et.kept[$i] and $el.kept[$i] then $b[$i]
            elif ($et.kept[$i] or $el.kept[$i]) then empty
@@ -49,7 +52,7 @@ def merge_lines($b; $t; $l):
   end;
 
 # ---- cursor lines: where the project stands now, one value at a time --------------------------
-# GSD writes both "Status: x" and "**Status:** x".
+# Both forms count: "Status: x" and "**Status:** x".
 def cursor_key($keys): . as $x | [$keys[] | . as $k | select($x | startswith($k + ":") or startswith("**" + $k + ":**"))][0];
 
 # "Phase: 80 of 88 (Name)": the total only grows, whichever side the line comes from.
@@ -61,17 +64,27 @@ def grow_total($t; $totals):
       | if $c == null or $m == null or $m <= ($c.m | tonumber) then $x else $c.h + ($m | tostring) + $c.r end
     end;
 
-# merge_hunk: one conflict of git's own text merge. Cursor lines that both sides moved are the
-# lane's (it merges last); every other line follows merge_lines.
-def merge_hunk($rules; $b; $t; $l):
+# heading: the text of a heading line, null for any other line.
+def heading: (capture("^#{1,6} +(?<h>.*?) *$")? // null) | if . == null then null else .h end;
+def cursor_under($rules; $h): ($rules.cursor_under // []) | index([$h]) != null;
+
+# merge_hunk: one conflict of git's own text merge, under heading $h. Cursor lines that both sides
+# moved are the lane's (it merges last), or the tip's when the lane did not move its leading ones.
+# They are cursor lines only under the headings that the rules name; every other line follows
+# merge_lines.
+def merge_hunk($rules; $h; $b; $t; $l):
   ($rules.cursor // []) as $keys | ($rules.cursor_totals // []) as $totals
   | def cur: [.[] | select(cursor_key($keys) != null)];
     def rest: [.[] | select(cursor_key($keys) == null)];
     def twice: [cur[] | cursor_key($keys)] | length != (unique | length);
     ($b | cur) as $bc | ($t | cur) as $tc | ($l | cur) as $lc
-  | if $tc == $bc or $lc == $bc or $tc == $lc or ($b | twice) or ($t | twice) or ($l | twice) then merge_lines($b; $t; $l)
+  | ($rules.cursor_lead // []) as $lead
+  | def leads: [.[] | select(cursor_key($lead) != null)];
+    if (cursor_under($rules; $h) | not) or any(($b + $t + $l)[]; heading != null)
+      or $tc == $bc or $lc == $bc or $tc == $lc or ($b | twice) or ($t | twice) or ($l | twice) then merge_lines($b; $t; $l)
     else
-      ([$lc[] | cursor_key($keys)]) as $have
+      (if ($lc | leads) != ($bc | leads) then [$tc, $lc] else [$lc, $tc] end) as [$tc, $lc]
+      | ([$lc[] | cursor_key($keys)]) as $have
       | [$lc[] | grow_total($tc; $totals)]
         + [$tc[] | select(cursor_key($keys) as $k | ($have | index([$k])) == null)
             | select(. as $x | ($bc | index([$x])) == null)]
@@ -81,11 +94,13 @@ def merge_hunk($rules; $b; $t; $l):
 # hunks($mark): stdin is the output of git merge-file --diff3 with $mark characters per marker.
 def merge_marked($rules; $mark):
   def m($c): $c * $mark;
-  reduce split("\n")[] as $x ({out: [], at: ""};
-    if .at == "" then (if $x == m("<") + " tip" then .at = "t" | .t = [] | .b = [] | .l = [] else .out += [$x] end)
+  reduce split("\n")[] as $x ({out: [], at: "", h: ""};
+    if .at == "" then (if $x == m("<") + " tip" then .at = "t" | .t = [] | .b = [] | .l = []
+      else .out += [$x] | .h = (($x | heading) // .h) end)
     elif .at == "t" and $x == m("|") + " base" then .at = "b"
     elif .at == "b" and $x == m("=") then .at = "l"
-    elif .at == "l" and $x == m(">") + " lane" then .out += merge_hunk($rules; .b; .t; .l) | .at = ""
+    elif .at == "l" and $x == m(">") + " lane" then merge_hunk($rules; .h; .b; .t; .l) as $m
+      | .out += $m | .h = (([$m[] | heading | select(. != null)] | last) // .h) | .at = ""
     else .[.at] += [$x] end)
   | if .at != "" then refuse("the text merge ended inside a conflict") else .out | join("\n") end;
 
@@ -102,9 +117,7 @@ def merge_front($rules; $b; $t; $l):
   ($b | front_parse) as $b | ($t | front_parse) as $t | ($l | front_parse) as $l
   | ($rules.front_cursor // []) as $cur | ($rules.counters // {}) as $cnt | ($rules.percent // {}) as $pct
   | ($rules.added // {}) as $added
-  # Two sides in different milestones: one of them closed or opened one, which rewrites these files.
-  | ([($rules.same // [])[] | select(. as $k | $t.v[$k] != $l.v[$k])][0]) as $apart
-  | if $apart != null then refuse("the two sides differ in \($apart)") else . end
+  | (any(($rules.cursor_lead // [])[]; . as $k | $l.v[$k] != $b.v[$k])) as $lead
   | (any($cur[]; . as $k | $t.v[$k] != $b.v[$k] and $l.v[$k] != $b.v[$k] and $t.v[$k] != $l.v[$k])) as $moved
   | def int: if (. // "") | test("^[0-9]+$") then tonumber else null end;
     ($t.k + [$l.k[] | select(. as $k | ($t.k | index([$k])) == null)]) as $all
@@ -113,7 +126,7 @@ def merge_front($rules; $b; $t; $l):
        # A counter is derived: the tip's value and what the lane's own files add, never below a side.
        | if ($cnt | has($k)) and ($y | int) != null and ($z | int) != null
            then ([($y | int) + ($added[$k] // 0), ($y | int), ($z | int)] | max | tostring)
-         elif ($cur | index([$k])) != null and $moved and $z != null then $z
+         elif ($cur | index([$k])) != null and $moved then (if $lead then $z // $y else $y // $z end)
          elif $y == $x then $z elif $z == $x or $y == $z then $y
          elif $z == null then $y elif $y == null then $z
          elif ($pct | has($k)) then $y
@@ -134,7 +147,7 @@ def merge_front($rules; $b; $t; $l):
   | join("\n");
 
 # ---- JSON ------------------------------------------------------------------------------------
-def by_id($id): type == "array" and length > 0 and all(.[]; type == "object" and has($id)) and (map(.[$id]) | length == (unique | length));
+def by_id($id): type == "array" and length > 0 and all(.[]; type == "object" and has($id)) and (map(.[$id] | tostring) | length == (unique | length));
 
 def merge_json($id; $b; $t; $l; $path):
   if $t == $b then $l elif $l == $b or $t == $l then $t
@@ -147,9 +160,9 @@ def merge_json($id; $b; $t; $l; $path):
           elif (if $ht then $t[$k] else $l[$k] end) == $b[$k] then .
           else refuse("one side removed \($path).\($k), the other changed it") end)
   elif $id != "" and ($t | by_id($id)) and ($l | by_id($id)) and (($b | by_id($id)) or $b == [] or $b == null) then
-    def tab: map({key: (.[$id] | tojson), value: .}) | from_entries;
+    def tab: map({key: (.[$id] | tostring), value: .}) | from_entries;
     ($b // [] | tab) as $bm | ($t | tab) as $tm | ($l | tab) as $lm
-    | ($t | map(.[$id] | tojson)) + [$l[] | .[$id] | tojson | select(in($tm) | not)]
+    | ($t | map(.[$id] | tostring)) + [$l[] | .[$id] | tostring | select(in($tm) | not)]
     | map(. as $k
         | if ($tm | has($k)) and ($lm | has($k)) then merge_json($id; $bm[$k]; $tm[$k]; $lm[$k]; $path + "[" + $k + "]")
           elif $bm | has($k) | not then $tm[$k] // $lm[$k]
@@ -159,8 +172,6 @@ def merge_json($id; $b; $t; $l; $path):
 
 def merge_json_file($rules; $b; $t; $l):
   ($rules.id // "") as $id
-  | ([($rules.same // [])[] | select(. as $k | $t[$k]? != $l[$k]?)][0]) as $apart
-  | if $apart != null then refuse("the two sides differ in \($apart)") else . end
   | reduce ($rules.cursor // [])[] as $k ({b: $b, t: $t, l: $l};
       if (.t | type) == "object" and (.l | type) == "object" and (.l | has($k)) and .t[$k] != .b[$k] and .l[$k] != .b[$k]
       then .t[$k] = .l[$k] | .b[$k] = .l[$k] else . end)
@@ -169,7 +180,7 @@ def merge_json_file($rules; $b; $t; $l):
 # flat($id): one line per value, for the loss check.
 def flat($id):
   def go($p): if type == "object" and length > 0 then to_entries[] | .key as $k | .value | go($p + "." + $k)
-    elif by_id($id) then .[] | (.[$id] | tojson) as $k | go($p + "[" + $k + "]")
+    elif by_id($id) then .[] | (.[$id] | tostring) as $k | go($p + "[" + $k + "]")
     elif type == "array" and length > 0 then to_entries[] | .value | go($p + "[]")
     else $p + ": " + tojson end;
   go("");

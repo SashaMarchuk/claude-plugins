@@ -1629,6 +1629,8 @@ ho_orch_merge_run() {
   n=$(head -n 1 "$d/merge.rc" | tr -d ' \r')
   ho_orch_set "$t" 'del(.merge_job, .merge_lost)'
   case $n in '' | *[!0-9]*) n=70 ;; esac
+  # The merge may have taken a planning merge that a cut-off left without its records.
+  ho_orch_carry "$t" "$lane"
   # A 0 is a merge only when the ledger and the integration branch confirm this commit too.
   if [ "$n" -eq 0 ] && ! ho_orch_merge_confirmed "$t" "$lane"; then
     ho_ledger_append merge-job-unconfirmed ticket "$t" lane "$lane"
@@ -1687,7 +1689,7 @@ ho_orch_merge_done() {
 }
 
 # ho_orch_planning_merge <ticket> <lane>: a conflict in the flow's shared planning files only
-# (claude-plugins#248): the engine merges them by rule into the lane, which keeps its verdict on
+# (issue #248): the engine merges them by rule into the lane, which keeps its verdict on
 # proof (ho_loop_judged), and the merge runs again. Any other code: the conflict goes on to the
 # reconcile step, as before.
 ho_orch_planning_merge() {
@@ -2078,9 +2080,9 @@ ho_orch_risk() {
     [ -n "$osha" ] || continue
     # No verdict for its commit: not judged yet, so it holds nothing here. A planning merge of a
     # judged commit has its verdict there; one that does not prove itself is held, never skipped.
+    git -C "$wt" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
     vf=$(ho_orch_verdict_file "$o") || vf=unproven
     [ "$vf" = unproven ] || [ -f "$vf" ] || continue
-    git -C "$wt" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
     [ "$(ho_orch_own_risk "$o")" != safe ] || continue
     # The PR's base as the remote holds it now, fetched once and only for a critical ticket held;
     # unknown (no PR yet, a failed fetch) skips nothing.
@@ -2299,9 +2301,23 @@ ho_orch_ship_held() {
   echo "blocked $1 the smoke test failed after the merge (reaction $failed)"
 }
 
+# ho_orch_proof_lost <ticket>: the ticket's commit is a planning merge that no longer proves itself
+# (the flow's rules or the engine changed while its pull request waited): a fresh validator judges
+# that commit itself. 1 when nothing is lost.
+ho_orch_proof_lost() {
+  local t=$1 sha
+  sha=$(ho_orch_get "$t" sha)
+  ho_loop_pm_looks "$(ho_orch_get "$t" worktree)" "$(ho_orch_get "$t" lane)" "$sha" || return 1
+  ! ho_orch_verdict_file "$t" >/dev/null || return 1
+  ho_orch_set "$t" '.phase = "validate" | .validator = "" | .human_merge = false | .validator_base = (.validator_runs // 0) | del(.why, .risk)' || return 1
+  ho_ledger_append planning-proof-lost ticket "$t" sha "$sha" reason "the merge of its planning files cannot be done again with the same result; a validator judges the commit itself"
+  echo "validating $t"
+}
+
 ho_orch_ship() {
   local t=$1 lane rc=0 merge
   lane=$(ho_orch_get "$t" lane)
+  if ho_orch_proof_lost "$t"; then return 0; fi
   if [ ! -f "$HO_RUN_DIR/ship/$lane.json" ] || [ -z "$(jq -r '.pushed // .branch // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ]; then
     ho_orch_h ship "$HO_RUN_DIR" push "$lane" --ticket "$t" --title "$(ho_orch_get "$t" title)" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     case $rc in
@@ -2364,6 +2380,7 @@ ho_orch_pr_merged() {
 ho_orch_wait_merge() {
   local t=$1 rc=0 lane
   lane=$(ho_orch_get "$t" lane)
+  if ho_orch_proof_lost "$t"; then return 0; fi
   # F27 of home#253: a ticket held only because it holds another critical ticket is judged again
   # each tick; once the remote base holds that ticket's commit (a person merged it), the hold
   # ends and the engine's merge conditions decide. A ticket judged critical itself stays held.
@@ -2576,6 +2593,11 @@ ho_orch_tick1() {
   # behind it. The other phases stay after the intake, which takes in a change of the ticket: a
   # verdict and a merge must see it.
   local moved=" " taken=" "
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    t=$(jq -r 'select(.phase != "done" and (.sha // "") != "") | "\(.lane) \(.sha)"' "$f" 2>/dev/null)
+    [ -z "$t" ] || ho_loop_prove ${t% *} ${t#* }
+  done
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)

@@ -157,7 +157,7 @@ ho_loop_vdir_ok() {
   done
 }
 
-# ---- planning-merge: a conflict in the flow's shared planning files only (claude-plugins#248) ----
+# ---- planning-merge: a conflict in the flow's shared planning files only (issue #248) ----
 # Such a conflict needs no worker and no new validation. The engine merges the integration tip into
 # the lane by rule (lib/planmerge.sh) and the lane goes on at that commit:
 #   parents: the judged finalize commit, then the integration tip
@@ -176,10 +176,15 @@ ho_loop_pm_looks() {
 }
 
 # ho_loop_judged <lane> <sha>: the commit whose verdict and test results count for <sha>: itself, or
-# the judged commit under proven planning merges. 1 when <sha> says it is one and the proof fails.
+# the judged commit under proven planning merges. 1 when <sha> says it is one and the proof fails,
+# or when that cannot be read. HO_LOOP_PROVEN holds what this process has proven already
+# (ho_loop_prove), never anything from a file or the caller's environment.
+HO_LOOP_PROVEN=""
 ho_loop_judged() {
   local lane=$1 sha=$2 n=0 ij="$HO_RUN_DIR/integration.json" repo branch rules="" p1 p2 p3 tree
-  repo=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) || { printf '%s\n' "$sha"; return 0; }
+  [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || { printf '%s\n' "$sha"; return 0; }
+  case $HO_LOOP_PROVEN in *" $lane/$sha="*) tree=${HO_LOOP_PROVEN#*" $lane/$sha="}; printf '%s\n' "${tree%% *}"; return 0 ;; esac
+  repo=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && ho_loop_ref "$repo" "$sha" >/dev/null || return 1
   while ho_loop_pm_looks "$repo" "$lane" "$sha"; do
     [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || break
     [ "$n" -lt "$HO_LOOP_PM_MAX" ] || return 1
@@ -193,6 +198,14 @@ ho_loop_judged() {
     sha=$p1
   done
   printf '%s\n' "$sha"
+}
+
+# ho_loop_prove <lane> <sha>: remember the answer of ho_loop_judged for the rest of this process, when
+# it is another commit. A tick asks for it many times (each pull request asks about every other).
+ho_loop_prove() {
+  local j
+  j=$(ho_loop_judged "$1" "$2") && [ "$j" != "$2" ] || return 0
+  HO_LOOP_PROVEN="$HO_LOOP_PROVEN $1/$2=$j "
 }
 
 # ho_loop_adopt <lane>: the lane moved to a planning merge of its recorded commit and the record did
@@ -234,7 +247,12 @@ ho_loop_planning_merge_locked() {
   [ "$(git -C "$lwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$lbranch" ] && [ "$(ho_loop_ref "$lwt" HEAD)" = "$lsha" ] && ho_loop_clean "$lwt" \
     || { ho_loop_planning_refuse "$lane" "$lsha" "the lane is not clean at its recorded commit"; return; }
   tmp=$(mktemp "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
-  tree=$(ho_pm_tree "$iwt" "$tip" "$lsha" "$rules" 2>"$tmp") || rc=$?
+  # The merge that was refused ran with the repository's own attributes and drivers. A conflict it
+  # saw in another file, where the plain text merge sees none, stays a conflict.
+  why=$(git -C "$iwt" merge-tree --write-tree --name-only --no-messages "$tip" "$lsha" 2>/dev/null | tail -n +2 \
+    | while IFS= read -r why; do printf '%s' "$rules" | jq -e --arg p "$why" 'has($p)' >/dev/null || { printf '%s\n' "$why"; break; }; done)
+  [ -z "$why" ] || { rm -f "$tmp"; ho_loop_planning_refuse "$lane" "$lsha" "a conflict in $why"; return; }
+  tree=$(ho_pm_tree "$iwt" "$tip" "$lsha" "$rules" store 2>"$tmp") || rc=$?
   why=$(head -n 3 "$tmp" | tr '\n' ' '); rm -f "$tmp"
   [ "$rc" -ne 2 ] || why="git merges the two with no conflict"
   [ "$rc" -eq 0 ] && [ -n "$tree" ] || { ho_loop_planning_refuse "$lane" "$lsha" "${why:-the merge failed}"; return; }
@@ -263,7 +281,7 @@ ho_loop_verdict_check() {
   local lane=$1 sha worker=$3 vf snap why first sid
   HO_LOOP_VSNAP=""
   HO_LOOP_VWHY=""
-  sha=$(ho_loop_judged "$lane" "$2") || { HO_LOOP_VWHY="$2 says it only merges planning files into a judged commit, and git does not prove it; it needs a verdict of its own"; return 1; }
+  sha=$(ho_loop_judged "$lane" "$2") || { HO_LOOP_VWHY="no verdict file for $2"; ! ho_loop_pm_looks "$HO_PROJECT_DIR" "$lane" "$2" || HO_LOOP_VWHY="$2 says it only merges planning files into a judged commit, and git does not prove it; it needs a verdict of its own"; return 1; }
   vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
   why=$(ho_loop_vdir_ok "$lane") || { HO_LOOP_VWHY=$why; return 1; }
   if [ -L "$vf" ] || [ ! -f "$vf" ]; then HO_LOOP_VWHY="no verdict file for $sha (a link does not count)"; return 1; fi

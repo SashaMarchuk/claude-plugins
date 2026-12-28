@@ -1,14 +1,17 @@
 # shellcheck shell=bash
-# The merge of a flow's shared planning files (claude-plugins#248). Sourced by bin/harness.
+# The merge of a flow's shared planning files (issue #248). Sourced by bin/harness.
 #
-# With several lanes in work, each lane writes the flow's shared state (for GSD: .planning/STATE.md,
-# ROADMAP.md, REQUIREMENTS.md, state.json), so every merge made the next lanes conflict there, and
-# each of those cost a reconcile session, a full test run and a new validation. The flow names
-# these files as data (system.shared_files in flow.json) and this file merges them by rule
-# (lib/planmerge.jq). It never guesses: what the rules do not cover is refused, and the conflict
-# goes the usual way. Requires lib/common.sh and lib/flow.sh.
+# With several lanes in work, each lane writes the flow's shared state, so every merge made the next
+# lanes conflict there, and each of those cost a reconcile session, a full test run and a new
+# validation. The flow names these files as data (system.shared_files in flow.json) and this file
+# merges them by rule (lib/planmerge.jq). It never guesses: what the rules do not cover is refused,
+# and the conflict goes the usual way. Requires lib/common.sh, lib/flow.sh and ho_vf_flow.
 
 HO_PM_MARK=61
+
+# ho_pm_jq: the rules as jq text, put before a program. Never jq's include: it looks in the current
+# folder first, so a project could bring rules of its own.
+ho_pm_jq() { cat "$HO_ROOT/lib/planmerge.jq"; }
 
 # ho_pm_why <file>: the reason of a refusal, from jq's own error text.
 ho_pm_why() { sed -n '1s/^jq: error.*: refuse: //; 1s/^jq: error[^:]*: //; 1p' "$1"; }
@@ -34,15 +37,15 @@ ho_pm_markdown() {
     *) echo "not every version has front matter" >&2; rc=1 ;;
   esac
   if [ "$rc" -eq 0 ] && [ -n "$front" ]; then
-    jq -nr -L "$HO_ROOT/lib" --argjson r "$rules" --rawfile b "$tmp/b.front" --rawfile t "$tmp/t.front" --rawfile l "$tmp/l.front" \
-      'include "planmerge"; merge_front($r; $b; $t; $l)' > "$tmp/front" 2>"$tmp/err" || rc=1
+    jq -nr --argjson r "$rules" --rawfile b "$tmp/b.front" --rawfile t "$tmp/t.front" --rawfile l "$tmp/l.front" \
+      "$(ho_pm_jq)"' merge_front($r; $b; $t; $l)' > "$tmp/front" 2>"$tmp/err" || rc=1
   fi
   if [ "$rc" -eq 0 ]; then
     # Exit 1 to 127 is the number of conflicts, 255 an error.
     git merge-file -p -q --diff3 --marker-size="$HO_PM_MARK" -L tip -L base -L lane "$tmp/t.body" "$tmp/b.body" "$tmp/l.body" > "$tmp/marked" 2>"$tmp/err" || rc=$?
     if [ "$rc" -ge 128 ]; then rc=1; else
       rc=0
-      jq -Rsr -j -L "$HO_ROOT/lib" --argjson r "$rules" --argjson m "$HO_PM_MARK" 'include "planmerge"; merge_marked($r; $m)' \
+      jq -Rsr -j --argjson r "$rules" --argjson m "$HO_PM_MARK" "$(ho_pm_jq)"' merge_marked($r; $m)' \
         < "$tmp/marked" > "$tmp/body" 2>"$tmp/err" || rc=1
     fi
   fi
@@ -58,27 +61,31 @@ ho_pm_markdown() {
 ho_pm_json() {
   local rc=0 err
   err=$(mktemp "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
-  jq -n --indent 2 -L "$HO_ROOT/lib" --argjson r "$1" --slurpfile b "$2" --slurpfile t "$3" --slurpfile l "$4" \
-    'include "planmerge"; if [$b, $t, $l] | any(length != 1) then refuse("not one JSON value") else merge_json_file($r; $b[0]; $t[0]; $l[0]) end' 2>"$err" || rc=1
+  jq -n --indent 2 --argjson r "$1" --slurpfile b "$2" --slurpfile t "$3" --slurpfile l "$4" \
+    "$(ho_pm_jq)"' if [$b, $t, $l] | any(length != 1) then refuse("not one JSON value") else merge_json_file($r; $b[0]; $t[0]; $l[0]) end' 2>"$err" || rc=1
   [ "$rc" -eq 0 ] || ho_pm_why "$err" >&2
   rm -f "$err"
   return "$rc"
 }
 
-# ho_pm_lines <kind> <rules> <file>: the entries of a file, one per line, for the loss check.
-# Values the rules may replace (counters, cursor) are left out.
+# ho_pm_lines <kind> <rules> <file>: the entries of a file, one per line, for the loss check. An
+# entry is a line with the heading it stands under, so a row that ends up in another section is
+# lost there. Values the rules may replace (counters; cursor lines under their headings) are left out.
 ho_pm_lines() {
   if [ "$1" = json ]; then
-    jq -r -L "$HO_ROOT/lib" --argjson r "$2" 'include "planmerge"; ($r.cursor // []) as $c
+    jq -r --argjson r "$2" "$(ho_pm_jq)"' ($r.cursor // []) as $c
       | flat($r.id // "") | select(. as $x | any($c[]; . as $k | ($x | startswith("." + $k)) and ($x | ltrimstr("." + $k) | test("^[.:\\[]"))) | not)' "$3"
   else
-    jq -Rsr -L "$HO_ROOT/lib" --argjson r "$2" 'include "planmerge";
+    jq -Rsr --argjson r "$2" "$(ho_pm_jq)"'
       (($r.cursor // [])) as $c
       | (($r.front_cursor // []) + (($r.counters // {}) | keys) + (($r.percent // {}) | keys) | map(split(".") | last)) as $f
       | split("\n") | (if .[0] == "---" then (.[1:] | index(["---"])) + 1 else 0 end) as $end
-      | to_entries[] | select(.value | test("\\S"))
-      | select(if .key < $end then (.value | ltrimstr("  ") | cursor_key($f)) == null else (.value | cursor_key($c)) == null end)
-      | .value' "$3"
+      | foreach to_entries[] as $e ({h: ""}; ($e.value | if $e.key < $end then null else heading end) as $new
+          | .h = ($new // .h) | .out = (if $new != null then $e.value else .h + " | " + $e.value end) | .e = $e;
+          if (.e.value | test("\\S") | not) then empty
+          elif .e.key < $end then (if (.e.value | ltrimstr("  ") | cursor_key($f)) == null then .out else empty end)
+          elif (.e.value | cursor_key($c)) != null and cursor_under($r; .h) then empty
+          else .out end)' "$3"
   fi
 }
 
@@ -110,7 +117,9 @@ ho_pm_check() {
 # ho_pm_file <rules> <base> <tip> <lane> <out>: merge one file and check it. Rules: {merge:
 # "markdown" | "json", ...}. 1 with the reason on stderr when the rules do not cover it.
 ho_pm_file() {
-  local kind
+  local kind f
+  # Text that jq would change on the way (not UTF-8) is not merged here.
+  for f in "$2" "$3" "$4"; do jq -Rsj . < "$f" 2>/dev/null | cmp -s - "$f" || { echo "it is not UTF-8 text" >&2; return 1; }; done
   kind=$(printf '%s' "$1" | jq -r .merge) || return 1
   case $kind in
     markdown) ho_pm_markdown "$1" "$2" "$3" "$4" > "$5" || return 1 ;;
@@ -138,73 +147,127 @@ ho_pm_rules() {
   jq -c '[(.system.shared_files // [])[] | {key: .path, value: del(.path)}] | from_entries' "$f"
 }
 
-# ho_pm_added <rules of one file> <repo> <tip tree> <new tree>: {counter: how many more files or
+# ho_pm_added <rules of one file> <tip tree> <new tree>: {counter: how many more files or
 # lines it counts in the new tree than in the tip's}.
 ho_pm_added() {
-  local rules=$1 repo=$2 a=$3 b=$4 k kind arg re n m
+  local rules=$1 a=$2 b=$3 k kind arg re n m
   printf '%s' "$rules" | jq -r '.counters // {} | to_entries[] | [.key, (if .value.files then "files" else "lines" end), (.value.lines // "-"), (.value.files // .value.match)] | join("\u001f")' \
     | while IFS=$'\037' read -r k kind arg re; do
         if [ "$kind" = files ]; then
-          n=$(git -C "$repo" ls-tree -r --name-only "$b" | grep -cE -- "$re" || true)
-          m=$(git -C "$repo" ls-tree -r --name-only "$a" | grep -cE -- "$re" || true)
+          n=$(ho_pm_git ls-tree -r --name-only "$b" | grep -cE -- "$re" || true)
+          m=$(ho_pm_git ls-tree -r --name-only "$a" | grep -cE -- "$re" || true)
         else
-          n=$(git -C "$repo" cat-file blob "$b:$arg" 2>/dev/null | grep -cE -- "$re" || true)
-          m=$(git -C "$repo" cat-file blob "$a:$arg" 2>/dev/null | grep -cE -- "$re" || true)
+          n=$(ho_pm_git cat-file blob "$b:$arg" 2>/dev/null | grep -cE -- "$re" || true)
+          m=$(ho_pm_git cat-file blob "$a:$arg" 2>/dev/null | grep -cE -- "$re" || true)
         fi
         jq -nc --arg k "$k" --argjson d "$((n - m))" '{($k): $d}'
       done | jq -sc 'add // {}'
 }
 
-# ho_pm_tree <repo> <tip> <lane commit> <rules>: the tree of their merge, the shared files merged by
-# rule and everything else exactly as git merges it. Prints the tree. 1 with why on stderr when a
-# conflict is not covered; 2 when git merges the two with no conflict. The attributes come from the
-# tip, the branch that is checked out when the engine merges, so a later check gives the same tree.
+# ho_pm_git <git args...>: git in the bare probe repository $HO_PM_PROBE only. It has no config,
+# attributes, drivers, filters or hooks of the project or the user, and reads the project's objects
+# through an alternates file: a merge driver set in the shared repository could otherwise put
+# content into the merge that no validator saw. With HO_PM_STORE it writes its objects there.
+ho_pm_git() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_ATTR_SOURCE \
+    HOME="$HO_PM_PROBE" XDG_CONFIG_HOME="$HO_PM_PROBE" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
+    GIT_TEMPLATE_DIR="" LC_ALL=C ${HO_PM_STORE:+GIT_OBJECT_DIRECTORY="$HO_PM_STORE"} git --git-dir="$HO_PM_PROBE/probe.git" "$@"
+}
+
+# ho_pm_value <kind> <blob spec> <key>: a top-level value of the file: front matter, or JSON.
+ho_pm_value() {
+  if [ "$1" = json ]; then ho_pm_git cat-file blob "$2" 2>/dev/null | jq -c --arg k "$3" '.[$k]?' 2>/dev/null
+  else ho_pm_git cat-file blob "$2" 2>/dev/null | awk -v k="$3:" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } index($0, k) == 1 { print; exit }'; fi
+}
+
+# ho_pm_apart <tip> <lane> <rules>: prints why the two sides must not be merged by rule at all: they
+# are in different milestones, one of them closed or opened one, and that rewrites these files.
+# It reads every file that has such a key, in conflict or not.
+ho_pm_apart() {
+  local p kind k
+  printf '%s' "$3" | jq -r 'to_entries[] | .key as $p | .value.merge as $m | (.value.same // [])[] | [$p, $m, .] | @tsv' \
+    | while IFS=$'\t' read -r p kind k; do
+        [ "$(ho_pm_value "$kind" "$1:$p" "$k")" = "$(ho_pm_value "$kind" "$2:$p" "$k")" ] || { echo "$p: the two sides differ in $k"; break; }
+      done
+}
+
+# ho_pm_twice <tree> <rules>: the numbers that stand in more than one folder or heading, one a line.
+ho_pm_twice() {
+  local p re
+  printf '%s' "$2" | jq -r 'to_entries[] | select(.value.unique_dirs) | .value.unique_dirs' | while IFS= read -r re; do
+    ho_pm_git ls-tree -r --name-only "$1" 2>/dev/null | awk -v re="$re" 'match($0, re) { n = substr($0, RSTART, RLENGTH); r = substr($0, RLENGTH + 1); sub(/\/.*/, "", r); if (!((n, r) in s)) { s[n, r] = 1; if (++c[n] == 2) print n } }'
+  done
+  printf '%s' "$2" | jq -r 'to_entries[] | select(.value.unique_lines) | [.key, .value.unique_lines] | join("\u001f")' | while IFS=$'\037' read -r p re; do
+    ho_pm_git cat-file blob "$1:$p" 2>/dev/null | awk -v re="$re" 'match($0, re) { n = substr($0, RSTART, RLENGTH); if (++c[n] == 2) print n }'
+  done
+}
+
+# ho_pm_tree <repo> <tip> <lane commit> <rules> [store]: the tree of their merge, the shared files
+# merged by rule and everything else as git's own text merge gives it. Prints the tree. 1 with why
+# on stderr when a conflict is not covered; 2 when the two merge with no conflict. With "store" the
+# new objects go into the repository; without, into a folder that is removed. It depends on the two
+# commits and the rules only, so the same call later gives the same tree.
 ho_pm_tree() {
-  local repo=$1 tip=$2 lane=$3 rules=$4 out rc=0 tree why paths p st tmp r idx
-  out=$(LC_ALL=C git -C "$repo" --attr-source="$tip" merge-tree --write-tree --messages "$tip" "$lane" 2>/dev/null) || rc=$?
-  case $rc in 0) return 2 ;; 1) ;; *) echo "git merge-tree cannot merge them (exit $rc; it needs git 2.41 or later)" >&2; return 1 ;; esac
+  local tmp objs tip lane rc=0 HO_PM_PROBE HO_PM_STORE=""
+  # The probe repository has no refs, so it gets commit IDs.
+  tip=$(git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null) && lane=$(git -C "$1" rev-parse -q --verify "$3^{commit}" 2>/dev/null) \
+    || { echo "a commit cannot be read" >&2; return 1; }
+  objs=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/objects
+  [ -d "$objs" ] || { echo "the repository cannot be read" >&2; return 1; }
+  tmp=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
+  HO_PM_PROBE=$tmp
+  if ho_pm_git init -q --bare "$tmp/probe.git" >/dev/null 2>&1 && printf '%s\n' "$objs" > "$tmp/probe.git/objects/info/alternates"; then
+    [ "${5:-}" != store ] || HO_PM_STORE=$objs
+    ho_pm_tree_in "$tmp" "$tip" "$lane" "$4" || rc=$?
+  else echo "the probe repository cannot be made" >&2; rc=1; fi
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+ho_pm_tree_in() {
+  local tmp=$1 tip=$2 lane=$3 rules=$4 out rc=0 tree why p r s1 s2 s3 x
+  export GIT_INDEX_FILE="$tmp/index"
+  out=$(ho_pm_git merge-tree --write-tree --messages "$tip" "$lane" 2>/dev/null) || rc=$?
+  case $rc in 0) return 2 ;; 1) ;; *) echo "git merge-tree cannot merge them (exit $rc; it needs git 2.38 or later)" >&2; return 1 ;; esac
   tree=$(printf '%s\n' "$out" | head -n 1)
+  ho_pm_git cat-file -e "$tree^{tree}" 2>/dev/null || { echo "git merge-tree gave no tree" >&2; return 1; }
   # Each conflict must be one of content in a listed file; its three versions plain files.
   why=$(printf '%s\n' "$out" | awk -v rules="$(printf '%s' "$rules" | jq -r 'keys_unsorted | join("\n")' | tr '\n' '\037')" '
     BEGIN { n = split(rules, a, "\037"); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]] = 1 }
     NR == 1 { next }
     !msg && $0 == "" { msg = 1; next }
     !msg { split($0, h, "\t"); split(h[1], m, " "); f = substr($0, length(h[1]) + 2)
-      if (!(f in ok)) { print "a conflict in " f; exit }
-      if (m[1] != "100644") { print f " is not a plain file on every side"; exit }
+      if (!(f in ok)) { print "a conflict in " f; bad = 1; exit }
+      if (m[1] != "100644") { print f " is not a plain file on every side"; bad = 1; exit }
       seen[f] = seen[f] m[3]; next }
-    /^CONFLICT/ { if ($0 !~ /^CONFLICT \((content|add\/add)\): Merge conflict in /) { print "a conflict of another kind: " substr($0, 1, 120); exit } }
-    END { for (f in seen) if (seen[f] != "123") { print f " was added or removed on one side"; exit } }') || return 1
+    /^CONFLICT/ { if ($0 !~ /^CONFLICT \((content|add\/add)\): Merge conflict in /) { print "a conflict of another kind: " substr($0, 1, 120); bad = 1; exit } }
+    END { if (!bad) for (f in seen) if (seen[f] != "123") { print f " was added or removed on one side"; exit } }') || return 1
+  [ -n "$why" ] || why=$(ho_pm_apart "$tip" "$lane" "$rules")
   [ -z "$why" ] || { printf '%s\n' "$why" >&2; return 1; }
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
-  idx="$tmp/index"
-  paths=$(printf '%s' "$rules" | jq -r 'keys_unsorted[]')
-  st=0
-  GIT_INDEX_FILE=$idx git -C "$repo" read-tree "$tree" 2>/dev/null || st=1
+  ho_pm_git read-tree "$tree" 2>/dev/null || return 1
   while IFS= read -r p; do
-    [ "$st" -eq 0 ] || break
-    local s1 s2 s3
-    s1=$(printf '%s\n' "$out" | awk -v p="$p" '$0 == "" { exit } { i = index($0, "\t") } i && substr($0, i + 1) == p { split($0, m, " "); print m[2] }' | tr '\n' ' ')
+    s1=$(printf '%s\n' "$out" | awk -v p="$p" '$0 == "" { exit } { i = index($0, "\t") } i && substr($0, i + 1) == p { split($0, m, " "); printf "%s ", m[2] }')
     [ -n "$s1" ] || continue
     read -r s1 s2 s3 <<EOF_STAGES
 $s1
 EOF_STAGES
     r=$(printf '%s' "$rules" | jq -c --arg p "$p" '.[$p]')
     if printf '%s' "$r" | jq -e 'has("counters")' >/dev/null; then
-      tree=$(GIT_INDEX_FILE=$idx git -C "$repo" write-tree) || { st=1; break; }
-      r=$(printf '%s' "$r" | jq -c --argjson a "$(ho_pm_added "$r" "$repo" "$tip^{tree}" "$tree")" '.added = $a') || { st=1; break; }
+      tree=$(ho_pm_git write-tree) || return 1
+      r=$(printf '%s' "$r" | jq -c --argjson a "$(ho_pm_added "$r" "$tip^{tree}" "$tree")" '.added = $a') || return 1
     fi
-    git -C "$repo" cat-file blob "$s1" > "$tmp/b" && git -C "$repo" cat-file blob "$s2" > "$tmp/t" \
-      && git -C "$repo" cat-file blob "$s3" > "$tmp/l" || { st=1; break; }
-    if ! ho_pm_file "$r" "$tmp/b" "$tmp/t" "$tmp/l" "$tmp/m" 2>"$tmp/why"; then
-      printf '%s: %s\n' "$p" "$(head -n 3 "$tmp/why" | tr '\n' ' ')" >&2; st=1; break
-    fi
-    s1=$(git -C "$repo" hash-object -w --no-filters "$tmp/m") \
-      && GIT_INDEX_FILE=$idx git -C "$repo" update-index --cacheinfo "100644,$s1,$p" || st=1
+    ho_pm_git cat-file blob "$s1" > "$tmp/b" && ho_pm_git cat-file blob "$s2" > "$tmp/t" && ho_pm_git cat-file blob "$s3" > "$tmp/l" || return 1
+    ho_pm_file "$r" "$tmp/b" "$tmp/t" "$tmp/l" "$tmp/m" 2>"$tmp/why" \
+      || { printf '%s: %s\n' "$p" "$(head -n 3 "$tmp/why" | tr '\n' ' ')" >&2; return 1; }
+    s1=$(ho_pm_git hash-object -w --no-filters "$tmp/m") && ho_pm_git update-index --add --cacheinfo "100644,$s1,$p" || return 1
   done <<EOF_PATHS
-$paths
+$(printf '%s' "$rules" | jq -r 'keys_unsorted[]')
 EOF_PATHS
-  [ "$st" -ne 0 ] || GIT_INDEX_FILE=$idx git -C "$repo" write-tree || st=1
-  rm -rf "$tmp"
-  return "$st"
+  tree=$(ho_pm_git write-tree) || return 1
+  # Two lanes that took the same number for different work: a person or a worker must renumber.
+  for x in tree tip lane; do ho_pm_twice "${!x}" "$rules" | LC_ALL=C sort -u > "$tmp/twice.$x"; done
+  why=$(LC_ALL=C sort -u "$tmp/twice.tip" "$tmp/twice.lane" | LC_ALL=C comm -23 "$tmp/twice.tree" - | head -n 1)
+  [ -z "$why" ] || { echo "both sides use the same number: $why" >&2; return 1; }
+  printf '%s\n' "$tree"
 }

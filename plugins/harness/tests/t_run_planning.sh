@@ -9,7 +9,7 @@ RUN_FLOW_EDIT='.copied_from = "gsd"'
 planning_base() {
   mkdir -p "$proj/.planning"
   printf '# Roadmap\n\n### Phase 1: First\n' > "$proj/.planning/ROADMAP.md"
-  printf '# Project State\n\nPhase: 1 of 1\nStatus: Ready\n\n## Log\n\n- Opened.\n' > "$proj/.planning/STATE.md"
+  printf '# Project State\n\n## Current Position\n\nPhase: 1 of 1\nStatus: Ready\n\n## Log\n\n- Opened.\n' > "$proj/.planning/STATE.md"
   git -C "$proj" add .planning
 }
 RUN_BASE_FILES=planning_base
@@ -61,9 +61,24 @@ assert_contains "home#173: the critical verdict of the judged commit still holds
 assert_contains "home#173: a lane on top of a planning merge of a critical ticket is held too" "$out" "wait $t3 merge by a person (critical: it holds ticket $t2"
 assert_eq "home#173: neither pull request was merged" "null null" "$(jq -r .merged "$run/ship/t$t2.json") $(jq -r .merged "$run/ship/t$t3.json")"
 
-# Fail closed: when the planning merge of the critical ticket no longer proves itself (here the
-# flow lists no files any more), the ticket on top of it stays held.
-f="$proj/.harness/flows/mini/flow.json"
-jq 'del(.copied_from)' "$f" > "$f.t" && mv "$f.t" "$f"
+# A cut-off after the lane moved and before any record did (both still name the judged commit): the
+# next pass takes the proven commit and does not block a ticket that is merged.
+put() { jq "$2" "$1" > "$1.t" && mv "$1.t" "$1"; }
+put "$run/orch/$t3.json" ".sha = \"$j3\" | .phase = \"merge\""; put "$run/lanes/t$t3.json" ".sha = \"$j3\""
+prev=$(git -C "$iwt" rev-parse HEAD^1)
+git -C "$iwt" reset -q --hard "$prev"; put "$run/integration.json" ".tip = \"$prev\""
+jq -c --arg s "$new3" 'select((.kind == "merge-confirmed" and .sha == $s) | not)' "$run/ledger.jsonl" > "$base/l" && cat "$base/l" > "$run/ledger.jsonl"
 out=$(tick)
-assert_eq "#248: with no proof no pull request goes on" "wait-merge wait-merge" "$(rec "$t2" .phase) $(rec "$t3" .phase)"
+assert_contains "#248: after a cut-off the merge goes on" "$out" "merged $t3 t$t3"
+assert_eq "#248: and both records name the proven commit" "$new3 $new3" "$(rec "$t3" .sha) $(jq -r .sha "$run/lanes/t$t3.json")"
+
+# The proof is gone while the pull requests wait (the flow lists no files any more): the commit is
+# not taken on trust, and the ticket does not hang: a fresh validator judges the commit itself.
+f="$proj/.harness/flows/mini/flow.json"
+put "$f" 'del(.copied_from)'
+out=$(tick)
+assert_eq "#248: with no proof the ticket is judged again" "validate $new2" "$(rec "$t2" .phase) $(rec "$t2" .sha)"
+assert_eq "#248: the ledger says why" 2 "$(ledger_n planning-proof-lost)"
+out="$out
+$(tick)"
+assert_contains "#248: a fresh validator starts" "$out" "launched $t2 validator v$t2-2"

@@ -411,6 +411,7 @@ HO_ORCH_SHORT_STEPS="code-review verify ui-check"
 # ho_orch_docs_freeze: keep flow.docs_paths as this run start approved it; nothing when it is unset.
 ho_orch_docs_freeze() {
   local list
+  rm -f "$HO_RUN_DIR/docs-paths.json" # a start that failed can leave one; a path taken out since is not approved
   list=$(ho_cfg '.flow.docs_paths | if type == "array" then tojson else null end' '' 2>/dev/null) || return 0
   [ -z "$list" ] || printf '%s\n' "$list" | ho_atomic_write "$HO_RUN_DIR/docs-paths.json"
 }
@@ -459,6 +460,7 @@ ho_orch_short() {
 # left out, and one ledger line says how many were.
 ho_orch_policy_freeze() {
   local risk list n
+  rm -f "$HO_RUN_DIR/policy.json" # a start that failed can leave one; an approval taken back since does not count
   risk=$(ho_cfg '.flow.low_risk' ask 2>/dev/null) || risk=ask
   list=$(ho_cfg '.flow.approved_packages | if type == "array" then tojson else null end' '[]' 2>/dev/null) || list='[]'
   list=$(jq -nc --arg r "$risk" --argjson l "$list" '{low_risk: (if $r == "decide" then "decide" else "ask" end),

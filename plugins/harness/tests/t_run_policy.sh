@@ -25,10 +25,12 @@ assert_eq "#247: unset, no text at all" "" "$(HO_RUN_DIR="$base/none"; . "$HO_PL
 jq 'del(.flow.low_risk, .flow.approved_packages)' "$proj/.harness/config.json" > "$base/c" && cp "$base/c" "$proj/.harness/config.json"
 jq '.flow.low_risk = "decide"' "$user/config.json" > "$base/c" && cp "$base/c" "$user/config.json"
 mkdir -p "$base/frozen"
-freeze() { (cd "$proj"; for l in common config select files orch; do . "$HO_PLUGIN_ROOT/lib/$l.sh"; done; HO_RUN_DIR="$base/frozen" ho_orch_policy_freeze); }
+freeze() { (cd "$proj"; for l in common config select files orch; do . "$HO_PLUGIN_ROOT/lib/$l.sh"; done; HO_RUN_DIR="$base/frozen" ho_orch_policy_freeze; HO_RUN_DIR="$base/frozen" ho_orch_docs_freeze); }
 freeze; assert_eq "#247: a value of the user config is read" decide "$(jq -r .low_risk "$base/frozen/policy.json" 2>/dev/null)"
-rm -f "$base/frozen/policy.json"; jq '.flow.low_risk = ["decide"]' "$user/config.json" > "$base/c" && cp "$base/c" "$user/config.json"
-freeze; assert_eq "#247: any other value means ask" no "$([ -e "$base/frozen/policy.json" ] && echo yes || echo no)"
+# Security review of PR #284: a start that uses the run again after the setting was taken back.
+printf '["docs/"]\n' > "$base/frozen/docs-paths.json"; jq '.flow.low_risk = ["decide"]' "$user/config.json" > "$base/c" && cp "$base/c" "$user/config.json"
+freeze; assert_eq "#247: any other value means ask, and the old policy is gone" no "$([ -e "$base/frozen/policy.json" ] && echo yes || echo no)"
+assert_eq "#245: and so is a list of planning paths that was taken back" no "$([ -e "$base/frozen/docs-paths.json" ] && echo yes || echo no)"
 # Both are ranked, so a new or wider value stops the next run start for a person's yes.
 raise() { jq -c --arg k "$1" '.fields[$k] | [.kind, .order, .absent]' "$HO_PLUGIN_ROOT/autonomy/ranking/raises.json"; }
 assert_eq "#247: both settings are ranked" '["order",["ask","decide"],"ask"] ["add",null,null]' "$(raise flow.low_risk) $(raise flow.approved_packages)"

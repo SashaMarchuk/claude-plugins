@@ -7,6 +7,8 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
    Where a check states a number (a limit, a size, a time), measure that same quantity at the
    number and one unit past it. A test that shows only the refusal or its message does not show
    that the number was kept.
+   Where the change adds a refusal, a limit or a filter, also run one realistic, large, valid
+   input of each format it reads. A valid input that no longer works is a failure.
 3. A gap against an acceptance check of the ticket is a failure. Report it.
    Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
    ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is
@@ -19,6 +21,8 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
    answer about it from a person with write access (a session's own report is no answer): one
    that accepts it makes it a note; one that asks for a fix makes it a failure. With no such
    answer, report it as blocked, with what the person must decide.
+   A check that can run only after this step (on the pull request, after the merge or the release)
+   is reported as blocked too: no corrective round can make it pass here.
 5. A `human_needed` item that no acceptance check names, or a gap that no acceptance check
    names, is a note, not a failure: write it under "Notes" in the step result. Notes do not
    block; the independent validator, which runs after this step, reads them.

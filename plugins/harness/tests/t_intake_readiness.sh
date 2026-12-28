@@ -16,6 +16,8 @@ assert_contains "H-012 the judge runs read-only (sandbox flags from the runtime 
 prompt=$(cat "$HO_FAKE_CLAUDE_LOG")
 assert_contains "H-018 the ticket text reaches the judge inside the untrusted fence" "$prompt" "BEGIN TICKET DATA [id $t1]"
 assert_contains "H-013 D6 no content set: the judge gets the default list" "$prompt" "- outcome"
+assert_contains "#294: the judge names a criterion that no step can check before the merge" "$prompt" "It can be checked only after the merge, on the pull request or in the released product"
+assert_contains "#294: the judge names a criterion that contradicts another text" "$prompt" "It contradicts another criterion, or a requirement in the ticket or in the files after it"
 assert_contains "H-013 D6 the default list holds the done-check" "$prompt" "- done-check"
 
 # H-012 a hand-set label on a thin ticket: the check runs, and the ticket does not go to work.

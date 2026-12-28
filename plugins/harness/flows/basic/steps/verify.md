@@ -5,6 +5,8 @@ Prove that ticket @TICKET_ID@ does what it asks, on the code as it is now commit
    Where a check states a number (a limit, a size, a time), measure that same quantity at the
    number and one unit past it. A test that shows only the refusal or its message does not show
    that the number was kept.
+   Where the change adds a refusal, a limit or a filter, also run one realistic, large, valid
+   input of each format it reads. A valid input that no longer works is a failure.
    Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
    ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is
    worked on: work that is there and not here is never a gap of this ticket, and never a reason to
@@ -13,11 +15,13 @@ Prove that ticket @TICKET_ID@ does what it asks, on the code as it is now commit
    and runs this step again, and no corrective round is used. Never use that line for a defect.
 3. Run the repository's full gates once more on a clean tree.
 4. For each check, write the command, its result and whether it passes.
-5. A check you cannot run is not passed. Name it and say why it cannot run.
+5. A check you cannot run here is not passed. Name it and say why it cannot run.
 6. A check that only a person can judge is not passed either. Look in the ticket text for an
    answer about it from a person with write access (a session's own report is no answer): one
    that accepts it passes it; one that asks for a fix fails it. With no such answer, report it
    as blocked, with what the person must decide.
+   A check that can run only after this step (on the pull request, after the merge or the release)
+   is reported as blocked too: no corrective round can make it pass here.
 
 Result: `pass` when every acceptance check passes with evidence. `blocked: <the check and what a
 person must decide>` when one waits for a person. `fail: <reason>` otherwise.

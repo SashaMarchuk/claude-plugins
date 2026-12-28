@@ -270,7 +270,8 @@ ho_term_iterm2_open() {
   # counts). The new session is found by value too (review of wave 2, R2): the IDs of the
   # windows, or of the sessions of the window, are read before and after the create, inside one
   # tell, and exactly one new ID must appear. Otherwise nothing is tagged or closed.
-  # The stored window is used only while it holds a session tagged with this run. The new
+  # The stored window is used only while it holds a session tagged with this run. When that cannot
+  # be read, nothing opens: a failed read never means that the window is gone (home#422). The new
   # session is tagged through its unique ID, only while it carries no tag yet; if the tags
   # cannot be set, it is closed the same way.
   out=$(ho_osa <<OSA
@@ -292,23 +293,46 @@ on ho_flat(xs)
   return out
 end ho_flat
 
+-- Does window cand hold a session of this run? "ours", "none" or "unread". A tab that closes or
+-- moves during the walk makes a read fail, or name nothing. That says nothing about the window
+-- (home#422), so the list of sessions is read before and after the walk, and only a walk with no
+-- error between two equal lists may say "none". Anything else is read again.
+on ho_own_window(cand)
+  repeat 10 times
+    try
+      tell application "iTerm2"
+        set ws1 to (id of every window)
+        if ws1 does not contain cand then
+          set ws2 to (id of every window)
+          if ws1 = ws2 then return "none"
+        else
+          set s1 to (unique ID of every session of every tab of (first window whose id is cand))
+          repeat with k from 1 to (count of s1)
+            set us to (item k of s1)
+            repeat with j from 1 to (count of us)
+              set u1 to (item j of us)
+              tell (first session of (tab k of (first window whose id is cand)) whose unique ID is u1)
+                if (variable named "user.ho_run") is "$HO_RUN_ID" then return "ours"
+              end tell
+            end repeat
+          end repeat
+          set s2 to (unique ID of every session of every tab of (first window whose id is cand))
+          if (count of s1) > 0 and s1 = s2 then return "none"
+        end if
+      end tell
+    end try
+    delay 0.2
+  end repeat
+  return "unread"
+end ho_own_window
+
 tell application "iTerm2"
   set wid to missing value
   if "$winid" is not "" then
-    try
-      set cand to ("$winid" as integer)
-      repeat with k from 1 to (count of tabs of (first window whose id is cand))
-        set us to (unique ID of every session of (tab k of (first window whose id is cand)))
-        repeat with j from 1 to (count of us)
-          set u1 to (item j of us)
-          try
-            tell (first session of (tab k of (first window whose id is cand)) whose unique ID is u1)
-              if (variable named "user.ho_run") is "$HO_RUN_ID" then set wid to cand
-            end tell
-          end try
-        end repeat
-      end repeat
-    end try
+    set cand to ("$winid" as integer)
+    set own to my ho_own_window(cand)
+    if own is "unread" then return "unread"
+    if own is "ours" then set wid to cand
   end if
   if wid is missing value then
     set ws0 to (id of every window)
@@ -377,6 +401,10 @@ end tell
 OSA
 ) || { echo "harness: iTerm2 did not open a session (check the Automation permission)" >&2; return 70; }
   case $out in
+    unread)
+      printf 'harness: the tabs of iTerm2 window %s could not be read, so nothing was opened; a second window of this run is never opened on a guess\n' "$winid" >&2
+      return 70
+      ;;
     notag)
       echo "harness: iTerm2 could not tag the new session (session variables need iTerm2 3.3 or later); it was closed" >&2
       return 70

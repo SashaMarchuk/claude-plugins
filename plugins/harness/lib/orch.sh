@@ -1007,7 +1007,7 @@ ho_orch_launch_step1() {
   [ "$rc" -eq 0 ] || { echo "wait $t stopped $s"; return 0; }
   res="$d/$s.result"
   rm -f "$res"
-  ho_orch_set "$t" 'del(.refusal)'
+  ho_orch_set "$t" '(if .refusal.last then .refusal_seen = .refusal.last else . end) | del(.refusal)'
   # Notes handed over by the step gate are kept for the ticket until a worker has them, so a
   # launch that must wait, or a return to execution, does not lose them (the gate hands each
   # note over once).
@@ -1161,10 +1161,11 @@ ho_orch_settling() {
 # 1 none, or one that was continued already.
 HO_ORCH_REFUSAL_TEXT="Continue with your step from where you stopped, by the same rules. Write its result when it is done."
 ho_orch_refusal() {
-  local t=$1 s=$2 name=$3 hit dg code n tries rc=0
+  local t=$1 s=$2 name=$3 hit dg code n tries id sent="" rc=0
   hit=$(ho_limits_session_hit "$name" refusal) || return 1
   dg=${hit%%	*}
-  jq -e --arg d "$dg" '.refusal.continued == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1 && return 1
+  # Also not one of an earlier step in the same session (.refusal_seen): the session's file keeps it.
+  jq -e --arg d "$dg" '.refusal.continued == $d or .refusal_seen == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1 && return 1
   code=$(jq -r '.refusal.codes | join(", ")' "$(ho_rt_file "$(jq -r '.runtime // ""' "$HO_RUN_DIR/sessions/$name.json")")" 2>/dev/null) || code=""
   if ! jq -e --arg d "$dg" '.refusal.last == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1; then
     ho_orch_set "$t" '.refusal = ((.refusal // {}) | .last = $d | .n = ((.n // 0) + 1) | .tries = 0)' --arg d "$dg" || return 1
@@ -1172,9 +1173,23 @@ ho_orch_refusal() {
   fi
   n=$(jq -r '.refusal.n' "$(ho_orch_rec "$t")"); tries=$(jq -r '.refusal.tries' "$(ho_orch_rec "$t")")
   if [ "$n" -lt 2 ] && [ "$tries" -lt 3 ]; then
-    ho_orch_h session "$HO_RUN_DIR" deliver "$name" --text "$HO_ORCH_REFUSAL_TEXT" --id "refusal-$t-$s-$tries-$(date +%s)" >/dev/null 2>&1 || rc=$?
-    if [ "$rc" -eq 0 ]; then ho_orch_set "$t" '.refusal.continued = $d' --arg d "$dg"; echo "working $t $s after a provider refusal"
-    else ho_orch_set "$t" '.refusal.tries += 1'; echo "wait $t provider-refusal $s"; fi
+    id=$(printf 'refusal-%s-%s%s' "$t" "$(date +%s)" "$RANDOM" | cut -c1-40)
+    ho_orch_h session "$HO_RUN_DIR" deliver "$name" --text "$HO_ORCH_REFUSAL_TEXT" --id "$id" >/dev/null 2>&1 || rc=$?
+    # Sent again only when nothing reached the session; a queued one goes in as its next turn.
+    # A delivery that was refused before it began has no ledger line at all.
+    [ "$rc" -eq 0 ] || sent=$(ho_ledger_events | jq -rs --arg i "$id" 'map(select(.id == $i)) | if length == 0 then "none"
+      else (map(select(.kind == "deliver-failed")) | last | .sent) // "" end')
+    if [ "$rc" -ne 0 ] && [ "$sent" = none ]; then
+      ho_orch_set "$t" '.refusal.tries += 1'; echo "wait $t provider-refusal $s"; return 0
+    fi
+    ho_orch_set "$t" '.refusal.continued = $d' --arg d "$dg"
+    if [ "$rc" -ne 0 ] && [ "$sent" != queued ]; then
+      ho_ledger_append owner-action title "session $name may not have continued after a provider refusal" \
+        why "the outcome of the continue instruction $id is unknown (exit $rc); it is not sent again" \
+        command "harness session $HO_RUN_DIR proof $name $id" verify "proof prints delivered and the session works, or a person continues it"
+      echo "wait $t provider-refusal $s"; return 0
+    fi
+    echo "working $t $s after a provider refusal"
     return 0
   fi
   ho_orch_close "$(ho_orch_get "$t" "$([ "$s" = validator ] && echo validator || echo session)")"
@@ -1424,7 +1439,7 @@ ho_orch_validate() {
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" 'del(.refusal) | .validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
+    0) ho_orch_set "$t" '(if .refusal.last then .refusal_seen = .refusal.last else . end) | del(.refusal) | .validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
     73 | 74 | 75 | 76) echo "wait $t validator-launch $rc" ;;
     *) echo "error $t validator launch rc $rc" ;;
   esac

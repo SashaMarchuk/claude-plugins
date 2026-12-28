@@ -59,7 +59,7 @@ def cursor_key($keys): . as $x | [$keys[] | . as $k | select($x | startswith($k 
 def grow_total($t; $totals):
   . as $x | ($x | cursor_key($totals)) as $k
   | if $k == null then $x
-    else ([$t[] | select(cursor_key([$k]) != null) | capture("^[^0-9]*[0-9]+ of (?<m>[0-9]+)")?.m | tonumber] | max) as $m
+    else ([$t[] | select(cursor_key([$k]) != null) | capture("^[^0-9]*[0-9]+ of (?<m>[0-9]+)")? | .m | tonumber] | max) as $m
       | ($x | capture("^(?<h>[^0-9]*[0-9]+ of )(?<m>[0-9]+)(?<r>.*)$")? // null) as $c
       | if $c == null or $m == null or $m <= ($c.m | tonumber) then $x else $c.h + ($m | tostring) + $c.r end
     end;

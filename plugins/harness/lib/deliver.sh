@@ -552,7 +552,7 @@ EOF_PFX2
   # with text, or with a text line under its empty input line, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
-    local c j ctop live=1 stale st0 sl si
+    local c j ctop live=1 stale st0 sl si lead
     c=0
     while [ "$c" -lt $((cand - 1)) ]; do
       ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
@@ -572,11 +572,19 @@ EOF_PFX3
       # any text between its rule characters starts like a line of the live status area (the
       # runtime draws its status into a kept box's rule). A rule of another width, or other text
       # in it, is a person's text (PR #208 review).
+      # In a real run the runtime also drew its status line over the start of that rule, two spaces
+      # included, so the line starts with the status text and ends with the rest of the rule
+      # (home#408). It counts by the same rules; its leading spaces are part of its width.
       si=$sl
       while case $si in "$rc"*) true ;; *) false ;; esac; do si=${si#"$rc"}; done
       while case $si in *"$rc") true ;; *) false ;; esac; do si=${si%"$rc"}; done
-      if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc") true ;; *) false ;; esac \
-        && [ "$(ho_deliver_cols "$sl")" = "$(ho_deliver_cols "$ctop")" ] \
+      lead=0
+      case $sl in
+        "$rc"*) ;;
+        *"$rc$rc$rc") lead=${P[C[c] + 1]%%[! ]*}; lead=${#lead} ;;
+      esac
+      if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc" | *"$rc$rc$rc") true ;; *) false ;; esac \
+        && [ $(($(ho_deliver_cols "$sl") + lead)) -eq "$(ho_deliver_cols "$ctop")" ] \
         && { [ -z "$si" ] || ho_deliver_like_status "$si"; }; then
         stale=3
       else
@@ -588,6 +596,13 @@ EOF_PFX3
         j=$((j + 1))
       done
       [ "$stale" -ne 0 ] || ! ho_deliver_like_status "$st0" || stale=1
+      # The same frame with an empty input line and the status text over its whole closing rule
+      # (home#408): no rule character is left in it. A line that still has some must have the right
+      # width, above (review of PR #274).
+      case $sl in
+        *"$rc"*) ;;
+        *) [ "$stale" -ne 0 ] || [ -n "$st0" ] || ! ho_deliver_like_status "$sl" || stale=1 ;;
+      esac
       case $stale in
         1) floor=$((C[c] + 1)) ;;
         3)

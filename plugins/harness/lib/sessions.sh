@@ -2503,14 +2503,29 @@ ho_session_bind_project() {
 
 # For a running session, list shows the process that runs now: after a model fallback that is
 # the newer process the launcher reported, and the record is brought up to date.
+# One jq reads every record (issue #293): a run keeps the record of every session it had, and two
+# processes for each made the list slower as the run got older. A record that jq gives nothing for
+# reads "unreadable". The fields are joined by a unit separator, so an empty one stays in its place.
 ho_session_list() {
-  local f line cur
+  local f line cur rf st head pid tail i=0
+  local -a rows=()
   printf 'NAME\tROLE\tSTATUS\tPID\tSESSION\tHANDLE\n'
+  while IFS= read -r line; do rows+=("$line"); done < <(ho_sess_q 'select(type == "object")
+    | [input_filename, (.status // "" | tostring), ([.name, .role, .status] | @tsv), (.pid // "-" | tostring), ([.session_id, (.handle // "-")] | @tsv)]
+    | join("\u001f")')
   for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
-    cur=""
-    [ "$(jq -r '.status // ""' "$f" 2>/dev/null)" = running ] && cur=$(ho_session_live_pid "$f" 2>/dev/null)
-    line=$(jq -r --arg cur "$cur" '[.name, .role, .status, (if $cur != "" then $cur else (.pid // "-" | tostring) end), .session_id, (.handle // "-")] | @tsv' "$f" 2>/dev/null || true)
+    line="" rf=""
+    # The rows come in the order of the files.
+    if [ "$i" -lt "${#rows[@]}" ]; then IFS=$'\037' read -r rf st head pid tail <<<"${rows[$i]}"; fi
+    if [ "$rf" = "$f" ]; then
+      i=$((i + 1))
+      if [ "$st" = running ]; then
+        cur=$(ho_session_live_pid "$f" 2>/dev/null) || cur=""
+        pid=${cur:-$pid}
+      fi
+      line="$head	$pid	$tail"
+    fi
     [ -n "$line" ] || line="$(basename "$f" .json)	-	unreadable"
     # A launcher that could not start its session leaves a .failed note.
     [ -f "${f%.json}.failed" ] && line="$line	(start failed: $(head -n 1 "${f%.json}.failed"))"

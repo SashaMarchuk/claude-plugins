@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_gates.sh}"
 # H-037 (every step can be autonomous or a human gate, including whether a ticket may start
 # without a human; S8-08a the engine checks the gates), D12 gated (a human approves after the
 # readiness point). The start point and the readiness point of the profile are checked per

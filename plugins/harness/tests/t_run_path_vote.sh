@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_path_vote.sh}"
 # home#173 (owner 07.12, Q6: «Оркестратор визначає, методом голосування. Де будуть 3 моделі
 # голосувати. Тобто три незалежні агенти.»): when the flow has "quick" or "full" steps, the
 # orchestrator picks each ticket's path at pickup by a vote of three judges on three models; two

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_fence.sh}"
 # H-018 (D37-INTAKE-1): ticket text and comment text reach a session only inside the untrusted fence.
 h="$HO_PLUGIN_ROOT/bin/harness"
 export HO_FAKE_GH_DIR="$PWD/gh"

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_waiting_review.sh}"
 # Issue #276: review findings on a pull request that waits for a person. In that wait each tick
 # only asked git whether the PR was merged, so a finding of a review bot started no work and the
 # operator fixed it by hand, judged by no validator of the run. Now an open thread of a review bot

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_gh_twostep.sh}"
 # GitHub ticket verbs (D2, D11, H-030; wave-1 follow-ups #88): done tickets are listed although
 # done closes the issue; show tells an outage from a missing ticket; a two-step verb that fails
 # half way leaves no half state (blocked with no reason, or done while still open).

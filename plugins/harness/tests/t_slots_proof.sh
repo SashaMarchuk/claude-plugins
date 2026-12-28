@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_slots_proof.sh}"
 # The worker cap holds on every launch path (H-105, D26a). A worker slot is freed only by a
 # proven end: every recorded process of the session is gone, or a close is recorded. The age of
 # a record is never evidence. Each case below ages records by hours, which would free a slot

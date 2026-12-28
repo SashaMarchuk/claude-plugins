@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_slots.sh}"
 # Worker cap, heavy-work slot and stage limits, enforced by the engine (H-104, H-105, H-107,
 # design D26, D26a).
 # shellcheck source=sessions-setup.sh

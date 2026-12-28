@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_flow_runtime.sh}"
 # H-075, H-078, H-102, H-073 (tasks 19.1; D30, D31, D37-RUNTIME-1, D37-RUNTIME-2, D37-RUNTIME-3):
 # each flow step may name a runtime profile; `flow plan` shows each step's runtime, mode and
 # launch line from profile data; `flow preflight` checks logins and skills at start, lists

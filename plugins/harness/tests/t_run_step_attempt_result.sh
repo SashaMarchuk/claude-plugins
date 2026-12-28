@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_step_attempt_result.sh}"
 # A result file is the final attempt's only (D37-RUNTIME-2, H-075; external review): a step on a
 # runtime with no terminal runs a model chain; an early model that writes a result file and then
 # fails within the boot grace hands over to the next model, and the engine reads the next

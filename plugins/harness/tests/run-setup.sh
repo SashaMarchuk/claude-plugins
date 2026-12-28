@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_<name>.sh}"
 # Shared setup for the orchestrator tests that drive "run start" and "run tick" with the fake
 # runtime, the fake terminal and the fake gh (t_run_changes.sh, t_run_step_runtime.sh).
 # Before sourcing, set RUN_STEPS to a jq array of the step ids of the own flow "mini" (copied

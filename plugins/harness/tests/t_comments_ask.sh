@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_comments_ask.sh}"
 # Questions to a human go to the ticket as numbered items, and the session closes (H-032,
 # D2, S8-11). A worker cannot close its own session: "tickets ask" records the question in the
 # run ledger, and the next poll closes the asking session from outside (graceful close) while

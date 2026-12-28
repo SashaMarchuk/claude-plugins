@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_risk_base.sh}"
 # F27 of home#253 (home#278): a PR is held as "critical: it holds ticket N" only while ticket N's
 # commit is part of the PR's change. Seen on PRs #108 and #110: ticket 100 (critical) was already
 # merged into main, yet every later PR built on it was held. A merge the remote base holds is no

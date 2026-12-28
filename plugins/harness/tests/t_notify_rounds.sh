@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_notify_rounds.sh}"
 # The clarification round limit (issue #128; H-117, D37-NOTIFICATIONS-4). One round is one
 # follow-up question and the reply to it; the first question is no follow-up, and a question
 # with no reply uses no round. When the reply to the last follow-up is still not enough, the

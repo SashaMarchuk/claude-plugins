@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_class_limit.sh}"
 # claude-plugins#261: the stop rule for unlikely cases of one class. In the Codex run two pieces of
 # work used six rounds and two splits each on one kind of made-up input. A second failure on an
 # unlikely case of a class asks a person for a limit instead of starting another round. A likely

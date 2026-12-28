@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_floor.sh}"
 # D8 (H-012, H-015): ticket structure is not required. A free-form ready ticket is created with a
 # note, never refused; only an empty body cannot be ready.
 h="$HO_PLUGIN_ROOT/bin/harness"

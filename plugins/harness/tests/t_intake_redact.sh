@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_redact.sh}"
 # H-018 (#110), a partial mitigation: a plain e-mail address in the readiness judge's output does
 # not reach the ticket (a spelled-out form such as "name at domain" is not caught). The
 # runtime adds the signed-in account's address to the judge's context, and an injected ticket

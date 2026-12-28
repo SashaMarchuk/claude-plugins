@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_screen.sh}"
 # Screen text: recognition only (H-113 limit notice; H-099 nothing is typed, a dialog is
 # reported and a password prompt is never answered, which the design reuse list states;
 # H-114 and D28c the STOP-aware wait for the reset).

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_unverified.sh}"
 # PR #230 review (P2): a reconcile step that a failed step started and that reports `pass`
 # without the pinned tip in the lane is not trusted. The failed step and its commit come back,
 # and the failure goes the usual way: an automatic corrective round from the execution step

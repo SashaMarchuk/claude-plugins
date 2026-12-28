@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_<name>.sh}"
 # Shared setup for t_ship.sh and t_verify.sh (sourced; not a test file): a local bare remote, a
 # project clone, the fake gh as a GitHub ticket source, and helpers that make a run with one ready
 # lane and a validator verdict.

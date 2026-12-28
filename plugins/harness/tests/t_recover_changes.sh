@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_recover_changes.sh}"
 # The recovery context pack carries the ticket text a session gets (H-022, H-144; D14): a
 # writer's accepted change is in it, and a change the run did not accept (here one its author
 # sent to a new ticket) never is. GitHub backend on the fake gh.

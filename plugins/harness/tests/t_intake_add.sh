@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_add.sh}"
 # Terminal intake (H-005, H-006, H-015; D6): /harness:add grills first, then writes the plugin's
 # ticket structure and creates the ticket in the configured tracker with its state, and the
 # ticket follows the same pickup path as one labelled there by hand.

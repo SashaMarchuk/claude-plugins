@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_overrule_blocked.sh}"
 # claude-plugins#263: `run overrule` on a ticket that its failure blocked (no automatic rounds):
 # the ticket is set ready, and its next pickup goes on after the check instead of into a round.
 RUN_STEPS='["plan","execute","verify"]'

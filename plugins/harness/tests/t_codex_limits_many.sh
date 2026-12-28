@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_limits_many.sh}"
 # The Codex limits reader keeps its reading with a long rollout listing (review of PR #192):
 # cutting the newest files with head ended the listing with SIGPIPE, and under pipefail the
 # paths already read were dropped, so a busy installation read nothing (null).

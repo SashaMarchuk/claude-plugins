@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_ship_again.sh}"
 # Issue #243: a commit judged after the push. The ship step pushed once: with a ship record in place
 # the new judged commit stayed local, the record named the old one, and the merge was held as a moved
 # head although a fresh validator had passed the lane. Now the engine pushes the judged commit to the

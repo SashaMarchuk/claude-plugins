@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_note.sh}"
 # Adversarial (PR #230): a change the intake accepted while a step runs reaches the execution
 # step's worker before the merge (D37-INTAKE-6, H-023). When that step then fails on a base
 # conflict, the change must not be handed only to the engine's reconcile worker, whose prompt

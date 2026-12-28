@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_short_route.sh}"
 # issue #245: the short route. With flow.docs_paths set, a lane whose whole diff is plain files under
 # these paths skips the review, the verification and the UI check; the validator stays. The diff
 # alone decides, and it is read again before the lane is ready.

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_wiring.sh}"
 # The run wiring end to end (issue #110, T11 #44; tasks.md 8.1, 9.1, 17.1, 17.3): one local
 # ticket from ready to merged through "run start" and "run tick", with the fake runtime, the
 # fake terminal and the fake gh; a soft stop on the way and a resume.

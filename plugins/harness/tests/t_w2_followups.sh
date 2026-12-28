@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_w2_followups.sh}"
 # Wave-2 follow-ups (#89): smaller launcher and flow guards.
 h="$HO_PLUGIN_ROOT/bin/harness"
 

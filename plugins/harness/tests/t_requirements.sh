@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_requirements.sh}"
 # Optional requirements format and the project setup command (tasks.md 20.1, project setup part):
 # H-074 (a project never depends on the harness), H-076 (requirements.format none | openspec;
 # a project without OpenSpec is normal; an openspec/ folder alone decides nothing; grilling may

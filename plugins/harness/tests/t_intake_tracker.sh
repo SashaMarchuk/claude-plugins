@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_tracker.sh}"
 # Trackers without labels (T21, T22; H-007, H-010; D1, D2, D37-INTAKE-8, D37-NOTIFICATIONS-3).
 # The fake tracker has statuses and no labels. People are matched to code host accounts by
 # e-mail through the identity map in the user config; access comes from the code host.

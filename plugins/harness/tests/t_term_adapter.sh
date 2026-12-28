@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_term_adapter.sh}"
 # Design "Rebuild" reuse list: one terminal adapter interface with two backends, iTerm2 and
 # tmux, both driven here through the same calls against fakes. The Terminal.app backend is
 # dropped (design drop list).

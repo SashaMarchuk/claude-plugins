@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_access.sh}"
 # Intake by label with the write-access check (tasks.md 12.1; H-002, H-003, H-008, H-009,
 # H-011; D2 order; D37-INTAKE-9). The fake gh records who set each label, as the events
 # endpoint does, and answers the collaborator permission endpoint from perms.json.

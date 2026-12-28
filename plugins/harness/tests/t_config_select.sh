@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_config_select.sh}"
 # Committed configs and the local selection (tasks.md 20.1, config part): H-070 (named
 # committed configs, the selected one is used), H-071 (a local, untracked file selects it),
 # H-072 (a missing confirmation stops a start and asks once; no silent pick, no fallback),

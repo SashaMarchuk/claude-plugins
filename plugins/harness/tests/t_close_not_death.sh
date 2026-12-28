@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_close_not_death.sh}"
 # Night finding 19 (Codex night run, home#346): a session whose process goes away while a close
 # of it runs is not a death. The close typed the exit command; it marks the record closed itself.
 # A status read in that window leaves the record running, writes no session-dead line and reads

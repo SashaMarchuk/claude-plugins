@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_close_panel.sh}"
 # The exit panel after a close's Enter (H-081 graceful close; D42g, H-135 gate; H-099 no other
 # key). A session with background work running may answer the exit command with a panel that
 # asks whether to stop that work. The close of an engine-launched session then picks the one

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_supersede.sh}"
 # issue #244: `harness run supersede` replaces a blocked ticket by a follow-up on GitHub: the branch
 # and the findings go with it, the dependents move, the old ticket closes and never counts as done.
 . "$HO_TESTS_DIR/intake-setup.sh"

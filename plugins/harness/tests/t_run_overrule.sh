@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_overrule.sh}"
 # claude-plugins#263: a person takes back a failed check with `run overrule`. In the Codex run a
 # corrected verdict came too late, and a corrective round ran for nothing (ticket 227). Here the
 # corrective worker already runs. An overruled step counts as passed and the validator still

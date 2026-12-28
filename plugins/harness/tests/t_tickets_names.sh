@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_names.sh}"
 # Local ticket names (H-017; wave-1 follow-ups #88): a skipped name is counted on stderr, a
 # dangling link still takes its id, one id on two files is warned about and listed once, a
 # relative ticket folder that starts with a tab still lists, and the name check holds in a

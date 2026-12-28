@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_release.sh}"
 # Release documents of the stable beta (tasks.md 20.5, 22.2): H-141 (a release checklist in
 # the plugin that covers the automated tests, the real terminals and the main success flow),
 # H-142 (tmux and iTerm2 on the real app with the real runtime), H-143 (the main success flow

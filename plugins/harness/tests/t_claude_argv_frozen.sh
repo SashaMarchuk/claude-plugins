@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_claude_argv_frozen.sh}"
 # home#186 D1: the Codex launch changes (the role's reasoning effort, the hook trust switch, one
 # builder for the checks without a terminal) leave the Claude Code command lines byte for byte
 # as they were. fixtures/claude-code-argv.txt was printed by the engine before those changes,

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_screen_learn.sh}"
 # Issue #108: learn the user's own status line once, so the delivery screen gate (H-099, H-101;
 # PR #105 review M1: every line under the input box must be the runtime's status area) also reads
 # a custom status line. The shapes are runtime data (D37-RUNTIME-1); the learned ones live in the

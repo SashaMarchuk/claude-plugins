@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_flow_install.sh}"
 # H-073 (D49, closes OPEN-RP-1; trust line D37-FLOW-8): a missing item found by the start check
 # may be set up only after the person's yes, only while the person is present, and only with an
 # install command from the plugin's own data (a runtime profile) or the user config. An install

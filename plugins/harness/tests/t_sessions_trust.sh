@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_trust.sh}"
 # D37-FLOW-8 (trust boundary for committed config), interim fail-closed step until the local
 # approval record exists (Codex security review of #90): the session launcher never takes the
 # permission mode or the runtime binary from the project.

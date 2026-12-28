@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_kill_guard.sh}"
 # home#186: every signal the engine and the tests send goes through one checked helper. A plain
 # "k""ill <value>" treats 0 as the caller's own process group, a negative value as a process
 # group and -1 as every process of the user, so one bad PID from a record or a PID file is

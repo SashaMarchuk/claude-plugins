@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_unstable.sh}"
 # issue #246: a test that failed once and then passed alone and in a second full run is named in
 # the result of the passed check; the engine keeps the name, and run status lists it.
 RUN_STEPS='["plan","execute","verify"]'

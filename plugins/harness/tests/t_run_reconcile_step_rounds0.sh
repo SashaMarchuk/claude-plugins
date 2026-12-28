@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_rounds0.sh}"
 # PR #230 review (P2): the reconcile step before a corrective round is an automatic recovery of
 # a failed step. With corrective_rounds 0 (no automatic rounds) the failed step blocks the ticket
 # as before: no reconcile worker and no second run of the step.

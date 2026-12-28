@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_session_scan.sh}"
 # claude-plugins#240 (home#401, findings 14, 16, 19 and 27 of the Codex run of 26.12): a run keeps
 # the record of every session it had. The engine's passes start no process per closed record, so a
 # long run does not get slower with its age. Counted, never timed: a jq on PATH that logs each start.

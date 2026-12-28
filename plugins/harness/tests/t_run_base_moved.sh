@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_base_moved.sh}"
 # claude-plugins#262: a step that passed its own checks and failed only because the base gained other
 # work used up a corrective round (ticket 224 of the Codex run: the third and last one). Such a
 # step now writes `fail: base moved: <what>`. When git proves that the lane does not hold the

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_unblock.sh}"
 # Unblock command and label cleanup, with careful dedicated tests (H-031, H-030; build-time
 # rule R10.3; tasks.md 13.2). OPEN-10 decided under D37: the command is "unblock". Its trigger
 # is the ready label, set by a writer on a blocked ticket (the same label-only trigger as

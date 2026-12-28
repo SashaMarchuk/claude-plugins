@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_prompts_engine_path.sh}"
 # home#216: the role prompts call the engine by its absolute path (@HARNESS@, filled by
 # ho_orch_prompt and the flow render), never as a bare `harness <verb>`: a session's PATH may
 # hold another build's harness, or none. Starts no process.

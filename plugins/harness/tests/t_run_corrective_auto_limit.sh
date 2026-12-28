@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_auto_limit.sh}"
 # home#216 item 3: a fail line recorded while a limit wait holds spends no automatic corrective
 # round: it may be the limit's, not the step's finding. A session that got its continue
 # instruction after the reset (the wait ended) and then recorded a fail line did fail: that

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_driver.sh}"
 # Codex security review of PR #230 (P2): the base-conflict probe (git merge-tree) honours merge
 # drivers. A git config that defines a custom merge driver, with the lane's attributes naming
 # it, would run that command before any validator judged the lane. The probe runs in a

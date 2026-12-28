@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ship.sh}"
 # H-043 (push and PR only when the settings allow), H-044 (the draft PR opening point), H-045 (a
 # confirmed merge closes the ticket after its post-merge steps), H-046 (every merge is confirmed
 # through git), H-050 (stage release with an automatic smoke test), H-051 (revert or fix after a

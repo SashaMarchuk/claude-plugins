@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_filter_status.sh}"
 # Codex security review of PR #230 (P2, third finding): git status runs the clean filter of a
 # modified file, so the lane-clean check ran a filter command from the repository's own git
 # config, which may run tracked lane code, before any validator judged the lane. A filter in

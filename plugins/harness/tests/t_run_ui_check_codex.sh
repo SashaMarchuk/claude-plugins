@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_ui_check_codex.sh}"
 # A/B finding 1 on a runtime with no terminal session (D37-RUNTIME-2, H-075): a read-only UI
 # check prints its result instead of writing the file. A first line "no UI change" with exit 0
 # passes the UI-check step there too.

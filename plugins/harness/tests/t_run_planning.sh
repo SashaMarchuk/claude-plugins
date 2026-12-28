@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_planning.sh}"
 # claude-plugins#248: three lanes of a run each write the flow's shared planning files. Each merge
 # made the next lanes conflict there, and every such conflict cost a reconcile session, a full test
 # run and a new validation. The engine merges these files itself now; the verdict, the risk line and

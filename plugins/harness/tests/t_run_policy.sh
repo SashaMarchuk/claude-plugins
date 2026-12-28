@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_policy.sh}"
 # issue #247: what the project decides once for every ticket: small choices, and packages that may run
 # in an isolated environment. The text reaches workers and the validator; the values are those of the
 # run's start; an entry of another shape never reaches a prompt.

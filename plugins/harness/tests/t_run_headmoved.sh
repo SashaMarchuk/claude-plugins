@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_headmoved.sh}"
 # The run wiring when the PR head moves after the validator pass (H-055 a merge needs a pass for
 # the change, H-047 / S8-08b always-a-human paths, H-045 a ticket is done only after a confirmed
 # merge): the orchestrator never merges the moved head, never closes the ticket as done, and

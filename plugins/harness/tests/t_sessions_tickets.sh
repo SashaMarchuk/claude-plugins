@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_tickets.sh}"
 # H-027 (task 3.2 of harness-1-0-x): the tracker set in config reaches every session the
 # engine launches (orchestrator, workers, watcher), with no HO_TICKETS_* variable in the
 # caller's environment. A terminal tab opens a clean shell, so only the launcher carries it.

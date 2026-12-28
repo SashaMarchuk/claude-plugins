@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_fail.sh}"
 # Adversarial (PR #230): the reconcile step that a failed step started writes `fail:` itself.
 # PR #230 review (P2): the ticket then goes the way the failed step would have gone without the
 # reconcile step: the failed step and its commit come back, and an automatic corrective round

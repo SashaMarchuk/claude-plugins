@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_short_route_diff.sh}"
 # issue #245: what is no planning diff. Each case is one lane state, asked of the engine's own check.
 RUN_STEPS='["plan","execute","verify"]'
 RUN_CONFIG_EDIT='.flow.docs_paths = ["docs/", "NOTES.md"]'

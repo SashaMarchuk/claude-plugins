@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_deliver_kept_box.sh}"
 # home#408: the input box of the session's start that a terminal kept on screen, half drawn, with
 # the status line over its closing rule. In a real run it read as a second input line, so every close
 # and instruction of the session was held all night as a person's draft. The screen reader itself is

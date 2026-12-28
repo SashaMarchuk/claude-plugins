@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_judge.sh}"
 # home#186 A1, D1, D2, D3: the readiness judge on Codex. It runs codex exec from an empty folder
 # outside git, so the shipped profile passes --skip-git-repo-check; Codex has no no-tools mode
 # (second review of PR #192), so it runs with sandbox.reduced-tools (read-only sandbox, no user

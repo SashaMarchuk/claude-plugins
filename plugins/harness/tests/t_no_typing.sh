@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_no_typing.sh}"
 # No code path types a key to wake a session (H-099, design "Rebuild" drop list: the stall rule
 # and every typed wake-up). Engine code reaches a terminal only through lib/term.sh. Outside it,
 # the calls that type are the exit command of a graceful close (H-081), with the one choice key

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_loop_merge.sh}"
 # H-055 (merge requires an independent "passed" verdict), H-046 (every merge is confirmed
 # through git), design Rebuild reuse list (local integration branch per run with the gate
 # re-run on the merged tree; the finalize commit is the only completion signal), D11, PR-4,

@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_<name>.sh}"
 # Shared setup for the intake and tracker-comment tests (sourced; not a test file).
 # A project on the GitHub backend against the fake gh, one stamped run in $run, and helpers
 # that act as a named person on the fake tracker. The harness signs in as harness-bot.

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_changes.sh}"
 # Ticket changes through comments (T20; H-019 to H-023; D9, D37-INTAKE-2, D37-INTAKE-3,
 # D37-INTAKE-6, D37-INTAKE-7, D37-FLOW-8 (c)). The intake tick reads new comments on the run's
 # in-progress tickets; a writer's change waits as a note for the next step boundary.

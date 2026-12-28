@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_autonomy.sh}"
 # Autonomy profiles checked by the engine (tasks.md 14.1): H-036 (profile read once per run),
 # H-037 (step gates), H-038 (ready-made plus custom), H-039 (no stage), H-040 (safe default, nothing
 # leaves the machine), H-041 (full works), H-042 (ticket stops at the last allowed step), H-047

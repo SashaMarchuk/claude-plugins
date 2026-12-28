@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_limit_continue.sh}"
 # The continue instruction after a limit reset (H-114, D28c, S8-24; external review of the
 # limit wait): its id is unique per session and attempt, so a continuation of another session
 # in the same second never blocks it; it is sent again only when delivery proves nothing was

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_refusal_headless.sh}"
 # issue #242, from a real run: a step with no terminal was refused by the provider's content filter.
 # The session had no transcript on record, and a harmless router error came after the refusal, so the
 # ticket named that one. The runtime's own error line names the filter; a quote of it never does.

@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_<name>.sh}"
 # Shared setup for the session tests (sourced by t_sessions_*.sh; not a test file).
 # A project with a tmux-fake terminal, a worker cap high enough for every session a test starts, the fake claude held open until it reads "/exit",
 # short timeouts, and one stamped run in $run. Every process a test starts is stopped at

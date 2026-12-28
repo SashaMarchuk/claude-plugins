@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_refusal.sh}"
 # issue #242: a turn that the provider's content filter ended (the runtime's rollout holds the
 # event) is named in the ledger and in run status, and blocks the ticket with the reason. Only a
 # person starts the step again.

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_liveness.sh}"
 # Liveness from the exact process and the transcript, never by typing (H-090, H-099, D20).
 # shellcheck source=sessions-setup.sh
 . "$HO_TESTS_DIR/sessions-setup.sh"

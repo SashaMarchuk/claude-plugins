@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_review_wait.sh}"
 # The review-bot wait before the merge (D141, D153 of home; claude-plugins#196, lib/orch.sh
 # ho_orch_review): under the full profile, with CI green, the merge waits for every code-review
 # bot the repository's PR history shows, reads only GitHub's own objects (a review on the head

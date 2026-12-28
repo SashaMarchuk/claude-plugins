@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ship_pin.sh}"
 # H-055 (a merge needs an independent validator pass for the change), H-047 / S8-08b (a path on
 # the always-a-human list refuses the merge), H-046 (every merge is confirmed through git). The
 # remote merge is pinned to the verified commit: a PR head that moved after the pass is never

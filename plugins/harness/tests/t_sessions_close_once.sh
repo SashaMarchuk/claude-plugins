@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_close_once.sh}"
 # One close at a time per session (A/B run 3 of 1.0.1: at the run end two sweeps closed the same
 # validators in the same second; both typed the exit command, the input line then held it twice,
 # and every later close read that as a person's draft). A close of a session is exclusive: a

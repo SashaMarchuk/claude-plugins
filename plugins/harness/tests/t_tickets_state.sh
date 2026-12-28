@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_state.sh}"
 # H-030 (D2, S8-27): after every state change exactly one state label remains.
 h="$HO_PLUGIN_ROOT/bin/harness"
 export HO_FAKE_GH_DIR="$PWD/gh" HO_TICKETS_SOURCE=github HO_TICKETS_REPO=fake/repo

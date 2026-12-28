@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_permission.sh}"
 # Permission prompts (H-052; design D37-AUTONOMY-1, D37-AUTONOMY-2, D37-FLOW-8): by default a
 # prompt gets no answer and one owner-action line; with session.permission_prompts analyse, a
 # prompt the model judges acceptable is accepted once and recorded, and any doubt escalates.

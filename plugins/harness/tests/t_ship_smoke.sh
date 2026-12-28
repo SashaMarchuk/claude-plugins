@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ship_smoke.sh}"
 # H-051 (reaction to a failed smoke test: revert or fix), H-045 (a ticket is done only after a
 # confirmed merge and its post-merge steps), H-070 / D37-FLOW-8 (the selected project config is
 # the one the lookup reads). A shipment whose smoke test failed never completes on a later

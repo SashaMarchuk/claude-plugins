@@ -105,7 +105,9 @@ stays `passed`. Use `passed with remarks` only for remarks about the ticket's ow
 The second line is the risk of merging this change without a person:
 
 - `Risk: critical - <why>` - a person should merge it, because the change does one of these:
-  - adds or changes a dependency or the lock file;
+  - adds or changes a dependency or the lock file. A package that a script or a check fetches into an
+    isolated, temporary environment counts too, unless the project's list of approved packages
+    below, the ticket or a person's comment names it with that exact version and purpose;
   - touches money (payments, billing, prices);
   - touches credentials, secrets, access or permissions;
   - deletes or migrates data that cannot be restored;

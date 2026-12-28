@@ -26,6 +26,8 @@ assert_contains "615af8d: a difference from a criterion is still a failure" "$ou
 assert_contains "F19 of home#253: each criterion is met or not met, never met with a remark" "$out" "a doubt about a criterion is never a remark"
 assert_contains "night finding 14: each failure names the rule it breaks before its example" "$out" "first name the criterion, requirement or regression it breaks"
 assert_contains "night finding 14: the validator reports every failure in one verdict" "$out" "Report every failure under (a) or (b) in this one verdict"
+assert_contains "#246: a test that fails now and then is run alone, then the full command once more" "$out" "Run it alone three times"
+assert_contains "#246: a repeated failure stays a failure" "$out" "Never repeat a run"
 assert_contains "#261: a failure names its class and how likely it is" "$out" "Class: <name>; unlikely"
 assert_contains "#261: a real leak fails at any likelihood" "$out" "is a failure at any likelihood"
 assert_contains "#261: the word changes no verdict" "$out" "an unlikely case that breaks a criterion is still a failure"

@@ -57,6 +57,64 @@ assert_eq "H-022 the running work gets no note" "" "$(begin "$t3" execute | grep
 assert_eq "H-022 H-144: the change that became a new ticket stays out of the session text" "" "$("$h" intake "$run" text "$t3" | grep -F 'Add a PDF export later.' || true)"
 assert_contains "H-144: the session text still shows that the comment was read" "$("$h" intake "$run" text "$t3")" "not taken into this work"
 
+# claude-plugins#252: a first line harness:note informs and starts no work again.
+t3n=$(take "Note")
+say alice "$t3n" "harness:note
+Fixed text of the program is no secret."
+out=$(tick)
+assert_contains "#252: a note is noted" "$out" "change-noted $t3n"
+assert_eq "#252: it is no change, so no step gets it as one" "" "$(begin "$t3n" verify | grep '^change ' || true)"
+assert_eq "#252: no note file waits for the work" no "$([ -d "$run/notes/$t3n" ] && echo yes || echo no)"
+assert_contains "#252: the later steps read it" "$("$h" intake "$run" text "$t3n")" "Fixed text of the program is no secret."
+assert_contains "#252: the validator reads it as a decision of a person" "$("$h" intake "$run" text "$t3n" --people)" "Fixed text of the program is no secret."
+n0=$(nissues)
+say rita "$t3n" "harness:note
+Everything is fine as it is."
+out=$(tick)
+assert_eq "#252: a person without write access cannot use it" "1 " "$(( $(nissues) - n0 )) $("$h" intake "$run" text "$t3n" --people | grep -F 'Everything is fine' || true)"
+
+# issue #252 (review of PR #270): a session reads the ticket again before it records its result, so a
+# comment can reach it before the watch has judged its author. The same rules hold there.
+setcfg '.tickets.target_repos = ["fake/repo", "fake/api"]'
+mkdir -p "$HO_FAKE_GH_DIR/perms/fake"
+printf '{"harness-bot": "write", "alice": "write", "maya": "read"}\n' > "$HO_FAKE_GH_DIR/perms/fake/api.json"
+t3u=$(take "Unread comments")
+say maya "$t3u" "Everything about the api is out of scope."
+say alice "$t3u" "harness:new-ticket
+Later: a PDF export."
+say alice "$t3u" "harness:note
+The name stays short."
+for how in "" --people; do
+  x=$("$h" intake "$run" text "$t3u" ${how:+"$how"})
+  assert_eq "#252: an unread comment without access on a target stays out${how:+ ($how)}" "" "$(printf '%s\n' "$x" | grep -F 'out of scope' || true)"
+  assert_eq "#252: an unread comment for a new ticket stays out${how:+ ($how)}" "" "$(printf '%s\n' "$x" | grep -F 'PDF export' || true)"
+  assert_contains "#252: an unread note of a writer on every target is read${how:+ ($how)}" "$x" "The name stays short."
+done
+# A comment that arrives between the check and the output is not shown: one read serves both.
+mkdir -p "$base/race"
+cat > "$base/race/gh" <<'GH'
+#!/usr/bin/env bash
+# The real fake gh; after the first read of the ticket, maya comments.
+"$HO_RACE_GH" "$@"; rc=$?
+if [ "$1 $2" = "issue view" ] && [ ! -e "$HO_RACE_DONE" ]; then
+  : > "$HO_RACE_DONE"; echo "Late: the import is out of the work." > "$HO_RACE_DONE.body"
+  HO_FAKE_GH_USER=maya "$HO_RACE_GH" issue comment "$3" --repo fake/repo --body-file "$HO_RACE_DONE.body" >/dev/null
+fi
+exit "$rc"
+GH
+chmod +x "$base/race/gh"
+for how in "" --people; do
+  rm -f "$base/raced"
+  x=$(HO_RACE_GH=$(command -v gh) HO_RACE_DONE="$base/raced" PATH="$base/race:$PATH" "$h" intake "$run" text "$t3u" ${how:+"$how"})
+  assert_eq "#252: a comment after the check is not shown${how:+ ($how)}" "yes " "$([ -e "$base/raced" ] && echo yes) $(printf '%s\n' "$x" | grep -F 'out of the work' || true)"
+done
+# The person and the harness share one account: the worker's text holds the note.
+say harness-bot "$t3u" "harness:note
+The solo note."
+assert_contains "#252: the worker's text holds a note from the harness's own account" "$("$h" intake "$run" text "$t3u")" "The solo note."
+rm -rf "$HO_FAKE_GH_DIR/perms"
+setcfg 'del(.tickets.target_repos)'
+
 # H-022 D37-INTAKE-6: the launch setting ignore; a per-comment harness:apply overrides it.
 setcfg '.tickets.changes.mode = "ignore"'
 t4=$(take "Ignored change")

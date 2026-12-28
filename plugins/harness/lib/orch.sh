@@ -1152,6 +1152,26 @@ ho_orch_settling() {
   [ "$(ho_deliver_hooks_idle "$1")" = busy ]
 }
 
+# ho_orch_refusal <ticket> <step or validator> <session>: a turn that the provider's content filter
+# ended (issue #242; runtime data "refusal"). Before, it looked like a session that stopped with no
+# result, and nobody learned why. One ledger line names it and the ticket is blocked with the reason.
+# It is a safety stop of the provider, so the engine never goes past it on its own: it sends no
+# continue text and no other words for the task; a person's ready label starts the step again.
+# 0 handled, with one output line; 1 none, or one that was handled already (.refusal_seen: the
+# file of a session that does several steps keeps the old event).
+ho_orch_refusal() {
+  local t=$1 s=$2 name=$3 hit dg code who
+  hit=$(ho_limits_session_hit "$name" refusal) || return 1
+  dg=${hit%%	*}
+  [ "$(ho_orch_get "$t" refusal_seen)" != "$dg" ] || return 1
+  code=$(jq -r '.refusal.codes | join(", ")' "$(ho_rt_file "$(jq -r '.runtime // ""' "$HO_RUN_DIR/sessions/$name.json")")" 2>/dev/null) || code=""
+  ho_orch_set "$t" '.refusal_seen = $d' --arg d "$dg" || return 1
+  ho_ledger_append provider-refusal ticket "$t" step "$s" session "$name" code "$code" digest "$dg"
+  who="step $s"; [ "$s" != validator ] || who="the validator"
+  ho_orch_close "$(ho_orch_get "$t" "$([ "$s" = validator ] && echo validator || echo session)")"
+  ho_orch_block "$t" blocked "the provider's content filter ended the turn of $who ($code); a person decides whether it runs again"
+}
+
 # A step's result: the first line of the result file (prompts/worker.md, Report).
 ho_orch_step_result() {
   local t=$1 s=$2 res first next base
@@ -1180,6 +1200,9 @@ ho_orch_step_result() {
         *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
            # end): it marks it, so it never starts an automatic corrective round (home#216).
            ho_orch_set "$t" '.fail_by_engine = true' || return 1
+           # A session with no terminal has ended: its refusal (issue #242) is named, its step fails.
+           ! ho_limits_session_hit "$(ho_orch_session "$base")" refusal >/dev/null \
+             || ho_ledger_append provider-refusal ticket "$t" step "$s" session "$(ho_orch_session "$base")" code "" digest ""
            printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
              "$(tail -n 3 "${srec%.json}.out.err" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | awk -v h="${HOME:-/nonexistent}" '{ n = index($0, h); while (n > 0 && length(h) > 1) { $0 = substr($0, 1, n - 1) "~" substr($0, n + length(h)); n = index($0, h) } print }' | cut -c1-200 | sed 's/^./; error output: &/')" > "$res" ;;
       esac
@@ -1187,6 +1210,7 @@ ho_orch_step_result() {
   fi
   if [ ! -f "$res" ] || [ -L "$res" ]; then
     local live
+    if ho_orch_refusal "$t" "$s" "$(ho_orch_session "$base")"; then return 0; fi
     live=$(ho_orch_h session "$HO_RUN_DIR" status "$(ho_orch_session "$base")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
     case $live in
       dead | closed | unknown) echo "attention $t $(ho_orch_session "$base") $live" ;;
@@ -1352,6 +1376,7 @@ ho_orch_validate() {
   fi
   if [ -n "$base" ]; then
     local live
+    if ho_orch_refusal "$t" validator "$(ho_orch_session "$base")"; then return 0; fi
     live=$(ho_orch_h session "$HO_RUN_DIR" status "$(ho_orch_session "$base")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
     case $live in
       dead | closed)
@@ -2580,6 +2605,9 @@ ho_orch_status() {
   # D65: readiness checks that ran without the tool limit (a ledger fact, never a ticket comment).
   ho_ledger_events | jq -rs '[.[] | select(.kind == "readiness-no-tool-limit")] | select(length > 0)
     | "checks: \(length) readiness check(s) ran without the tool limit (runtime \(.[-1].runtime // "?") has no no-tools mode)"'
+  # Issue #242: turns that the provider's content filter ended.
+  ho_ledger_events | jq -r 'select(.kind == "provider-refusal")
+    | "provider refusal: ticket \(.ticket), \(.step), session \(.session), code \(.code) (\(.ts))"'
   # Issue #246: tests that failed once and then passed alone and in a second full run.
   ho_ledger_events | jq -rs '[.[] | select(.kind == "unstable-test")] | group_by(.test)[]
     | "unstable test: \(.[0].test) (\(length) time(s), ticket \([.[].ticket | tostring] | unique | join(", ")))"'

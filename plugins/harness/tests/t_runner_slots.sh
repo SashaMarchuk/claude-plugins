@@ -1,0 +1,29 @@
+# issue #251: a test file waits for a free place on the machine, and the runner can run named files.
+HO_SLOT_DIR="$PWD/slots"; HO_SLOT_MAX=2; HO_TEST_WAIT=1
+. "$HO_TESTS_DIR/slot.sh"
+ho_slot_load() { echo "$load"; }
+ho_slot_mem() { echo "$mem"; }
+load=3 mem=50
+ho_slot_take; assert_eq "#251: a free machine gives a place" "$PWD/slots/1" "$HO_SLOT"
+HO_SLOT=""; ho_slot_take; assert_eq "#251: and a second one" "$PWD/slots/2" "$HO_SLOT"
+HO_SLOT=""; out=$(ho_slot_take; echo "place: $HO_SLOT")
+assert_contains "#251: the third waits" "$out" "waiting for a free place"
+assert_contains "#251: and in the end runs all the same" "$out" "going on"
+# The owner of a place ended without giving it back.
+sh -c 'echo $$' > "$PWD/slots/1/pid"
+HO_SLOT=""; ho_slot_take; assert_eq "#251: a place of an ended run is free again" "$PWD/slots/1" "$HO_SLOT"
+ho_slot_free; assert_eq "#251: a place is given back" no "$([ -e slots/1 ] && echo yes || echo no)"
+load=40; assert_contains "#251: a high load waits" "$(ho_slot_take)" "waiting"
+load=3 mem=10; assert_contains "#251: little free memory waits" "$(ho_slot_take)" "waiting"
+load="" mem=""; ho_slot_take; assert_eq "#251: a system without these numbers does not wait for them" "$PWD/slots/1" "$HO_SLOT"
+ho_slot_free
+# Named files only, with the real runner on a copy that holds two small tests.
+mkdir -p p/tests; cp "$HO_TESTS_DIR/run.sh" "$HO_TESTS_DIR/slot.sh" "$HO_TESTS_DIR/lib.sh" p/tests/; cp -R "$HO_TESTS_DIR/fake-bin" p/tests/
+echo 'ok "one"' > p/tests/t_one.sh; echo 'ok "two"' > p/tests/t_two.sh
+run() { env -u HO_TEST_SCRUBBED HO_TEST_WAIT=0 bash p/tests/run.sh "$@" 2>&1; }
+out=$(run t_two.sh) || true
+assert_contains "#251: a named file runs" "$out" "--- t_two.sh"
+assert_eq "#251: and no other" 0 "$(printf '%s\n' "$out" | grep -c 't_one' || true)"
+rc=0; out=$(run t_none.sh) || rc=$?
+assert_eq "#251: an unknown name fails" 1 "$rc"
+assert_contains "#251: with no name every file runs" "$(run | tr '\n' ' ')" "PASS=2  FAIL=0"

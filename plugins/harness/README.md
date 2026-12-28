@@ -501,7 +501,10 @@ Run the plugin tests from the repository root:
 
 ```bash
 bash plugins/harness/tests/run.sh
+bash plugins/harness/tests/run.sh t_flow.sh t_docs.sh   # only these files
 ```
+
+Before each test file the runner waits for a free place: at most two at a time over all suites of this user, none while the one-minute load is 25 or more or under 20% of the memory is free. After 30 minutes the file runs anyway, and no test is skipped. `HO_TEST_WAIT=0` turns the wait off; CI does not wait.
 
 The last line is `harness tests: PASS=<n>  FAIL=<m>`. See `tests/README.md` for how the runner isolates each test.
 

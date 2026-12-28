@@ -110,7 +110,7 @@ ho_deliver_not_above_project() {
     while :; do
       [ ! "$a" -ef "$d" ] || return 1
       [ "$a" != / ] || break
-      a=$(dirname "$a")
+      a=${a%/*}; a=${a:-/} # no process: this runs per level, root and PATH folder (#293)
     done
   done <<EOF_ROOTS
 $roots

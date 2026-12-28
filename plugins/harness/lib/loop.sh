@@ -601,7 +601,9 @@ ho_loop_merge_locked() {
     ho_loop_undo 75 "$lane" "the merge was stopped by a signal before the gate started" "$new"; return
   fi
   isnap=$(cat "$ij") || { ho_loop_undo "$HO_EXIT_UNCONFIRMED" "$lane" "integration.json cannot be read before the gate" "$new"; return; }
-  ho_group_start /bin/bash -c 'cd "$1" && exec /bin/bash -c "$2"' ho-gate "$gw" "$gate" < /dev/null > "$log" 2>&1
+  local -a HO_LOW=()
+  ho_low_priority
+  ho_group_start ${HO_LOW[@]+"${HO_LOW[@]}"} /bin/bash -c 'cd "$1" && exec /bin/bash -c "$2"' ho-gate "$gw" "$gate" < /dev/null > "$log" 2>&1
   gpid=$HO_GROUP_PID
   while :; do
     grc=0; wait "$gpid" || grc=$?

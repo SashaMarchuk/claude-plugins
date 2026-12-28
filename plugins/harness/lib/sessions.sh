@@ -1290,6 +1290,21 @@ EOF_P
   ( nohup env ${un[@]+"${un[@]}"} ${det[@]+"${det[@]}"} /bin/bash "$1" >> "$2" 2>&1 < /dev/null & ) || return 70
 }
 
+# ho_session_term_away <1|0>: one owner action while the terminal app does not answer the launches
+# (issue #291), resolved by the next open that works.
+ho_session_term_away() {
+  local title="the terminal app does not answer" last want=owner-action
+  last=$(ho_ledger_events | jq -r --arg t "$title" 'select((.kind == "owner-action" or .kind == "owner-action-resolved") and .title == $t) | .kind' | tail -n 1) || last=""
+  if [ "$1" = 1 ]; then
+    [ "$last" = "$want" ] || ho_ledger_append owner-action title "$title" \
+      why "a session could not open, because the terminal app gave no answer in time; the harness tries again at each pass" \
+      command "check that iTerm2 reacts (a dialog may be open, or the machine is overloaded)" verify "a new session opens"
+  elif [ "$last" = "$want" ]; then
+    ho_ledger_append owner-action-resolved title "$title" reason "a session opened"
+  fi
+  return 0
+}
+
 ho_session_launch() {
   local rc=0 rec v
   HO_SLOT_TAKEN=""
@@ -1835,6 +1850,14 @@ ho_session_launch_one() {
     owhy=$(tail -n 1 "$oerr" 2>/dev/null | sed 's/^harness: //' | tr -d '\r' | cut -c1-200)
     cat "$oerr" >&2; rm -f "$oerr"
   fi
+  # Issue #291: the terminal app gave no answer, so nothing was asked of it. This launch leaves no
+  # record: it is no failed attempt, and the caller tries again under the same name.
+  if [ -z "$headless" ] && [ "$rc" -eq "$HO_EXIT_TERM_AWAY" ]; then
+    rm -f "$rec" "$launcher"
+    ho_ledger_append session-launch-waits name "$name" reason "${owhy:-the terminal app did not answer}"
+    ho_session_term_away 1
+    return "$rc"
+  fi
   if [ "$rc" -ne 0 ]; then
     # home#186 (finding 14): an open can fail after the terminal made the tab (no single new
     # session seen, a lost reference, a script error), and the tab runs the launcher. The close
@@ -1866,6 +1889,7 @@ ho_session_launch_one() {
     fi
   fi
   if [ -z "$headless" ]; then
+    ho_session_term_away 0
     ho_session_set "$rec" '.handle = $h' --arg h "$handle" || { printf 'harness: session %s opened as %s but its record could not be written\n' "$name" "$handle" >&2; return 1; }
   fi
 
@@ -1884,6 +1908,10 @@ ho_session_launch_one() {
     if [ -n "$pid" ] && ho_session_identity "$pid" "$sid"; then
       if [ "$pid" = "$last" ]; then stable=$((stable + 1)); else stable=0; last=$pid; fi
       [ "$stable" -ge 2 ] && break
+    # Issue #291: the launcher recorded its own end and no process of the session runs, so none
+    # will. The rest of the boot time only held up the caller.
+    elif [ "$mode" != noninteractive ] && { [ -e "${pidfile%.pid}.failed" ] || [ -e "${pidfile%.pid}.ended" ]; }; then
+      break
     fi
     sleep 0.2
   done

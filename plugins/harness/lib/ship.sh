@@ -434,7 +434,9 @@ ho_ship_merged() {
     log="$HO_RUN_DIR/logs/smoke-$lane.log"
     ho_ledger_append smoke-start lane "$lane" ticket "$S_TICKET" base "$S_BASE" tip "$tip"
     rc=0
-    (cd "$HO_PROJECT_DIR" && HO_SMOKE_BRANCH=$S_BASE HO_SMOKE_SHA=$tip bash -c "$cmd") > "$log" 2>&1 || rc=$?
+    local -a HO_LOW=()
+    ho_low_priority
+    (cd "$HO_PROJECT_DIR" && HO_SMOKE_BRANCH=$S_BASE HO_SMOKE_SHA=$tip ${HO_LOW[@]+"${HO_LOW[@]}"} bash -c "$cmd") > "$log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
       react=$(ho_cfg '.smoke.on_fail' fix) || return 78
       ho_ledger_append smoke-failed lane "$lane" ticket "$S_TICKET" exit "$rc" reaction "$react"

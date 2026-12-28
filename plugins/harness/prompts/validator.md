@@ -41,7 +41,8 @@ Flow `@FLOW_NAME@`:
    worktree outside the lane, and remove it. Check every acceptance
    criterion against the code, not against status files, commit messages or the worker's notes.
 2. Run the repository's own gates yourself (tests, type checks, lint). Output you ran beats
-   output you were told about.
+   output you were told about. Start a test suite or a build with a lower priority:
+   `nice -n 10 <command>`; its exit code stays the same.
    A failed test that this diff does not touch (not the test, not the code it runs) may be unstable.
    Run it alone three times on @BRANCH@. When all three pass, run the full command once more. When
    that is green too, the gate is green: record the counts of that second run, and write one line

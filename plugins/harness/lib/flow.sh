@@ -212,9 +212,8 @@ ho_flow_load() {
         elif (.system | has("project_signs")) and ((.system.project_signs | type) != "array"
           or (.system.project_signs | any((type != "string") or (test("\\A[A-Za-z0-9._-][A-Za-z0-9._/-]*\\z") | not) or test("\\.\\.")))) then
           bad("system.project_signs must list paths inside the project, without .. (harness config detect, H-175)")
-        elif (.system | has("shared_files")) and $origin != "shipped" then
-          bad("system.shared_files is read only from a flow shipped with the harness: it says which merge conflicts need no new validation")
-        elif (.system | has("shared_files")) and ((.system.project_signs // []) as $signs | (.system.shared_files | type) != "array"
+        # In a flow of the project it is there after a plain folder copy; nothing reads it (ho_pm_rules).
+        elif (.system | has("shared_files")) and $origin == "shipped" and ((.system.project_signs // []) as $signs | (.system.shared_files | type) != "array"
           or (.system.shared_files | any((type != "object") or (.merge | IN("markdown", "json") | not) or ((.path | type) != "string")
             or (.path | test("\\A[A-Za-z0-9._-][A-Za-z0-9._/-]*\\z") | not) or (.path | test("\\.\\."))
             or (.path as $p | any($signs[]; . as $s | $p | startswith($s + "/")) | not)))) then

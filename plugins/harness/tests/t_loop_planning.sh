@@ -189,9 +189,12 @@ assert_eq "#248: and the record follows" "$real" "$(lrec x)"
 assert_exit "#248: a copy of the shipped flow is a good flow" 0 "$h" flow check mine
 f="$proj/.harness/flows/mine/flow.json"
 jq '.source = "system" | .system = {name: "x", steps: [.steps[1].id], project_signs: ["src"], shared_files: [{path: "src/a.py", merge: "markdown"}]}' "$f" > x && mv x "$f"
-rc=0; err=$("$h" flow check mine 2>&1) || rc=$?
-assert_eq "#248: a project flow cannot name shared files" 78 "$rc"
-assert_contains "#248: and hears why" "$err" "only from a flow shipped"
+assert_exit "#248: a project flow that lists shared files, as after a plain folder copy, still loads" 0 "$h" flow check mine
+used() { (for l in common config select flow planmerge; do . "$HO_PLUGIN_ROOT/lib/$l.sh"; done; HO_ROOT=$HO_PLUGIN_ROOT; ho_vf_flow() { echo mine; }; ho_pm_rules) | jq -c keys_unsorted; }
+gsd=$(printf '%s' "$rules" | jq -c keys_unsorted)
+assert_eq "#248: but its own list is never used, only that of the shipped flow it was copied from" "$gsd" "$(used)"
+jq 'del(.copied_from)' "$f" > x && mv x "$f"
+assert_eq "#248: and none at all when it names no shipped flow" "[]" "$(used)"
 mkdir flows && cp -R "$HO_PLUGIN_ROOT/flows/gsd" flows/gsd
 jq '.system.shared_files += [{path: "app.txt", merge: "markdown"}]' "$HO_PLUGIN_ROOT/flows/gsd/flow.json" > flows/gsd/flow.json
 rc=0; HO_FLOWS_DIR="$PWD/flows" "$h" flow check gsd >/dev/null 2>&1 || rc=$?

@@ -73,6 +73,26 @@ Everything is fine as it is."
 out=$(tick)
 assert_eq "#252: a person without write access cannot use it" "1 " "$(( $(nissues) - n0 )) $("$h" intake "$run" text "$t3n" --people | grep -F 'Everything is fine' || true)"
 
+# issue #252 (review of PR #270): a session reads the ticket again before it records its result, so a
+# comment can reach it before the watch has judged its author. The same rules hold there.
+setcfg '.tickets.target_repos = ["fake/repo", "fake/api"]'
+mkdir -p "$HO_FAKE_GH_DIR/perms/fake"
+printf '{"harness-bot": "write", "alice": "write", "maya": "read"}\n' > "$HO_FAKE_GH_DIR/perms/fake/api.json"
+t3u=$(take "Unread comments")
+say maya "$t3u" "Everything about the api is out of scope."
+say alice "$t3u" "harness:new-ticket
+Later: a PDF export."
+say alice "$t3u" "harness:note
+The name stays short."
+for how in "" --people; do
+  x=$("$h" intake "$run" text "$t3u" ${how:+"$how"})
+  assert_eq "#252: an unread comment without access on a target stays out${how:+ ($how)}" "" "$(printf '%s\n' "$x" | grep -F 'out of scope' || true)"
+  assert_eq "#252: an unread comment for a new ticket stays out${how:+ ($how)}" "" "$(printf '%s\n' "$x" | grep -F 'PDF export' || true)"
+  assert_contains "#252: an unread note of a writer on every target is read${how:+ ($how)}" "$x" "The name stays short."
+done
+rm -rf "$HO_FAKE_GH_DIR/perms"
+setcfg 'del(.tickets.target_repos)'
+
 # H-022 D37-INTAKE-6: the launch setting ignore; a per-comment harness:apply overrides it.
 setcfg '.tickets.changes.mode = "ignore"'
 t4=$(take "Ignored change")

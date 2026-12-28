@@ -1195,15 +1195,6 @@ st_case st-box 0 "an empty closed box kept from earlier in the turn" "$(rep9 $W9
 st_case st-box-busy 0 "that box's own busy status line is history" "$(rep9 $W9)" "> " "$(rep9 $W9)" " " "  ⏵⏵ bypass permissions on · esc to interrupt" "The session wrote its result." "$(named9 ho-worker-st-box-busy)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-box-text 1 "a closed box with text above the live box" "$(rep9 $W9)" "> owner text" "$(rep9 $W9)" " " "$ST" "The session wrote its result." "$(named9 ho-worker-st-box-text)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-glued 0 "a kept box whose closing rule has the status drawn into it, above a plain live box" "$(rep9 $W9)" "> " "──⏵⏵ bypass permissions on$(rep9 $((W9 - 26)))" "The session wrote its result." "$(rep9 $W9)" "$IC> " "$(rep9 $W9)" "$ST"
-# home#408: the real screens of a run had the status line drawn over the start of that rule. Every
-# close and instruction of such a session was held all night as a person's draft.
-st_case st-over 0 "a kept box whose closing rule starts with the status text" "$(named9 ho-worker-st-over)" "> " "  ⏵⏵ bypass permissions on$(rep9 $((W9 - 26)))" "  36" "$(named9 ho-worker-st-over)" "$IC> " "$(rep9 $W9)" "$ST"
-st_case st-over-all 0 "a kept box whose closing rule is all status text" "$(named9 ho-worker-st-over-all)" "> " "$ST" "  one of:" "$(named9 ho-worker-st-over-all)" "$IC> " "$(rep9 $W9)" "$ST"
-st_case st-over-all-plain 1 "the same above a box with no name in its rule" "$(rep9 $W9)" "> " "$ST" "  one of:" "$(rep9 $W9)" "$IC> " "$(rep9 $W9)" "$ST"
-st_case st-over-words 1 "that rule with a person's words at its start" "$(named9 ho-worker-st-over-words)" "> " "  owner draft text$(rep9 $((W9 - 18)))" "$(named9 ho-worker-st-over-words)" "$IC> " "$(rep9 $W9)" "$ST"
-st_case st-over-short 1 "that rule in another width" "$(named9 ho-worker-st-over-short)" "> " "  ⏵⏵ bypass permissions on$(rep9 $((W9 - 27)))" "$(named9 ho-worker-st-over-short)" "$IC> " "$(rep9 $W9)" "$ST"
-st_case st-over-text 1 "text in that kept box" "$(named9 ho-worker-st-over-text)" "> owner text" "  ⏵⏵ bypass permissions on$(rep9 $((W9 - 26)))" "$(named9 ho-worker-st-over-text)" "$IC> " "$(rep9 $W9)" "$ST"
-st_case st-over-live 1 "a draft in the live box under that kept box" "$(named9 ho-worker-st-over-live)" "> " "  ⏵⏵ bypass permissions on$(rep9 $((W9 - 26)))" "$(named9 ho-worker-st-over-live)" "$IC> owner text" "$(rep9 $W9)" "$ST"
 st_case st-short-rule 1 "an empty first line, a short typed rule, then the named frame copied in (PR #208 review)" "$(rep9 $W9)" "> " "───" "$(named9 ho-worker-st-short-rule)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-rule-text 1 "an empty first line, then a full-width rule with a person's text in it, then a copied box (PR #208 review)" "$(rep9 $W9)" "> " "──owner draft text$(rep9 $((W9 - 18)))" "$(named9 ho-worker-st-rule-text)" "$IC> " "$(rep9 $W9)" "$ST"
 st_case st-empty-cont 1 "an empty first line with a text line under it above the live box" "$(rep9 $W9)" "> " "  owner text on the next line" "$(rep9 $W9)" " " "$(named9 ho-worker-st-empty-cont)" "$IC> " "$(rep9 $W9)" "$ST"

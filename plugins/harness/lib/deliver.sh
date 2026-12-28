@@ -597,8 +597,12 @@ EOF_PFX3
       done
       [ "$stale" -ne 0 ] || ! ho_deliver_like_status "$st0" || stale=1
       # The same frame with an empty input line and the status text over its whole closing rule
-      # (home#408).
-      [ "$stale" -ne 0 ] || [ -n "$st0" ] || ! ho_deliver_like_status "$sl" || stale=1
+      # (home#408): no rule character is left in it. A line that still has some must have the right
+      # width, above (review of PR #274).
+      case $sl in
+        *"$rc"*) ;;
+        *) [ "$stale" -ne 0 ] || [ -n "$st0" ] || ! ho_deliver_like_status "$sl" || stale=1 ;;
+      esac
       case $stale in
         1) floor=$((C[c] + 1)) ;;
         3)

@@ -71,6 +71,7 @@ The worker cap is 1 by default. To run more lanes in parallel:
 1. Give the run a cap: `bin/harness run new --workers 3`, or set `limits.workers` in the project config with `/harness:config`.
 2. Keep heavy work (builds, test suites, browsers) to one at a time: `limits.heavy` and `limits.stages.browser` stay 1 unless your machine has room.
 3. Each worker runs on its own branch in its own git worktree, and the run merges lanes one at a time through its integration branch. There is no container isolation; if two lanes collide on a shared resource (a port, a database), lower the cap and report it with `/harness:feedback`.
+4. To change the cap while the run works, use `bin/harness run workers 2` in the project folder. No session is ended: a lower cap only holds back new workers until enough slots are free.
 
 ## Joining a project that already uses the harness
 

@@ -48,6 +48,8 @@ A step that does not pass stops the ticket. It never moves on to shipping.
     your result, with the first failure and the reruns as evidence. When it fails alone, or anything
     fails in the second full run, it is a failure like any other. Never repeat a run until it
     passes, and never skip or change such a test.
+12. Start a test suite, a build or another long job with a lower priority: `nice -n 10 <command>`.
+    Its exit code stays the same, and the machine stays usable for the other sessions.
 
 ## Report
 

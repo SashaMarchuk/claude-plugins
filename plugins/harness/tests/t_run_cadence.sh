@@ -9,9 +9,7 @@
 RUN_STEPS='["plan","execute","verify"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 assert_contains "setup: the first step launches its session" "$out" "launched $t plan w$t-plan"
-epoch() { jq -rn --arg d "$1" '$d | fromdateiso8601'; }
-mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"; }
-begin_ts() { jq -r --arg t "$t" --arg s "$1" 'select(.kind == "step-begin" and (.ticket | tostring) == $t and .step == $s) | .ts' "$run/ledger.jsonl" | tail -n 1; }
+begins() { jq -c --arg t "$t" --arg s "$1" 'select(.kind == "step-begin" and (.ticket | tostring) == $t and .step == $s)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
 
 # 1. One tick takes the result and begins the next step.
 pass plan
@@ -47,11 +45,11 @@ el=$(( $(date +%s) - s0 ))
 wait
 assert_eq "run wait says the next tick is due" due "$w"
 assert_eq "run wait returns within 4 s of the result, not after the interval (took ${el} s)" yes "$([ "$el" -le 4 ] && echo yes || echo no)"
+# Counted in ticks, never in seconds: a busy machine makes a tick slow, not the cadence (#291).
+b0=$(begins verify)
 out=$(tick)
 assert_contains "the tick after the wait begins the next step" "$out" "continued $t verify w$t-plan"
-gap=$(( $(epoch "$(begin_ts verify)") - $(mtime "$run/orch/$t/execute.result") ))
-assert_eq "the next step began within 6 s of the result (took ${gap} s)" yes "$([ "$gap" -le 6 ] && echo yes || echo no)"
-echo "result to next step-begin: ${gap} s (wait ${el} s)" >> "$HOME/step-cadence.txt"
+assert_eq "the next step begins in the first tick after its result, once" "0 1" "$b0 $(begins verify)"
 
 # 3. A result written while the worker's turn still runs is taken once the turn ended.
 sid=$(sid_of "w$t-plan")

@@ -30,7 +30,8 @@
 #   ho_term_probe                         check that the backend can be driven
 #
 # Return codes: 0 ok, 64 usage, 65 refused value, 66 handle not found or not tagged with this
-# run, owner and session ID, 70 terminal failed.
+# run, owner and session ID, 70 terminal failed, 76 (open only) the terminal app did not answer, so
+# nothing was asked of it and nothing was opened: a wait, not a failed open (issue #291).
 # Settings: terminal.app = auto | iterm2 | tmux (default auto); terminal.enter_delay_seconds
 # (default 2, as in 0.6.0; a whole number from 0 to 10) between typed text and its Enter. Needs HO_RUN_DIR and HO_RUN_ID.
 
@@ -203,9 +204,11 @@ ho_term_close() {
 # timeout command, so the engine brings its own: the call runs in the background, is stopped by
 # its exact process ID after terminal.call_timeout_seconds (default 10), and then returns 124
 # with one "terminal-not-answering" ledger line. Standard input (the script) is passed on.
+# HO_OSA_LIMIT, set by a caller in this file, is that call's own limit.
 ho_osa() {
   local lim out in pid rc=0 i=0
-  lim=$(ho_cfg_int '.terminal.call_timeout_seconds' 10 2>/dev/null) || lim=10
+  lim=${HO_OSA_LIMIT-}
+  [ -n "$lim" ] || lim=$(ho_cfg_int '.terminal.call_timeout_seconds' 10 2>/dev/null) || lim=10
   { [ "${#lim}" -le 4 ] && [ "$lim" -ge 1 ]; } 2>/dev/null || lim=10
   out=$(mktemp "${TMPDIR:-/tmp}/ho-osa-out.XXXXXX") || return 1
   in=$(mktemp "${TMPDIR:-/tmp}/ho-osa-in.XXXXXX") || { rm -f "$out"; return 1; }
@@ -254,8 +257,30 @@ ho_term_probe() {
 # A session without all three is never written to, read or closed.
 ho_term_windows_file() { printf '%s/terminal/windows.json\n' "$HO_RUN_DIR"; }
 
+# ho_term_open_limit: how long an open waits for iTerm2 (terminal.open_timeout_seconds, 120).
+# Issue #291: on a busy Mac one simple call took 13 to 49 s. With the 10 s of every other call the
+# open was stopped while iTerm2 still worked on it, and the launch failed. A read that is cut off
+# costs nothing, an open does: iTerm2 may still make the tab after it.
+ho_term_open_limit() {
+  local n
+  n=$(ho_cfg_int '.terminal.open_timeout_seconds' 120 2>/dev/null) || n=120
+  { [ "${#n}" -le 4 ] && [ "$n" -ge 1 ]; } 2>/dev/null || n=120
+  printf '%s\n' "$n"
+}
+
+HO_EXIT_TERM_AWAY=76
+
 ho_term_iterm2_open() {
-  local group=$1 title=$2 launcher=$3 owner=$4 sid=$5 f winid out w h
+  local group=$1 title=$2 launcher=$3 owner=$4 sid=$5 f winid out w h prc=0
+  local HO_OSA_LIMIT
+  HO_OSA_LIMIT=$(ho_term_open_limit)
+  # Ask first with a call that changes nothing. When it gets no answer in time, no open was sent, so
+  # no tab can appear later and the launch may simply be tried again.
+  ho_osa -e 'tell application "iTerm2" to count windows' >/dev/null 2>&1 || prc=$?
+  if [ "$prc" -eq 124 ]; then
+    printf 'harness: iTerm2 did not answer within %s s; nothing was opened, and the launch waits\n' "$HO_OSA_LIMIT" >&2
+    return "$HO_EXIT_TERM_AWAY"
+  fi
   f=$(ho_term_windows_file)
   mkdir -p "$(dirname "$f")"
   # A missing or unreadable group file only means "no window yet": start a fresh one.
@@ -399,7 +424,12 @@ tell application "iTerm2"
   return "lost"
 end tell
 OSA
-) || { echo "harness: iTerm2 did not open a session (check the Automation permission)" >&2; return 70; }
+) || prc=$?
+  case $prc in
+    0) ;;
+    124) printf 'harness: iTerm2 did not finish the open within %s s; a tab it still makes starts no session\n' "$HO_OSA_LIMIT" >&2; return 70 ;;
+    *) echo "harness: iTerm2 did not open a session (check the Automation permission)" >&2; return 70 ;;
+  esac
   case $out in
     unread)
       printf 'harness: the tabs of iTerm2 window %s could not be read, so nothing was opened; a second window of this run is never opened on a guess\n' "$winid" >&2
@@ -438,7 +468,8 @@ OSA
 # (no such session, several, a tagged one, tags that cannot be set) prints nothing, exit 70,
 # and nothing is tagged or closed. References end in identity filters, as in open.
 ho_term_iterm2_adopt() {
-  local tty=$1 owner=$2 sid=$3 title=$4 out
+  local tty=$1 owner=$2 sid=$3 title=$4 out HO_OSA_LIMIT
+  HO_OSA_LIMIT=$(ho_term_open_limit)
   case $tty in /dev/tty[A-Za-z0-9]*) ;; *) return 65 ;; esac
   ho_term_safe "$tty" && ho_term_safe "$title" && ho_term_owner_ok "$owner" && ho_term_owner_ok "$sid" || return 65
   out=$(ho_osa <<OSA

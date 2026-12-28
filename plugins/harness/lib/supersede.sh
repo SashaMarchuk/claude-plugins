@@ -68,8 +68,19 @@ ho_supersede_locked() { # <ticket> <title or ""> <body-file or "">
   branch=$(git -C "$(ho_orch_get "$t" worktree)" symbolic-ref -q --short HEAD 2>/dev/null) || branch=""
   merged=$(ho_supersede_merged "$lane")
   if [ -z "$new" ]; then
-    ho_tk_raw_body "$t" > "$d/supersede.old" || { ho_supersede_no "$t" "its text cannot be read; nothing was changed" 69; return; }
-    [ -n "$title" ] || title="Follow-up of #$t: $(ho_tk_raw_title "$t" | tr '\r\n\t' '   ' | cut -c1-180)"
+    # The follow-up is written by a writer's account, so its text counts as approved. On GitHub it is
+    # the revision bound at pickup, never the live one, which the author of the ticket may have
+    # edited since with no write access (security review of PR #275).
+    local bt="$HO_RUN_DIR/intake/watch/$t" ot=""
+    if ! ho_tk_gh; then
+      ho_tk_raw_body "$t" > "$d/supersede.old" || { ho_supersede_no "$t" "its text cannot be read; nothing was changed" 69; return; }
+      ot=$(ho_tk_raw_title "$t")
+    else
+      if [ -f "$bt.body" ] && [ ! -L "$bt.body" ]; then cp "$bt.body" "$d/supersede.old" || return 1
+      elif [ -z "$bodyf" ]; then ho_supersede_no "$t" "the run holds no approved text of it; give the follow-up's text with --body-file; nothing was changed"; return; fi
+      [ ! -f "$bt.title" ] || [ -L "$bt.title" ] || ot=$(cat "$bt.title")
+    fi
+    [ -n "$title" ] || title="Follow-up of #$t${ot:+: $(printf '%s' "$ot" | tr '\r\n\t' '   ' | cut -c1-180)}"
     {
       cat "${bodyf:-$d/supersede.old}"
       printf '\n\n## Follow-up of #%s\n\nThis ticket replaces #%s, which was blocked. Do not start from nothing:\n\n' "$t" "$t"

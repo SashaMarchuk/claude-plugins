@@ -910,10 +910,7 @@ ho_tk_raw_body() {
     LC_ALL=C awk -v s="$start" 'NR >= s { exit } f { print } /^$/ { f = 1 }' "$f"
   fi
 }
-ho_tk_raw_title() {
-  if ho_tk_gh; then gh issue view "$1" --repo "$HO_TK_REPO" --json title 2>/dev/null | jq -r '.title // ""'
-  else ho_tk_l_title "$(ho_tk_l_file "$1")"; fi
-}
+ho_tk_raw_title() { ho_tk_l_title "$(ho_tk_l_file "$1")"; } # local only
 ho_tk_state_of() {
   if ho_tk_gh; then ho_tk_gh_state "$1"; else ho_tk_l_state "$(ho_tk_l_file "$1")"; fi
 }

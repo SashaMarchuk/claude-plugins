@@ -1,0 +1,73 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ship_away.sh}"
+# Issue #287: "ship push" and "ship pr" when the git remote cannot be reached. Nothing was refused, so
+# they exit 69 and the caller tries again; a push that git refuses is still 70.
+. "$HO_TESTS_DIR/ship-setup.sh"
+# A git that can lose the network: with $base/down every push and ls-remote fails; a line in
+# $base/once ("push" or "ls-remote") fails the next call of that kind only.
+real_git=$(command -v git)
+mkdir -p "$base/bin"
+cat > "$base/bin/git" <<SH
+#!/bin/bash
+for a in "\$@"; do
+  case \$a in push | ls-remote)
+    echo "\$a" >> "$base/net.log"
+    if [ -e "$base/down" ]; then echo "fatal: unable to access the remote" >&2; exit 128; fi
+    if [ "\$(cat "$base/once" 2>/dev/null)" = "\$a" ]; then rm -f "$base/once"; echo "fatal: unable to access the remote" >&2; exit 128; fi
+    break ;;
+  esac
+done
+exec "$real_git" "\$@"
+SH
+chmod +x "$base/bin/git"
+export PATH="$base/bin:$PATH"
+kinds() { jq -r --arg k "$1" 'select(.kind == $k) | .kind' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
+
+mkrun draft-pr
+t=$(issue "fix the login")
+b="harness/$t-fix-the-login"
+: > "$base/down"
+assert_eq "#287: a push with the remote away exits 69" 69 "$(ship_rc push "$lane" --ticket "$t" --title "Fix the login")"
+assert_eq "#287: it is no failed push, and there is no ship record" "0 no" "$(kinds ship-push-failed) $([ -e "$run/ship/$lane.json" ] && echo yes || echo no)"
+rm -f "$base/down"
+
+# The network is back between the push and the look at the remote: not a refusal.
+echo push > "$base/once"
+assert_eq "#287: a push that failed once goes through when the remote answers" 0 "$(ship_rc push "$lane" --ticket "$t" --title "Fix the login")"
+assert_eq "#287: the remote has the commit" "$sha" "$(remote_sha "$b")"
+
+# The network goes away after the push, before the check of it.
+rm -f "$run/ship/$lane.json"
+echo ls-remote > "$base/once"
+assert_eq "#287: a push that cannot be checked exits 69" 69 "$(ship_rc push "$lane" --ticket "$t" --title "Fix the login")"
+assert_eq "#287: the next try confirms it" 0 "$(ship_rc push "$lane" --ticket "$t" --title "Fix the login")"
+
+# The pull request.
+pass_ok
+: > "$base/down"
+export HO_FAKE_GH_FAIL="pr create"
+assert_eq "#287: a PR that cannot be opened with the remote away exits 69" 69 "$(ship_rc pr "$lane")"
+assert_eq "#287: it is no failed PR" 0 "$(kinds ship-pr-failed)"
+rm -f "$base/down"
+assert_eq "#287: a PR that GitHub refuses still exits 70" 70 "$(ship_rc pr "$lane")"
+unset HO_FAKE_GH_FAIL
+assert_eq "#287: the PR opens once the remote answers" 0 "$(ship_rc pr "$lane")"
+
+# The text of the open PR after a new push. The push itself goes through.
+fake_gh=$(command -v gh)
+cat > "$base/bin/gh" <<SH
+#!/bin/bash
+if [ "\${1-} \${2-}" = "pr edit" ] && [ -e "$base/edit-down" ]; then : > "$base/down"; exit 1; fi
+exec "$fake_gh" "\$@"
+SH
+chmod +x "$base/bin/gh"
+: > "$base/edit-down"
+assert_eq "#287: a PR text that cannot be updated with the remote away exits 69" 69 "$(ship_rc push "$lane" --ticket "$t" --title "Fix the login")"
+assert_eq "#287: the record says the text is still due" true "$(jq -r .body_due "$run/ship/$lane.json")"
+rm -f "$base/edit-down" "$base/down"
+assert_eq "#287: the next push updates it" "0 null" "$(ship_rc push "$lane" --ticket "$t" --title "Fix the login") $(jq -r .body_due "$run/ship/$lane.json")"
+
+# A refusal: the remote answers and does not take the branch.
+printf '#!/bin/sh\necho "branch rule: no" >&2\nexit 1\n' > "$base/remote.git/hooks/pre-receive"
+chmod +x "$base/remote.git/hooks/pre-receive"
+assert_eq "#287: a push that git refuses still exits 70" 70 "$(ship_rc push "$lane" --ticket "$t" --title "Other name")"
+assert_eq "#287: and is recorded as failed once" 1 "$(kinds ship-push-failed)"

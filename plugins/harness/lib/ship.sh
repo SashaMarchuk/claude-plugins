@@ -34,7 +34,8 @@
 #
 #   <run>/ship/<lane>.json   {lane, ticket, title, branch, remote, sha, worktree, pr, url, base}
 #
-# Exit codes: 64 usage, 65 refused (missing record, bad name, no pass or tests), 70 not confirmed by
+# Exit codes: 64 usage, 65 refused (missing record, bad name, no pass or tests), 69 the remote cannot
+# be reached (push and pr: nothing was refused, so the caller tries again later), 70 not confirmed by
 # git, 72 the smoke test failed, 75 a stop refuses it, 76 waits for a human (the profile runs no post-merge steps), 77 the
 # autonomy profile does not allow it, 78 config error.
 # Requires lib/run.sh, lib/config.sh, lib/autonomy.sh, lib/loop.sh, lib/tickets.sh, lib/sessions.sh
@@ -49,7 +50,7 @@ usage: harness ship <run-dir> push <lane> --ticket N --title T
        harness ship <run-dir> merge <lane> --facts FILE
        harness ship <run-dir> merged <lane>
        harness ship <run-dir> status
-exit: 0 done, 64 usage, 65 refused, 70 not confirmed by git, 72 smoke test failed,
+exit: 0 done, 64 usage, 65 refused, 69 the remote cannot be reached, 70 not confirmed by git, 72 smoke test failed,
       76 waits for a human, 77 not allowed by the autonomy profile, 78 config error
 USAGE
 }
@@ -104,6 +105,11 @@ ho_ship_base() {
   printf '%s\n' "$b"
 }
 
+# ho_ship_away <worktree> <remote>: 0 when git cannot read the remote now (issue #287). The error text
+# of a failed push differs between git versions and hosts, so the engine asks again: a remote that
+# answers a read has refused the push; one that does not answer is away.
+ho_ship_away() { ! git -C "$1" ls-remote -q "$2" HEAD >/dev/null 2>&1; }
+
 # ---- push -------------------------------------------------------------------------------------
 ho_ship_push() {
   local lane=${1-} ticket="" title="" lj wt sha prefix branch remote rc got
@@ -130,12 +136,26 @@ ho_ship_push() {
   branch="$prefix$ticket-$(ho_ship_slug "$title")"
   git check-ref-format --branch "$branch" >/dev/null 2>&1 || { ho_ship_err "not a branch name: $branch (git.branch_prefix)"; return 78; }
   remote=$(ho_ship_remote) || return $?
-  if ! git -C "$wt" push -q "$remote" "$sha:refs/heads/$branch" 2>"$HO_RUN_DIR/logs/ship-push.log"; then
+  # A network that comes back between the push and the read looks like a refusal, so a push that
+  # failed is tried once more before it counts as refused.
+  local try pushed=0
+  for try in 1 2; do
+    if git -C "$wt" push -q "$remote" "$sha:refs/heads/$branch" 2>"$HO_RUN_DIR/logs/ship-push.log"; then pushed=1; break; fi
+    if ho_ship_away "$wt" "$remote"; then
+      ho_ship_err "$remote cannot be reached; $branch is not pushed yet (try $try, see $HO_RUN_DIR/logs/ship-push.log)"
+      return 69
+    fi
+  done
+  if [ "$pushed" -eq 0 ]; then
     ho_ledger_append ship-push-failed lane "$lane" branch "$branch"
     ho_ship_err "git push of $branch to $remote failed (see $HO_RUN_DIR/logs/ship-push.log)"
     return 70
   fi
-  got=$(git -C "$wt" ls-remote "$remote" "refs/heads/$branch" 2>/dev/null | cut -f1)
+  got=$(git -C "$wt" ls-remote "$remote" "refs/heads/$branch" 2>/dev/null) || {
+    ho_ship_err "$remote cannot be read after the push of $branch; the push is not confirmed yet"
+    return 69
+  }
+  got=${got%%[[:space:]]*}
   if [ "$got" != "$sha" ]; then
     ho_ledger_append ship-push-unconfirmed lane "$lane" branch "$branch" sha "$sha" remote_sha "${got:-none}"
     ho_ship_err "git does not show $branch at $sha on $remote; the push is not confirmed"
@@ -160,6 +180,11 @@ ho_ship_push() {
     if gh pr edit "$pr" --body-file "$HO_RUN_DIR/ship/$lane.body.md" $(ho_ship_gh_repo) >/dev/null 2>&1; then
       ho_ledger_append ship-pr-body lane "$lane" pr "$pr" sha "$sha"
       printf 'PR #%s now shows the Verification block for %s\n' "$pr" "$sha"
+    elif ho_ship_away "$wt" "$remote"; then
+      # The push itself is done, so the record keeps what is left of it (ho_orch_ship reads this).
+      ho_ship_set "$lane" '.body_due = true' || return 1
+      ho_ship_err "$remote cannot be reached; the body of PR #$pr is updated later"
+      return 69
     else
       ho_ship_err "the body of PR #$pr could not be updated; its Verification block is for the old commit"
       return 70
@@ -303,7 +328,8 @@ ho_ship_pr() {
   ho_ship_body "$lane" || return $?
   body="$HO_RUN_DIR/ship/$lane.body.md"
   url=$(gh pr create --draft --head "$S_BRANCH" --base "$base" --title "$S_TITLE" --body-file "$body" $(ho_ship_gh_repo) 2>"$HO_RUN_DIR/logs/ship-pr.log") \
-    || { ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
+    || { if ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
+         ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
   url=$(printf '%s\n' "$url" | tail -n 1)
   n=${url##*/}
   case $n in '' | *[!0-9]*) ho_ship_err "gh pr create gave no PR number: $url"; return 70 ;; esac

@@ -2,13 +2,14 @@
 # in an isolated environment. The text reaches workers and the validator; the values are those of the
 # run's start; an entry of another shape never reaches a prompt.
 RUN_STEPS='["execute"]'
-RUN_CONFIG_EDIT='.flow.low_risk = "decide" | .flow.approved_packages = ["pip-audit 2.9.0: dependency audit", "evil", "x 1.0: a\nb", 7, "tool latest: any version"]'
+RUN_CONFIG_EDIT='.flow.low_risk = "decide" | .flow.approved_packages = ["pip-audit 2.9.0: dependency audit", "evil", "x 1.0: a\nb", 7, "tool latest: any version", "eslint 9: lint", "eslint 9.x: lint", "eslint 9.1.x: lint", "eslint 9.1: lint"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 p=$(cat "$run/orch/$t/execute.prompt.md")
 assert_contains "#247: the worker may decide a small choice" "$p" "## Small choices: decide them yourself"
 assert_contains "#247: a choice about access still stops" "$p" "access, permissions, credentials"
 assert_contains "#247: the worker sees the approved package" "$p" "- pip-audit 2.9.0: dependency audit"
 assert_eq "#247: an entry with no exact version or more than a line is left out" 1 "$(jq '.packages | length' "$run/policy.json")"
+assert_eq "#247: the ledger says how many" 8 "$(jq -r 'select(.kind == "approved-packages-left-out") | .count' "$run/ledger.jsonl")"
 # A value that is widened while the run works was approved by nobody.
 jq '.flow.approved_packages = ["other 1.0: anything"]' "$proj/.harness/config.json" > "$base/c" && cp "$base/c" "$proj/.harness/config.json"
 printf 'hello\n' > "$wt/g.txt"; git -C "$wt" add g.txt && git -C "$wt" commit -qm g

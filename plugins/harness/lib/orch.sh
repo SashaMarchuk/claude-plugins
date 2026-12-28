@@ -454,14 +454,19 @@ ho_orch_short() {
 
 # ho_orch_policy_freeze: issue #247: flow.low_risk and flow.approved_packages as this run start
 # approved them, never the live config (see ho_orch_docs_freeze). Nothing when neither is set. An
-# entry is "<name> <exact version>: <purpose>", on one line; a value of another shape is left out.
+# entry is "<name> <exact version>: <purpose>", on one line. The version has three numbers at least:
+# "9" and "9.x" are ranges, so an approval would reach later releases. A value of another shape is
+# left out, and one ledger line says how many were.
 ho_orch_policy_freeze() {
-  local risk list
+  local risk list n
   risk=$(ho_cfg '.flow.low_risk' ask 2>/dev/null) || risk=ask
   list=$(ho_cfg '.flow.approved_packages | if type == "array" then tojson else null end' '[]' 2>/dev/null) || list='[]'
   list=$(jq -nc --arg r "$risk" --argjson l "$list" '{low_risk: (if $r == "decide" then "decide" else "ask" end),
-    packages: [$l[] | strings | select(test("^[@A-Za-z0-9][A-Za-z0-9@._/+-]* [0-9][A-Za-z0-9.+_-]*: [^[:cntrl:]]{1,200}$"))]}
-    | select(.low_risk == "decide" or (.packages | length) > 0)') || return 1
+    packages: [$l[] | strings | select(test("^[@A-Za-z0-9][A-Za-z0-9@._/+-]* [0-9]+[.][0-9]+[.][0-9]+[A-Za-z0-9.+_-]*: [^[:cntrl:]]{1,200}$") and (test("^[^ ]+ [^:]*[.][xX]([.:])") | not))]}
+    | .left_out = ($l | length) - (.packages | length)') || return 1
+  n=$(jq -r .left_out <<<"$list")
+  [ "$n" -eq 0 ] || ho_ledger_append approved-packages-left-out count "$n" reason "an entry of flow.approved_packages is not <name> <exact version, for example 2.9.0>: <purpose>"
+  list=$(jq -c 'del(.left_out) | select(.low_risk == "decide" or (.packages | length) > 0)' <<<"$list") || return 1
   [ -z "$list" ] || printf '%s\n' "$list" | ho_atomic_write "$HO_RUN_DIR/policy.json"
 }
 

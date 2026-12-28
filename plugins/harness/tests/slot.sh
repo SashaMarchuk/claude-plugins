@@ -18,15 +18,30 @@ ho_slot_calm() {
   [ "${l:-0}" -lt 25 ] && [ "${m:-100}" -ge 20 ]
 }
 
-# ho_slot_try: take one of the two places. A place whose owner has ended is given up.
+# ho_slot_dead <place>: 0 when its owner has ended (or never wrote its PID, a minute ago).
+ho_slot_dead() {
+  local p
+  p=$(cat "$1/pid" 2>/dev/null) || p=""
+  if [ -n "$p" ]; then ! ps -p "$p" > /dev/null 2>&1
+  else [ -n "$(find "$1" -prune -mmin +1 2>/dev/null)" ]; fi
+}
+
+# ho_slot_reclaim <place>: give up the place of an ended owner. One runner at a time does that and
+# looks again first, so it never removes a place that somebody took in between.
+ho_slot_reclaim() {
+  local lock="$HO_SLOT_DIR/reclaim"
+  mkdir "$lock" 2>/dev/null || { [ -z "$(find "$lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$lock" 2>/dev/null || true; return 0; }
+  ! ho_slot_dead "$1" || rm -rf "$1"
+  rmdir "$lock" 2>/dev/null || true
+}
+
+# ho_slot_try: take one of the two places.
 ho_slot_try() {
-  local i d p
+  local i d
   for i in 1 2; do
     d="$HO_SLOT_DIR/$i"
     if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; HO_SLOT=$d; return 0; fi
-    p=$(cat "$d/pid" 2>/dev/null) || p=""
-    if [ -n "$p" ]; then ps -p "$p" > /dev/null 2>&1 || rm -rf "$d"
-    elif [ -n "$(find "$d" -prune -mmin +1 2>/dev/null)" ]; then rm -rf "$d"; fi
+    ! ho_slot_dead "$d" || ho_slot_reclaim "$d"
   done
   return 1
 }

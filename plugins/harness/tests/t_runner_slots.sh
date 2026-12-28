@@ -12,6 +12,11 @@ assert_contains "#251: and in the end runs all the same" "$out" "going on"
 # The owner of a place ended without giving it back.
 sh -c 'echo $$' > "$PWD/slots/1/pid"
 HO_SLOT=""; ho_slot_take; assert_eq "#251: a place of an ended run is free again" "$PWD/slots/1" "$HO_SLOT"
+# Review of PR #280: a runner that saw the ended owner a moment ago looks again before it removes.
+ho_slot_reclaim "$PWD/slots/1"; assert_eq "#251: a place taken in between stays" "$$" "$(cat slots/1/pid)"
+mkdir slots/reclaim; sh -c 'echo $$' > slots/2/pid; ho_slot_reclaim "$PWD/slots/2"
+assert_eq "#251: only one runner at a time gives up a place" yes "$([ -e slots/2 ] && echo yes || echo no)"
+rmdir slots/reclaim; echo "$$" > slots/2/pid
 ho_slot_free; assert_eq "#251: a place is given back" no "$([ -e slots/1 ] && echo yes || echo no)"
 load=40; assert_contains "#251: a high load waits" "$(ho_slot_take)" "waiting"
 load=3 mem=10; assert_contains "#251: little free memory waits" "$(ho_slot_take)" "waiting"

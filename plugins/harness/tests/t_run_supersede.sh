@@ -31,6 +31,15 @@ out=$(HO_FAKE_GH_FAIL="issue close" sup "$o" || true)
 new=$(jq -r '.superseded_by // ""' "$rec")
 assert_contains "#244: a cut-off call says what stands" "$out" "#$new exists and stays blocked"
 assert_eq "#244: and starts no work" '["harness:blocked"]' "$(labels "$new")"
+# A listing that may be cut off never closes the ticket: a dependent left out would wait for good.
+out=$(HO_SUPERSEDE_LIMIT=2 sup "$o") && rc=0 || rc=$?
+assert_eq "#244: a listing at its limit is refused, the old ticket stays open" "65 OPEN" "$rc $(jq -r .state "$HO_FAKE_GH_DIR/issues/$o.json")"
+# The follow-up cannot be set ready: the call fails and can be run again.
+mkdir -p "$base/rel"; real=$(command -v gh)
+printf '#!/bin/bash\ncase "$1 $2 $3" in "issue edit %s") exit 1 ;; esac\nexec "%s" "$@"\n' "$new" "$real" > "$base/rel/gh"; chmod +x "$base/rel/gh"
+out=$(PATH="$base/rel:$PATH" sup "$o") && rc=0 || rc=$?
+assert_eq "#244: a failed release is an error" "69 blocked" "$rc $(jq -r .phase "$rec")"
+assert_eq "#244: and the follow-up still waits" '["harness:blocked"]' "$(labels "$new")"
 out=$(sup "$o") && rc=0 || rc=$?
 assert_eq "#244: run again, it ends well with the same follow-up" "0 $((n0 + 1)) $new" "$rc $(count) $(jq -r .superseded_by "$rec")"
 assert_contains "#244: it names both tickets" "$out" "superseded $o by $new"
@@ -48,4 +57,5 @@ assert_contains "#244: and is named" "$out" "still name #$o: #$d4"
 assert_eq "#244: the old ticket is closed as not planned, never done" 'CLOSED not planned []' "$(jq -r '"\(.state) \(.stateReason)"' "$HO_FAKE_GH_DIR/issues/$o.json") $(labels "$o")"
 assert_contains "#244: work already in the integration branch is named" "$out" "already in the integration branch ($one)"
 assert_contains "#244: in the follow-up too" "$b" "$one"
+assert_eq "#244: the old ticket got one comment for all calls" 1 "$(comments "$o" | jq '[.[] | select(contains("replaced this ticket by"))] | length')"
 assert_eq "#244: the run has left the old ticket" "done superseded by #$new" "$(jq -r '"\(.phase) \(.why)"' "$rec")"

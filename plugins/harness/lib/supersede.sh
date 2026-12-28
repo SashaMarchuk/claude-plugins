@@ -14,6 +14,9 @@
 # Refused inside a harness session, for a ticket that is not blocked in both the run and the
 # tracker, and on the adapter backend. Requires lib/orch.sh, lib/overrule.sh, lib/tickets.sh.
 
+# Every ticket of a state must be read: a dependent left out would wait for the closed ticket for good.
+HO_SUPERSEDE_LIMIT=${HO_SUPERSEDE_LIMIT:-5000}
+
 ho_supersede_no() { ho_orch_err "ticket $1 is not superseded: $2"; return "${3:-65}"; }
 
 # ho_supersede_merged <lane>: the lane's merged commits that are in the integration branch.
@@ -47,6 +50,7 @@ ho_supersede_deps() {
 }
 
 ho_supersede_locked() { # <ticket> <title or ""> <body-file or "">
+  local HO_TK_GH_LIMIT=$HO_SUPERSEDE_LIMIT # read by the listing below
   local t=$1 title=$2 bodyf=$3 d new lane branch sha merged who st id moved="" left="" out
   d="$(ho_orch_dir)/$t"
   [ "$(ho_orch_get "$t" phase)" = blocked ] || { ho_supersede_no "$t" "it is not blocked in the run (phase: $(ho_orch_get "$t" phase)); nothing was changed"; return; }
@@ -86,6 +90,7 @@ ho_supersede_locked() { # <ticket> <title or ""> <body-file or "">
   # would count as a change of its work) and is named.
   for st in ready blocked in-progress; do
     out=$(ho_tickets ids "$st") || { ho_supersede_no "$t" "the $st tickets cannot be listed; #$new exists and stays blocked, run the command again" 69; return; }
+    [ "$(printf '%s\n' "$out" | grep -c .)" -lt "$HO_SUPERSEDE_LIMIT" ] || { ho_supersede_no "$t" "there are $HO_SUPERSEDE_LIMIT or more $st tickets, so some that wait on it may not be listed; #$new exists and stays blocked"; return; }
     for id in $out; do
       [ "$id" != "$t" ] && [ "$id" != "$new" ] || continue
       ho_tk_raw_body "$id" > "$d/supersede.in" || { ho_supersede_no "$t" "ticket $id cannot be read; #$new exists and stays blocked, run the command again" 69; return; }
@@ -95,10 +100,17 @@ ho_supersede_locked() { # <ticket> <title or ""> <body-file or "">
       moved="$moved #$id"
     done
   done
-  ho_tk_status_comment "$t" harness blocked superseded "a person replaced this ticket by #$new" \
-    "The work goes on in #$new. Tickets that waited for this one now wait for it:${moved:- none}." >/dev/null \
-    && ho_tk_supersede_close "$t" || { ho_supersede_no "$t" "it could not be closed; #$new exists and stays blocked, run the command again" 69; return; }
-  ho_tk_unblock_terminal "$new" || { ho_orch_err "#$new could not be set ready: harness tickets unblock $new"; }
+  if [ "$(ho_orch_get "$t" superseded_closed)" != true ]; then
+    ho_tk_supersede_close "$t" && ho_tk_status_comment "$t" harness blocked superseded "a person replaced this ticket by #$new" \
+      "The work goes on in #$new. Tickets that waited for this one now wait for it." >/dev/null \
+      || { ho_supersede_no "$t" "it could not be closed; #$new exists and stays blocked, run the command again" 69; return; }
+    ho_orch_set "$t" '.superseded_closed = true' || return 1
+  fi
+  # The record stays blocked until the follow-up is free, so a failed release can be run again.
+  st=$(ho_tk_state_of "$new") || st=blocked
+  if [ "$st" = blocked ]; then
+    ho_tk_unblock_terminal "$new" >/dev/null || { ho_supersede_no "$t" "#$new could not be set ready; it stays blocked, run the command again" 69; return; }
+  fi
   ho_orch_set "$t" '.phase = "done" | .why = $w' --arg w "superseded by #$new" || return 1
   ho_ledger_append orch-superseded ticket "$t" by "$new" dependents "${moved# }" left "${left# }" merged "$(printf '%s' "$merged" | tr '\n' ' ')"
   rm -f "$d"/supersede.old "$d"/supersede.in "$d"/supersede.out

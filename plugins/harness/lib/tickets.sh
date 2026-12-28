@@ -892,6 +892,35 @@ ho_tk_l_body_text() { # <file> <body-file> <log-start>
   [ -z "$(tail -c 1 "$2")" ] || printf '\n'
   LC_ALL=C awk -v s="$3" 'NR >= s' "$1"
 }
+# ho_tk_raw_body <id>, ho_tk_raw_title <id>, ho_tk_state_of <id>: the description, the title and the
+# state as the tracker holds them, for a person's own command (issue #244). Untrusted text: never
+# for a prompt. Local and GitHub.
+ho_tk_raw_body() {
+  local f start
+  if ho_tk_gh; then
+    f=$(gh issue view "$1" --repo "$HO_TK_REPO" --json body 2>/dev/null) && [ -n "$f" ] || return 1
+    printf '%s' "$f" | jq -er 'select(type == "object") | .body // ""'
+  else
+    f=$(ho_tk_l_file "$1") || return 1
+    start=$(ho_tk_l_log_start "$f")
+    [ -n "$start" ] || return 1
+    LC_ALL=C awk -v s="$start" 'NR >= s { exit } f { print } /^$/ { f = 1 }' "$f"
+  fi
+}
+ho_tk_raw_title() {
+  if ho_tk_gh; then gh issue view "$1" --repo "$HO_TK_REPO" --json title 2>/dev/null | jq -r '.title // ""'
+  else ho_tk_l_title "$(ho_tk_l_file "$1")"; fi
+}
+ho_tk_state_of() {
+  if ho_tk_gh; then ho_tk_gh_state "$1"; else ho_tk_l_state "$(ho_tk_l_file "$1")"; fi
+}
+# ho_tk_supersede_close <id>: GitHub: closed as not planned, with no state label, so it never counts
+# as done. A local ticket has no such state and stays blocked.
+ho_tk_supersede_close() {
+  ho_tk_gh || return 0
+  gh issue close "$1" --repo "$HO_TK_REPO" --reason "not planned" >/dev/null || return 1
+  gh issue edit "$1" --repo "$HO_TK_REPO" --remove-label "$HO_TK_PREFIX:blocked" >/dev/null || true
+}
 # ho_tk_set_state <id> <state>: the one state change on every backend (H-030).
 ho_tk_set_state() {
   if ho_tk_gh; then ho_tk_gh_set_state "$1" "$2"

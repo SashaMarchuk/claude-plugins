@@ -4,7 +4,7 @@
 base=$(cd -P "$PWD" && pwd)
 tree="$base/tree/tests"
 mkdir -p "$tree/fake-bin" "$base/jqs"
-cp "$HO_TESTS_DIR/run.sh" "$HO_TESTS_DIR/lib.sh" "$tree/"
+cp "$HO_TESTS_DIR/run.sh" "$HO_TESTS_DIR/slot.sh" "$HO_TESTS_DIR/lib.sh" "$tree/"
 probe_out="$base/probe.txt"
 # The probe records which jq the scrubbed run sees and passes one assertion. The scrubbed run
 # keeps no caller variable, so the probe's output path is written into the probe itself.

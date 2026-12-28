@@ -611,7 +611,7 @@ ho_orch_rearm() {
   phase=$(ho_orch_get "$t" phase)
   case $phase in blocked | done) ;; *) return 0 ;; esac
   ho_orch_steps_again "$t"
-  ho_orch_set "$t" 'del(.block_unsent, .text_waits)'
+  ho_orch_set "$t" 'del(.block_unsent, .text_waits, .remote_waits)'
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -2489,6 +2489,32 @@ ho_orch_proof_lost() {
   echo "validating $t"
 }
 
+# ho_orch_remote_away <ticket> <push|pr>: the git remote did not answer (ship exit 69, issue #287).
+# Nothing was refused, so the ticket waits and the next tick tries again, as it does for a tracker
+# that is away (ho_orch_take_text). After HO_ORCH_REMOTE_WAITS such ticks one owner action is
+# written; the ticket keeps waiting. In the Codex run 20 minutes with no network blocked a ticket
+# whose verdict had passed.
+HO_ORCH_REMOTE_WAITS=${HO_ORCH_REMOTE_WAITS:-10}
+ho_orch_remote_away() {
+  local t=$1 n
+  n=$(ho_orch_get "$t" remote_waits); n=$(( ${n:-0} + 1 ))
+  ho_orch_set "$t" '.remote_waits = ($n | tonumber)' --arg n "$n"
+  [ "$n" -ne 1 ] || ho_ledger_append ship-remote-away ticket "$t" step "$2"
+  [ "$n" -ne "$HO_ORCH_REMOTE_WAITS" ] || ho_ledger_append owner-action title "the git remote cannot be reached for ticket $t" \
+    why "it did not answer at $n ticks in a row, so the ship step ($2) waits: $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" \
+    command "git -C $(ho_orch_get "$t" worktree) ls-remote" verify "the command lists the branches; the next tick then goes on by itself"
+  echo "wait $t ship-$2 remote-away"
+}
+
+# ho_orch_remote_back <ticket>: the remote answered, whatever it said: the count starts again.
+ho_orch_remote_back() {
+  local n
+  n=$(ho_orch_get "$1" remote_waits)
+  [ -n "$n" ] || return 0
+  ho_orch_set "$1" 'del(.remote_waits)'
+  [ "$n" -lt "$HO_ORCH_REMOTE_WAITS" ] || ho_ledger_append owner-action-resolved title "the git remote cannot be reached for ticket $1" reason "the remote answers again"
+}
+
 ho_orch_ship() {
   local t=$1 lane rc=0 merge again pr sha
   lane=$(ho_orch_get "$t" lane)
@@ -2497,25 +2523,38 @@ ho_orch_ship() {
   # Only while the PR is open and its head is part of that commit: another person's commit on the
   # branch, or a merge meanwhile, is for a person (git would refuse the push; this names the reason).
   sha=$(ho_orch_get "$t" sha)
-  again=$(jq -r --arg s "$sha" 'select((.sha // "") != "" and $s != "" and .sha != $s) | "yes"' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || again=""
+  # "body": the commit is pushed, but the network went away before the PR's text followed (#287).
+  again=$(jq -r --arg s "$sha" 'if (.sha // "") != "" and $s != "" and .sha != $s then "yes" elif .body_due == true then "body" else empty end' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || again=""
   pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || pr=""
   if [ -n "$again" ] && [ -n "$pr" ]; then
     local pst="" head=""
     # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
     read -r pst head < <(gh pr view "$pr" --json state,headRefOid $(ho_ship_gh_repo) 2>/dev/null | jq -r '"\(.state // "") \(.headRefOid // "")"' 2>/dev/null) || true
-    if [ -z "$pst" ] || [ -z "$head" ]; then echo "wait $t pr-head"; return 0; fi
-    if [ "$pst" != OPEN ]; then
+    if [ -z "$pst" ] || [ -z "$head" ]; then
+      # With the network away every tick ends here, so this wait counts too.
+      if ho_ship_away "$(ho_orch_get "$t" worktree)" "$(ho_ship_remote)"; then
+        echo "the state of PR #$pr cannot be read" > "$(ho_orch_dir)/$t/ship.err"
+        ho_orch_remote_away "$t" push
+      else echo "wait $t pr-head"; fi
+      return 0
+    fi
+    if [ "$pst" != OPEN ] && [ "$again" = body ]; then
+      ho_ship_set "$lane" 'del(.body_due)' || return 1
+      again=""
+    elif [ "$pst" != OPEN ]; then
       ho_orch_ship_held "$t" "$lane" \
         || ho_orch_block "$t" review "PR #$pr is $(printf '%s' "$pst" | tr '[:upper:]' '[:lower:]') without the newer commit $sha; a person checks what of it is still needed"
       return 0
     fi
-    if ! git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
+    if [ -n "$again" ] && ! git -C "$(ho_orch_get "$t" worktree)" merge-base --is-ancestor "$head" "$sha" 2>/dev/null; then
       ho_orch_block "$t" review "the head of PR #$pr is $head, which the judged commit $sha does not hold; a person brings that commit into the lane or takes it off the branch"
       return 0
     fi
   fi
   if [ -n "$again" ] || [ ! -f "$HO_RUN_DIR/ship/$lane.json" ] || [ -z "$(jq -r '.pushed // .branch // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ]; then
     ho_orch_h ship "$HO_RUN_DIR" push "$lane" --ticket "$t" --title "$(ho_orch_get "$t" title)" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
+    if [ "$rc" -eq 69 ]; then ho_orch_remote_away "$t" push; return 0; fi
+    ho_orch_remote_back "$t"
     case $rc in
       0) echo "pushed $t" ;;
       77) ho_orch_end "$t"; return 0 ;;
@@ -2525,6 +2564,8 @@ ho_orch_ship() {
   fi
   if [ -z "$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" ]; then
     rc=0; ho_orch_h ship "$HO_RUN_DIR" pr "$lane" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
+    if [ "$rc" -eq 69 ]; then ho_orch_remote_away "$t" pr; return 0; fi
+    ho_orch_remote_back "$t"
     case $rc in
       0) echo "pr $t #$(jq -r '.pr' "$HO_RUN_DIR/ship/$lane.json")" ;;
       77) ho_orch_end "$t"; return 0 ;;

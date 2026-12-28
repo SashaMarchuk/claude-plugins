@@ -90,3 +90,13 @@ for fl in basic gsd; do
     --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 || true)
   assert_contains "night finding 14: the $fl verify step's fail line names the rule before its example" "$vo" "stated as the rule the code must follow"
 done
+
+# ---- finding 43 of the Codex-only runs: a stated number is measured before the validator does it ----
+for fl in basic gsd; do
+  for st in execute verify; do
+    vo=$("$h" flow render "$fl" worker --step "$st" --set RUN_ID r --set TICKET_ID 41 --file TICKET_TEXT "$base/t41.txt" \
+      --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 || true)
+    assert_contains "finding 43: the $fl $st step measures a stated limit at the number and one unit past it" "$(printf '%s' "$vo" | tr -s '\n ' ' ')" \
+      "measure that same quantity at the number and one unit past it"
+  done
+done

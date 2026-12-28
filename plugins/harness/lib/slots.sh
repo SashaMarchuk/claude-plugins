@@ -5,10 +5,13 @@
 # slot under one lock and the count is checked inside it; when two starts race for the last
 # slot, one gets it and the other waits. H-107 and D26: one heavy job at a time from a
 # shipped list of six types, and one browser stage at a time. The orchestrator may add a heavy
-# type for a run but never raise a limit: limits come only from the stamp written at run start.
+# type for a run but never raise a limit: limits come from the stamp written at run start. A person
+# may change the worker cap of a live run within a maximum (issue #250, ho_slot_workers_main).
 # S8-21: no free-memory check.
 #
-#   <run>/limits.json                    {workers, heavy, stages}: written once by run new
+#   <run>/limits.json                    {workers, heavy, stages}: written by run new; after
+#                                        that only the worker cap changes (run workers, and
+#                                        lib/resources.sh), under the slot lock
 #   <run>/slots/<kind>/<holder>.json     one slot held by one session (kind: worker, heavy,
 #                                        stage-<id>)
 #   <run>/slots/heavy-ops.extra          heavy types added for this run, one JSON line each
@@ -107,7 +110,6 @@ ho_slot_count() {
 # Prints the freed slots for the ledger.
 ho_slot_try() {
   local kind=$1 holder=$2 op=$3 dir="$HO_RUN_DIR/slots/$1" limit rc=0 hrec hv st
-  limit=$(ho_slot_limit "$kind")
   mkdir -p "$dir" || return 1
   ho_slot_lock_take || return 1
   (
@@ -134,6 +136,8 @@ ho_slot_try() {
     hv=$(ho_live_verdict "$hrec")
     case $hv in dead | closed) printf 'harness: session %s reads %s; no slot taken\n' "$holder" "$hv" >&2; exit 65 ;; esac
     ho_slot_free_dead "$dir"
+    # Read under the lock: the worker cap of a live run can change while a start waits here (#250).
+    limit=$(ho_slot_limit "$kind")
     [ "$(ho_slot_count "$dir")" -lt "$limit" ] || exit "$HO_SLOT_NOSLOT"
     jq -n --arg run "$HO_RUN_ID" --arg kind "$kind" --arg holder "$holder" --arg op "$op" --arg ts "$(ho_now)" \
       '{run: $run, kind: $kind, holder: $holder, op: (if $op == "" then null else $op end), since: $ts}' \
@@ -203,7 +207,8 @@ usage: harness slot <run-dir> <verb> [args]
                        working or starting one. If that session is in fact alive, the run then
                        has one holder more than the limit.
   list                 kind, holder, operation and since, one line per held slot
-  limits               the limits of this run (fixed at run start)
+  limits               the limits of this run (a person changes the worker cap with
+                       "harness run workers"; the others are fixed at run start)
   heavy-ops            the heavy types of this run
   heavy-add TYPE REASON
                        count one more operation type as heavy for this run; never raises a limit
@@ -327,6 +332,77 @@ ho_slot_heavy_add() {
     >> "$HO_RUN_DIR/slots/heavy-ops.extra" || return 1
   ho_ledger_append heavy-op-added op "$op" reason "$reason"
   printf 'OK %s counts as heavy for run %s\n' "$op" "$HO_RUN_ID"
+}
+
+# ---- the worker cap of a live run (issue #250) --------------------------------------------------
+# In two evaluation runs the machine was overloaded and no command could lower the cap, so the
+# operator edited limits.json by hand. "run workers" sets it. It ends no session: a cap below the
+# number of held slots only holds back new workers (ho_slot_try) and new tickets (ho_orch_free).
+# Only a person may do it, or the person's own agent outside the run: a harness session is refused.
+
+# ho_slot_workers_max: "<maximum><tab><why>" for a raise. The higher of the project's own cap
+# (limits.workers now) and the cap the run started with (a person gave it at launch, H-104). After a
+# confirmed out-of-memory stop it is at most the cap that stop left: that cap is never raised again
+# in the run (D37-LIMITS-2).
+ho_slot_workers_max() {
+  local cfg start oom
+  cfg=$(ho_limit_value '.limits.workers' 1 'the worker cap') || return 78
+  start=$(jq -r '.workers_configured // .workers' "$HO_RUN_DIR/limits.json") || return 65
+  oom=$(ho_ledger_events | jq -rs '[.[] | select(.kind == "oom-check" and .result == "confirmed") | .cap_to | tonumber?] | min // ""') || return 65
+  if [ "$start" -gt "$cfg" ]; then cfg=$start; fi
+  if [ -n "$oom" ] && [ "$oom" -le "$cfg" ]; then printf '%s\tan out-of-memory stop of this run lowered it\n' "$oom"
+  else printf '%s\tthe higher of limits.workers in the config and the cap the run started with\n' "$cfg"; fi
+}
+
+# ho_slot_workers_set <n>: the change, under the slot lock. Prints the cap from before. A lower cap
+# needs no maximum.
+ho_slot_workers_set() (
+  local n=$1 w max why
+  mkdir -p "$HO_RUN_DIR/slots" && ho_slot_lock_take || exit 1
+  trap 'rm -rf "$HO_RUN_DIR/slots/.lock"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  w=$(jq -r '.workers | select(type == "number" and . >= 1 and . == floor)' "$HO_RUN_DIR/limits.json" 2>/dev/null) || w=""
+  [ -n "$w" ] || { printf 'harness: %s/limits.json cannot be read, so the run works with a cap of 1; nothing was changed\n' "$HO_RUN_DIR" >&2; exit 65; }
+  if [ "$n" -gt "$w" ]; then
+    max=$(ho_slot_workers_max) || exit $?
+    why=${max#*$'\t'} max=${max%%$'\t'*}
+    [ "$n" -le "$max" ] || { printf 'harness: the worker cap stays %s: the maximum is %s (%s)\n' "$w" "$max" "$why" >&2; exit 65; }
+  fi
+  if [ "$n" -ne "$w" ]; then
+    jq --argjson n "$n" '.workers_configured = (.workers_configured // .workers) | .workers = $n' "$HO_RUN_DIR/limits.json" \
+      | ho_atomic_write "$HO_RUN_DIR/limits.json" || exit 1
+    ho_ledger_append cap-changed from "$w" to "$n" reason "run workers"
+  fi
+  printf '%s\n' "$w"
+)
+
+# ho_slot_workers_line: the cap for run status.
+ho_slot_workers_line() {
+  local w start held
+  w=$(ho_slot_limit worker) held=$(ho_slot_count "$HO_RUN_DIR/slots/worker")
+  start=$(jq -r '.workers_configured // .workers' "$HO_RUN_DIR/limits.json" 2>/dev/null) || start=$w
+  printf 'worker cap: %s%s, %s held%s\n' "$w" "$([ "$start" = "$w" ] || printf ' (the run started with %s)' "$start")" "$held" \
+    "$([ "$held" -le "$w" ] || printf '; no new worker starts until fewer than %s are held' "$w")"
+}
+
+ho_slot_workers_main() { # [run-dir] <N>
+  local run="" n="" w held rc=0
+  case $# in 1) n=$1 ;; 2) run=$1 n=$2 ;; *) ho_orch_usage; return 64 ;; esac
+  case $n in '' | *[!0-9]* | 0* | ???????*) ho_orch_err "the worker cap must be a whole number from 1 to 999999, not ${n:-empty}"; return 64 ;; esac
+  if [ -n "${HO_SESSION_ID-}" ] || [ -n "${HO_SESSION_NAME-}" ]; then
+    ho_orch_err "a person changes the worker cap, never a harness session; it stays as it is"
+    return "$HO_EXIT_DENIED"
+  fi
+  HO_PROJECT_DIR=${HO_PROJECT_DIR:-$(ho_project_root 2>/dev/null || true)}
+  run=$(ho_orch_run_arg "$run") || { ho_orch_err "no unfinished run in this project"; return 66; }
+  ho_orch_bind "$run" || return
+  ! ho_run_ended || { ho_orch_err "run $HO_RUN_ID has ended; its worker cap is not changed"; return "$HO_EXIT_STOPPED"; }
+  w=$(ho_slot_workers_set "$n") || { rc=$?; return "$rc"; }
+  [ "$w" -ne "$n" ] || { printf 'OK the worker cap of run %s is already %s\n' "$HO_RUN_ID" "$n"; return 0; }
+  printf 'OK worker cap %s -> %s for run %s\n' "$w" "$n" "$HO_RUN_ID"
+  held=$(ho_slot_count "$HO_RUN_DIR/slots/worker")
+  [ "$held" -le "$n" ] || printf '%s workers hold a slot and go on; no new worker starts until fewer than %s are held\n' "$held" "$n"
 }
 
 ho_slot_list() {

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_flow_run_rules.sh}"
 # home#401 (finding 11 of the Codex run of 26.12): rules that only the person who runs the harness
 # knows reach every worker and validator prompt, from run-rules.md in the user folder.
 h="$HO_PLUGIN_ROOT/bin/harness"

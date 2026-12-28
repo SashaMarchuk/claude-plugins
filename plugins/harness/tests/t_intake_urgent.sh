@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_urgent.sh}"
 # Urgent ticket out of turn (T19; H-083, H-084, H-105; D3). The label harness:urgent, set by a
 # writer, puts a ready ticket first. With no free worker slot the newest lane pauses after its
 # current step; the worker cap is never exceeded; one urgent ticket at a time.

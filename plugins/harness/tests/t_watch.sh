@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_watch.sh}"
 # The watch script: outage monitor and dead-orchestrator restart (H-095, H-096, H-097, H-098;
 # design D22, D23, D32, D37-SESSIONS-3, D37-SESSIONS-4). The service is a fake curl built here.
 # shellcheck source=sessions-setup.sh

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_blocked_outside.sh}"
 # home#401 (findings 22, 24 and the operator's 35, 55, 127, 143 of the Codex run of 26.12): a
 # ticket that is blocked on the tracker while its lane works starts no further step, corrective
 # round or validator; a ticket that cannot be read starts nothing on an empty text; a block the

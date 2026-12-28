@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_cadence.sh}"
 # A step's next step begins within seconds of its result (A/B re-run of the 1.0.1 candidate:
 # steps advanced about every 2 min 30 s, because one tick read the result and only the next tick,
 # a full "run wait" later, began the next step). Now one tick moves a ticket on after a finished

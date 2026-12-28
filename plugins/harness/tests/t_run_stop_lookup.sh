@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_stop_lookup.sh}"
 # The STOP file lookups of a run (H-086, D25b; wave-1 follow-ups #88). Each of the three places
 # finds STOP on its own: beside the logical run path, beside the physical run path, and in the
 # run's own project as recorded in run.json at start. Another project's STOP never stops it.

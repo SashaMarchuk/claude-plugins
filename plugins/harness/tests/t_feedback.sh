@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_feedback.sh}"
 # H-140, D43: /harness:feedback files a problem report as one issue without labels in the
 # plugin's own repository, after the person's yes. The technical context is fixed (plugin
 # version, runtime version, operating system, a state summary of the last run) and holds no

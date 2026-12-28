@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_deliver.sh}"
 # Instruction delivery (issue #64, T31): messages first, terminal typing as a checked fallback.
 # H-101 (messages first; a send counts only with a correlated transcript entry), H-099 (no
 # wake keystrokes; typing only onto an empty input line; suggested text is not typed text),

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_doctor.sh}"
 # H-154 (D68): the read-only readiness check "harness doctor": the start check (flow preflight)
 # under a public name, one verdict, every missing item with its install step, the layer-1 checks
 # the start check lacked (minimum version, terminal backend, remote access, limits account,

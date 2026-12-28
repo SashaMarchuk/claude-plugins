@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_close_retry.sh}"
 # home#186: the close of a finished step's session (H-081) that was held is tried again by a later
 # tick while the run works, with no person needed. A held close used to stay held until the run
 # ended. The retry reads the screen as every close does: a person's draft still holds it.

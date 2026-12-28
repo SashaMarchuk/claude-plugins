@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_hooks_bounds.sh}"
 # Bounds of the liveness hook and its reader (H-089, D42l, D37-SESSIONS-2; wave-4 follow-ups #110).
 # - The hook parses at most 1 MiB of its stdin; a larger payload still records the event and
 #   its session ID, and the rest is read and dropped (proved by bytes, never by a clock).

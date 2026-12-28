@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_session_path_walk.sh}"
 # issue #293: the checks that keep binaries of the project off PATH walk up from a folder and
 # compare each level with every project folder and worktree. They started one process per level, per
 # worktree and per PATH folder: with 139 worktrees left by old runs, about 12,500 for each launch,

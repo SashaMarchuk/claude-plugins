@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_readiness.sh}"
 # Readiness check at every pickup (H-012, H-013; D6 default content, D8 no fixed structure).
 # The judge is the main runtime run without a terminal and with no tools, from its runtime profile;
 # the fake claude prints the verdict set in HO_FAKE_CLAUDE_STDOUT.

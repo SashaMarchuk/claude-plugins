@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_runner_slots.sh}"
 # issue #251: a test file waits for a free place on the machine, and the runner can run named files.
 HO_SLOT_DIR="$PWD/slots"; HO_SLOT_MAX=2; HO_TEST_WAIT=1
 . "$HO_TESTS_DIR/slot.sh"

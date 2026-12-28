@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_fake_claude.sh}"
 # The fake claude's hold loop does no work while nothing it reads changes (issue #116): it runs
 # its transcript step only when the typed input or the busy mark changed. Ticks and steps are
 # counted through HO_FAKE_CLAUDE_STEP_LOG; every wait is for an event, with a generous cap.

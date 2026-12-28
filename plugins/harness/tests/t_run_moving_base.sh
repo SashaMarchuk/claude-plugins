@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_moving_base.sh}"
 # home#401: what cost repeated rounds with many lanes at once. (operator 9) A finished step moves on
 # before the intake of the waiting tickets; a verdict still waits for the intake, which may bring a
 # change of the ticket.

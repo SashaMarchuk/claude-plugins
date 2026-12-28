@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_filter.sh}"
 # Codex security review of PR #230 (P2, second round): with merge.renormalize, git merge-tree
 # runs the clean filter that the lane's attributes name, so a filter command from the lane's
 # git config ran before any validator judged the lane. The probe runs in a repository with no

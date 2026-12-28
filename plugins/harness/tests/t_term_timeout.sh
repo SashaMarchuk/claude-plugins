@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_term_timeout.sh}"
 # Every call to the terminal app has a time limit (H-132, D42a; follow-up #89). A hanging
 # osascript is stopped by its exact process ID after terminal.call_timeout_seconds, the call
 # fails, and the run ledger records "terminal not answering". The fake hangs until it is killed.

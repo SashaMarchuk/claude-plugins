@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step.sh}"
 # Night finding 8 (Codex night run 19-20.12): two GSD lanes each complete their phase in the
 # same planning files, so the second lane conflicts with the integration branch once the first
 # has merged. Its worker failed a step on that conflict, and the ticket went into a corrective

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_brief.sh}"
 # Working brief and the reaction to a ticket that is not ready (T18; H-014, H-016; D7, D8,
 # D37-INTAKE-4, D37-INTAKE-5). A judge shim picks its verdict by the ticket title in the prompt.
 . "$HO_TESTS_DIR/intake-setup.sh"

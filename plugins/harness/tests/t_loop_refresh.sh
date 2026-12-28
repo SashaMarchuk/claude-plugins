@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_loop_refresh.sh}"
 # home#173 (owner 07.12, Q11 «Так, одразу після відповідей»: a fresh branch at lane start):
 # `loop refresh` merges the remote target's new commits into the run's integration branch under
 # the merge lock: 0 merged, 69 nothing new, 70 a conflict (aborted, the branch stays as it was).

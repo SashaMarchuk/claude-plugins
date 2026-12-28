@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective.sh}"
 # home#186 (finding 4): a ticket set ready again after a failed verdict runs a corrective round:
 # it returns to the execution step, whose worker gets the verdict's text, then the later steps,
 # a new finalize commit and a fresh validator. Before, it resumed at "complete", read the same

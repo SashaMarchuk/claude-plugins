@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_auto.sh}"
 # home#216 item 3: autonomy.corrective_rounds. A failed verdict, or a failed step from the
 # execution step on, starts a corrective round by itself while the ticket's own count of automatic
 # rounds (.auto_rounds) is below the profile's limit. No round starts when the last round changed

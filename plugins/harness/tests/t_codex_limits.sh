@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_limits.sh}"
 # Codex limits and the control plane at a hit limit (C1, C2, E2 of the 1.0.4 evaluation on
 # Codex; H-109, H-111, H-114, D23, D28c). Codex gives no status line; it writes the account's
 # usage into each rollout file. The reader takes the newest rollout files of the session's

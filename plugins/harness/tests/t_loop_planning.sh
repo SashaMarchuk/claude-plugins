@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_loop_planning.sh}"
 # claude-plugins#248: lanes that conflict only in the flow's shared planning files are merged by rule.
 # H-055 stays: the validator's verdict for the judged commit counts for such a merge only when git
 # proves it; a product conflict still stops the merge.

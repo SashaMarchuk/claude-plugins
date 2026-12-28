@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_files.sh}"
 # Design Rebuild reuse list: the safe-file and path helpers.
 HO_ROOT=$HO_PLUGIN_ROOT
 . "$HO_PLUGIN_ROOT/lib/common.sh"

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_steps_resume.sh}"
 # Step records and resume from real progress (H-028, D2): each finished step is a new comment
 # with a machine line naming the step and its result; resume moves to the first step whose
 # record is missing or whose result does not exist.

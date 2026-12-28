@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_w4_followups.sh}"
 # Wave-4 follow-ups (#110): the lane's ticket comes from the calling worker's own record (H-086,
 # D25a), an approval counts only when it is the record "approve" writes (H-037), and a user's
 # autonomy.profile never loosens a project's guardrails.never_push: true (D44, H-036).

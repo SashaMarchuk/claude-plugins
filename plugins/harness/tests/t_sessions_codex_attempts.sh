@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_codex_attempts.sh}"
 # The Codex session ID belongs to the launch attempt that runs (review of PR #192). A model
 # that takes its prompt (its SessionStart hook runs) and then fails within the boot grace hands
 # over to the next model under the same harness session ID; that new Codex process has its own

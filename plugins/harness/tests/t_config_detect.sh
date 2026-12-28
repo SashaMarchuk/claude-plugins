@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_config_detect.sh}"
 # H-175 (home#261): harness config detect, the detection of the first setup. It is read-only and
 # runs no model: it writes nothing, starts no runtime, and from the runtimes' MCP files it reads
 # server names only, never a value. Each fact is one "<topic>: <text>" line.

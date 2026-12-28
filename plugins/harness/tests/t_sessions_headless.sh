@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_headless.sh}"
 # Headless sessions (session.mode headless): no terminal at all. Every session runs through the
 # runtime's non-interactive command (codex exec), detached, with its output in files. Codex's
 # own thread ID comes from the SessionStart hook or, without hooks, from the banner of its error

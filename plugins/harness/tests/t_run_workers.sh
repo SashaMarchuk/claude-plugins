@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_workers.sh}"
 # claude-plugins#250: `run workers` changes the worker cap of a live run. A person lowers it when the
 # machine is too busy, or raises it again within the project's maximum. No working session is
 # interrupted: a lower cap only holds back new workers until enough slots are free.

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_one_worker.sh}"
 # home#186 (M6, ticket #74): one lane never has two live step workers. Two ticks that ran at the
 # same moment each moved the ticket and launched an execution worker on the same worktree. Now a
 # tick holds the run's tick lock (a second tick changes nothing), and a step launch first looks

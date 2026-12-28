@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_user_dir_default.sh}"
 # home#186 E4: with HO_USER_DIR unset, the user folder is ~/.claude/harness when that folder
 # exists, else ~/.config/harness, worked out once per call. A run records the folder it started
 # with (run.json userDir), every session launcher of the run exports it, and a later command

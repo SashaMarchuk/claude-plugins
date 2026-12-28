@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_safe_end.sh}"
 # A ticket that ends under the safe profile (3a.2 scenario re-run, findings V and S; design D12,
 # H-040, H-053, H-054): the run never pushes, opens no PR and merges nothing, so the ticket ends in
 # needs-review, and the Verification block goes to the ticket as a comment (D12 "safe"), once per

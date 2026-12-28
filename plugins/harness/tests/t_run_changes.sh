@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_changes.sh}"
 # An accepted ticket change reaches the worker at the next step boundary, and before the merge
 # it returns the ticket to the execution step from any later point (H-020, H-022, H-023;
 # D9, D37-INTAKE-3, D37-INTAKE-6). The note file stands for a change the intake accepted

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_isolation.sh}"
 # Design Rebuild "separate state": own variable names, one entry script,
 # tests in temp folders against a fake claude; never reads 0.6.0 variables.
 h="$HO_PLUGIN_ROOT/bin/harness"

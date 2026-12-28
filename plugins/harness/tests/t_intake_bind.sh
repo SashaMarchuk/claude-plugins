@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_bind.sh}"
 # The approved ticket revision is bound at pickup (H-008, H-011, H-018, D37-INTAKE-7; security
 # review of the release PR). A writer's ready label approves the title and description as they
 # are then. An edit by a person without confirmed write access after that label means no writer

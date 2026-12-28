@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_w2_guards.sh}"
 # Launcher guards from the wave-2 security re-check (#89; D37-FLOW-8, D61, H-136): a prompt that
 # starts with "-", a repos[] path with a line break, a project folder on PATH, a runtime binary
 # in a worktree of a nested repository, and session.permissions in the project config. Also a

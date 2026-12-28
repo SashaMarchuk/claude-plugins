@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_step_runtime.sh}"
 # Each worker step launches on its planned runtime (H-075, H-078, task 19.1; D30, D31,
 # D37-RUNTIME-1, D37-RUNTIME-2): a review step the flow puts on the second runtime runs there
 # without a terminal, read-only, with that runtime's model for the step's role, and the engine

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_config_openspec.sh}"
 # H-076 with H-073 (D49, trust line D37-FLOW-8): /harness:config sets OpenSpec up only after a
 # yes. The OpenSpec CLI is installed only with the fixed, pinned install command from the
 # plugin's own data (tools/openspec.json), only after a separate yes (--yes), and only while the

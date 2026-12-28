@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_step.sh}"
 # home#186 (M6, ticket #73): a ticket set ready again after a failed step result (here GSD's
 # verify step) runs one corrective round: the execution step first, with the failed step's
 # findings, then the failed step again. The steps between them do not run again. Before, the

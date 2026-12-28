@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_verify.sh}"
 # H-053 (Verification block in every PR), H-054 (the block records the checks actually done),
 # H-056, H-057 (the test-count rule and allow_zero_tests), H-058 (passed with remarks follows the
 # profile), H-059 (the browser check switched off is a gap), H-061 to H-063 (external review);

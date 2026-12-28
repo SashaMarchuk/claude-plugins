@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_merge_late_stop.sh}"
 # A stop or a run end that comes while the merge gate runs is caught before the merge is
 # confirmed (H-086, H-079, H-046, D25a; wave-4 follow-up #110). The gate itself writes the stop,
 # so the order is exact and no clock is involved.

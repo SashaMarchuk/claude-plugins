@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_stop_hard.sh}"
 # H-087 (hard stop variants that may force-close sessions), H-085 (the own stop message on any
 # variant), design D25 (hard:message default, hard:now), D25c (escalate after the wait),
 # S8-20b (one engine record per session before closing), S8-27 and H-103 (force-close only the

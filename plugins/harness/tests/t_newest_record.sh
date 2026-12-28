@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_newest_record.sh}"
 # PR #192 review: .created has whole seconds, so a restart or a next turn started in the same
 # second as its predecessor ties with it. The newest record is the one a closed record names as
 # its next turn (turn_next); on a tie of .created an open record beats a closed one. The watch

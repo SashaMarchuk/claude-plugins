@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_smoke.sh}"
 # The run wiring when the smoke test fails after the merge (H-051 reaction to a failed smoke test,
 # H-045 a ticket is done only after a confirmed merge and its post-merge steps; issue #133 item 3):
 # the orchestrator's tick blocks the ticket (lib/orch.sh ho_orch_ship_held), never closes it as

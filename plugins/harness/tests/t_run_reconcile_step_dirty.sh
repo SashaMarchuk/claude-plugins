@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_dirty.sh}"
 # PR #230 review (P2): a lane whose worktree is not clean, or holds a merge in progress, when
 # its step fails on a base conflict gets no reconcile step: the reconcile worker's merge would
 # refuse. The failure goes the usual way (a corrective round).

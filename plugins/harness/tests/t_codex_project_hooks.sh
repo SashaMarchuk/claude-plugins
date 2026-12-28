@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_project_hooks.sh}"
 # Project Codex hooks are never run without review (review of PR #192). The hook trust bypass
 # (--dangerously-bypass-hook-trust) would also run a project's own Codex hooks: a
 # .codex/hooks.json, or a config.toml with hooks, in the session's folder, a folder above it in

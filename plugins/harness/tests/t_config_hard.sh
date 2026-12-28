@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_config_hard.sh}"
 # Config lookup edges (design Rebuild reuse list; wave-1 follow-ups #88): the text "null" is a
 # value, not a missing one; "config get" takes a plain key only, never a jq program; --int
 # refuses numbers too long for 64 bits.

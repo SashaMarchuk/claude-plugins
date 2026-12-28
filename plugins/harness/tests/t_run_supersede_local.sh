@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_supersede_local.sh}"
 # issue #244: `harness run supersede` on local tickets, with a title and a body of the person's own.
 export HO_TICKETS_SOURCE=local
 . "$HO_TESTS_DIR/intake-setup.sh"

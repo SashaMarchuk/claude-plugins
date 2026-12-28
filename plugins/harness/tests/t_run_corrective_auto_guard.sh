@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_auto_guard.sh}"
 # home#216 item 3: only a recorded failure starts an automatic corrective round. A step on a
 # runtime with no terminal session that ended by a stop signal (rc 143), that ended with no result
 # line, or that ended at a hit usage limit has no recorded failure: the ticket blocks as before

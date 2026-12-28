@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_accounts.sh}"
 # Account labels (D37-SESSIONS-5, H-139; follow-up #89 item 1): the project config names a label
 # per role, the user config maps a label to its command (or to the normal login), and no command
 # is ever read or run from the project config.

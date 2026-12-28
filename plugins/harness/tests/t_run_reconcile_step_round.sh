@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_round.sh}"
 # Adversarial (PR #230): inside an automatic corrective round (.resume_step set), the round's
 # execution step fails on a base conflict. The reconcile step runs, then the execution step
 # again with the round's findings, then the step the round came for (code-review), not the

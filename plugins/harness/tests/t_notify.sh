@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_notify.sh}"
 # Notification channels (T38; H-115, H-116, H-117, H-118, H-119, H-120, H-121, H-122, H-123;
 # D36, S8-28a, D37-FLOW-8, D37-NOTIFICATIONS-2, D37-NOTIFICATIONS-3, D37-NOTIFICATIONS-5).
 # Fake channels only (tests/fake-bin/fake-channel); never a real channel or token.

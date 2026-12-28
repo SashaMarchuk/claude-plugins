@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ship_tickets_source.sh}"
 # H-027 (task 3.2 of harness-1-0-x): ship, verify and the run-end check read the tracker set in
 # config, not only HO_TICKETS_SOURCE / HO_TICKETS_REPO. A local bare remote and the fake gh;
 # nothing reaches GitHub.

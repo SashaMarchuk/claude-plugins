@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_poll.sh}"
 # Polling interval and the poll script (H-004, D4: default 60 s, one key, minimum 30, back-off
 # to 15 minutes on tracker errors, a script polls). Time is tested by ageing the poll record
 # with touch -t, never by waiting.

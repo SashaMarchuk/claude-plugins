@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_failures.sh}"
 # Field note I3 ("OK with nothing done") and the PR #87 review: a failed gh call or file
 # step gives a non-zero exit and no OK line; an unreadable ticket file is never rewritten;
 # ids are read in base 10 with at most 9 digits.

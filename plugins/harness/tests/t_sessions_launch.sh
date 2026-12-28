@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_launch.sh}"
 # H-100 (interactive terminal sessions by default) and the design "Rebuild" reuse list:
 # launcher generation (clean PATH, guarded cd, per-role account, fixed session ID) and one
 # registry record per session. S8-27: identity is process ID plus session ID.

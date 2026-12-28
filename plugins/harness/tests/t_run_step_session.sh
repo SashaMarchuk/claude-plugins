@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_step_session.sh}"
 # Consecutive steps of one ticket on the same runtime and model run in one worker session
 # (H-165, design D81; H-081 for the close): the engine keeps the step's session open after its
 # result and sends the next step into it through the normal delivery path, with its proof. Each

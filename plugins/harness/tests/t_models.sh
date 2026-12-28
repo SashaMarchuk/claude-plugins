@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_models.sh}"
 # Model roles (H-150, D48; task 20a.4): one shipped data file maps each role to a model and a
 # reasoning effort for each runtime. The roles are checker, standard, strong and strongest.
 f="$HO_PLUGIN_ROOT/models.json"

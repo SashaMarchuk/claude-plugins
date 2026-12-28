@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_runner_jq.sh}"
 # The test runner runs against a chosen jq (issue #117): HO_TEST_JQ names the jq binary, the
 # scrubbed run finds exactly that jq first on PATH, and a bad value stops the runner instead of
 # falling back to another jq. A copy of run.sh runs in a scratch tree with one probe test file.

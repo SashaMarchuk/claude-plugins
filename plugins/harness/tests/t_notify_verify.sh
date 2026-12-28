@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_notify_verify.sh}"
 # Every notification flow is checked and confirmed (issue #128; H-124). "notify <run> verify"
 # reads the run's own evidence and reports each flow per channel: mirroring a question, reading
 # a reply, writing the answer back to the tracker, announcing an event, and the fallback to the

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_limits.sh}"
 # Subscription limits per account, thresholds and actions (H-109, H-110, H-111, H-112; design
 # D28, D28a, D28b, D29, S8-23). Readings are synthetic status line JSON built here.
 # shellcheck source=sessions-setup.sh

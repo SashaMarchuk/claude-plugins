@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile_step_before_exec.sh}"
 # Adversarial (PR #230): a step before the execution step that fails while the lane conflicts
 # with the base is not reconciled early; it goes the usual way (blocks: no round from before
 # execution).

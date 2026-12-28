@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile.sh}"
 # home#186 (finding 5): a merge refused by a conflict with the integration branch gets one
 # reconcile step per pass of the ticket: a worker merges the pinned integration tip into the
 # lane and resolves the conflicts, then a new finalize commit, a fresh validator and the

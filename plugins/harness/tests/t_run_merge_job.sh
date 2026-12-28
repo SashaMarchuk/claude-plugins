@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_merge_job.sh}"
 # home#401 (finding 23 of the Codex run of 26.12): the merge and its gate run as a job of their own,
 # so a long gate holds no other lane. The gate here waits for a file, never for a time.
 export HO_ORCH_MERGE_INLINE=1

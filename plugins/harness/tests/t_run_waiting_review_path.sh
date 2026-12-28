@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_waiting_review_path.sh}"
 # Issue #276, the other wait: a PR held by an always-a-human path (H-047) is in the same phase, but
 # the engine tries its merge at each tick. A review bot's open thread starts the same round there.
 # Under external_review ask nothing starts. A PR a person merged during a round never swallows the

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_validator_scope.sh}"
 # home#216 items 1 and 2: what may fail a verdict, the scope decisions of people passed to the
 # validator (PERSON_COMMENTS), and the concrete triggers of the Risk line.
 . "$HO_TESTS_DIR/intake-setup.sh"

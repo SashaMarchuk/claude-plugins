@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_headless_orch.sh}"
 # The orchestrator in session.mode headless: a codex exec orchestrator ends when its turn ends.
 # The watch script continues it the restart way, by its thread ID with the continue prompt
 # (codex exec resume), recorded with after "turn-end": outside the hourly restart cap, under

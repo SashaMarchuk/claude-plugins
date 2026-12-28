@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_codex.sh}"
 # Codex in a terminal (runtime codex, modes interactive): launch with the liveness hooks as -c
 # launch arguments, the Codex session ID learned from the SessionStart hook, the rollout
 # transcript, delivery through codex queue and the typed fallback, the screen gate of a screen

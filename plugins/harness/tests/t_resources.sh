@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_resources.sh}"
 # Out-of-memory cap lowering and usage history (H-106, H-108; design D26b, D37-LIMITS-1,
 # D37-LIMITS-2, D37-LIMITS-4, D37-FLOW-8). The container runtime is a fake built here.
 h="$HO_PLUGIN_ROOT/bin/harness"

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_launch_args.sh}"
 # home#186 D1 and the hook trust switch: a Codex session launches with its role's reasoning
 # effort (-c model_reasoning_effort="<effort>", Codex has no effort flag), and with
 # --dangerously-bypass-hook-trust unless the user config turns that off. The path vote's

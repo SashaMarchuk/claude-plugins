@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_recover.sh}"
 # Recovery: the fixed order for a dead session, attempts, the wait for a limit reset and the
 # reboot case (H-088, H-091, H-092, H-093, H-094, H-114; design D14, D20, D21, D28c, D32,
 # D37-LIFECYCLE-1, D37-LIFECYCLE-2, D37-SESSIONS-1, D42h).

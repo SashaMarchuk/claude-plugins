@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_listing.sh}"
 # GitHub listings (D2, H-079, H-002; follow-ups #110 and #88): a listing that prints nothing is a
 # failed listing, never "no tickets"; a listing cut at its limit says so.
 h="$HO_PLUGIN_ROOT/bin/harness"

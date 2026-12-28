@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_planmerge.sh}"
 # issue #248: the rules that merge a flow's shared planning files. Each case is one that lost,
 # misplaced or made up an entry in an earlier version of the rules, or that git alone gets wrong.
 # Real git in a scratch repository; starts no session.

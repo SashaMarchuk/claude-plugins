@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_d108_orch.sh}"
 # home#257: fixes from the home#253 full-load run in the orchestrator's own functions.
 # F21/F13: the Risk line of a verdict; F8: the worker slot of a session the ticket leaves, also
 # when its close is held. Starts no process.

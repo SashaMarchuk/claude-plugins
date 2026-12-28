@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_deps.sh}"
 # F23 of home#253 (claude-plugins#194, home#278): ticket dependencies. A "Depends on: #N" line in
 # a ticket's description holds the ready ticket, unclaimed and with no worker slot, until every
 # ticket it names is done. A line that names the ticket itself, a ticket that does not exist or

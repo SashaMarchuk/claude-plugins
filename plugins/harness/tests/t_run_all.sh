@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_all.sh}"
 # The repository's master runner, tests/run-all.sh (issue #116): each plugin runner runs once,
 # the totals come from that run's last summary line, and one full run at a time holds a lock.
 # A copy of run-all runs in a scratch tree with fake plugin runners and a fake npx; its lock is a

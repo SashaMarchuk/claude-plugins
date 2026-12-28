@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_auto_step.sh}"
 # home#216 item 3: an automatic corrective round after a failed step (here verify, after the
 # execution step). The tree guard compares the tree of the commit the step failed on. It runs
 # under the shipped profile full (3 rounds).

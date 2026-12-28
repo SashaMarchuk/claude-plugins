@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_session_clean_path.sh}"
 # home#216 item 10: a runtime session puts the bin folder of every plugin it has enabled on PATH,
 # so worker launchers carried the bin folder of another, older harness build (07-verify-C, V8).
 # The PATH the engine gives its sessions (ho_session_clean_path) drops the bin folder of any

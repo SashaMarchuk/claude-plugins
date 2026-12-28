@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_harden.sh}"
 # Intake hardening before the orchestrator wiring (#123): H-028 D13 a local ticket body cannot
 # forge a harness comment record; H-018 D9 H-020 a comment from a person without write access
 # never reaches the ticket text a session reads; H-008 D37-INTAKE-9 a ticket that names no

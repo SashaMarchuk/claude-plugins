@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_risk.sh}"
 # home#173 (owner 07.12, Q9: «Сам вирішує, чи це безпечне злити, чи це щось критичне ... То треба
 # чекати для злиття людину. І все решту дальше в потоці робиться на основі цих змін, якщо не
 # злито.»): the validator's verdict names the risk. A critical change waits for a person at the

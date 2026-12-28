@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_manifest.sh}"
 # H-125: plugin id stays harness; display name is Harness Orchestrator;
 # version is a release version other than 0.6.0 (the beta 1.0.0-beta.1, then 1.0.x patch
 # releases, D63).

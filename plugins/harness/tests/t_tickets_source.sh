@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_source.sh}"
 # H-027 (task 3.2 of harness-1-0-x): the ticket tracker is set in config (the project config,
 # then the user config), GitHub is the default when the project has a GitHub remote, an
 # HO_TICKETS_SOURCE / HO_TICKETS_REPO in the environment still wins, and the chosen tracker

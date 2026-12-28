@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_flow.sh}"
 # H-064 (tasks 7.1, 7.2): flow profiles `gsd` and `basic`, the flow profile contract and
 # the thin role prompts. D37-FLOW-1: no flow-system name in engine code. S8-16a: `basic`
 # writes every step out. Field note D3: a value that quotes a placeholder never blocks a render.

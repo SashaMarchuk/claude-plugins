@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_resume_changes.sh}"
 # A resume names what changed since the run started (S1, S5, L10 of the home#231 night): the
 # engine version, the main runtime and the selected config. Nothing is refused.
 

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_comments_format.sh}"
 # One comment format (H-025, D13): a visible first line that names the role and the event, a
 # short body, and a hidden machine line that is trusted only on comments from the harness's
 # own account. Answer authors (H-034), standard form across flows (H-029), the tracker as the

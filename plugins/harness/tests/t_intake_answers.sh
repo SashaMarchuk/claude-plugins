@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_answers.sh}"
 # Answer attribution: who may resume a ticket (T24; H-033, H-034, H-035; D14, D37-COMMENTS-1,
 # D37-COMMENTS-2, D37-COMMENTS-3). The intake tick reads replies after the harness's numbered
 # questions on a waiting ticket.

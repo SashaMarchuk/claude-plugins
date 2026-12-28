@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_premade.sh}"
 # home#186 (item H): "run new" then "run start" starts the run that "run new" made: its
 # integration branch, its orchestrator and the watch script. Before, the start resumed the
 # pre-made run, set up nothing, and the first claim failed with "cannot create the worktree".

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_status_newest_run.sh}"
 # Night finding 20 (home#346): a bare "run status" reads the newest run of the project, ended or
 # not. An older run that a hard stop left unfinished is not shown in its place; one line names it
 # and the command that reads it.

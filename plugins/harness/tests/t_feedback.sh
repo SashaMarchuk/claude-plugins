@@ -56,6 +56,13 @@ rc=0; out=$(cd "$proj" && "$h" feedback preview "$base/d1.txt") || rc=$?
 assert_eq "H-140 no run: preview exits 0" "0" "$rc"
 assert_contains "H-140 no run: the text says there is no last run" "$out" "there is no last run"
 assert_contains "H-140 / D43: the text holds the person's description" "$out" "The run stopped after the first ticket."
+# jq's include reads the current folder first: a project's own feedback.jq must not become the rules
+# that say what may leave this machine.
+plain=$(shown_body "$out")
+printf 'def fit(f): "HIJACKED";\ndef context_check($f): "";\n' > "$proj/feedback.jq"
+rc=0; out2=$(cd "$proj" && "$h" feedback preview "$base/d1.txt") || rc=$?
+assert_eq "H-140: a feedback.jq in the project changes nothing" "0 $plain" "$rc $(shown_body "$out2")"
+rm "$proj/feedback.jq"
 v=$(jq -r .version "$HO_PLUGIN_ROOT/.claude-plugin/plugin.json")
 assert_contains "H-140 / D43: the text holds the plugin version" "$out" "- Plugin version: $v"
 assert_contains "H-140 / D43: the text holds the runtime and its version" "$out" "- Runtime: claude-code 0.0.0"

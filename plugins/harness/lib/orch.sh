@@ -2123,7 +2123,7 @@ ho_orch_risk_line() {
 # The merge facts, from the engine's own records (agent decision; issue #110 "merge facts come
 # from a caller-supplied file").
 ho_orch_facts() {
-  local t=$1 lane sha pr out vf j tests ci paths
+  local t=$1 lane sha pr out vf j tests ci paths checks cut risk review
   lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
   out="$(ho_orch_dir)/$t/facts.json"
   vf=$(ho_orch_verdict_file "$t") || vf=/dev/null
@@ -2135,17 +2135,24 @@ ho_orch_facts() {
       else ((.proof // "") | capture("(?<p>[0-9]+) passed, (?<f>[0-9]+) failed, (?<s>[0-9]+) skipped of (?<t>[0-9]+)")? // null) as $c
         | if $c != null then {total: ($c.t | tonumber), failed: ($c.f | tonumber)}
           elif .result == "passed" then {total: 0, failed: 0} else null end end' "$HO_RUN_DIR/verify/$lane.jsonl" 2>/dev/null) || tests=null
-  ci=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null \
+  checks=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null) || checks=""
+  # The checks that ended cut off, with how long each ran. The workflow is part of the name: two
+  # workflows can both have a job "tests". A name is project text, shown on one line.
+  cut=$(printf '%s' "$checks" | jq -c '[(.statusCheckRollup // [])[]
+    | select((.conclusion // "") | ascii_upcase | IN("CANCELLED", "TIMED_OUT"))
+    | {name: (((.workflowName // "") + " / " + (.name // "?")) | ltrimstr(" / ") | gsub("[[:cntrl:]\"]"; " ") | .[0:160]), id: ((.detailsUrl // "") + " " + (.completedAt // "")),
+       minutes: (try (((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | round) catch "?")}]' 2>/dev/null) || cut=""
+  ci=$(printf '%s' "$checks" \
     | jq -r '(.statusCheckRollup // []) as $c
         | if any($c[]; (.conclusion // .state // "") | ascii_upcase | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")) then "failed"
           elif ($c | length) > 0 and ($c | all((.conclusion // .state // "") | ascii_upcase | IN("SUCCESS", "NEUTRAL", "SKIPPED"))) then "green" else "unknown" end' 2>/dev/null) || ci=unknown
+  [ -n "$ci" ] || ci=unknown # the checks could not be read
   paths=$(ho_orch_pr_paths "$t" "$lane" "$sha") || paths=null
-  local risk review
   risk=$(ho_orch_risk "$t")
   review=$(ho_orch_review "$lane" "$pr" "$sha")
   jq -n --arg v "$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)" --argjson tests "${tests:-null}" --arg ci "$ci" --argjson paths "${paths:-null}" \
-    --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" --argjson review "$review" \
-    '{validator: $v, tests: $tests, ci: $ci, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why} + $review' > "$out"
+    --argjson cut "${cut:-[]}" --arg risk "${risk%%:*}" --arg why "$(printf '%s' "$risk" | sed -n 's/^[a-z]*: //p')" --argjson review "$review" \
+    '{validator: $v, tests: $tests, ci: $ci, ci_cut: $cut, open_questions: 0, paths: $paths, risk: $risk, risk_why: $why} + $review' > "$out"
   printf '%s\n' "$out"
 }
 
@@ -2264,6 +2271,9 @@ ho_orch_review_held() {
 # ho_orch_ci_failed <ticket>: 0 when the newest merge facts say a check of the PR failed (E5 of
 # the 1.0.4 evaluation). A failed check is not "unknown": one owner action per PR head, and the
 # merge is still tried each tick, so a re-run that turns green merges. Pending stays a retry.
+# A check that was cut off (cancelled or timed out) twice on one commit gets an owner action of its
+# own (issue #249): the same commit cannot get faster, so a third re-run is a guess. In a run
+# whose tests had grown to the job's limit, one PR needed four attempts and every other ticket waited.
 ho_orch_ci_failed() {
   local t=$1 lane pr sha
   [ "$(jq -r '.ci // ""' "$(ho_orch_dir)/$t/facts.json" 2>/dev/null)" = failed ] || return 1
@@ -2276,7 +2286,26 @@ ho_orch_ci_failed() {
       why "the PR's CI has a failed check, so the harness does not merge it" \
       command "fix the PR or re-run the check; the harness merges once every check is green" verify "the ticket is done after the merge"
   fi
+  ho_orch_ci_cut "$t" "$pr" "$sha"
   return 0
+}
+
+# ho_orch_ci_cut <ticket> <pr> <sha>: one ledger line per cut-off run of a check on this commit, and
+# one owner action once the same check was cut off twice on it.
+ho_orch_ci_cut() {
+  local t=$1 pr=$2 sha=$3 line name id min seen
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name=$(printf '%s' "$line" | jq -r .name); id=$(printf '%s' "$line" | jq -r .id); min=$(printf '%s' "$line" | jq -r .minutes)
+    seen=$(ho_ledger_events | jq -sc --arg pr "$pr" --arg sha "$sha" --arg n "$name" \
+      '[.[] | select(.kind == "ci-cut" and .pr == $pr and .sha == $sha and .name == $n)]') || return 0
+    printf '%s' "$seen" | jq -e --arg id "$id" 'any(.[]; .check == $id) | not' >/dev/null || continue
+    ho_ledger_append ci-cut ticket "$t" pr "$pr" sha "$sha" name "$name" check "$id" minutes "$min"
+    [ "$(printf '%s' "$seen" | jq length)" -eq 1 ] || continue
+    ho_ledger_append owner-action title "check \"$name\" was cut off twice on PR #$pr of ticket $t" \
+      why "it was cancelled or timed out on the same commit after $(printf '%s' "$seen" | jq -r '.[0].minutes') and $min minutes. Its tests may well pass; the job's time limit is the likely cause (or a runner that never started)" \
+      command "compare these times with the job's timeout-minutes in the workflow; raise the limit or split the job, then re-run it" verify "the check ends by itself"
+  done < <(jq -c '.ci_cut // [] | .[]' "$(ho_orch_dir)/$t/facts.json" 2>/dev/null)
 }
 
 # ho_orch_ship_held <ticket> <lane>: 0 (and the ticket left to a person) when ship refused for
@@ -2743,6 +2772,7 @@ ho_orch_status() {
     printf '  validator notes of lane %s (they did not block the merge): %s\n' "$(basename "$nf" .notes.md)" "$nf"
   done
   echo "limits:"
+  printf '  %s\n' "$(ho_slot_workers_line)"
   ho_orch_h limits "$HO_RUN_DIR" status 2>/dev/null | sed 's/^/  /'
   # D65: readiness checks that ran without the tool limit (a ledger fact, never a ticket comment).
   ho_ledger_events | jq -rs '[.[] | select(.kind == "readiness-no-tool-limit")] | select(length > 0)
@@ -2852,9 +2882,12 @@ usage: harness run new [--workers N] [--standby on|off]   create a stamped run (
        harness run supersede [run-dir] <ticket> [--title TEXT] [--body-file FILE]
                                       a person replaces a blocked ticket by a follow-up: the branch
                                       and the findings go with it, the dependents move to it
+       harness run workers [run-dir] <N>
+                                      a person sets the worker cap of a live run, within the
+                                      project's maximum; no working session is ended
        harness run resume [run-dir] [--yes]
                                       lift the stop, reopen sessions, orchestrator and watch script run
-exit: 64 usage, 66 no project or no unfinished run, 73 config gate, 74 limits gate,
+exit: 64 usage, 65 refused, 66 no project or no unfinished run, 73 config gate, 74 limits gate,
       75 stopped or ended, 76/77 autonomy, 78 config error
 USAGE
 }
@@ -2895,6 +2928,7 @@ ho_orch_main() {
       ho_orch_stop "$@" || rc=$? ;;
     overrule) ho_overrule_main "$@" || rc=$? ;;
     supersede) ho_supersede_main "$@" || rc=$? ;;
+    workers) ho_slot_workers_main "$@" || rc=$? ;;
     merge-job) # internal: started by the tick (ho_orch_merge_run)
       [ $# -eq 3 ] || { ho_orch_usage; exit 64; }
       ho_orch_bind "$2" || exit $?

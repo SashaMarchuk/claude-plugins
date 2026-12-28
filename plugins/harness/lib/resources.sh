@@ -108,10 +108,10 @@ ho_res_oom() {
   w=$(ho_slot_limit worker)
   new=$w
   [ "$w" -le 1 ] || new=$((w - 1))
-  if [ "$new" -ne "$w" ]; then
-    jq --argjson n "$new" '.workers_configured = (.workers_configured // .workers) | .workers = $n' "$HO_RUN_DIR/limits.json" \
-      | ho_atomic_write "$HO_RUN_DIR/limits.json" || { rm -rf "$HO_RUN_DIR/slots/.lock"; return 1; }
-  fi
+  # The ceiling goes into the same write: "run workers" that takes the lock next, before the ledger
+  # line below, must not raise the cap again (issue #250).
+  jq --argjson n "$new" '.workers_configured = (.workers_configured // .workers) | .workers = $n | .workers_ceiling = ([.workers_ceiling // $n, $n] | min)' "$HO_RUN_DIR/limits.json" \
+    | ho_atomic_write "$HO_RUN_DIR/limits.json" || { rm -rf "$HO_RUN_DIR/slots/.lock"; return 1; }
   rm -rf "$HO_RUN_DIR/slots/.lock"
   ho_ledger_append oom-check container "$c" ticket "$t" result confirmed cap_from "$w" cap_to "$new"
   [ "$new" -eq "$w" ] || ho_ledger_append cap-lowered from "$w" to "$new" reason "confirmed out-of-memory stop of container $c"

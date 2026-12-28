@@ -1113,6 +1113,45 @@ EOF_REPOS
   # The harness's own comments posted during this watch are read too.
   jq -c --argjson n "$((total + extra))" '.seen = $n' "$wf" | ho_atomic_write "$wf"
 }
+# ho_in_unread_drop <id>: {"<comment number>": "<why>"} for the comments the watch has not read yet
+# and would not take into the work. A session reads the ticket again just before it records its
+# result (issue #252), so a comment can reach it before the watch has judged its author: the same
+# rules hold here, write access on every target the work touches included. Fails when the comments
+# cannot be read.
+ho_in_unread_drop() {
+  local id=$1 wf json own seen total k login body first mode repo why out='{}'
+  wf=$(ho_in_watch_file "$id")
+  ho_tk_settings || return 1
+  { ho_tk_gh && [ -f "$wf" ]; } || { echo '{}'; return 0; }
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
+  own=$(ho_tk_own_login)
+  [ -n "$own" ] || return 1
+  seen=$(jq -r '.seen // 0' "$wf" 2>/dev/null) || seen=0
+  case $seen in '' | *[!0-9]*) seen=0 ;; esac
+  total=$(printf '%s' "$json" | jq '.comments | length') || return 1
+  k=$seen
+  while [ "$k" -lt "$total" ]; do
+    # The author that counts: of a recorded answer its author field; "" for another harness report.
+    login=$(printf '%s' "$json" | jq -r --argjson k "$k" --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
+      .comments[$k] | (.author.login // "-") as $l
+      | ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re)) as $m
+      | if $l == $own and $m != null then (if $m.event == "answer" and ($m.author | type) == "string" then $m.author else "" end) else $l end')
+    body=$(printf '%s' "$json" | jq -r --argjson k "$k" '.comments[$k].body // ""' | LC_ALL=C tr -d '\r')
+    k=$((k + 1))
+    [ -n "$login" ] || continue
+    first=$(printf '%s\n' "$body" | awk 'NF { print tolower($0); exit }' | tr -d ' \t') why=""
+    case $first in harness:apply | harness:note) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=${HO_IN_CHANGES:-$(ho_in_changes_mode)} ;; esac
+    [ "$mode" = apply ] || why="not read by the run yet; its first line or the change setting keeps it out of this work"
+    while IFS= read -r repo; do
+      [ -n "$repo" ] && [ -z "$why" ] || continue
+      [ "$(ho_tk_access "$login" "$repo")" = writer ] || why="its author has no confirmed write access to $repo, a target repository of this ticket"
+    done <<EOF_UT
+$(ho_in_active_targets "$id" "$body")
+EOF_UT
+    [ -z "$why" ] || out=$(printf '%s' "$out" | jq -c --arg k "$k" --arg w "$why" '.[$k] = $w') || return 1
+  done
+  printf '%s\n' "$out"
+}
 # ho_in_watch_all: every in-progress ticket this run picked up.
 ho_in_watch_all() {
   local ids id
@@ -1675,6 +1714,10 @@ ho_intake_main() {
         | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
             elif .result == "new-ticket" then "it became ticket #\(.new)"
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
+      # The comments the watch has not judged yet pass the same rules (issue #252).
+      local unread
+      unread=$(ho_in_unread_drop "$tid") || { ho_in_err "the newest comments of ticket $tid cannot be checked"; exit 69; }
+      drop=$(jq -cn --argjson a "$unread" --argjson b "$drop" '$a + $b') || exit 1
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
       # Only the newest working brief: an older one may send work to a ticket closed since.

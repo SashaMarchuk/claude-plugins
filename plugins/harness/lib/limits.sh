@@ -520,14 +520,15 @@ ho_limits_until() {
 # (<name>.out.err, a session without a terminal). The reset time is the reading's (a window at
 # 100%), else the one the notice gives (reset_pattern, local time), else ho_limits_until.
 
-# ho_limits_session_hit <session>: "<digest> TAB <notice>" for the newest hit in that session's
+# ho_limits_session_hit <session> [key]: with another key of the runtime data in the same form
+# ("refusal"), the newest event of that kind instead. "<digest> TAB <notice>" for the newest hit in that session's
 # files; exit 1 when there is none.
 ho_limits_session_hit() {
   local name=$1 rec p spec tr line="" msg="" dg="" err
   rec="$HO_RUN_DIR/sessions/$name.json"
   [ -f "$rec" ] || return 1
   p=$(ho_rt_file "$(jq -r '.runtime // ""' "$rec" 2>/dev/null)" 2>/dev/null) || return 1
-  spec=$(jq -c '.limit_hit // empty | select(type == "object")' "$p" 2>/dev/null) || return 1
+  spec=$(jq -c --arg k "${2:-limit_hit}" '.[$k] // empty | select(type == "object")' "$p" 2>/dev/null) || return 1
   [ -n "$spec" ] || return 1
   tr=$(ho_live_transcript "$rec" 2>/dev/null) || tr=""
   local -a marks=()

@@ -57,3 +57,15 @@ for i in 1 2 3 4 5; do
 done
 assert_eq "#287: once the remote takes the push, the PR is open at the judged commit" "$(rec "$t" .sha) 1" \
   "$(git -C "$base/remote.git" rev-parse -q --verify "refs/heads/$(jq -r '.branch // "none"' "$run/ship/t$t.json" 2>/dev/null)" 2>/dev/null || echo none) $(jq -r '.pr // "none"' "$run/ship/t$t.json" 2>/dev/null)"
+
+# The network goes away while only the text of the PR is left to update: these ticks count too.
+jq '.phase = "ship"' "$run/orch/$t.json" > "$base/r" && cp "$base/r" "$run/orch/$t.json"
+jq '.body_due = true' "$run/ship/t$t.json" > "$base/r" && cp "$base/r" "$run/ship/t$t.json"
+n=$(actions owner-action)
+mv "$base/remote.git" "$base/away.git"
+export HO_FAKE_GH_FAIL="pr view"
+out=$(tick); tick >/dev/null; tick >/dev/null
+unset HO_FAKE_GH_FAIL
+mv "$base/away.git" "$base/remote.git"
+assert_contains "#287: a PR text that is due waits for the remote" "$out" "wait $t ship-push remote-away"
+assert_eq "#287: a remote that stays away gives its owner action there too" $((n + 1)) "$(actions owner-action)"

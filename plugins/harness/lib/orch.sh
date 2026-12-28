@@ -2518,7 +2518,14 @@ ho_orch_ship() {
     local pst="" head=""
     # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
     read -r pst head < <(gh pr view "$pr" --json state,headRefOid $(ho_ship_gh_repo) 2>/dev/null | jq -r '"\(.state // "") \(.headRefOid // "")"' 2>/dev/null) || true
-    if [ -z "$pst" ] || [ -z "$head" ]; then echo "wait $t pr-head"; return 0; fi
+    if [ -z "$pst" ] || [ -z "$head" ]; then
+      # With the network away every tick ends here, so this wait counts too.
+      if ho_ship_away "$(ho_orch_get "$t" worktree)" "$(ho_ship_remote)"; then
+        echo "the state of PR #$pr cannot be read" > "$(ho_orch_dir)/$t/ship.err"
+        ho_orch_remote_away "$t" push
+      else echo "wait $t pr-head"; fi
+      return 0
+    fi
     if [ "$pst" != OPEN ] && [ "$again" = body ]; then
       ho_ship_set "$lane" 'del(.body_due)' || return 1
       again=""

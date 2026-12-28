@@ -60,10 +60,18 @@ ho_run_open() {
 # ho_stop_file: the first STOP file that exists beside the logical or the physical run path, or in the current project;
 # with none, the place beside the logical run path (where a STOP would be written).
 ho_stop_file() {
-  local d f
+  local f
+  while IFS= read -r f; do
+    [ ! -e "$f" ] || { printf '%s\n' "$f"; return 0; }
+  done < <(ho_stop_places)
+  printf '%s/STOP\n' "$(dirname "$(dirname "$HO_RUN_DIR")")"
+}
+
+# ho_stop_places: every path where a STOP file stops this run, one per line.
+ho_stop_places() {
+  local d
   for d in "$HO_RUN_DIR" ${HO_RUN_DIR_PHYS:+"$HO_RUN_DIR_PHYS"}; do
-    f="$(dirname "$(dirname "$d")")/STOP"
-    [ -e "$f" ] && { printf '%s\n' "$f"; return 0; }
+    printf '%s/STOP\n' "$(dirname "$(dirname "$d")")"
   done
   # The run's own project counts too: its runs folder may be a link elsewhere. The project is
   # the one recorded in run.json at start (#88), so a run opened by its physical path from
@@ -71,11 +79,7 @@ ho_stop_file() {
   # before the field existed falls back to the project the engine runs in.
   d=$(jq -r '.project // empty | strings' "$HO_RUN_DIR/run.json" 2>/dev/null) || d=""
   case $d in /*) ;; *) d=$(ho_project_root 2>/dev/null) || d="" ;; esac
-  if [ -n "$d" ]; then
-    f="$d/.harness/STOP"
-    [ -e "$f" ] && { printf '%s\n' "$f"; return 0; }
-  fi
-  printf '%s/STOP\n' "$(dirname "$(dirname "$HO_RUN_DIR")")"
+  [ -z "$d" ] || printf '%s/.harness/STOP\n' "$d"
 }
 
 # ho_ledger_actor: who writes a ledger line (home#216 item 7), a label for reading, never for

@@ -2838,45 +2838,99 @@ ho_orch_tick1() {
 # ---- wait ----------------------------------------------------------------------------------
 
 ho_orch_wait() {
-  local max=${1:-60} n=0 iv
+  local rc=0
+  ho_look_end
+  ho_orch_wait1 "$@" || rc=$?
+  ho_look_end
+  return "$rc"
+}
+
+ho_orch_wait1() {
+  local max=${1:-60} n=0 iv p stop
+  local -a stops=()
   iv=$(ho_orch_h intake "$HO_RUN_DIR" interval --next 2>/dev/null) || iv=60
   [ "$iv" -lt "$max" ] 2>/dev/null || iv=$max
+  while IFS= read -r p; do stops+=("$p"); done < <(ho_stop_places)
   while [ "$n" -lt "$iv" ]; do
-    ho_run_ended && { echo ended; return 0; }
-    ho_stopped >/dev/null 2>&1 && { echo stopped; return 0; }
+    # The end of the run and a stop are lines of the ledger, or a STOP file (issue #297).
+    stop=""
+    for p in ${stops[@]+"${stops[@]}"}; do [ ! -e "$p" ] || stop=1; done
+    if [ -n "$stop" ] || ! ho_look_same ledger "$HO_RUN_DIR/ledger.jsonl"; then
+      ho_look_mark ledger
+      ho_run_ended && { echo ended; return 0; }
+      ho_stopped >/dev/null 2>&1 && { echo stopped; return 0; }
+    fi
     ho_orch_work_done && { echo due; return 0; }
     sleep 1; n=$((n + 1))
   done
   echo due
 }
 
+# ho_orch_work_list: what ho_orch_work_done waits for, read from the tickets' records in one jq:
+# one entry for each running step, merge job and validator. HO_WD_HOLD: for a result held until its
+# turn ends, the value of SECONDS at which the hold ends whatever the log says; for a merge, its looks.
+HO_WD_KIND=() HO_WD_T=() HO_WD_FILE=() HO_WD_SREC=() HO_WD_HOLD=()
+ho_orch_work_list() {
+  local kind t a b d="$HO_RUN_DIR/orch"
+  local -a recs=("$d"/*.json)
+  HO_WD_KIND=() HO_WD_T=() HO_WD_FILE=() HO_WD_SREC=() HO_WD_HOLD=()
+  [ -e "${recs[0]}" ] || return 0
+  while IFS='|' read -r kind t a b; do
+    [ -n "$kind" ] || continue
+    HO_WD_KIND+=("$kind"); HO_WD_T+=("$t"); HO_WD_HOLD+=("")
+    case $kind in
+      step) HO_WD_FILE+=("$d/$t/$a.result"); HO_WD_SREC+=("$HO_RUN_DIR/sessions/$(ho_orch_session "$b").json") ;;
+      validate) HO_WD_FILE+=("$HO_RUN_DIR/verdicts/$a/$b.json"); HO_WD_SREC+=("") ;;
+      *) HO_WD_FILE+=("$d/$t/merge"); HO_WD_SREC+=("") ;;
+    esac
+  done < <(ho_jq_recs 'select(type == "object") | . as $o | (input_filename | sub(".*/"; "") | sub("\\.json$"; "")) as $t
+    | def s($k): $o[$k] // "" | tostring | gsub("[|\\n]"; " ");
+      if .phase == "step" and s("step") != "" and s("session") != "" then "step|\($t)|\(s("step"))|\(s("session"))"
+      elif .phase == "merge" and s("merge_job") != "" then "merge|\($t)||"
+      elif .phase == "validate" and s("validator") != "" then "validate|\($t)|\(s("lane"))|\(s("sha"))"
+      else empty end' -- "${recs[@]}")
+}
+
 # ho_orch_work_done: 0 when a running step or validator has finished, so the next tick has a move
 # to make now (A/B re-run of 1.0.1): a step's result file (once the turn that wrote it ended), a
 # step on a runtime with no terminal once its exit code is recorded (not at its result file), or the
-# validator's verdict. File tests only;
-# a ticket that waits for a person, a limit or a slot never wakes the wait early.
+# validator's verdict. A ticket that waits for a person, a limit or a slot never wakes the wait early.
+# With nothing new it starts no process (issue #297): the records are read again only after a change.
 ho_orch_work_done() {
-  local f t s base srec
-  for f in "$(ho_orch_dir)"/*.json; do
-    [ -f "$f" ] || continue
-    t=$(basename "$f" .json)
-    case $(jq -r '.phase // ""' "$f" 2>/dev/null) in
+  local i=0 f srec pid d="$HO_RUN_DIR/orch"
+  if ! ho_look_same work "$d" "$HO_RUN_DIR/sessions" "$d"/*.json ${HO_WD_SREC[@]+"${HO_WD_SREC[@]}"}; then
+    ho_look_mark work
+    ho_orch_work_list
+  fi
+  while [ "$i" -lt "${#HO_WD_KIND[@]}" ]; do
+    f=${HO_WD_FILE[$i]} srec=${HO_WD_SREC[$i]}
+    case ${HO_WD_KIND[$i]} in
       step)
-        s=$(ho_orch_get "$t" step); base=$(ho_orch_get "$t" session)
-        [ -n "$s" ] && [ -n "$base" ] || continue
-        srec="$HO_RUN_DIR/sessions/$(ho_orch_session "$base").json"
         # A step with no terminal session is taken only once its launcher is done and recorded
         # the exit code (ho_orch_step_result), whether or not its result file is there yet.
-        if [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then
-          if { [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; } && [ -s "${srec%.json}.exit" ]; then return 0; fi
-        elif [ -f "$(ho_orch_dir)/$t/$s.result" ] && [ ! -L "$(ho_orch_dir)/$t/$s.result" ]; then
-          ho_orch_settling "$srec" "$(ho_orch_dir)/$t/$s.result" || return 0
+        if [ -s "${srec%.json}.exit" ] && { [ -e "${srec%.json}.ended" ] || [ -e "${srec%.json}.failed" ]; } \
+          && [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then return 0; fi
+        # A held result is asked about again when the hook log, the result or the record changes,
+        # and when the hold is over.
+        if [ -f "$f" ] && [ ! -L "$f" ] \
+          && { [ -z "${HO_WD_HOLD[$i]}" ] || [ "$SECONDS" -ge "${HO_WD_HOLD[$i]}" ] || ! ho_look_same "hold$i" "$HO_RUN_DIR/hooks.jsonl" "$f" "$srec"; }; then
+          ho_look_mark "hold$i"
+          if [ "$(jq -r '.mode // ""' "$srec" 2>/dev/null)" = noninteractive ]; then HO_WD_HOLD[$i]=$((SECONDS + HO_ORCH_SETTLE_MAX))
+          elif ho_orch_settling "$srec" "$f"; then
+            HO_WD_HOLD[$i]=$((SECONDS + HO_ORCH_SETTLE_MAX - ($(date +%s) - $(ho_tk_lock_mtime "$f"))))
+          else return 0; fi
         fi ;;
-      merge) [ -z "$(ho_orch_get "$t" merge_job)" ] || ho_orch_merge_alive "$t" || return 0 ;;
-      validate)
-        [ -n "$(ho_orch_get "$t" validator)" ] || continue
-        [ ! -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ] || return 0 ;;
+      merge)
+        # The process list is read when the job wrote its code, when its PID is gone, and at every
+        # tenth look. The PID file only saves that read: the list alone says that the job has ended.
+        pid=""; { read -r pid < "$f.pid"; } 2>/dev/null || true
+        HO_WD_HOLD[$i]=$(( ${HO_WD_HOLD[$i]:-0} + 1 ))
+        if [ -s "$f.rc" ] || [ $((HO_WD_HOLD[$i] % 10)) -eq 1 ] || ! ho_pid_ok "$pid" || ho_proc_absent "$pid"; then
+          ho_orch_merge_alive "${HO_WD_T[$i]}" || return 0
+        fi ;;
+      validate) [ ! -f "$f" ] || return 0 ;;
     esac
+    i=$((i + 1))
   done
   return 1
 }

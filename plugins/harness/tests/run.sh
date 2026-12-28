@@ -5,6 +5,8 @@
 #   harness tests: PASS=<n>  FAIL=<m>
 # HO_TEST_JQ=<absolute path> runs the tests against that jq (issue #117): the scrubbed run
 # finds it first on PATH, through a one-entry folder. A bad value stops the runner.
+# "run.sh t_a.sh t_b.sh" runs only these files. Issue #251: before each file the runner waits for a
+# free place on this machine (tests/slot.sh); HO_TEST_WAIT=0, or CI, turns that off.
 set -euo pipefail
 
 HO_TESTS_DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -42,7 +44,7 @@ if [ "${HO_TEST_SCRUBBED:-}" != 1 ]; then
   test_home=$(mktemp -d "$tmp_base/ho-test-home.XXXXXX") || ho_summary_fail "mktemp failed"
   rc=0
   env -i HOME="$test_home" TMPDIR="$tmp_base" LANG=C PATH="$path" \
-    HO_TEST_SCRUBBED=1 "$bash_bin" "$HO_TESTS_DIR/run.sh" "$@" || rc=$?
+    HO_TEST_SCRUBBED=1 HO_TEST_WAIT="${HO_TEST_WAIT:-$([ -n "${CI:-}" ] && echo 0 || echo 1)}" "$bash_bin" "$HO_TESTS_DIR/run.sh" "$@" || rc=$?
   rm -rf "$test_home"
   [ -z "$jq_dir" ] || rm -rf "$jq_dir"
   if [ "$rc" -ge 126 ]; then
@@ -62,12 +64,14 @@ FAIL=0
 HO_SUMMARY_DONE=0
 ho_finish() {
   local rc=$?
+  ho_slot_free
   if [ "$HO_SUMMARY_DONE" -eq 0 ]; then
     echo "FAIL  runner: stopped early (exit $rc)"
     echo "harness tests: PASS=$PASS  FAIL=$((FAIL + 1))"
     exit 1
   fi
 }
+. "$HO_TESTS_DIR/slot.sh"
 trap ho_finish EXIT
 
 echo "jq: $(jq --version 2>&1) ($(command -v jq))"
@@ -126,16 +130,29 @@ EOF_LEFT
 }
 
 found=0
-for test_file in "$HO_TESTS_DIR"/t_*.sh; do
+files=()
+if [ $# -gt 0 ]; then
+  for name in "$@"; do
+    case $name in t_*.sh) ;; *) echo "FAIL  runner: not a test file name: $name"; FAIL=$((FAIL + 1)); continue ;; esac
+    [ -f "$HO_TESTS_DIR/$name" ] || { echo "FAIL  runner: no such test file: $name"; FAIL=$((FAIL + 1)); continue; }
+    files+=("$HO_TESTS_DIR/$name")
+  done
+else
+  files=("$HO_TESTS_DIR"/t_*.sh)
+fi
+for test_file in ${files[@]+"${files[@]}"}; do
   [ -f "$test_file" ] || continue
+  ho_slot_take
   found=1
   name=$(basename "$test_file")
   echo "--- $name"
   work=$(mktemp -d "$HOME/work.XXXXXX")
   before=$(wc -l < "$HO_TEST_RESULTS")
   rc=0
-  (cd "$work" && exec bash -euo pipefail -c '. "$1"; . "$2"' _ "$HO_TESTS_DIR/lib.sh" "$test_file") || rc=$?
+  # A test that starts this runner itself has its place already.
+  (cd "$work" && export HO_TEST_WAIT=0 && exec bash -euo pipefail -c '. "$1"; . "$2"' _ "$HO_TESTS_DIR/lib.sh" "$test_file") || rc=$?
   ho_sweep "$name" "$work"
+  ho_slot_free
   after=$(wc -l < "$HO_TEST_RESULTS")
   new_pass=$(tail -n "$((after - before))" "$HO_TEST_RESULTS" | grep -c '^PASS' || true)
   new_fail=$(tail -n "$((after - before))" "$HO_TEST_RESULTS" | grep -c '^FAIL' || true)

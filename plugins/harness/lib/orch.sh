@@ -2617,6 +2617,17 @@ ho_orch_merge_guard() {
   printf '%s\n' "$phase"
 }
 
+# Issue #293: a launch can take minutes on a busy machine, and a finished step of another ticket
+# waited for it in the same tick. So a pass over the tickets first takes everything that has
+# finished; a ticket whose next move starts a session is only noted (HO_ORCH_LATER), and starts
+# after that. The launch itself still goes through ho_orch_advance and every gate.
+HO_ORCH_HOLD_LAUNCH=0 HO_ORCH_LATER=""
+# ho_orch_later <ticket>: 0 (noted) while the pass holds launches back.
+ho_orch_later() {
+  [ "$HO_ORCH_HOLD_LAUNCH" = 1 ] || return 1
+  HO_ORCH_LATER="$HO_ORCH_LATER$1 "
+}
+
 ho_orch_advance() {
   local t=$1 phase s
   phase=$(ho_orch_get "$t" phase)
@@ -2648,10 +2659,14 @@ ho_orch_advance() {
     step)
       s=$(ho_orch_get "$t" step)
       if [ -z "$s" ]; then ho_orch_set "$t" '.phase = "ready"'; ho_orch_ready "$t"; return; fi
-      if [ -z "$(ho_orch_get "$t" session)" ]; then ho_orch_launch_step "$t" "$s"
+      if [ -z "$(ho_orch_get "$t" session)" ]; then ho_orch_later "$t" || ho_orch_launch_step "$t" "$s"
       else ho_orch_step_result "$t" "$s"; fi ;;
     ready) ho_orch_ready "$t" ;;
-    validate) ho_orch_validate "$t" ;;
+    validate)
+      # Only the start of a validator can wait; its verdict or its end is taken at once.
+      if [ -z "$(ho_orch_get "$t" validator)" ] && [ ! -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ] \
+        && ho_orch_later "$t"; then return 0; fi
+      ho_orch_validate "$t" ;;
     merge) ho_orch_merge "$t" ;;
     ship) ho_orch_ship "$t" ;;
     wait-merge) ho_orch_wait_merge "$t" ;;
@@ -2767,6 +2782,20 @@ ho_orch_moves() {
   rm -f "$mf"
 }
 
+# ho_orch_pass <ticket>...: the moves of these tickets, the finished work of all of them before the
+# first launch (issue #293). A step that goes on in its ticket's open session comes before the
+# steps that need a new one: it costs a message, not a launch.
+ho_orch_pass() {
+  local t kept="" fresh=""
+  HO_ORCH_HOLD_LAUNCH=1 HO_ORCH_LATER=""
+  for t in "$@"; do ho_orch_moves "$t"; done
+  HO_ORCH_HOLD_LAUNCH=0
+  for t in $HO_ORCH_LATER; do
+    if [ -n "$(ho_orch_get "$t" keep)" ]; then kept="$kept$t "; else fresh="$fresh$t "; fi
+  done
+  for t in $kept $fresh; do ho_orch_moves "$t"; done
+}
+
 ho_orch_tick1() {
   local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
@@ -2778,6 +2807,7 @@ ho_orch_tick1() {
   # behind it. The other phases stay after the intake, which takes in a change of the ticket: a
   # verdict and a merge must see it.
   local moved=" " taken=" "
+  local -a pass=()
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(jq -r 'select(.phase != "done" and (.sha // "") != "") | "\(.lane) \(.sha)"' "$f" 2>/dev/null)
@@ -2787,8 +2817,9 @@ ho_orch_tick1() {
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)
     [ "$(ho_orch_get "$t" phase)" = step ] || continue
-    ho_orch_moves "$t"; moved="$moved$t "
+    pass+=("$t"); moved="$moved$t "
   done
+  ho_orch_pass ${pass[@]+"${pass[@]}"}
   # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012). While a limit wait
   # holds, no ticket is taken: the readiness judge and the path vote would call the model.
   rc=0
@@ -2801,12 +2832,14 @@ ho_orch_tick1() {
       *) echo "intake $line" ;;
     esac
   done < <(ho_orch_h intake "$HO_RUN_DIR" tick --max "$(ho_orch_free)" || echo "intake-exit $?")
+  pass=()
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     t=$(basename "$f" .json)
     case $moved in *" $t "*) case $taken in *" $t "*) ;; *) continue ;; esac ;; esac
-    ho_orch_moves "$t"
+    pass+=("$t")
   done
+  ho_orch_pass ${pass[@]+"${pass[@]}"}
   ho_orch_close_ended
   # Recovery of stopped sessions (H-088, D20): the engine's fixed order.
   ho_orch_h recover "$HO_RUN_DIR" tick 2>/dev/null | sed -n 's/^/recover /p' || true

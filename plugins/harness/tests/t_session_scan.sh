@@ -30,6 +30,7 @@ calls() {
   printf 'status %s\n' "$(starts session "$run" status)"
   printf 'role %s\n' "$(starts session "$run" status --role worker)"
   printf 'all %s\n' "$(starts session "$run" status --all)"
+  printf 'list %s\n' "$(starts session "$run" list)"
   printf 'limits %s\n' "$(starts limits "$run" status)"
   printf 'recover %s\n' "$(starts recover "$run" tick)"
   printf 'reopen %s\n' "$(starts recover "$run" reopen)"
@@ -40,7 +41,7 @@ closed 1 5
 calls > "$base/few"
 closed 6 65
 calls > "$base/many"
-for v in status role all limits recover reopen lifecycle watch; do
+for v in status role all list limits recover reopen lifecycle watch; do
   a=$(sed -n "s/^$v //p" "$base/few") b=$(sed -n "s/^$v //p" "$base/many")
   if [ "$a" -gt 0 ] && [ $((b - a)) -lt 20 ]; then ok "#240: $v starts no process per closed record"
   else bad "#240: $v starts no process per closed record" "60 more closed records: $a -> $b starts of jq"; fi
@@ -81,3 +82,10 @@ jq -nc --arg s "$sid" --argjson t "$now" '
   l("PreToolUse"; "again"), l("PostToolUse"; "again"), l("PreToolUse"; "again"), l("PostToolUseFailure"; "open-2"), l("PreToolUse"; "open-2")' > "$run/hooks.jsonl"
 assert_eq "#240: open calls are those with no later end line, after the last end of a turn" "again open-1 open-2" \
   "$("$h" session "$run" status live1 | jq -r '[.hooks.open_tools[].tool_use_id] | sort | join(" ")')"
+# The list keeps its answer with one read of all records: order, an empty field, a broken record.
+printf 'not json\n' > "$run/sessions/c9x.json"
+lst=$("$h" session "$run" list)
+assert_eq "#293: the list names every record, in the order of the files" "$(for f in "$run"/sessions/*.json; do basename "$f" .json; done)" "$(printf '%s\n' "$lst" | sed 1d | cut -f1)"
+assert_eq "#293: a record that cannot be read is listed as such" "c9x	-	unreadable" "$(printf '%s\n' "$lst" | grep '^c9x	')"
+assert_eq "#293: a closed record keeps its fields" "c1	worker	closed	-	00000000-0000-4000-8000-000000000001	-" "$(printf '%s\n' "$lst" | grep '^c1	')"
+assert_eq "#293: a running one shows its live process" "live1	worker	running	$(rec live1 .pid)	$(rec live1 .session_id)	$(rec live1 .handle)" "$(printf '%s\n' "$lst" | grep '^live1	')"

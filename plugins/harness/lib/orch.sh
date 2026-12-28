@@ -2098,10 +2098,11 @@ ho_orch_facts() {
         | if $c != null then {total: ($c.t | tonumber), failed: ($c.f | tonumber)}
           elif .result == "passed" then {total: 0, failed: 0} else null end end' "$HO_RUN_DIR/verify/$lane.jsonl" 2>/dev/null) || tests=null
   checks=$(gh pr view "$pr" --json statusCheckRollup $(ho_ship_gh_repo) 2>/dev/null) || checks=""
-  # The checks that ended cut off, with how long each ran; a name is project text, shown on one line.
+  # The checks that ended cut off, with how long each ran. The workflow is part of the name: two
+  # workflows can both have a job "tests". A name is project text, shown on one line.
   cut=$(printf '%s' "$checks" | jq -c '[(.statusCheckRollup // [])[]
     | select((.conclusion // "") | ascii_upcase | IN("CANCELLED", "TIMED_OUT"))
-    | {name: ((.name // "?") | gsub("[[:cntrl:]\"]"; " ") | .[0:80]), id: ((.detailsUrl // "") + " " + (.completedAt // "")),
+    | {name: (((.workflowName // "") + " / " + (.name // "?")) | ltrimstr(" / ") | gsub("[[:cntrl:]\"]"; " ") | .[0:160]), id: ((.detailsUrl // "") + " " + (.completedAt // "")),
        minutes: (try (((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) / 60 | round) catch "?")}]' 2>/dev/null) || cut=""
   ci=$(printf '%s' "$checks" \
     | jq -r '(.statusCheckRollup // []) as $c

@@ -42,6 +42,12 @@ Flow `@FLOW_NAME@`:
    criterion against the code, not against status files, commit messages or the worker's notes.
 2. Run the repository's own gates yourself (tests, type checks, lint). Output you ran beats
    output you were told about.
+   A failed test that this diff does not touch (not the test, not the code it runs) may be unstable.
+   Run it alone three times on @BRANCH@. When all three pass, run the full command once more. When
+   that is green too, the gate is green: record the counts of that second run, and write one line
+   `Unstable test: <name>` in your verdict, with the first failure and the reruns as evidence. When
+   it fails alone, or anything fails in the second full run, the gate is red. Never repeat a run
+   until it passes.
 3. Look for silent failures, security problems (injection, secrets, access), work that no
    ticket asked for, and evidence that does not say what the worker claims. Name each one, and
    sort it as the verdict below says: a failure or an `Outside acceptance` note.

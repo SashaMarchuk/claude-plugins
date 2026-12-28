@@ -2492,7 +2492,7 @@ ho_orch_proof_lost() {
 # ho_orch_remote_away <ticket> <push|pr>: the git remote did not answer (ship exit 69, issue #287).
 # Nothing was refused, so the ticket waits and the next tick tries again, as it does for a tracker
 # that is away (ho_orch_take_text). After HO_ORCH_REMOTE_WAITS such ticks one owner action is
-# written; the ticket keeps waiting. In the Codex run 20 minutes with no network blocked a ticket
+# written; the ticket keeps waiting. In one run 20 minutes with no network blocked a ticket
 # whose verdict had passed.
 HO_ORCH_REMOTE_WAITS=${HO_ORCH_REMOTE_WAITS:-10}
 ho_orch_remote_away() {

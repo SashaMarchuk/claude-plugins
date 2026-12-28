@@ -241,6 +241,7 @@ ho_orch_start() {
   rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check start || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused autonomy "$rc"; return "$rc"; }
   ho_orch_docs_freeze || true # without the file every ticket takes the full route
+  ho_orch_policy_freeze || true # without the file every choice goes to a person
   base=$(git -C "$HO_PROJECT_DIR" symbolic-ref -q --short HEAD 2>/dev/null) || { ho_orch_start_refused "no branch checked out" 65; return 65; }
   rc=0; ho_orch_h loop "$HO_RUN_DIR" integration --repo "$HO_PROJECT_DIR" --base "$base" --worktree "$HO_RUN_DIR/integration" >/dev/null || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused integration "$rc"; return "$rc"; }
@@ -410,6 +411,7 @@ HO_ORCH_SHORT_STEPS="code-review verify ui-check"
 # ho_orch_docs_freeze: keep flow.docs_paths as this run start approved it; nothing when it is unset.
 ho_orch_docs_freeze() {
   local list
+  rm -f "$HO_RUN_DIR/docs-paths.json" # a start that failed can leave one; a path taken out since is not approved
   list=$(ho_cfg '.flow.docs_paths | if type == "array" then tojson else null end' '' 2>/dev/null) || return 0
   [ -z "$list" ] || printf '%s\n' "$list" | ho_atomic_write "$HO_RUN_DIR/docs-paths.json"
 }
@@ -449,6 +451,47 @@ ho_orch_short() {
   ho_orch_set "$t" '.short = ($s | split(" "))' --arg s "${out# }"
   ho_ledger_append orch-short-route ticket "$t" left_out "${out# }" sha "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
   printf '%s\n' "$next"
+}
+
+# ho_orch_policy_freeze: issue #247: flow.low_risk and flow.approved_packages as this run start
+# approved them, never the live config (see ho_orch_docs_freeze). Nothing when neither is set. An
+# entry is "<name> <exact version>: <purpose>", on one line. The version has three numbers at least:
+# "9" and "9.x" are ranges, so an approval would reach later releases. A value of another shape is
+# left out, and one ledger line says how many were.
+ho_orch_policy_freeze() {
+  local risk list n
+  rm -f "$HO_RUN_DIR/policy.json" # a start that failed can leave one; an approval taken back since does not count
+  risk=$(ho_cfg '.flow.low_risk' ask 2>/dev/null) || risk=ask
+  list=$(ho_cfg '.flow.approved_packages | if type == "array" then tojson else null end' '[]' 2>/dev/null) || list='[]'
+  list=$(jq -nc --arg r "$risk" --argjson l "$list" '{low_risk: (if $r == "decide" then "decide" else "ask" end),
+    packages: [$l[] | strings | select(test("^[@A-Za-z0-9][A-Za-z0-9@._/+-]* [0-9]+[.][0-9]+[.][0-9]+[A-Za-z0-9.+_-]*: [^[:cntrl:]]{1,200}$") and (test("^[^ ]+ [^:]*[.][xX]([.:])") | not))]}
+    | .left_out = ($l | length) - (.packages | length)') || return 1
+  n=$(jq -r .left_out <<<"$list")
+  [ "$n" -eq 0 ] || ho_ledger_append approved-packages-left-out count "$n" reason "an entry of flow.approved_packages is not <name> <exact version, for example 2.9.0>: <purpose>"
+  list=$(jq -c 'del(.left_out) | select(.low_risk == "decide" or (.packages | length) > 0)' <<<"$list") || return 1
+  [ -z "$list" ] || printf '%s\n' "$list" | ho_atomic_write "$HO_RUN_DIR/policy.json"
+}
+
+# ho_orch_policy_text <worker | validator>: what the project decided once for every ticket.
+ho_orch_policy_text() {
+  local f="$HO_RUN_DIR/policy.json"
+  [ -s "$f" ] && [ ! -L "$f" ] || return 0
+  jq -r --arg who "$1" '
+    (if .low_risk != "decide" then empty
+     elif $who == "worker" then "",
+      "## Small choices: decide them yourself", "",
+      "The project decided that a small open choice does not stop a ticket. When the ticket, its comments and the project leave a choice open, and every option is easy to undo later and meets the acceptance criteria, take the plainest option and go on. Write each one in your step result under a `Choices` heading: the question, what you chose, the other options.",
+      "",
+      "Still report `blocked: <question>` for any choice about money, access, permissions, credentials or secrets, private data, data that could be lost or migrated, an interface, file format or command that users or other code rely on, a new project dependency, security, or what a criterion means. When you are not sure that a choice is small, it is not."
+     else "",
+      "## Small choices of the workers", "",
+      "The project lets a worker decide a small open choice (easy to undo, inside the acceptance criteria) and note it under `Choices` in its step result. Such a choice is no failure only because nobody was asked. It is one under (a) when it breaks a criterion, or when it is about money, access, credentials, private data, data loss, an interface that others rely on, a new project dependency or security: those belong to a person." end),
+    (if (.packages | length) == 0 then empty else "",
+      "## Packages the project approved", "",
+      "At exactly these versions, for exactly these purposes, and only fetched into an isolated, temporary environment (never into the project manifest or lock file):", "",
+      (.packages[] | "- " + .), "",
+      (if $who == "worker" then "Using one of them that way needs no question. Another package, version or purpose, or a change of the manifest or lock file, does."
+       else "One of them used that way is not an added dependency for the Risk line. Another package, version or purpose, or a change of the manifest or lock file, is." end) end)' "$f" 2>/dev/null || return 0
 }
 
 # ho_orch_short_text <ticket>: what the later sessions must know about the short route.
@@ -1126,6 +1169,7 @@ EOF
   fi
   if [ "$s" = verify ]; then ho_orch_class_text "$t" >> "$prompt"; fi
   [ "$s" != ship ] || ho_orch_short_text "$t" >> "$prompt"
+  ho_orch_policy_text worker >> "$prompt"
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
   # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
   # step on a runtime with no terminal session runs read-only.
@@ -1494,7 +1538,7 @@ ho_orch_validate() {
     --set WORKDIR "$(ho_orch_get "$t" worktree)" --set VERDICT_FILE "$d/verdict.md" \
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
-  { ho_orch_class_text "$t"; ho_orch_short_text "$t"; } >> "$d/validator.prompt.md"
+  { ho_orch_class_text "$t"; ho_orch_short_text "$t"; ho_orch_policy_text validator; } >> "$d/validator.prompt.md"
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?

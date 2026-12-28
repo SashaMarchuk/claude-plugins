@@ -34,3 +34,10 @@ out=$(tick)
 assert_contains "#242: a second refusal of the step blocks the ticket" "$out" "blocked $t"
 assert_contains "#242: with the reason" "$(rec "$t" .why)" "the provider's content filter ended the turn of step execute (cyber_policy) again"
 assert_eq "#242: and nothing more is sent" 1 "$(told)"
+
+# review of PR #272: a session that goes on with the next step still holds the old event in its file.
+# It is no refusal of the next step. (Set as the engine leaves it: the event is seen, a step runs.)
+jq '.phase = "step" | .step = "verify" | .session = "'"${w%-r*}"'" | .refusal_seen = .refusal.last | del(.refusal, .why)' "$run/orch/$t.json" > "$base/r" && cp "$base/r" "$run/orch/$t.json"
+n=$(refusals | wc -l | tr -d ' ')
+out=$(tick)
+assert_eq "#242: an event of an earlier step is not one of this step" "$n null" "$(refusals | wc -l | tr -d ' ') $(rec "$t" '.refusal')"

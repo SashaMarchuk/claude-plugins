@@ -161,6 +161,16 @@ assert_eq "iTerm2 tags (b): refused calls never act on the terminal" "$before" "
 printf 'x\n' > "$(it_file PERSON-1).var.user.ho_run"; printf '%s\n' "$o1" > "$(it_file PERSON-1).var.user.ho_session"
 assert_exit "iTerm2 tags (b): the owner tag of another run is refused" 66 ho_term_close PERSON-1 "$o1" "$s1"
 rm -f "$(it_file PERSON-1)".var.*
+# home#422: a tab closes while the stored window is read. The read is done again; when none works,
+# nothing opens, and never a second window.
+wins=$(wc -l < "$HO_FAKE_TERM_DIR/windows" | tr -d ' ')
+ir=$(HO_FAKE_ITERM_READ_FAIL=3 ho_term_open work ho-worker-r1 "$launcher" "$o1" "$s1")
+assert_eq "home#422: after three failed reads the tab opens in the run's window" "$(jq -r .work "$HO_RUN_DIR/terminal/windows.json") $wins" "$(cat "$(it_file "$ir").window") $(wc -l < "$HO_FAKE_TERM_DIR/windows" | tr -d ' ')"
+opens=$(grep -c 'osascript open' "$HO_FAKE_TERM_DIR/calls.log")
+rc=0; err=$(HO_FAKE_ITERM_READ_FAIL=99 ho_term_open work ho-worker-r2 "$launcher" "$o1" "$s1" 2>&1) || rc=$?
+assert_eq "home#422: a window that cannot be read opens nothing, in no window" "70 $opens $wins" "$rc $(grep -c 'osascript open' "$HO_FAKE_TERM_DIR/calls.log") $(wc -l < "$HO_FAKE_TERM_DIR/windows" | tr -d ' ')"
+assert_contains "home#422: and the reason is said" "$err" "could not be read, so nothing was opened"
+
 # (c) After an app restart the stored window ID names the person's window W77.
 jq '.work = "W77"' "$HO_RUN_DIR/terminal/windows.json" > "$base/w.json" && mv "$base/w.json" "$HO_RUN_DIR/terminal/windows.json"
 ic=$(ho_term_open work ho-worker-c "$launcher" "$o2" "$s2")

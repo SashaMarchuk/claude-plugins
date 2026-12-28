@@ -13,6 +13,8 @@ user="$base/user"
 mkdir -p "$proj/.harness" "$user" "$base/bin"
 printf '.harness/\n' >> "$proj/.git/info/exclude"
 printf 'base\n' > "$proj/README.txt"
+# RUN_BASE_FILES: a function that writes and stages more files of the first commit, in $proj.
+[ -z "${RUN_BASE_FILES:-}" ] || "$RUN_BASE_FILES"
 git -C "$proj" add README.txt && git -C "$proj" commit -qm base && git -C "$proj" push -q origin main
 export HO_PROJECT_DIR="$proj" HO_USER_DIR="$user" HO_TICKETS_SOURCE=local
 export HO_FAKE_GH_DIR="$base/gh" HO_FAKE_GH_REMOTE="$base/remote.git"

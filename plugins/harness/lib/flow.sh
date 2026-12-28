@@ -137,7 +137,7 @@ HO_FLOW_STEP_KEYS='["id","title","when","prompt","enabled","runtime","kind","ski
 # The keys of the flow file and of its system object; any other key is refused by name too.
 # copied_from is written by flow copy.
 HO_FLOW_TOP_KEYS='["schemaVersion","name","description","source","system","install","steps","copied_from"]'
-HO_FLOW_SYSTEM_KEYS='["name","link","install","skills","agents","steps","version_paths","min_versions","project_signs"]'
+HO_FLOW_SYSTEM_KEYS='["name","link","install","skills","agents","steps","version_paths","min_versions","project_signs","shared_files"]'
 
 # ho_flow_load <name>: check the whole flow; set HO_FLOW_DIR, HO_FLOW_JSON and HO_FLOW_ORIGIN
 # (project or shipped). Any problem stops with exit 78 and names the flow. It never falls back
@@ -153,7 +153,7 @@ ho_flow_load() {
   f="$dir/flow.json"
   [ ! -L "$f" ] || ho_flow_fail "$name" "flow file is a link: $f"
   # Slurped, so an empty file or two JSON values cannot pass as "nothing wrong" (field note I3).
-  why=$(jq -rs --arg name "$name" --argjson schema "$HO_FLOW_SCHEMA" --argjson akeys "$HO_FLOW_AUTONOMY_KEYS" --argjson skeys "$HO_FLOW_STEP_KEYS" --argjson tkeys "$HO_FLOW_TOP_KEYS" --argjson sykeys "$HO_FLOW_SYSTEM_KEYS" '
+  why=$(jq -rs --arg name "$name" --argjson schema "$HO_FLOW_SCHEMA" --argjson akeys "$HO_FLOW_AUTONOMY_KEYS" --argjson skeys "$HO_FLOW_STEP_KEYS" --argjson tkeys "$HO_FLOW_TOP_KEYS" --argjson sykeys "$HO_FLOW_SYSTEM_KEYS" --arg origin "$origin" '
     def bad($m): $m;
     if length != 1 then "the file must hold exactly one JSON object" else .[0] |
     # Text a terminal shows: no control, line separator or bidi character (as for render values).
@@ -212,6 +212,13 @@ ho_flow_load() {
         elif (.system | has("project_signs")) and ((.system.project_signs | type) != "array"
           or (.system.project_signs | any((type != "string") or (test("\\A[A-Za-z0-9._-][A-Za-z0-9._/-]*\\z") | not) or test("\\.\\.")))) then
           bad("system.project_signs must list paths inside the project, without .. (harness config detect, H-175)")
+        elif (.system | has("shared_files")) and $origin != "shipped" then
+          bad("system.shared_files is read only from a flow shipped with the harness: it says which merge conflicts need no new validation")
+        elif (.system | has("shared_files")) and ((.system.project_signs // []) as $signs | (.system.shared_files | type) != "array"
+          or (.system.shared_files | any((type != "object") or (.merge | IN("markdown", "json") | not) or ((.path | type) != "string")
+            or (.path | test("\\A[A-Za-z0-9._-][A-Za-z0-9._/-]*\\z") | not) or (.path | test("\\.\\."))
+            or (.path as $p | any($signs[]; . as $s | $p | startswith($s + "/")) | not)))) then
+          bad("system.shared_files must list files inside a folder of system.project_signs, each with merge markdown or json")
         elif (.system | has("min_versions")) and ((.system.min_versions | type) != "object"
           or (.system.min_versions | to_entries | any((.key | test("\\A[a-z0-9-]+\\z") | not) or (.value | type != "string") or (.value | test("\\A[0-9]+(\\.[0-9]+)*\\z") | not)))) then
           bad("system.min_versions must map runtime names to versions such as 2.1.0 (harness doctor, H-154)")

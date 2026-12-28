@@ -26,5 +26,15 @@ assert_contains "setup: a corrective round" "$out" "corrective $t round 1 of 3"
 put docs/plan.md better
 pass execute; out=$(tick)
 assert_contains "#245: a round goes back to the step that failed, never past it" "$out" "$t verify"
+# review of PR #273: verify fails again with no automatic round left, on a planning-only diff. A
+# person's ready label does not go past the open failure: the execution step runs with its findings.
+jq '.auto_rounds = 3' "$run/orch/$t.json" > "$base/r" && cp "$base/r" "$run/orch/$t.json"
+printf 'fail: another link is broken\n' > "$run/orch/$t/verify.result"; out=$(tick)
+assert_eq "setup: the ticket is blocked with that failure" "blocked verify" "$(rec "$t" '"\(.phase) \(.failed_step)"')"
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1); out=$(tick)
+assert_contains "#245: a returned ticket works on the failure first" "$out" "launched $t execute"
+put docs/plan.md best
+pass execute; out=$(tick)
+assert_contains "#245: then the failed step runs again" "$out" "$t verify"
 pass verify; out=$(tick); pass ship; out=$(tick)
 assert_contains "#245: the validator always judges" "$out" "launched $t validator"

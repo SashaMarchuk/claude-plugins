@@ -21,9 +21,11 @@ mkdir -p "$wt/docs"; echo x > "$wt/docs/run.sh"; chmod +x "$wt/docs/run.sh"; c; 
 mkdir -p "$wt/docs"; git -C "$wt" mv README.txt docs/README.txt; c; is "a file moved in from outside" no
 git -C "$wt" rm -q README.txt; c; is "a file deleted outside" no
 mkdir -p "$wt/docs"; printf 'x\n' > "$wt/docs/a	b.md"; c; is "a name git must quote" no
-cfg="$proj/.harness/config.json"; cp "$cfg" "$base/cfg"
+assert_eq "#245: the run keeps the list it started with" '["docs/","NOTES.md"]' "$(jq -c . "$run/docs-paths.json")"
+jq '.flow.docs_paths += ["src/"]' "$proj/.harness/config.json" > "$base/cfg" && cp "$base/cfg" "$proj/.harness/config.json"
+mkdir -p "$wt/src"; echo x > "$wt/src/p.sh"; c; is "a path added to the config during the run" no
 for v in '["/"]' '["../"]' '["docs/../"]' '["docs/", 3]' '[]' '"docs/"' '["*"]' 'null'; do
-  jq --argjson v "$v" '.flow.docs_paths = $v' "$base/cfg" > "$cfg"
+  printf '%s\n' "$v" > "$run/docs-paths.json"
   mkdir -p "$wt/docs"; echo x > "$wt/docs/p.md"; c; is "with the list $v" no
 done
 set -e

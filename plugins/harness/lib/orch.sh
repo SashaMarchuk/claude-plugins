@@ -240,6 +240,7 @@ ho_orch_start() {
   [ "$rc" -eq 0 ] || { ho_orch_start_refused limits "$rc"; return "$rc"; }
   rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check start || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused autonomy "$rc"; return "$rc"; }
+  ho_orch_docs_freeze || true # without the file every ticket takes the full route
   base=$(git -C "$HO_PROJECT_DIR" symbolic-ref -q --short HEAD 2>/dev/null) || { ho_orch_start_refused "no branch checked out" 65; return 65; }
   rc=0; ho_orch_h loop "$HO_RUN_DIR" integration --repo "$HO_PROJECT_DIR" --base "$base" --worktree "$HO_RUN_DIR/integration" >/dev/null || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused integration "$rc"; return "$rc"; }
@@ -406,12 +407,23 @@ EOF
 # read again before the lane is ready: any other path brings the left-out steps back.
 HO_ORCH_SHORT_STEPS="code-review verify ui-check"
 
+# ho_orch_docs_freeze: keep flow.docs_paths as this run start approved it; nothing when it is unset.
+ho_orch_docs_freeze() {
+  local list
+  list=$(ho_cfg '.flow.docs_paths | if type == "array" then tojson else null end' '' 2>/dev/null) || return 0
+  [ -z "$list" ] || printf '%s\n' "$list" | ho_atomic_write "$HO_RUN_DIR/docs-paths.json"
+}
+
 # ho_orch_docs_only <ticket>: 0 when every change of the lane since its common ancestor with the
 # base is a plain file (no link, no executable, no submodule) under flow.docs_paths. An entry that
 # ends in / is a folder, any other one file; a list with an entry in another form counts as unset.
 ho_orch_docs_only() {
   local wt base list
-  list=$(ho_cfg '.flow.docs_paths | if type == "array" then tojson else null end' '' 2>/dev/null) || return 1
+  # The list the run started with (ho_orch_docs_freeze), never the live config: a path added during a
+  # run was not approved at any run start (review of PR #273).
+  list="$HO_RUN_DIR/docs-paths.json"
+  [ -f "$list" ] && [ ! -L "$list" ] || return 1
+  list=$(cat "$list") || return 1
   jq -e 'type == "array" and length > 0 and all(.[]; type == "string"
     and test("^[A-Za-z0-9._][A-Za-z0-9._ -]*(/[A-Za-z0-9._][A-Za-z0-9._ -]*)*/?$") and (split("/") | any(. == "." or . == "..") | not))' <<<"$list" >/dev/null 2>&1 || return 1
   wt=$(ho_orch_get "$1" worktree) base=$(ho_orch_get "$1" base)
@@ -591,11 +603,12 @@ ho_orch_rearm() {
     next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
   fi
   # Issue #245: a step the short route left out has no result, and needs none while the diff holds.
-  case $next in "next "*)
-    local sn
-    sn=$(ho_orch_short "$t" "${next#next }")
-    [ -n "$sn" ] && next="next $sn" || next=complete ;;
-  esac
+  # Only a step the engine left out itself (.short), and never past a step that failed.
+  if [ "${next#next }" != "$next" ] && [ -z "$(ho_orch_get "$t" failed_step)" ] \
+    && jq -e --arg s "${next#next }" '(.short // []) | index([$s]) != null' "$(ho_orch_rec "$t")" >/dev/null 2>&1; then
+    next="next $(ho_orch_short "$t" "${next#next }")"
+    [ "$next" != "next " ] || next=complete
+  fi
   # home#186 (finding 4): every step has its result, but the commit they lead to has a verdict
   # that is not a pass. "complete" would make no new commit and read the same verdict again, so
   # the ticket returns to its execution step for a corrective round instead.
@@ -1061,7 +1074,6 @@ ho_orch_launch_step1() {
   [ "$rc" -eq 0 ] || { echo "wait $t stopped $s"; return 0; }
   res="$d/$s.result"
   rm -f "$res"
-  ho_orch_set "$t" '(if .refusal.last then .refusal_seen = .refusal.last else . end) | del(.refusal)'
   # Notes handed over by the step gate are kept for the ticket until a worker has them, so a
   # launch that must wait, or a return to execution, does not lose them (the gate hands each
   # note over once).
@@ -1210,45 +1222,22 @@ ho_orch_settling() {
 
 # ho_orch_refusal <ticket> <step or validator> <session>: a turn that the provider's content filter
 # ended (issue #242; runtime data "refusal"). Before, it looked like a session that stopped with no
-# result, and nobody learned why. The first one of a step: one ledger line, and the session gets a
-# neutral continue instruction, never other words for the task. A second one, or an instruction that
-# three ticks could not deliver, blocks the ticket with the reason. 0 handled, with one output line;
-# 1 none, or one that was continued already.
-HO_ORCH_REFUSAL_TEXT="Continue with your step from where you stopped, by the same rules. Write its result when it is done."
+# result, and nobody learned why. One ledger line names it and the ticket is blocked with the reason.
+# It is a safety stop of the provider, so the engine never goes past it on its own: it sends no
+# continue text and no other words for the task; a person's ready label starts the step again.
+# 0 handled, with one output line; 1 none, or one that was handled already (.refusal_seen: the
+# file of a session that does several steps keeps the old event).
 ho_orch_refusal() {
-  local t=$1 s=$2 name=$3 hit dg code n tries id sent="" rc=0
+  local t=$1 s=$2 name=$3 hit dg code who
   hit=$(ho_limits_session_hit "$name" refusal) || return 1
   dg=${hit%%	*}
-  # Also not one of an earlier step in the same session (.refusal_seen): the session's file keeps it.
-  jq -e --arg d "$dg" '.refusal.continued == $d or .refusal_seen == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1 && return 1
+  [ "$(ho_orch_get "$t" refusal_seen)" != "$dg" ] || return 1
   code=$(jq -r '.refusal.codes | join(", ")' "$(ho_rt_file "$(jq -r '.runtime // ""' "$HO_RUN_DIR/sessions/$name.json")")" 2>/dev/null) || code=""
-  if ! jq -e --arg d "$dg" '.refusal.last == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1; then
-    ho_orch_set "$t" '.refusal = ((.refusal // {}) | .last = $d | .n = ((.n // 0) + 1) | .tries = 0)' --arg d "$dg" || return 1
-    ho_ledger_append provider-refusal ticket "$t" step "$s" session "$name" code "$code" digest "$dg"
-  fi
-  n=$(jq -r '.refusal.n' "$(ho_orch_rec "$t")"); tries=$(jq -r '.refusal.tries' "$(ho_orch_rec "$t")")
-  if [ "$n" -lt 2 ] && [ "$tries" -lt 3 ]; then
-    id=$(printf 'refusal-%s-%s%s' "$t" "$(date +%s)" "$RANDOM" | cut -c1-40)
-    ho_orch_h session "$HO_RUN_DIR" deliver "$name" --text "$HO_ORCH_REFUSAL_TEXT" --id "$id" >/dev/null 2>&1 || rc=$?
-    # Sent again only when nothing reached the session; a queued one goes in as its next turn.
-    # A delivery that was refused before it began has no ledger line at all.
-    [ "$rc" -eq 0 ] || sent=$(ho_ledger_events | jq -rs --arg i "$id" 'map(select(.id == $i)) | if length == 0 then "none"
-      else (map(select(.kind == "deliver-failed")) | last | .sent) // "" end')
-    if [ "$rc" -ne 0 ] && [ "$sent" = none ]; then
-      ho_orch_set "$t" '.refusal.tries += 1'; echo "wait $t provider-refusal $s"; return 0
-    fi
-    ho_orch_set "$t" '.refusal.continued = $d' --arg d "$dg"
-    if [ "$rc" -ne 0 ] && [ "$sent" != queued ]; then
-      ho_ledger_append owner-action title "session $name may not have continued after a provider refusal" \
-        why "the outcome of the continue instruction $id is unknown (exit $rc); it is not sent again" \
-        command "harness session $HO_RUN_DIR proof $name $id" verify "proof prints delivered and the session works, or a person continues it"
-      echo "wait $t provider-refusal $s"; return 0
-    fi
-    echo "working $t $s after a provider refusal"
-    return 0
-  fi
+  ho_orch_set "$t" '.refusal_seen = $d' --arg d "$dg" || return 1
+  ho_ledger_append provider-refusal ticket "$t" step "$s" session "$name" code "$code" digest "$dg"
+  who="step $s"; [ "$s" != validator ] || who="the validator"
   ho_orch_close "$(ho_orch_get "$t" "$([ "$s" = validator ] && echo validator || echo session)")"
-  ho_orch_block "$t" blocked "the provider's content filter ended the turn of $([ "$s" = validator ] && echo "the validator" || echo "step $s") ($code)$([ "$n" -lt 2 ] && echo ", and the session could not be continued" || echo " again after it was continued"); the harness never rewords a task to pass a filter"
+  ho_orch_block "$t" blocked "the provider's content filter ended the turn of $who ($code); a person decides whether it runs again"
 }
 
 # A step's result: the first line of the result file (prompts/worker.md, Report).
@@ -1279,7 +1268,7 @@ ho_orch_step_result() {
         *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
            # end): it marks it, so it never starts an automatic corrective round (home#216).
            ho_orch_set "$t" '.fail_by_engine = true' || return 1
-           # A session with no terminal cannot be continued: its refusal (issue #242) is only named.
+           # A session with no terminal has ended: its refusal (issue #242) is named, its step fails.
            ! ho_limits_session_hit "$(ho_orch_session "$base")" refusal >/dev/null \
              || ho_ledger_append provider-refusal ticket "$t" step "$s" session "$(ho_orch_session "$base")" code "" digest ""
            printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
@@ -1504,7 +1493,7 @@ ho_orch_validate() {
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '(if .refusal.last then .refusal_seen = .refusal.last else . end) | del(.refusal) | .validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
+    0) ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
     73 | 74 | 75 | 76) echo "wait $t validator-launch $rc" ;;
     *) echo "error $t validator launch rc $rc" ;;
   esac

@@ -22,7 +22,14 @@ cat > "$W/script"; printf '%s\n' "$2" > "$W/want"; printf '%s\n' "$3" > "$W/cmd"
 [ "$FAKE_OSA" != denied ] || exit 1
 echo "$FAKE_OSA"
 SH
-chmod +x "$W/bin/osascript"
+# mktemp as GNU has it: a template needs at least three X, also with -t (macOS does not ask for them).
+real_mktemp=$(command -v mktemp)
+cat > "$W/bin/mktemp" <<SH
+#!/bin/bash
+case "\$*" in *XXX*) exec "$real_mktemp" "\$@" ;; esac
+echo "mktemp: too few X's in template" >&2; exit 1
+SH
+chmod +x "$W/bin/osascript" "$W/bin/mktemp"
 run() { # run <answer> [args after the prompt file...]
   local a=$1; shift
   rc=0; out=$(env -u ITERM_SESSION_ID ${ISID:+ITERM_SESSION_ID="$ISID"} W="$W" FAKE_OSA="$a" TMPDIR="$W/tmp" PATH="$W/bin:$PATH" bash "$L" "$W/my folder" "$W/p.txt" "$@" 2>&1) || rc=$?

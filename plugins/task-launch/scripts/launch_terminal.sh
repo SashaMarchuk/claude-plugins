@@ -25,7 +25,7 @@ case $SESSION in ttys[0-9]*) SESSION=/dev/$SESSION ;; esac
 # Build a tiny self-deleting runner with the paths baked in shell-quoted (%q),
 # so folders containing spaces/quotes/$ survive. It reads the prompt from the
 # file at runtime and execs the tool with it as the first message.
-RUNNER="$(mktemp -t task-launch-runner)"
+RUNNER="$(mktemp "${TMPDIR:-/tmp}/task-launch-runner.XXXXXX")"
 {
   printf '#!/usr/bin/env bash\n'
   printf 'rm -f -- "$0"\n'

@@ -157,13 +157,114 @@ ho_loop_vdir_ok() {
   done
 }
 
+# ---- planning-merge: a conflict in the flow's shared planning files only (claude-plugins#248) ----
+# Such a conflict needs no worker and no new validation. The engine merges the integration tip into
+# the lane by rule (lib/planmerge.sh) and the lane goes on at that commit:
+#   parents: the judged finalize commit, then the integration tip
+#   subject: finalize(<lane>): planning files merged with <tip>
+# H-055 says that a verdict covers one exact commit. The verdict of the first parent counts for
+# this commit only on proof, worked out from git at every use: the second parent is on the
+# integration branch's own line, and the same merge, done again, gives exactly this tree. So the
+# commit holds what a clean merge of the judged commit would hold, except for the listed files.
+HO_LOOP_PM_MAX=5
+HO_LOOP_PM_SUBJECT="planning files merged with"
+
+# ho_loop_pm_looks <repo> <lane> <sha>: 0 when the commit says it is such a merge. It proves nothing.
+ho_loop_pm_looks() {
+  case $(git -C "$1" log -1 --format=%s "$3" 2>/dev/null) in "finalize($2): $HO_LOOP_PM_SUBJECT "*) return 0 ;; esac
+  return 1
+}
+
+# ho_loop_judged <lane> <sha>: the commit whose verdict and test results count for <sha>: itself, or
+# the judged commit under proven planning merges. 1 when <sha> says it is one and the proof fails.
+ho_loop_judged() {
+  local lane=$1 sha=$2 n=0 ij="$HO_RUN_DIR/integration.json" repo branch rules="" p1 p2 p3 tree
+  repo=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) || { printf '%s\n' "$sha"; return 0; }
+  while ho_loop_pm_looks "$repo" "$lane" "$sha"; do
+    [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || break
+    [ "$n" -lt "$HO_LOOP_PM_MAX" ] || return 1
+    n=$((n + 1))
+    read -r _ p1 p2 p3 < <(git -C "$repo" rev-list --parents -n 1 "$sha" 2>/dev/null) || return 1
+    [ -n "$p2" ] && [ -z "$p3" ] || return 1
+    git -C "$repo" rev-list --first-parent "refs/heads/$branch" 2>/dev/null | grep -x "$p2" >/dev/null || return 1
+    [ -n "$rules" ] || rules=$(ho_pm_rules) || return 1
+    tree=$(ho_pm_tree "$repo" "$p2" "$p1" "$rules" 2>/dev/null) || return 1
+    [ -n "$tree" ] && [ "$tree" = "$(git -C "$repo" rev-parse -q --verify "$sha^{tree}" 2>/dev/null)" ] || return 1
+    sha=$p1
+  done
+  printf '%s\n' "$sha"
+}
+
+# ho_loop_adopt <lane>: the lane moved to a planning merge of its recorded commit and the record did
+# not follow (a cut-off between the two writes): the record takes it, on the same proof.
+ho_loop_adopt() {
+  local lj="$HO_RUN_DIR/lanes/$1.json" lwt lsha head a b
+  lwt=$(ho_loop_field "$lj" worktree) && lsha=$(ho_loop_field "$lj" sha) || return 0
+  head=$(ho_loop_ref "$lwt" HEAD) || return 0
+  [ "$head" != "$lsha" ] && [ "$(ho_loop_ref "$lwt" "$head^1")" = "$lsha" ] && ho_loop_pm_looks "$lwt" "$1" "$head" || return 0
+  a=$(ho_loop_judged "$1" "$head") && b=$(ho_loop_judged "$1" "$lsha") && [ "$a" = "$b" ] || return 0
+  ho_loop_pm_record "$1" "$lsha" "$head"
+}
+
+# ho_loop_pm_record <lane> <old commit> <new commit>
+ho_loop_pm_record() {
+  local lj="$HO_RUN_DIR/lanes/$1.json" new
+  new=$(jq --arg s "$3" '.sha = $s' "$lj") || return 1
+  printf '%s\n' "$new" | ho_atomic_write "$lj" || return 1
+  ho_loop_ledger planning-merged lane "$1" from "$2" sha "$3" base "$(ho_loop_ref "$HO_PROJECT_DIR" "$3^2")" \
+    reason "only the flow's shared planning files were in conflict; the engine merged them by rule"
+}
+
+ho_loop_planning_refuse() { ho_loop_ledger planning-merge-refused lane "$1" sha "$2" reason "$3"; ho_loop_err "planning-merge refused: $3"; return 65; }
+
+# planning-merge <lane>: see above. 0 the lane is at the new commit, 65 it is not and nothing changed.
+ho_loop_planning_merge_locked() {
+  local lane=$1 ij="$HO_RUN_DIR/integration.json" lj="$HO_RUN_DIR/lanes/$1.json" stopped=0 rc=0
+  local iwt branch tip lwt lbranch lsha worker rules tree new why tmp
+  ho_stop_gate "$(jq -r '.ticket // ""' "$lj" 2>/dev/null || true)" || stopped=$?
+  [ "$stopped" -eq 0 ] && [ "$ho_loop_sig" -eq 0 ] || { ho_loop_err "the run is stopped (or its stop state is unknown); no planning merge"; return 75; }
+  iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && tip=$(ho_loop_field "$ij" tip) || { ho_loop_err "integration.json is unreadable"; return 65; }
+  ho_loop_adopt "$lane" || return 1
+  lwt=$(ho_loop_field "$lj" worktree) && lbranch=$(ho_loop_field "$lj" branch) && lsha=$(ho_loop_field "$lj" sha) || { ho_loop_err "lane record of $lane is unreadable"; return 65; }
+  worker=$(jq -r '.worker_session // ""' "$lj" 2>/dev/null) || worker=""
+  rules=$(ho_pm_rules) || { ho_loop_planning_refuse "$lane" "$lsha" "the flow cannot be read"; return; }
+  [ "$rules" != '{}' ] || { ho_loop_err "the flow names no shared planning files"; return 65; }
+  ho_loop_verdict_check "$lane" "$lsha" "$worker" || { ho_loop_planning_refuse "$lane" "$lsha" "$HO_LOOP_VWHY"; return; }
+  [ "$(ho_loop_ref "$iwt" "refs/heads/$branch")" = "$tip" ] || { ho_loop_planning_refuse "$lane" "$lsha" "$branch is not at its confirmed tip"; return; }
+  [ "$(git -C "$lwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$lbranch" ] && [ "$(ho_loop_ref "$lwt" HEAD)" = "$lsha" ] && ho_loop_clean "$lwt" \
+    || { ho_loop_planning_refuse "$lane" "$lsha" "the lane is not clean at its recorded commit"; return; }
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
+  tree=$(ho_pm_tree "$iwt" "$tip" "$lsha" "$rules" 2>"$tmp") || rc=$?
+  why=$(head -n 3 "$tmp" | tr '\n' ' '); rm -f "$tmp"
+  [ "$rc" -ne 2 ] || why="git merges the two with no conflict"
+  [ "$rc" -eq 0 ] && [ -n "$tree" ] || { ho_loop_planning_refuse "$lane" "$lsha" "${why:-the merge failed}"; return; }
+  new=$(git -C "$lwt" commit-tree "$tree" -p "$lsha" -p "$tip" -m "finalize($lane): $HO_LOOP_PM_SUBJECT $tip" \
+      -m "Made by the harness. Only shared planning files were in conflict and they were merged by rule; the validator judged the first parent.") \
+    || { ho_loop_planning_refuse "$lane" "$lsha" "git commit-tree failed"; return; }
+  [ "$(ho_loop_judged "$lane" "$new")" = "$(ho_loop_judged "$lane" "$lsha")" ] || { ho_loop_planning_refuse "$lane" "$lsha" "the new commit does not prove itself"; return; }
+  [ "$ho_loop_sig" -eq 0 ] || return 75
+  if ! git -C "$lwt" -c core.hooksPath=/dev/null merge -q --ff-only "$new" >/dev/null 2>&1 || [ "$(ho_loop_ref "$lwt" HEAD)" != "$new" ]; then
+    ho_loop_planning_refuse "$lane" "$lsha" "the lane cannot move to $new"; return
+  fi
+  ho_loop_pm_record "$lane" "$lsha" "$new" || return 1
+  printf 'planning files of lane %s merged with %s: %s\n' "$lane" "$tip" "$new"
+}
+
+ho_loop_planning_merge() {
+  [ $# -eq 1 ] || { ho_loop_usage; return 64; }
+  ho_loop_lane_ok "$1" || return 65
+  ho_loop_locked ho_loop_planning_merge_locked "$1"
+}
+
 # ho_loop_verdict_check <lane> <sha> <lane worker session>: 0 when the verdict allows a merge;
 # then HO_LOOP_VSNAP holds the record exactly as read (one snapshot). Otherwise 1, and
 # HO_LOOP_VWHY says why.
 ho_loop_verdict_check() {
-  local lane=$1 sha=$2 worker=$3 vf="$HO_RUN_DIR/verdicts/$1/$2.json" snap why first sid
+  local lane=$1 sha worker=$3 vf snap why first sid
   HO_LOOP_VSNAP=""
   HO_LOOP_VWHY=""
+  sha=$(ho_loop_judged "$lane" "$2") || { HO_LOOP_VWHY="$2 says it only merges planning files into a judged commit, and git does not prove it; it needs a verdict of its own"; return 1; }
+  vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
   why=$(ho_loop_vdir_ok "$lane") || { HO_LOOP_VWHY=$why; return 1; }
   if [ -L "$vf" ] || [ ! -f "$vf" ]; then HO_LOOP_VWHY="no verdict file for $sha (a link does not count)"; return 1; fi
   snap=$(cat "$vf" 2>/dev/null) || { HO_LOOP_VWHY="the verdict for $sha cannot be read"; return 1; }
@@ -385,6 +486,7 @@ ho_loop_merge_locked() {
   [ -f "$lj" ] || ho_loop_refuse 65 "$lane" "lane is not ready (no finalize commit recorded)" || return
   iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && old=$(ho_loop_field "$ij" tip) \
     || ho_loop_refuse 65 "$lane" "integration.json is unreadable" || return
+  ho_loop_adopt "$lane" || return 1
   lwt=$(ho_loop_field "$lj" worktree) && lbranch=$(ho_loop_field "$lj" branch) && lsha=$(ho_loop_field "$lj" sha) \
     || ho_loop_refuse 65 "$lane" "lane record is unreadable" || return
   worker=$(jq -r '.worker_session // ""' "$lj" 2>/dev/null) || worker=""
@@ -668,6 +770,9 @@ usage: harness loop <run-dir> <verb> [args]
   merge <lane>                                 merge only on a "passed" verdict of the validator,
                                                clean trees and checked tips; confirmed through
                                                git; gate re-run
+  planning-merge <lane>                        a passed lane conflicts with the integration branch
+                                               only in the flow's shared planning files: merge
+                                               them by rule into the lane, which keeps its verdict
   refresh                                      merge the remote target's new commits into the
                                                integration branch (before a new lane)
   status                                       the integration tip and the confirmed merges
@@ -690,6 +795,7 @@ ho_loop_main() {
     ready) ho_loop_ready "$@" || rc=$? ;;
     verdict) ho_loop_verdict "$@" || rc=$? ;;
     merge) ho_loop_merge "$@" || rc=$? ;;
+    planning-merge) ho_loop_planning_merge "$@" || rc=$? ;;
     refresh) [ $# -eq 0 ] || { ho_loop_usage; exit 64; }; ho_loop_locked ho_loop_refresh_locked || rc=$? ;;
     status) ho_loop_status || rc=$? ;;
     *) ho_loop_usage; rc=64 ;;

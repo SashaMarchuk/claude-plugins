@@ -1636,6 +1636,7 @@ ho_orch_merge() {
   local t=$1 lane rc=0
   lane=$(ho_orch_get "$t" lane)
   if [ -n "$(ho_orch_get "$t" merge_job)" ]; then ho_orch_merge_done "$t" "$lane"; return; fi
+  ho_orch_carry "$t" "$lane"
   # A ticket blocked on the tracker is not merged either.
   ho_orch_merge_confirmed "$t" "$lane" || ho_orch_take_text "$t" "$(ho_orch_dir)/$t/ticket.txt" || return 0
   # D12: the profile decides whether even the local integration merge runs.
@@ -1668,6 +1669,8 @@ ho_orch_merge_done() {
     0) ho_orch_set "$t" '.phase = "ship"'; echo "merged $t $lane" ;;
     75) echo "wait $t stopped merge" ;;
     70) if ho_orch_merge_conflict "$t" "$lane"; then
+          rc=0; ho_orch_planning_merge "$t" "$lane" || rc=$?
+          case $rc in 0) echo "planning-merged $t $lane"; return 0 ;; 75) echo "wait $t stopped planning-merge"; return 0 ;; esac
           if ho_orch_reconcile_may "$t"; then ho_orch_reconcile "$t" "$lane"; return 0; fi
           ho_orch_block "$t" blocked "the engine-checked merge refused the lane again after its reconcile step (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))"
         else
@@ -1675,6 +1678,34 @@ ho_orch_merge_done() {
         fi ;;
     *) ho_orch_block "$t" blocked "the engine-checked merge refused the lane (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/merge.err" | cut -c1-160))" ;;
   esac
+}
+
+# ho_orch_planning_merge <ticket> <lane>: a conflict in the flow's shared planning files only
+# (claude-plugins#248): the engine merges them by rule into the lane, which keeps its verdict on
+# proof (ho_loop_judged), and the merge runs again. Any other code: the conflict goes on to the
+# reconcile step, as before.
+ho_orch_planning_merge() {
+  ho_orch_h loop "$HO_RUN_DIR" planning-merge "$2" >/dev/null 2>"$(ho_orch_dir)/$1/planning.err" || return $?
+  ho_orch_carry "$1" "$2"
+}
+
+# ho_orch_carry <ticket> <lane>: the ticket's commit follows the lane's record after a planning
+# merge, also when a pass was cut off between the two writes.
+ho_orch_carry() {
+  local sha lsha a b
+  sha=$(ho_orch_get "$1" sha)
+  lsha=$(jq -r '.sha // ""' "$HO_RUN_DIR/lanes/$2.json" 2>/dev/null) || return 0
+  [ -n "$sha" ] && [ -n "$lsha" ] && [ "$sha" != "$lsha" ] || return 0
+  a=$(ho_loop_judged "$2" "$lsha") && b=$(ho_loop_judged "$2" "$sha") && [ "$a" = "$b" ] || return 0
+  ho_orch_set "$1" '.sha = $s' --arg s "$lsha"
+}
+
+# ho_orch_verdict_file <ticket>: the verdict that counts for the ticket's commit.
+ho_orch_verdict_file() {
+  local lane sha
+  lane=$(ho_orch_get "$1" lane); sha=$(ho_orch_get "$1" sha)
+  sha=$(ho_loop_judged "$lane" "$sha") || return 1
+  printf '%s\n' "$HO_RUN_DIR/verdicts/$lane/$sha.json"
 }
 
 # ho_orch_merge_conflict <ticket> <lane>: 0 only on proof that the refused merge was a content
@@ -2024,7 +2055,7 @@ ho_orch_base_tip() {
 # its lane was cut on top of, so a change that holds a critical ticket not yet merged on the
 # remote is critical too: it waits for the person who merges that one.
 ho_orch_risk() {
-  local t=$1 sha f o osha olane r wt tip="" fetched=""
+  local t=$1 sha f o osha olane r wt vf tip="" fetched=""
   r=$(ho_orch_own_risk "$t")
   [ "$r" = safe ] || { printf '%s\n' "$r"; return 0; }
   sha=$(ho_orch_get "$t" sha); wt=$(ho_orch_get "$t" worktree)
@@ -2038,7 +2069,11 @@ ho_orch_risk() {
     [ -f "$f" ] || continue
     o=$(jq -r '.ticket // ""' "$f" 2>/dev/null); [ -n "$o" ] && [ "$o" != "$t" ] || continue
     olane=$(jq -r '.lane // ""' "$f"); osha=$(jq -r '.sha // ""' "$f")
-    [ -n "$osha" ] && [ -f "$HO_RUN_DIR/verdicts/$olane/$osha.json" ] || continue
+    [ -n "$osha" ] || continue
+    # No verdict for its commit: not judged yet, so it holds nothing here. A planning merge of a
+    # judged commit has its verdict there; one that does not prove itself is held, never skipped.
+    vf=$(ho_orch_verdict_file "$o") || vf=unproven
+    [ "$vf" = unproven ] || [ -f "$vf" ] || continue
     git -C "$wt" merge-base --is-ancestor "$osha" "$sha" 2>/dev/null || continue
     [ "$(ho_orch_own_risk "$o")" != safe ] || continue
     # The PR's base as the remote holds it now, fetched once and only for a critical ticket held;
@@ -2058,9 +2093,9 @@ ho_orch_risk() {
 # safe line whose reason says "critical" (fail closed, as the review of PR #187 asked). F13: the
 # reason is kept whole.
 ho_orch_own_risk() {
-  local t=$1 lane sha vf
-  lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
-  vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
+  local vf
+  vf=$(ho_orch_verdict_file "$1") || vf=/dev/null
+  [ -f "$vf" ] || vf=/dev/null
   ho_orch_risk_line < "$vf" 2>/dev/null || echo "unknown: the verdict has no exact Risk: safe or Risk: critical line"
 }
 
@@ -2080,13 +2115,14 @@ ho_orch_risk_line() {
 # The merge facts, from the engine's own records (agent decision; issue #110 "merge facts come
 # from a caller-supplied file").
 ho_orch_facts() {
-  local t=$1 lane sha pr out vf tests ci paths
+  local t=$1 lane sha pr out vf j tests ci paths
   lane=$(ho_orch_get "$t" lane); sha=$(ho_orch_get "$t" sha)
   out="$(ho_orch_dir)/$t/facts.json"
-  vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
+  vf=$(ho_orch_verdict_file "$t") || vf=/dev/null
+  j=$(basename "$vf" .json)
   pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)
   # The newest "tests" record for the lane's commit (lib/verify.sh writes the counts as its proof).
-  tests=$(jq -sc --arg sha "$sha" 'map(select(.sha == $sha and .check == "tests")) | last
+  tests=$(jq -sc --arg sha "$sha" --arg j "$j" 'map(select((.sha == $sha or .sha == $j) and .check == "tests")) | last
     | if . == null then null
       else ((.proof // "") | capture("(?<p>[0-9]+) passed, (?<f>[0-9]+) failed, (?<s>[0-9]+) skipped of (?<t>[0-9]+)")? // null) as $c
         | if $c != null then {total: ($c.t | tonumber), failed: ($c.f | tonumber)}
@@ -2518,7 +2554,7 @@ ho_orch_moves() {
     cat "$mf"
     mv=$(tail -n 1 "$mf")
     n=$((n + 1))
-    case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
+    case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "planning-merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
   done
   rm -f "$mf"
 }

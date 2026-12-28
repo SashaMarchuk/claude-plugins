@@ -1007,7 +1007,6 @@ ho_orch_launch_step1() {
   [ "$rc" -eq 0 ] || { echo "wait $t stopped $s"; return 0; }
   res="$d/$s.result"
   rm -f "$res"
-  ho_orch_set "$t" '(if .refusal.last then .refusal_seen = .refusal.last else . end) | del(.refusal)'
   # Notes handed over by the step gate are kept for the ticket until a worker has them, so a
   # launch that must wait, or a return to execution, does not lose them (the gate hands each
   # note over once).
@@ -1155,45 +1154,22 @@ ho_orch_settling() {
 
 # ho_orch_refusal <ticket> <step or validator> <session>: a turn that the provider's content filter
 # ended (issue #242; runtime data "refusal"). Before, it looked like a session that stopped with no
-# result, and nobody learned why. The first one of a step: one ledger line, and the session gets a
-# neutral continue instruction, never other words for the task. A second one, or an instruction that
-# three ticks could not deliver, blocks the ticket with the reason. 0 handled, with one output line;
-# 1 none, or one that was continued already.
-HO_ORCH_REFUSAL_TEXT="Continue with your step from where you stopped, by the same rules. Write its result when it is done."
+# result, and nobody learned why. One ledger line names it and the ticket is blocked with the reason.
+# It is a safety stop of the provider, so the engine never goes past it on its own: it sends no
+# continue text and no other words for the task; a person's ready label starts the step again.
+# 0 handled, with one output line; 1 none, or one that was handled already (.refusal_seen: the
+# file of a session that does several steps keeps the old event).
 ho_orch_refusal() {
-  local t=$1 s=$2 name=$3 hit dg code n tries id sent="" rc=0
+  local t=$1 s=$2 name=$3 hit dg code who
   hit=$(ho_limits_session_hit "$name" refusal) || return 1
   dg=${hit%%	*}
-  # Also not one of an earlier step in the same session (.refusal_seen): the session's file keeps it.
-  jq -e --arg d "$dg" '.refusal.continued == $d or .refusal_seen == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1 && return 1
+  [ "$(ho_orch_get "$t" refusal_seen)" != "$dg" ] || return 1
   code=$(jq -r '.refusal.codes | join(", ")' "$(ho_rt_file "$(jq -r '.runtime // ""' "$HO_RUN_DIR/sessions/$name.json")")" 2>/dev/null) || code=""
-  if ! jq -e --arg d "$dg" '.refusal.last == $d' "$(ho_orch_rec "$t")" >/dev/null 2>&1; then
-    ho_orch_set "$t" '.refusal = ((.refusal // {}) | .last = $d | .n = ((.n // 0) + 1) | .tries = 0)' --arg d "$dg" || return 1
-    ho_ledger_append provider-refusal ticket "$t" step "$s" session "$name" code "$code" digest "$dg"
-  fi
-  n=$(jq -r '.refusal.n' "$(ho_orch_rec "$t")"); tries=$(jq -r '.refusal.tries' "$(ho_orch_rec "$t")")
-  if [ "$n" -lt 2 ] && [ "$tries" -lt 3 ]; then
-    id=$(printf 'refusal-%s-%s%s' "$t" "$(date +%s)" "$RANDOM" | cut -c1-40)
-    ho_orch_h session "$HO_RUN_DIR" deliver "$name" --text "$HO_ORCH_REFUSAL_TEXT" --id "$id" >/dev/null 2>&1 || rc=$?
-    # Sent again only when nothing reached the session; a queued one goes in as its next turn.
-    # A delivery that was refused before it began has no ledger line at all.
-    [ "$rc" -eq 0 ] || sent=$(ho_ledger_events | jq -rs --arg i "$id" 'map(select(.id == $i)) | if length == 0 then "none"
-      else (map(select(.kind == "deliver-failed")) | last | .sent) // "" end')
-    if [ "$rc" -ne 0 ] && [ "$sent" = none ]; then
-      ho_orch_set "$t" '.refusal.tries += 1'; echo "wait $t provider-refusal $s"; return 0
-    fi
-    ho_orch_set "$t" '.refusal.continued = $d' --arg d "$dg"
-    if [ "$rc" -ne 0 ] && [ "$sent" != queued ]; then
-      ho_ledger_append owner-action title "session $name may not have continued after a provider refusal" \
-        why "the outcome of the continue instruction $id is unknown (exit $rc); it is not sent again" \
-        command "harness session $HO_RUN_DIR proof $name $id" verify "proof prints delivered and the session works, or a person continues it"
-      echo "wait $t provider-refusal $s"; return 0
-    fi
-    echo "working $t $s after a provider refusal"
-    return 0
-  fi
+  ho_orch_set "$t" '.refusal_seen = $d' --arg d "$dg" || return 1
+  ho_ledger_append provider-refusal ticket "$t" step "$s" session "$name" code "$code" digest "$dg"
+  who="step $s"; [ "$s" != validator ] || who="the validator"
   ho_orch_close "$(ho_orch_get "$t" "$([ "$s" = validator ] && echo validator || echo session)")"
-  ho_orch_block "$t" blocked "the provider's content filter ended the turn of $([ "$s" = validator ] && echo "the validator" || echo "step $s") ($code)$([ "$n" -lt 2 ] && echo ", and the session could not be continued" || echo " again after it was continued"); the harness never rewords a task to pass a filter"
+  ho_orch_block "$t" blocked "the provider's content filter ended the turn of $who ($code); a person decides whether it runs again"
 }
 
 # A step's result: the first line of the result file (prompts/worker.md, Report).
@@ -1224,7 +1200,7 @@ ho_orch_step_result() {
         *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
            # end): it marks it, so it never starts an automatic corrective round (home#216).
            ho_orch_set "$t" '.fail_by_engine = true' || return 1
-           # A session with no terminal cannot be continued: its refusal (issue #242) is only named.
+           # A session with no terminal has ended: its refusal (issue #242) is named, its step fails.
            ! ho_limits_session_hit "$(ho_orch_session "$base")" refusal >/dev/null \
              || ho_ledger_append provider-refusal ticket "$t" step "$s" session "$(ho_orch_session "$base")" code "" digest ""
            printf 'fail: step %s on runtime %s ended (exit %s) with no result line%s\n' "$s" "$(jq -r '.runtime // ""' "$srec")" "$sx" \
@@ -1439,7 +1415,7 @@ ho_orch_validate() {
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '(if .refusal.last then .refusal_seen = .refusal.last else . end) | del(.refusal) | .validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
+    0) ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
     73 | 74 | 75 | 76) echo "wait $t validator-launch $rc" ;;
     *) echo "error $t validator launch rc $rc" ;;
   esac

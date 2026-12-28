@@ -1,6 +1,6 @@
 # issue #242: a turn that the provider's content filter ended (the runtime's rollout holds the
-# event) is named in the ledger and in run status. The session is continued once with a neutral
-# text; a second refusal of the same step blocks the ticket with the reason.
+# event) is named in the ledger and in run status, and blocks the ticket with the reason. Only a
+# person starts the step again.
 RUN_STEPS='["plan","execute","verify"]'
 export CODEX_HOME="$PWD/codex-home" HO_FAKE_CODEX_LOG="$PWD/codex.log" HO_FAKE_CODEX_HOLD_MAX=600
 mkdir -p "$CODEX_HOME"
@@ -16,28 +16,28 @@ refuse() { # <timestamp>: the event of a real rollout
   jq -cn --arg t "$1" '{timestamp: $t, type: "event_msg", payload: {type: "task_complete", error: {message: "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.", codex_error_info: "cyber_policy"}}}' >> "$roll"
 }
 refusals() { jq -r 'select(.kind == "provider-refusal") | "\(.ticket) \(.step) \(.session) \(.code)"' "$run/ledger.jsonl"; }
-told() { grep -cF 'Continue with your step from where you stopped' "$roll" || true; }
+sent() { jq -r 'select(.kind == "deliver-request") | .id' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
 # The words alone, in the work of the session, are no refusal.
 jq -cn '{type: "response_item", payload: {type: "message", role: "assistant", content: [{type: "output_text", text: "codex_error_info: cyber_policy"}]}}' >> "$roll"
 out=$(tick)
 assert_eq "#242: text that names the code is no refusal" "" "$(refusals)"
 refuse 2026-12-27T04:08:00Z
-out=$(tick)
-assert_contains "#242: a refused turn is continued" "$out" "working $t execute after a provider refusal"
+n=$(sent); out=$(tick)
+assert_contains "#242: a refused turn blocks the ticket" "$out" "blocked $t the provider's content filter ended the turn of step execute (cyber_policy)"
 assert_eq "#242: the ledger names the ticket, step, session and code" "$t execute $w cyber_policy" "$(refusals)"
-assert_eq "#242: the session got the continue instruction once" 1 "$(told)"
+assert_eq "#242: nothing is sent to the session" "$n" "$(sent)"
 out=$(tick)
-assert_eq "#242: the same event is handled once" "1 1" "$(refusals | wc -l | tr -d ' ') $(told)"
+assert_eq "#242: the same event is handled once, and the ticket stays blocked" "1 blocked" "$(refusals | wc -l | tr -d ' ') $(rec "$t" .phase)"
 assert_contains "#242: run status shows it" "$("$h" run status "$run")" "provider refusal: ticket $t, execute, session $w, code cyber_policy"
-refuse 2026-12-27T04:09:00Z
-out=$(tick)
-assert_contains "#242: a second refusal of the step blocks the ticket" "$out" "blocked $t"
-assert_contains "#242: with the reason" "$(rec "$t" .why)" "the provider's content filter ended the turn of step execute (cyber_policy) again"
-assert_eq "#242: and nothing more is sent" 1 "$(told)"
+# A person starts the step again.
+# (On the first runtime again: the readiness check of the fake one gives no verdict here.)
+jq '.runtime.main = "claude-code"' "$user/config.json" > "$user/c" && mv "$user/c" "$user/config.json"
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1); out=$(tick)
+assert_contains "#242: a person's ready label runs the step again" "$out" "launched $t execute"
+assert_eq "#242: the old event is not read again" "1 step" "$(refusals | wc -l | tr -d ' ') $(rec "$t" .phase)"
 
-# review of PR #272: a session that goes on with the next step still holds the old event in its file.
-# It is no refusal of the next step. (Set as the engine leaves it: the event is seen, a step runs.)
-jq '.phase = "step" | .step = "verify" | .session = "'"${w%-r*}"'" | .refusal_seen = .refusal.last | del(.refusal, .why)' "$run/orch/$t.json" > "$base/r" && cp "$base/r" "$run/orch/$t.json"
-n=$(refusals | wc -l | tr -d ' ')
+# A session that goes on with the next step still holds the old event in its file. It is no refusal
+# of the next step. (Set as the engine leaves it: the event is seen, a step runs.)
+jq '.phase = "step" | .step = "verify" | .session = "'"${w%-r*}"'" | del(.why)' "$run/orch/$t.json" > "$base/r" && cp "$base/r" "$run/orch/$t.json"
 out=$(tick)
-assert_eq "#242: an event of an earlier step is not one of this step" "$n null" "$(refusals | wc -l | tr -d ' ') $(rec "$t" '.refusal')"
+assert_eq "#242: an event of an earlier step is not one of this step" 1 "$(refusals | wc -l | tr -d ' ')"

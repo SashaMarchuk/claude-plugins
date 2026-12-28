@@ -138,6 +138,29 @@ ho_jq_recs() {
   done
 }
 
+# Looks that repeat (issue #297). "run wait" looks every second and "watch loop" every cycle, and
+# each look read every file again: with two live runs that was several hundred processes a second,
+# although little changes between two looks. A look now asks first whether its files changed.
+#
+# ho_look_mark <name>: call it before the read. ho_look_same <name> <path>...: 0 when every path is
+# older than that mark, or does not exist. Both start no process. A path as old as the mark counts as
+# changed: bash 3.2 compares whole seconds, so a write in the second of the read is read once more.
+# A folder's time changes when a file is made, moved in or removed there. What changes no file (a
+# process that ends, a time that passes) is never asked this way.
+ho_look_mark() { { printf '.\n' > "$HO_RUN_DIR/.look.$$.$1"; } 2>/dev/null || true; }
+ho_look_same() {
+  local m="$HO_RUN_DIR/.look.$$.$1" p
+  shift
+  [ -f "$m" ] || return 1
+  for p in "$@"; do
+    [ ! -e "$p" ] || [ "$p" -ot "$m" ] || return 1
+  done
+}
+# ho_look_end: remove the marks of this process: at the end of the looks, and before the first one (a
+# mark left by an ended process with the same PID would hide a change). No EXIT trap: with one, a TERM
+# would wait for the running sleep.
+ho_look_end() { rm -f "${HO_RUN_DIR:-/nonexistent}/.look.$$."* 2>/dev/null || true; }
+
 # ho_sess_open: the record paths that are not proven closed, one per line: every record of this
 # run but the closed ones. A record that cannot be read is not listed.
 ho_sess_open() {

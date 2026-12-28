@@ -418,15 +418,17 @@ $list
 EOF_OPEN
 }
 
-# watch <run> cycle: one pass: the outage check when due, the back steps, a dead orchestrator.
 # ho_watch_permission_check: home#173. A launched session that waits on a permission prompt for
 # liveness.permission_alert_minutes (default 3) gets one owner-action line and one "blocked"
 # event per prompt (the eval of 06.12 lost 41 to 64 minutes three times, with no word to anyone).
+# With names, only these sessions (ho_watch_ask). The status read also marks a session whose process
+# is gone as dead, and records a usage limit it ended at.
 ho_watch_permission_check() {
   local f n st since wait lim s key
   lim=$(ho_cfg_int '.liveness.permission_alert_minutes' 3 2>/dev/null) || lim=3
-  local list
-  list=$(ho_sess_open)
+  local list=""
+  if [ $# -eq 0 ]; then list=$(ho_sess_open)
+  else for n in "$@"; do list="$list$HO_RUN_DIR/sessions/$n.json"$'\n'; done; fi
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     n=$(basename "$f" .json)
@@ -447,16 +449,126 @@ $list
 EOF_OPEN
 }
 
+# ---- the facts of one look (issue #297) ---------------------------------------------------------
+# A cycle asked every session, setting and time limit through commands of their own, each time: a run
+# with many sessions started hundreds of processes per cycle to learn that nothing had changed. The
+# loop now keeps these facts and reads each group again only when its files changed (ho_look_same).
+# Whether a process lives is no fact of a file: one "ps" asks that for all sessions, at every look.
+HO_W_T0="" HO_W_OUTAGE="" HO_W_NEXT=0 HO_W_PHASE=none HO_W_LIMIT=0 HO_W_SAMPLE=0 HO_W_CONT=""
+HO_W_LIMIT_EVERY=60 HO_W_SAMPLE_EVERY=300 HO_W_ORCH="" HO_W_OPEN="" HO_W_PROMPTS=" " HO_W_ALIVE=" " HO_W_USER="" HO_W_ASK=()
+
+ho_watch_facts() {
+  local v log d="$HO_RUN_DIR/sessions" p="$HO_PROJECT_DIR/.harness"
+  # The outage, from the ledger.
+  if ! ho_look_same outage "$HO_RUN_DIR/ledger.jsonl"; then
+    ho_look_mark outage
+    if ho_watch_outage_open; then HO_W_OUTAGE=1; else HO_W_OUTAGE=""; fi
+  fi
+  # What the loop itself keeps in state.json.
+  if ! ho_look_same state "$HO_RUN_DIR/watch" "$HO_RUN_DIR/watch/state.json"; then
+    ho_look_mark state
+    v=$(ho_watch_state | jq -r 'def n: if type == "number" then floor else 0 end;
+      "\(.next_check | n)|\(.back.phase? // "none")|\(.last_limit_look | n)|\(.last_sample | n)|\(.continue_pending // "")"' 2>/dev/null) || v="0|none|0|0|"
+    IFS='|' read -r HO_W_NEXT HO_W_PHASE HO_W_LIMIT HO_W_SAMPLE HO_W_CONT <<<"$v"
+  fi
+  # The two intervals, from the settings of the project and the user.
+  [ -n "$HO_W_USER" ] || HO_W_USER=$(ho_user_config)
+  if ! ho_look_same config "$p" "$p"/*.json "${HO_W_USER%/*}" "$HO_W_USER"; then
+    ho_look_mark config
+    HO_W_LIMIT_EVERY=$(ho_cfg_int '.watch.limit_look_seconds' 60) || HO_W_LIMIT_EVERY=60
+    HO_W_SAMPLE_EVERY=$(ho_cfg_int '.watch.sample_seconds' 300) || HO_W_SAMPLE_EVERY=300
+  fi
+  # The newest orchestrator, and every session that is not closed.
+  if ! ho_look_same sessions "$d" "$d"/*.json; then
+    ho_look_mark sessions
+    HO_W_ORCH=$(ho_watch_orch) || HO_W_ORCH=""
+    HO_W_OPEN=$(ho_sess_q 'select(type == "object" and .run == $run and (.status // "") != "closed")
+      | [(input_filename | sub(".*/"; "") | sub("\\.json$"; "")), .status, .pid, .session_id, .pid_ns] | map(. // "" | tostring | gsub("[|\\n]"; " ")) | join("|")' --arg run "$HO_RUN_ID")
+    # Another set of open sessions: their prompts are read again.
+    rm -f "$HO_RUN_DIR/.look.$$.prompts"
+  fi
+  # The sessions that wait on a permission prompt, from the hook log.
+  log=$(ho_live_hook_log)
+  if ! ho_look_same prompts "$log"; then
+    ho_look_mark prompts
+    HO_W_PROMPTS=" $(ho_watch_prompts "$log" | tr '\n' ' ') "
+  fi
+}
+
+# ho_watch_prompts <hook log>: the IDs of the open sessions whose newest events are a permission prompt
+# with nothing after it (the rule of ho_live_hooks). Most runs have no such line, which one grep tells.
+ho_watch_prompts() {
+  local sid ids rest
+  local -a pats=()
+  [ -f "$1" ] || return 0
+  ids=$'\n'$(grep -F '"permission_prompt"' "$1" 2>/dev/null | jq -rR '(try fromjson catch null) | select(type == "object") | .session_id | strings' 2>/dev/null)$'\n'
+  [ "$ids" != $'\n\n' ] || return 0
+  while IFS='|' read -r rest rest rest sid rest; do
+    [ -n "$sid" ] || continue
+    case $ids in *$'\n'"$sid"$'\n'*) pats+=(-e "\"$sid\"") ;; esac
+  done <<<"$HO_W_OPEN"
+  [ "${#pats[@]}" -gt 0 ] || return 0
+  grep -F "${pats[@]}" "$1" 2>/dev/null | jq -rnR 'reduce (inputs | (try fromjson catch null)
+      | select(type == "object" and (.session_id | type) == "string" and (.t | type) == "number" and (.event | type) == "string" and .t <= now + 60)) as $e ({};
+      if $e.event == "Notification" then (if $e.notice == "permission_prompt" then .[$e.session_id] = true else . end)
+      elif $e.event != "SessionStart" then .[$e.session_id] = false else . end)
+    | to_entries[] | select(.value) | .key' 2>/dev/null || true
+}
+
+# ho_watch_ask: sets HO_W_ASK, the names of the open sessions whose status must be read: the process of
+# a running session is not seen alive, or it waits on a permission prompt. Sets HO_W_ALIVE too. Alive is what ho_live_sid_state calls so: that PID's command line holds the session ID.
+ho_watch_ask() {
+  local name status pid sid ns list="" cmds="" own=""
+  HO_W_ALIVE=" " HO_W_ASK=()
+  while IFS='|' read -r name status pid sid ns; do
+    case $pid in '' | *[!0-9]*) ;; *) list="$list${list:+,}$pid" ;; esac
+    [ -z "$ns" ] || own=1
+  done <<<"$HO_W_OPEN"
+  [ -z "$list" ] || cmds=$'\n'$(ps -ww -o pid= -o command= -p "$list" 2>/dev/null | sed 's/^ *//')$'\n' || true
+  # A record of another PID namespace (a container) is not judged from here.
+  [ -z "$own" ] || own=$(ho_live_ns)
+  while IFS='|' read -r name status pid sid ns; do
+    [ -n "$name" ] || continue
+    if [ -n "$pid" ] && [ -n "$sid" ] && [ "$ns" = "${ns:+$own}" ]; then
+      case $cmds in *$'\n'"$pid "*)
+        pid=${cmds#*$'\n'"$pid "}
+        case ${pid%%$'\n'*} in *"$sid"*) HO_W_ALIVE="$HO_W_ALIVE$name " ;; esac ;;
+      esac
+    fi
+    case $HO_W_PROMPTS in *" ${sid:-none} "*) HO_W_ASK+=("$name"); continue ;; esac
+    case $HO_W_ALIVE in *" $name "*) continue ;; esac
+    # Only a running record is marked dead by the read; the others are known to have ended, or to start.
+    case $status in dead | launch-failed | boot-failed | launching) ;; *) HO_W_ASK+=("$name") ;; esac
+  done <<<"$HO_W_OPEN"
+}
+
+# watch <run> cycle: one pass: the outage check when due, the back steps, a dead orchestrator. Each
+# part runs when the facts say that it has something to do, and then looks for itself as before.
 ho_watch_cycle() {
-  ho_watch_outage_check "${1-}" >/dev/null
-  ho_watch_outage_open && return 0
-  ho_watch_back_check
-  ho_watch_limit_looks
-  ho_watch_permission_check
+  local rec live now n
+  # The clock without a process: SECONDS follows the system clock.
+  [ -n "$HO_W_T0" ] || HO_W_T0=$(( $(date +%s) - SECONDS ))
+  now=$((HO_W_T0 + SECONDS))
+  ho_watch_facts
+  if [ "${1-}" = --now ] || [ "$now" -ge "$HO_W_NEXT" ]; then
+    ho_watch_outage_check "${1-}" >/dev/null
+    ho_watch_facts
+  fi
+  [ -z "$HO_W_OUTAGE" ] || return 0
+  [ "$HO_W_PHASE" != waiting ] || ho_watch_back_check
+  [ $((now - HO_W_LIMIT)) -lt "$HO_W_LIMIT_EVERY" ] || ho_watch_limit_looks
+  ho_watch_facts
+  ho_watch_ask
+  [ "${#HO_W_ASK[@]}" -eq 0 ] || ho_watch_permission_check "${HO_W_ASK[@]}"
   ho_deliver_queue_drain 2>/dev/null || true
-  local rec live
-  rec=$(ho_watch_orch) || return 0
-  live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
+  ho_watch_facts
+  rec=$HO_W_ORCH
+  [ -n "$rec" ] || return 0
+  n=${rec##*/}; n=${n%.json}
+  case $HO_W_ALIVE in
+    *" $n "*) live=working ;;
+    *) live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown ;;
+  esac
   # A record closed by a deferred restart still needs one.
   if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$(jq -r .name "$rec")" 'select(.kind == "orchestrator-restart-deferred" and .from == $n)' >/dev/null 2>&1; then live=dead; fi
   if [ "$live" = dead ]; then
@@ -464,13 +576,12 @@ ho_watch_cycle() {
     elif ho_watch_turn_ended "$rec"; then ho_watch_restart --turn-end || true
     else ho_watch_restart || true; fi
   fi
-  ho_watch_continue_pending || true
+  ho_watch_facts
+  [ -z "$HO_W_CONT" ] || ho_watch_continue_pending || true
   # H-108: a usage reading every watch.sample_seconds (300) while the run is active.
-  local s now every
-  s=$(ho_watch_state); now=$(date +%s); every=$(ho_cfg_int '.watch.sample_seconds' 300)
-  if [ $((now - $(jq -r '.last_sample // 0' <<<"$s"))) -ge "$every" ]; then
+  if [ $((now - HO_W_SAMPLE)) -ge "$HO_W_SAMPLE_EVERY" ]; then
     ho_res_sample >/dev/null 2>&1 || true
-    ho_watch_save "$(jq -c --argjson now "$now" '.last_sample = $now' <<<"$s")"
+    ho_watch_save "$(ho_watch_state | jq -c --argjson now "$now" '.last_sample = $now')"
   fi
 }
 
@@ -585,12 +696,19 @@ ho_watch_loop() {
   # time are recorded, so a stop can end it by its exact PID.
   holder=$(ho_awake_hold "$$" run run) || holder=""
   [ -z "$holder" ] || printf '%s %s\n' "$holder" "$(ho_proc_start "$holder")" | ho_atomic_write "$(ho_watch_dir)/awake.pid"
-  while ! ho_run_ended && ! ho_watch_hard_stopped; do
+  rm -f "$HO_RUN_DIR"/.look.* 2>/dev/null || true
+  while :; do
+    # The end of the run and a hard stop are lines of the ledger.
+    if ! ho_look_same ended "$HO_RUN_DIR/ledger.jsonl"; then
+      ho_look_mark ended
+      ! ho_run_ended && ! ho_watch_hard_stopped || break
+    fi
     ho_watch_cycle || true
     n=$((n + 1))
     [ "$cycles" -eq 0 ] || [ "$n" -lt "$cycles" ] || break
     sleep "$every"
   done
+  ho_look_end
   ! ho_run_ended || ho_watch_end_sweep
   rm -f "$(ho_watch_dir)/watch.pid"
   ho_watch_end "the watch script ended"
@@ -622,7 +740,7 @@ ho_watch_main() {
     # The loop is the engine's own: its ledger lines, and those of the commands it runs, read
     # "engine" (home#216 item 7), also when it inherited the identity of the session that started it.
     loop) export HO_ACTOR=engine; ho_watch_loop "$@" || rc=$? ;;
-    cycle) ho_watch_cycle "$@" || rc=$? ;;
+    cycle) ho_look_end; ho_watch_cycle "$@" || rc=$?; ho_look_end ;;
     outage-check) ho_watch_outage_check "$@" || rc=$? ;;
     back-check) ho_watch_back_check || rc=$? ;;
     restart) ho_watch_restart "$@" || rc=$? ;;

@@ -26,3 +26,7 @@ decide>` when one waits for a person.
 A `fail:` line names the acceptance check it breaks, stated as the rule the code must follow,
 before the example that shows it: the corrective round that follows fixes the rule, not only
 that example.
+A failure ends with one line of its own for each kind of case: `Class: <name>; likely` or
+`Class: <name>; unlikely`. The name is a few lower-case words with hyphens; `unlikely` is an input
+that hardly comes up unless someone builds it for this test. A rule about leaks or loss is broken
+only when something is really leaked or lost: fixed text that is public anyway reveals nothing.

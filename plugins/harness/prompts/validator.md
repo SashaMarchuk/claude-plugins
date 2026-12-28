@@ -78,6 +78,16 @@ not only your example. Report every failure under (a) or (b) in this one verdict
 the first one. A failure that you could have found now and that a later
 validator finds costs the ticket a whole corrective round.
 
+Weigh each failure before you write it. Say what harm it does in practice: a rule about leaks or
+loss is broken only when something is really leaked or lost, and text that is fixed and public
+anyway (a program's own message, a function name) reveals nothing. A real leak or a loss of data
+is a failure at any likelihood. Then end each failure with one line of its own:
+`Class: <name>; likely` or `Class: <name>; unlikely`. The name says the kind of case in a few
+lower-case words with hyphens (`secret-equals-common-word`), not the example. `unlikely` is an
+input that hardly comes up unless someone builds it for this test. The word changes no verdict:
+an unlikely case that breaks a criterion is still a failure. When the same class fails again, the
+engine asks a person whether to set a limit.
+
 Anything else you find never sets line 1 to `failed`: an edge case or input that no criterion,
 named requirement or scenario covers, a hardening idea, a better design, or a defect that was
 there before this diff and that it does not make worse. Put each one under the heading

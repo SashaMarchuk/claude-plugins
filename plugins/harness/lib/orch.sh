@@ -1795,7 +1795,7 @@ ho_orch_carry() {
 
 # ho_orch_base_merge <ticket> <lane>: 0 when a waiting pull request took its moved base (issue #319):
 # the lane has a new commit that keeps its verdict on proof (ho_loop_base_tree), and the ticket goes
-# to its push again. In the Codex run a pull request held an older form of commits that another one
+# to its push again. In a real run a pull request held an older form of commits that another one
 # had brought to main; GitHub reported a conflict and started no checks, git merged the two cleanly,
 # and the ticket went through a whole round with no changed file, more than an hour. Only when GitHub
 # says that it cannot merge the head as it is (a conflict, or a base that must be merged first):

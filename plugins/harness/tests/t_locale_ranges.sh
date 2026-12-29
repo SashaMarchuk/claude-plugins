@@ -21,15 +21,19 @@ case "$(uname) $BASH_VERSION $real" in
   "Darwin 3.2."*" en_US.UTF-8")
     assert_eq "#325: without the engine's setting the fault is real here (setup)" yes "$([ "$old" != "$want" ] && echo yes || echo no)" ;;
 esac
-for how in "LANG=$real" "LC_ALL=$real" "LANG=C LC_ALL=$real" "LANG=$real LC_COLLATE=$real" "LANG=$real LC_ALL=$real LC_COLLATE=$real LC_CTYPE=C"; do
+for how in "LANG=$real" "LC_ALL=$real" "LANG=C LC_ALL=$real" "LANG=$real LC_COLLATE=$real" "LANG=C LC_COLLATE=$real" "LANG=$real LC_ALL=$real LC_COLLATE=$real LC_CTYPE=C"; do
   assert_eq "#325: ranges are ASCII in the engine with $how" "$want" "$(env $how bash -c "$probe" _ "$HO_PLUGIN_ROOT/lib/common.sh" 2>&1)"
 done
 # A length still counts characters, and a program the engine starts keeps the user's locale.
 n=2; [ "$real" != C ] || n=3
 assert_eq "#325: a length still counts as the user's locale does" "$n" "$(bash -c '. "$1"; x=Vé; echo "${#x}"' _ "$HO_PLUGIN_ROOT/lib/common.sh")"
-sees() { env "$@" bash -c '. "$1"; exec locale' _ "$HO_PLUGIN_ROOT/lib/common.sh" | sed -n 's/^LC_COLLATE=//p; s/^LC_CTYPE=//p' | tr -d '"' | sort -u; }
-assert_eq "#325: a program that the engine starts keeps the user's LANG" "$real" "$(sees LANG="$real")"
-assert_eq "#325: and the user's LC_ALL" "$real" "$(sees LANG=C LC_ALL="$real")"
+# The value of each category, as a program reads it: before the engine's setting, and after it (twice).
+cats() { env -u LANG "$@" bash -c '[ -z "$1" ] || { . "$1"; . "$1"; }; exec locale' _ "$lib" | grep '^LC_[^A]' | tr -d '"'; }
+for how in "LANG=$real" "LANG=C LC_ALL=$real" "LANG=$real LC_COLLATE=C" "LANG=C LC_COLLATE=$real" "LC_COLLATE=$real" \
+  "LANG=$real LC_COLLATE=C LC_CTYPE=C" "LANG=$real LC_ALL=C LC_COLLATE=$real" "LC_CTYPE=$real" "LANG=$real LC_COLLATE=C LC_TIME=C"; do
+  lib="" before=$(cats $how); lib="$HO_PLUGIN_ROOT/lib/common.sh"
+  assert_eq "#325: a program that the engine starts keeps the user's locale with $how" "$before" "$(cats $how)"
+done
 
 # The rules of the engine that such a range guards, asked through the engine itself.
 base=$(cd -P "$PWD" && pwd); mkdir -p "$base/proj" "$base/user"

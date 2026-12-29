@@ -1806,6 +1806,8 @@ ho_orch_base_merge() {
   [ "$rc" -eq 0 ] || return 1
   ho_orch_carry "$t" "$lane" || return 1
   ho_orch_set "$t" '.phase = "ship"' || return 1
+  # The push asks the person again, for the new head.
+  [ "$(ho_orch_get "$t" human_merge)" != true ] || ho_ledger_append owner-action-resolved title "merge PR #$pr of ticket $t" reason "the pull request took its moved base"
   echo "base-merged $t $lane"
 }
 

@@ -1258,9 +1258,19 @@ ho_session_headless_ok() {
   return 78
 }
 
+# ho_session_saw_end <name> <session-id>: 0 when the run ended after this session was launched. When a
+# person opens the run again, such an orchestrator still has "the run ended" in its context: resumed
+# by its ID it said so and ended its turn, seven times in a row (issue #309). It is replaced by a new
+# one from the handoff prompt.
+ho_session_saw_end() {
+  ho_ledger_events | jq -se --arg n "$1" --arg sid "$2" '
+    (map(.kind == "session-launch" and (.name == $n or ($sid != "" and .session_id == $sid))) | index(true)) as $at
+    | $at != null and any(.[$at:][]; .kind == "run-end")' >/dev/null 2>&1
+}
+
 # ho_session_continue_prompt: the prompt file of a headless turn that resumes a session with no
 # instruction of its own (the orchestrator after its turn ended, a recovery resume).
-HO_SESSION_CONTINUE_TEXT="Continue from where you stopped. Your first prompt in this session still holds your task and its rules; follow it until the task is done (the orchestrator: until the run ends)."
+HO_SESSION_CONTINUE_TEXT="Continue from where you stopped. Your first prompt in this session still holds your task and its rules; follow it until the task is done (the orchestrator: the run is open, so go on with run tick and run wait until a tick says that it ended)."
 ho_session_continue_prompt() {
   local f="$HO_RUN_DIR/continue.md"
   [ -s "$f" ] || printf '%s\n' "$HO_SESSION_CONTINUE_TEXT" | ho_atomic_write "$f" || return 1

@@ -113,3 +113,12 @@ for s in "basic execute" "gsd execute" "gsd quick" "basic verify" "gsd verify"; 
     *) assert_contains "#294: the $s step asks a person about criteria in conflict" "$vo" "A criterion that contradicts an existing requirement, or another criterion, is a question for a person" ;;
   esac
 done
+
+# ---- issue #308: a new provider call or server work is tried with replay, limits and parallel calls ----
+for fl in basic gsd; do
+  assert_contains "#308: the $fl verify step tries a new provider call or server work" "$(step_text "$fl" verify)" \
+    "with a stored record or replay (the call must use it and not go out again), at its size limit, after a time-out, and with several calls at once"
+done
+vo=$("$h" flow render basic validator "${va[@]}" --file PERSON_COMMENTS "$base/p41.txt" 2>&1 | tr -s '\n ' ' ')
+assert_contains "#308: the validator tries it too" "$vo" "with a stored record or replay, at its size limit, after a time-out and with several calls at once"
+assert_contains "#308: and never with a paid call" "$vo" "never with a paid or an outside call"

@@ -10,13 +10,13 @@
 # user exports moves to LANG too, and the other categories then name the value they had.
 # The hook and the functions that a launcher copies run without this file: they list their characters.
 ho_locale_ranges() {
-  local v
+  local v all="LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME LC_ADDRESS LC_IDENTIFICATION LC_MEASUREMENT LC_NAME LC_PAPER LC_TELEPHONE"
   if [ -n "${LC_ALL:-}" ]; then
     export LANG=$LC_ALL
-    unset LC_ALL LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME
+    unset LC_ALL $all
   elif [ -n "${LC_COLLATE:-}" ]; then
     case $(declare -p LC_COLLATE) in "declare -x"*)
-      for v in LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME; do
+      for v in $all; do
         [ -n "${!v:-}" ] || export "$v=${LANG:-C}"
       done
       export LANG=$LC_COLLATE ;;

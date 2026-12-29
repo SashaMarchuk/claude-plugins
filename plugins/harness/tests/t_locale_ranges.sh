@@ -27,10 +27,12 @@ done
 # A length still counts characters, and a program the engine starts keeps the user's locale.
 n=2; [ "$real" != C ] || n=3
 assert_eq "#325: a length still counts as the user's locale does" "$n" "$(bash -c '. "$1"; x=Vé; echo "${#x}"' _ "$HO_PLUGIN_ROOT/lib/common.sh")"
-# The value of each category, as a program reads it: before the engine's setting, and after it (twice).
-cats() { env -u LANG "$@" bash -c '[ -z "$1" ] || { . "$1"; . "$1"; }; exec locale' _ "$lib" | grep '^LC_[^A]' | tr -d '"'; }
+# The value of each category that a program gets (LC_ALL, else its own, else LANG), the GNU ones too:
+# before the engine's setting, and after it (twice).
+cats() { env -u LANG "$@" bash -c '[ -z "$1" ] || { . "$1"; . "$1"; }; exec bash -c "$2"' _ "$lib" 'for c in COLLATE CTYPE MESSAGES MONETARY NUMERIC TIME ADDRESS IDENTIFICATION MEASUREMENT NAME PAPER TELEPHONE; do
+  v=LC_$c; v=${LC_ALL:-${!v:-${LANG:-C}}}; printf "%s=%s " "$c" "$v"; done'; }
 for how in "LANG=$real" "LANG=C LC_ALL=$real" "LANG=$real LC_COLLATE=C" "LANG=C LC_COLLATE=$real" "LC_COLLATE=$real" \
-  "LANG=$real LC_COLLATE=C LC_CTYPE=C" "LANG=$real LC_ALL=C LC_COLLATE=$real" "LC_CTYPE=$real" "LANG=$real LC_COLLATE=C LC_TIME=C"; do
+  "LANG=$real LC_COLLATE=C LC_CTYPE=C" "LANG=$real LC_ALL=C LC_COLLATE=$real" "LC_CTYPE=$real" "LANG=$real LC_COLLATE=C LC_TIME=C LC_PAPER=C" "LC_ALL=$real LC_PAPER=C"; do
   lib="" before=$(cats $how); lib="$HO_PLUGIN_ROOT/lib/common.sh"
   assert_eq "#325: a program that the engine starts keeps the user's locale with $how" "$before" "$(cats $how)"
 done

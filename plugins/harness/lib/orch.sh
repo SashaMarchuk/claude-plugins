@@ -1231,6 +1231,8 @@ EOF
   if ho_orch_away "$t" "$s"; then HO_ORCH_KEEP_HOLD=1; return 0; fi
   # A kept session that does not take this step ends before a new one starts (it holds a slot).
   ho_orch_drop_keep "$t" || { echo "wait $t session-close"; return 0; }
+  if ho_orch_launch_left "$t"; then return 0; fi
+  HO_ORCH_LAUNCHES=$((HO_ORCH_LAUNCHES + 1))
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
@@ -1555,6 +1557,8 @@ ho_orch_validate() {
     return 0
   fi
   if ho_orch_away "$t" validator; then return 0; fi
+  if ho_orch_launch_left "$t"; then return 0; fi
+  HO_ORCH_LAUNCHES=$((HO_ORCH_LAUNCHES + 1))
   local runs
   runs=$(ho_orch_get "$t" validator_runs); runs=$(( ${runs:-0} + 1 ))
   name="v$t"
@@ -2951,7 +2955,12 @@ ho_orch_moves() {
 # first launch (issue #293). A step that goes on in its ticket's open session comes before the
 # steps that need a new one: it costs a message, not a launch. With HO_ORCH_ONE_LAUNCH=1 only one new
 # session starts here; the tickets that need another one are left in HO_ORCH_LEFT for the next pass.
-HO_ORCH_ONE_LAUNCH=0 HO_ORCH_LEFT=""
+# The launch itself asks too: a kept session that cannot take its step is replaced by a new one.
+HO_ORCH_ONE_LAUNCH=0 HO_ORCH_LAUNCHES=0 HO_ORCH_LEFT=""
+ho_orch_launch_left() { # <ticket>: 0 when its launch is left for the next pass
+  [ "$HO_ORCH_ONE_LAUNCH" = 1 ] && [ "$HO_ORCH_LAUNCHES" -gt 0 ] || return 1
+  HO_ORCH_LEFT="$HO_ORCH_LEFT$1 "
+}
 ho_orch_pass() {
   local t kept="" fresh=""
   HO_ORCH_HOLD_LAUNCH=1 HO_ORCH_LATER="$HO_ORCH_LEFT" HO_ORCH_LEFT=""
@@ -2960,10 +2969,8 @@ ho_orch_pass() {
   for t in $HO_ORCH_LATER; do
     if [ -n "$(ho_orch_get "$t" keep)" ]; then kept="$kept$t "; else fresh="$fresh$t "; fi
   done
-  if [ "$HO_ORCH_ONE_LAUNCH" = 1 ] && [ -n "$fresh" ]; then
-    HO_ORCH_LEFT=${fresh#* }; fresh=${fresh%% *}
-  fi
-  for t in $kept $fresh; do ho_orch_moves "$t"; done
+  for t in $kept; do ho_orch_moves "$t"; done
+  for t in $fresh; do ho_orch_launch_left "$t" || ho_orch_moves "$t"; done
 }
 
 # ho_orch_judged_waits: 0 when a ticket has a verdict or an ended merge that this tick takes after the

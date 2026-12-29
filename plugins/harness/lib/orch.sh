@@ -731,7 +731,7 @@ ho_orch_corrective() {
   fi
   # The tree the round starts from: the next automatic round needs a different one (home#216).
   tree=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse -q --verify "$sha^{tree}" 2>/dev/null) || tree=""
-  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha)
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha, .threads_wait)
     | .round_tree = $tree | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
     | .validator_base = (.validator_runs // 0)
     | .findings = $f | .findings_from = $ff | .findings_sha = $sha | .corrective = ((.corrective // 0) + 1)
@@ -2362,8 +2362,8 @@ ho_orch_review_held() {
 # fence of ticket text, never to the ledger, the tracker or run status. A failed or cut read is
 # "unknown": no round starts, and run status says so.
 HO_ORCH_THREADS_QUERY='query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
-  pullRequest(number: $n) { state headRefOid reviewThreads(last: 100) { totalCount nodes { id isResolved path line diffSide
-    comments(first: 1) { nodes { url body author { __typename login } } } } } } } }'
+  pullRequest(number: $n) { state headRefOid reviewThreads(last: 100) { totalCount nodes { id isResolved path line startLine originalLine originalStartLine diffSide
+    comments(first: 1) { nodes { url body originalCommit { oid } author { __typename login } } } } } } } }'
 
 # ho_orch_threads <pr>: {state, head, threads: [open threads of bots]}, or 1 when they are unknown.
 ho_orch_threads() {
@@ -2375,64 +2375,91 @@ ho_orch_threads() {
     | if ($r.nodes | type) != "array" or ($r.totalCount // 0) > ($r.nodes | length) then error("unread threads") else . end
     | {state, head: .headRefOid, threads: [$r.nodes[] | select(.isResolved | not) | . as $t | .comments.nodes[0] | select(.author.__typename? == "Bot")
         | {id: ($t.id // error("no id")), at: "\($t.path // "" | plain):\($t.line // "-")", bot: (.author.login | plain),
-           path: ($t.path // ""), line: (if ($t.diffSide // "RIGHT") == "RIGHT" then $t.line else null end),
+           # The lines and their commit; an outdated thread has them only for the commit it was made on.
+           path: ($t.path // ""), lines: (if ($t.diffSide // "RIGHT") != "RIGHT" then ""
+             elif $t.line then "\($t.startLine // $t.line),\($t.line)"
+             elif $t.originalLine then "\($t.originalStartLine // $t.originalLine),\($t.originalLine) \(.originalCommit.oid // "-")" else "" end),
            url: (.url // "" | if test("\\Ahttps://[!-~]+\\z") then . else "" end), body: ((.body // "")[0:4000])}]}' 2>/dev/null
 }
 
-# ho_orch_line_owner <ticket> <path> <line>: "<other ticket> <PR> <wait|fixed>" when this line of the
-# ticket's commit is another ticket's to fix (issue #311). A later lane holds the commits of the
-# tickets merged into the integration branch before it, so a bot finds the same fault on both pull
-# requests, and two tickets corrected it with different words. The first confirmed merge that holds
-# the commit git blames for the line names its ticket. "wait": that ticket's PR is open. "fixed": it
-# is merged and the base no longer has this line. 1 in every other case, also when anything cannot be
-# told for sure: the finding is then this ticket's, as before.
+# ho_orch_waits_for <ticket> <other>: 0 when that ticket waits for the correction of the other one, by
+# itself or through more tickets (.threads_wait), or when that cannot be told.
+ho_orch_waits_for() {
+  local x=$1 n=0
+  while [ "$(ho_orch_get "$x" phase)" = wait-merge ]; do
+    x=$(ho_orch_get "$x" threads_wait)
+    [ -n "$x" ] || return 1
+    [ "$x" != "$2" ] || return 0
+    n=$((n + 1)); [ "$n" -lt 50 ] || return 0
+  done
+  return 1
+}
+
+# ho_orch_line_owner <ticket> <path> <first,last> [commit]: "<other ticket> <PR> <wait|fixed>" when these
+# lines of the ticket's commit (or of an earlier one, for an outdated thread) are another ticket's to
+# fix (issue #311). A later lane holds the commits of the tickets merged into the integration branch
+# before it, so a bot finds the same fault on both pull requests, and two tickets corrected it with
+# different words. The first confirmed merge that holds the commit git blames for a line names its
+# ticket; all lines must have the same one. "wait": that ticket's PR is open. "fixed": it is merged
+# and the base has none of these lines any more. 1: the finding is this ticket's, as before, also when
+# git cannot name another one. 2: another ticket is named, but its PR or the base cannot be read now;
+# a later tick looks again.
 ho_orch_line_owner() {
-  local t=$1 path=$2 line=$3 wt sha c lane s o="" pr state tip text n
-  case $line in '' | *[!0-9]*) return 1 ;; esac
+  local t=$1 path=$2 lines=$3 wt rev c cs lane s o="" x l pr state tip text n
+  case $lines in *[!0-9,]* | "" | ,* | *,) return 1 ;; esac
   [ -n "$path" ] || return 1
-  wt=$(ho_orch_get "$t" worktree); sha=$(ho_orch_get "$t" sha)
-  text=$(git -C "$wt" blame --no-textconv --porcelain -L "$line,$line" "$sha" -- "$path" 2>/dev/null) || return 1
-  c=${text%% *}; text=$(printf '%s\n' "$text" | sed -n 's/^\t//p')
-  git -C "$wt" rev-parse -q --verify "$c^{commit}" >/dev/null 2>&1 || return 1
-  while read -r lane s; do
-    git -C "$wt" merge-base --is-ancestor "$c" "$s" 2>/dev/null || continue
-    o=$(jq -r --arg l "$lane" 'select(.lane == $l) | .ticket // empty' "$(ho_orch_dir)"/*.json 2>/dev/null | head -n 1)
-    break
-  done < <(ho_ledger_events | jq -r 'select(.kind == "merge-confirmed") | "\(.lane) \(.sha)"')
-  [ -n "$o" ] && [ "$o" != "$t" ] || return 1
+  wt=$(ho_orch_get "$t" worktree); rev=${4:-$(ho_orch_get "$t" sha)}
+  text=$(git -C "$wt" blame --no-textconv --porcelain -L "$lines" "$rev" -- "$path" 2>/dev/null) || return 1
+  cs=$(printf '%s\n' "$text" | LC_ALL=C awk '/^[0-9a-f]+ [0-9]+ [0-9]+( [0-9]+)?$/ && length($1) >= 40 && !seen[$1]++ { print $1 }')
+  text=$(printf '%s\n' "$text" | LC_ALL=C sed -n $'s/^\t//p' | { LC_ALL=C grep '[^[:space:]]' || true; })
+  [ -n "$cs" ] && [ -n "$text" ] || return 1
+  for c in $cs; do
+    x=""
+    while read -r l s; do
+      git -C "$wt" merge-base --is-ancestor "$c" "$s" 2>/dev/null || continue
+      x=$(jq -r --arg l "$l" 'select(.lane == $l) | .ticket // empty' "$(ho_orch_dir)"/*.json 2>/dev/null | head -n 1)
+      break
+    done < <(ho_ledger_events | jq -r 'select(.kind == "merge-confirmed") | "\(.lane) \(.sha)"')
+    [ -n "$x" ] && [ "$x" != "$t" ] && [ "$x" = "${o:-$x}" ] || return 1
+    # A line that ticket's lane already started from is older than the ticket.
+    s=$(ho_orch_get "$x" base_sha)
+    [ -z "$s" ] || ! git -C "$wt" merge-base --is-ancestor "$c" "$s" 2>/dev/null || return 1
+    o=$x lane=$l
+  done
   pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || return 1
   [ -n "$pr" ] || return 1
-  state=$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || return 1
-  tip=$(ho_orch_base_tip "$t" "$(ho_orch_get "$t" lane)" 2>/dev/null) || return 1
-  case $state in
-    OPEN)
-      # A ticket that is over corrects nothing more, and a line the base has is nobody's here.
-      [ "$(ho_orch_get "$o" phase)" != done ] || return 1
-      # Once that ticket's commit holds this one, it may wait for this ticket: two never wait for each other.
-      ! git -C "$wt" merge-base --is-ancestor "$c" "$tip" 2>/dev/null || return 1
-      ! git -C "$wt" merge-base --is-ancestor "$sha" "$(ho_orch_get "$o" sha)" 2>/dev/null || return 1
-      echo "$o $pr wait" ;;
-    MERGED)
-      # grep -c reads the whole file: with -q git ends on a closed pipe, and that reads as "no line".
-      n=$(git -C "$wt" ls-tree "$tip" -- "$path" 2>/dev/null) || return 1
-      if [ -n "$n" ]; then
-        n=$(git -C "$wt" cat-file blob "$tip:$path" 2>/dev/null | { LC_ALL=C grep -Fxc -e "$text" || [ $? -eq 1 ]; }) || return 1
-        [ "$n" = 0 ] || return 1
-      fi
-      echo "$o $pr fixed" ;;
-    *) return 1 ;;
-  esac
+  # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
+  state=$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || return 2
+  [ -n "$state" ] || return 2
+  case $state in OPEN | MERGED) ;; *) return 1 ;; esac
+  tip=$(ho_orch_base_tip "$t" "$(ho_orch_get "$t" lane)" 2>/dev/null) || return 2
+  if [ "$state" = OPEN ]; then
+    # A ticket that is over, or that itself waits for a person, corrects nothing now.
+    case $(ho_orch_get "$o" phase) in done | blocked) return 1 ;; esac
+    # What the base has already is nobody's here.
+    for c in $cs; do ! git -C "$wt" merge-base --is-ancestor "$c" "$tip" 2>/dev/null || return 1; done
+    # Each may hold a line of the other: tickets never wait in a circle.
+    ! ho_orch_waits_for "$o" "$t" || return 1
+    echo "$o $pr wait"; return 0
+  fi
+  # grep -c reads the whole file: with -q git ends on a closed pipe, and that reads as "no line".
+  n=$(git -C "$wt" ls-tree "$tip" -- "$path" 2>/dev/null) || return 2
+  if [ -n "$n" ]; then
+    n=$(git -C "$wt" cat-file blob "$tip:$path" 2>/dev/null | { LC_ALL=C grep -Fxc -e "$text" || [ $? -eq 1 ]; }) || return 2
+    [ "$n" = 0 ] || return 1
+  fi
+  echo "$o $pr fixed"
 }
 
 # ho_orch_review_round <ticket> <lane>: 0 when a round started, or when the ticket waits for the
 # correction of another one (one output line).
 ho_orch_review_round() {
-  local t=$1 lane=$2 mode pr raw new n max why="" sst=0 th own waits="" fixed="" mine='[]'
+  local t=$1 lane=$2 mode pr raw new n max why="" sst=0 th own at lrc waits="" wo="" fixed="" later="" mine='[]'
   mode=$(ho_cfg '.external_review' react 2>/dev/null) || mode=unknown
   pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || pr=""
-  if [ "$mode" = ignore ] || [ -z "$pr" ]; then ho_orch_set "$t" 'del(.open_threads, .threads_unread, .threads_why)'; return 1; fi
-  raw=$(ho_orch_threads "$pr") || { ho_orch_set "$t" '.threads_unread = true'; return 1; }
-  ho_orch_set "$t" '.open_threads = ($r.threads | map(del(.body, .path, .line))) | del(.threads_unread, .threads_why)' --argjson r "$raw" || return 1
+  if [ "$mode" = ignore ] || [ -z "$pr" ]; then ho_orch_set "$t" 'del(.open_threads, .threads_unread, .threads_why, .threads_wait)'; return 1; fi
+  raw=$(ho_orch_threads "$pr") || { ho_orch_set "$t" '.threads_unread = true | del(.threads_wait)'; return 1; }
+  ho_orch_set "$t" '.open_threads = ($r.threads | map(del(.body, .path, .lines))) | del(.threads_unread, .threads_why, .threads_wait)' --argjson r "$raw" || return 1
   new=$(jq -c --argjson r "$raw" '(.threads_seen // []) as $s | [$r.threads[] | select(.id as $i | $s | index([$i]) == null)]' "$(ho_orch_rec "$t")") || return 1
   [ "$new" != "[]" ] || return 1
   # A PR that is merged or closed, or whose head is not the judged commit: not this round's to fix.
@@ -2440,19 +2467,22 @@ ho_orch_review_round() {
   # Issue #311: a finding on a line of another ticket is that ticket's, and stays unseen here.
   if [ "$mode" = react ]; then
     while IFS= read -r th; do
-      if own=$(ho_orch_line_owner "$t" "$(jq -r .path <<<"$th")" "$(jq -r '.line // ""' <<<"$th")" < /dev/null); then
-        case $own in
-          *" wait") waits="$(jq -r .at <<<"$th") is a line of ticket ${own%% *}; this ticket waits for its PR #$(cut -d' ' -f2 <<<"$own")" ;;
-          *) fixed="$(jq -r .at <<<"$th") was a line of ticket ${own%% *} and the base no longer has it (PR #$(cut -d' ' -f2 <<<"$own")); check the thread and resolve it" ;;
-        esac
-      else mine=$(jq -c --argjson th "$th" '. + [$th]' <<<"$mine"); fi
+      at=$(jq -r .at <<<"$th") lrc=0
+      # shellcheck disable=SC2046 # the lines, and for an outdated thread its commit
+      own=$(ho_orch_line_owner "$t" "$(jq -r .path <<<"$th")" $(jq -r .lines <<<"$th") < /dev/null) || lrc=$?
+      case $lrc:$own in
+        0:*" wait") wo=${own%% *}; waits="${waits:+$waits; }$at is a line of ticket $wo; this ticket waits for its PR #$(cut -d' ' -f2 <<<"$own")" ;;
+        0:*) fixed="${fixed:+$fixed; }$at was a line of ticket ${own%% *} and the base no longer has it (PR #$(cut -d' ' -f2 <<<"$own")); check the thread and resolve it" ;;
+        2:*) later="${later:+$later; }$at is a line of another ticket whose pull request cannot be read now" ;;
+        *) mine=$(jq -c --argjson th "$th" '. + [$th]' <<<"$mine") ;;
+      esac
     done < <(jq -c '.[]' <<<"$new")
     new=$mine
     if [ "$new" = "[]" ]; then
-      why="no round starts for an open review thread: ${waits:-$fixed}"
-      ho_orch_set "$t" '.threads_why = $w' --arg w "$why"
+      why="no round starts for an open review thread: ${waits:-${later:-$fixed}}"
+      ho_orch_set "$t" '.threads_why = $w | if $o == "" then . else .threads_wait = $o end' --arg w "$why" --arg o "$wo"
       if [ -n "$waits" ]; then echo "wait $t review thread: $waits"; return 0; fi
-      [ "$(ho_orch_get "$t" human_merge)" != true ] || ho_orch_review_held "$t" "$why" || true
+      [ -n "$later" ] || [ "$(ho_orch_get "$t" human_merge)" != true ] || ho_orch_review_held "$t" "$why" || true
       return 1
     fi
   fi
@@ -2551,7 +2581,7 @@ ho_orch_proof_lost() {
   sha=$(ho_orch_get "$t" sha)
   ho_loop_pm_looks "$(ho_orch_get "$t" worktree)" "$(ho_orch_get "$t" lane)" "$sha" || return 1
   ! ho_orch_verdict_file "$t" >/dev/null || return 1
-  ho_orch_set "$t" '.phase = "validate" | .validator = "" | .human_merge = false | .validator_base = (.validator_runs // 0) | del(.why, .risk)' || return 1
+  ho_orch_set "$t" '.phase = "validate" | .validator = "" | .human_merge = false | .validator_base = (.validator_runs // 0) | del(.why, .risk, .threads_wait)' || return 1
   ho_ledger_append planning-proof-lost ticket "$t" sha "$sha" reason "the merge of its planning files cannot be done again with the same result; a validator judges the commit itself"
   echo "validating $t"
 }

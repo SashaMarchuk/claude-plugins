@@ -9,6 +9,11 @@ Verify ticket @TICKET_ID@ with GSD's verifier.
    that the number was kept.
    Where the change adds a refusal, a limit or a filter, also run one realistic, large, valid
    input of each format it reads. A valid input that no longer works is a failure.
+   Ask whether the change adds a call to an outside provider, or work that a request to a server can
+   start. If so, run it on the paths it has: with a stored record or replay (the call must use it
+   and not go out again), at its size limit, after a time-out, and with several calls at once. A
+   call that ignores the record, work with no limit, or a crash there is a failure. Use a fake or a
+   recorded provider: never send a paid or an outside call for this check.
 3. A gap against an acceptance check of the ticket is a failure. Report it.
    Read what this ticket changed with `git diff @BASE@...@BRANCH@` (three dots: from their common
    ancestor). Other tickets merge into @BASE@, and into the branch it goes to, while this one is

@@ -56,6 +56,11 @@ Flow `@FLOW_NAME@`:
    same score for every candidate, a score at chance level, or a better system that gains nothing
    points at a fault in the measurement. Such a result that an acceptance criterion rests on is
    a gap under (a).
+   Ask whether the change adds a call to an outside provider, or work that a request to a server can
+   start. If so, test it yourself with a stored record or replay, at its size limit, after a time-out
+   and with several calls at once, against a fake or a recorded provider and never with a paid or an
+   outside call. A call that ignores the project's record, work with no size limit, or a crash there
+   is a fault of this change: report it as the verdict below sorts it.
 4. Check that every step of the flow above that had to run did run and passed. A step that
    the worker checked for itself does not count as an independent check.
 5. Never ask a question and never wait for an answer. Never push, open a pull request or merge.

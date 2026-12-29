@@ -18,7 +18,7 @@ work() {
   for i in $(seq 1 20); do
     w=$(rec "$1" '.worktree // ""' 2>/dev/null) || w=""
     if [ -n "$w" ] && [ "$(rec "$1" .phase)" = step ] && [ -n "$(rec "$1" '.session // ""')" ] && [ ! -f "$run/orch/$1/execute.result" ]; then
-      printf '%s\n' "$3" > "$w/$2"; git -C "$w" add "$2"; git -C "$w" commit -qm "$2: $3"
+      printf '%s\n' "$3" > "$w/$2"; git -C "$w" add "$2"; git -C "$w" commit -qm "work on $2"
       printf 'pass\ndone\n' > "$run/orch/$1/execute.result"
     fi
     v=$([ -z "$w" ] || rec "$1" '.validator // ""')

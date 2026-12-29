@@ -3189,6 +3189,10 @@ usage: harness run new [--workers N] [--standby on|off]   create a stamped run (
        harness run workers [run-dir] <N>
                                       a person sets the worker cap of a live run, within the
                                       project's maximum; no working session is ended
+       harness run clean [run-dir] [--yes]
+                                      a person removes the worktrees of a run that ended with all
+                                      done: only merged, clean and unused ones; without --yes it
+                                      only lists them
        harness run resume [run-dir] [--yes]
                                       lift the stop, reopen sessions, orchestrator and watch script run
 exit: 64 usage, 65 refused, 66 no project or no unfinished run, 73 config gate, 74 limits gate,
@@ -3233,6 +3237,7 @@ ho_orch_main() {
     overrule) ho_overrule_main "$@" || rc=$? ;;
     supersede) ho_supersede_main "$@" || rc=$? ;;
     send-back) ho_sendback_main "$@" || rc=$? ;;
+    clean) ho_clean_main "$@" || rc=$? ;;
     workers) ho_slot_workers_main "$@" || rc=$? ;;
     merge-job) # internal: started by the tick (ho_orch_merge_run)
       [ $# -eq 3 ] || { ho_orch_usage; exit 64; }

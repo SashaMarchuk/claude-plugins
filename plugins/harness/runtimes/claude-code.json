@@ -163,6 +163,7 @@
   },
   "screen": {
     "rule_char": "─",
+    "rule_titles": ["View teammates: `tmux -L [A-Za-z0-9._-]+ a`"],
     "command_menu": {
       "prefix": "/",
       "row": "^ *(\u276f +)?/[^ ]+( \\(MCP\\))? {2,}[^ ]"

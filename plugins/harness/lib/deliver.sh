@@ -406,7 +406,8 @@ HO_SCREEN_JUDGED_LINES=60
 #   - A session launched with a name shows it at the right end of the top rule. That rule
 #     opens the box only when the name is the session's own launch name from its record
 #     (ho_screen_named_rule); it then stands for the plain rule of the same width, which the
-#     closing line must equal. Another name, or a named closing line, is no frame.
+#     closing line must equal. A title of the runtime itself in that place (screen.rule_titles) counts
+#     as the name does. Another name, or a named closing line, is no frame.
 #   - The lines above the opening frame are read by the screen reader once more, so a hold
 #     above a box that already holds typed text is still a hold (the check before Enter).
 #   - The box is empty only if the input line holds no text (dim suggested text in the
@@ -453,8 +454,9 @@ ho_deliver_screen() {
   # home#231: the screen this read judged, kept for the caller that asked (HO_DELIVER_KEEP), so a
   # refusal can be checked later; the run's screen folder holds the session's captures already.
   [ -z "${HO_DELIVER_KEEP-}" ] || (umask 077 && printf '%s\n' "$plain" > "$HO_DELIVER_KEEP") 2>/dev/null || true
-  local class box
+  local class box titles
   box=$(ho_screen_box_name "$rec")
+  titles=$(ho_screen_rule_titles "$profile")
   class=$(ho_deliver_classify "$profile" "$plain" "$box")
   [ "$class" != limit ] || ! ho_deliver_limit_stale "$rec" || class=none
   case $class in
@@ -512,7 +514,7 @@ EOF_PFX0
       [ -n "$p" ] || continue
       case $line in
         "$p"* | "${p% }")
-          if ho_deliver_rule "${P[i - 1]}" "$rc" || ho_screen_named_rule "${P[i - 1]}" "$rc" "$box" >/dev/null; then
+          if ho_deliver_rule "${P[i - 1]}" "$rc" || ho_screen_top_rule "${P[i - 1]}" "$rc" "$box" "$titles" >/dev/null; then
             k=$i; pfx=$p; C[cand]=$i; cand=$((cand + 1)); break
           fi
           ;;
@@ -555,7 +557,7 @@ EOF_PFX2
     local c j ctop live=1 stale st0 sl si lead
     c=0
     while [ "$c" -lt $((cand - 1)) ]; do
-      ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
+      ctop=$(ho_screen_top_rule "${P[C[c] - 1]}" "$rc" "$box" "$titles") || ctop=${P[C[c] - 1]}
       stale=0
       st0=${P[C[c]]}
       while IFS= read -r p; do
@@ -588,7 +590,7 @@ EOF_PFX3
         && { [ -z "$si" ] || ho_deliver_like_status "$si"; }; then
         stale=3
       else
-        ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+        ho_screen_top_rule "${P[C[c + 1] - 1]}" "$rc" "$box" "$titles" >/dev/null || stale=2
       fi
       j=$((C[c] + 1))
       while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
@@ -597,11 +599,12 @@ EOF_PFX3
       done
       [ "$stale" -ne 0 ] || ! ho_deliver_like_status "$st0" || stale=1
       # The same frame with an empty input line and the status text over its whole closing rule
-      # (home#408): no rule character is left in it. A line that still has some must have the right
-      # width, above (review of PR #274).
+      # (home#408): no rule character is left in it, or single ones inside the text, where the runtime
+      # skipped a space (issue #318). A line that starts or ends with one, or has two side by side,
+      # still holds a part of the rule and must have the right width, above (review of PR #274).
       case $sl in
-        *"$rc"*) ;;
-        *) [ "$stale" -ne 0 ] || [ -n "$st0" ] || ! ho_deliver_like_status "$sl" || stale=1 ;;
+        "$rc"* | *"$rc" | *"$rc$rc"*) ;;
+        *) [ "$stale" -ne 0 ] || [ -n "$st0" ] || ! ho_deliver_like_status "${sl//"$rc"/ }" || stale=1 ;;
       esac
       case $stale in
         1) floor=$((C[c] + 1)) ;;
@@ -635,7 +638,7 @@ EOF_PFX3
   # reads as a draft (validator B6).
   # A top rule that carries the session's own launch name stands for the plain rule of the
   # same width; the closing line must be that plain rule (real end-to-end check).
-  top=$(ho_screen_named_rule "${P[k - 1]}" "$rc" "$box") || top=${P[k - 1]}
+  top=$(ho_screen_top_rule "${P[k - 1]}" "$rc" "$box" "$titles") || top=${P[k - 1]}
   kend=-1
   i=$((k + 1))
   while [ "$i" -lt "$n" ]; do

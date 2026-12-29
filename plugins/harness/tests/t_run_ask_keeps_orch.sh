@@ -6,10 +6,14 @@ RUN_STEPS='["plan","execute"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 o=$(orch_name)
 w=$(rec "$t" .session)
-wn=$(jq -r 'select(.role == "watcher") | .name' "$run"/sessions/*.json | head -n 1)
+wn=$(jq -r 'select(.role == "watcher") | .name' "$run"/sessions/*.json)
 printf '1. Which one?\n' > "$base/q.md"
 # ask <session> <role>: as inside that session, where the launcher exports these variables.
-ask() { HO_RUN_DIR=$run HO_SESSION_NAME=$1 HO_SESSION_ID=$(sid_of "$1") HO_SESSION_ROLE=$2 "$h" tickets ask "$t" "$base/q.md" >/dev/null 2>&1; }
+ask() { # each about a ticket of its own, so that no limit of question rounds comes in
+  local id
+  id=$(cd "$proj" && "$h" tickets add "Question of $2" "$base/body.md" blocked 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+  (cd "$proj" && HO_RUN_DIR=$run HO_SESSION_NAME=$1 HO_SESSION_ID=$(sid_of "$1") HO_SESSION_ROLE=$2 "$h" tickets ask "$id" "$base/q.md") >/dev/null 2>"$base/ask.err" || cat "$base/ask.err"
+}
 n() { jq -c --arg s "$1" --arg k "$2" 'select(.kind == $k and .session == $s)' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
 closes() { jq -c --arg s "$1" 'select((.kind | startswith("session-close")) and ((.name // .session) == $s))' "$run/ledger.jsonl" | wc -l | tr -d ' '; }
 ask "$o" orchestrator; ask "$wn" watcher; ask "$w" worker

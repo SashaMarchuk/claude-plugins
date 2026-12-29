@@ -1,4 +1,5 @@
 : "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_queue_busy.sh}"
+# Locales: C en_US.UTF-8
 # home#186: an instruction to a busy Codex terminal session. codex queue keeps it as a row of
 # $CODEX_HOME/queue_1.sqlite until the running turn ends; the rollout shows nothing until then
 # (checked on a real Codex 0.171.0). The engine reads that row (message.queue_store in the

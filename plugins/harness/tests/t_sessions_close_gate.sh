@@ -1,4 +1,5 @@
 : "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_close_gate.sh}"
+# Locales: C en_US.UTF-8
 # The screen gate before the exit command (D42g: type only on an idle session with no dialog and
 # an empty input line; H-135 / D42d: read the status of the session first; H-089 hook log). A
 # close never types over a person's draft, never presses Enter on a dialog and never queues the

@@ -210,12 +210,16 @@ ho_cfg_int() {
 # smoke test) with a lower priority (issue #291): two live runs and a test suite once slowed the
 # terminal so much that no session of the run could open. "nice" becomes the command itself, so
 # the PID, the process group and the exit code are the command's own. limits.nice: 0 (off) to 19,
-# default 10. Use: ${HO_LOW[@]+"${HO_LOW[@]}"} <command>.
+# default 10. It is the priority the command gets, not one added to the run's own: a run that was started
+# with nice 10 ran its gate at the lowest priority of all. Use: ${HO_LOW[@]+"${HO_LOW[@]}"} <command>.
 ho_low_priority() {
-  local n
+  local n own
   HO_LOW=()
   n=$(ho_cfg_int '.limits.nice' 10 2>/dev/null) || n=10
   [ "${#n}" -le 2 ] && [ "$n" -le 19 ] || n=19
+  own=$(ps -o ni= -p "$$" 2>/dev/null | tr -d ' ') || own=0
+  case $own in '' | *[!0-9]*) own=0 ;; esac
+  n=$((n > own ? n - own : 0))
   [ "$n" -eq 0 ] || ! command -v nice >/dev/null 2>&1 || HO_LOW=(nice -n "$n")
 }
 

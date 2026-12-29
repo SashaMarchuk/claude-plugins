@@ -2387,7 +2387,7 @@ ho_orch_threads() {
 # is merged and the base no longer has this line. 1 in every other case, also when anything cannot be
 # told for sure: the finding is then this ticket's, as before.
 ho_orch_line_owner() {
-  local t=$1 path=$2 line=$3 wt sha c lane s o="" pr state tip text
+  local t=$1 path=$2 line=$3 wt sha c lane s o="" pr state tip text n
   case $line in '' | *[!0-9]*) return 1 ;; esac
   [ -n "$path" ] || return 1
   wt=$(ho_orch_get "$t" worktree); sha=$(ho_orch_get "$t" sha)
@@ -2413,7 +2413,12 @@ ho_orch_line_owner() {
       ! git -C "$wt" merge-base --is-ancestor "$sha" "$(ho_orch_get "$o" sha)" 2>/dev/null || return 1
       echo "$o $pr wait" ;;
     MERGED)
-      ! git -C "$wt" cat-file blob "$tip:$path" 2>/dev/null | grep -Fxq -e "$text" || return 1
+      # grep -c reads the whole file: with -q git ends on a closed pipe, and that reads as "no line".
+      n=$(git -C "$wt" ls-tree "$tip" -- "$path" 2>/dev/null) || return 1
+      if [ -n "$n" ]; then
+        n=$(git -C "$wt" cat-file blob "$tip:$path" 2>/dev/null | { LC_ALL=C grep -Fxc -e "$text" || [ $? -eq 1 ]; }) || return 1
+        [ "$n" = 0 ] || return 1
+      fi
       echo "$o $pr fixed" ;;
     *) return 1 ;;
   esac

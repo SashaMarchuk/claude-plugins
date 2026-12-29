@@ -30,7 +30,10 @@ work() {
     [ "$(rec "$1" .phase 2>/dev/null)" != wait-merge ] || return 0
   done
 }
-work "$t" greeting.txt one
+# The first ticket's file is large: a check that stops reading it early must not take a line for gone.
+rows=$(seq 1 60000 | sed 's/^/row /')
+work "$t" greeting.txt "one
+$rows"
 u=$(cd "$proj" && "$h" tickets add "Another file" "$base/body.md" ready 2>/dev/null | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
 work "$u" other.txt mine
 assert_eq "setup: both wait, and the later one holds the first one's commit" "wait-merge wait-merge yes" \
@@ -51,7 +54,8 @@ assert_contains "#311: a finding on a line of its own starts its round" "$out" "
 assert_eq "#311: with that finding only" "1 0" "$(grep -c 'finding b2' "$run/orch/$u/findings.md" || true) $(grep -c 'finding a2' "$run/orch/$u/findings.md" || true)"
 assert_eq "#311: the other thread is not taken as seen" '["b2"]' "$(rec "$u" '.threads_seen | tojson')"
 
-work "$t" greeting.txt two
+work "$t" greeting.txt "two
+$rows"
 work "$u" other.txt better
 gh pr merge 1 --merge >/dev/null
 for i in 1 2 3; do [ "$(rec "$t" .phase)" != done ] || break; tick >/dev/null; done
@@ -59,6 +63,10 @@ tick >/dev/null
 assert_eq "#311: after the merge of the correction no second round starts" "done wait-merge 1" "$(rec "$t" .phase) $(rec "$u" .phase) $(rounds "$u")"
 assert_contains "#311: a person is told to look at the thread" "$(status)" "was a line of ticket $t and the base no longer has it (PR #1)"
 
+thread 2 d2 greeting.txt 2
+out=$(tick)
+assert_contains "#311: a line that the base still has after that merge starts the round" "$out" "corrective $u review round 2"
+work "$u" other.txt best
 thread 2 c2 greeting.txt null
 out=$(tick)
-assert_contains "#311: with no line to ask git about, the round starts as before" "$out" "corrective $u review round 2"
+assert_contains "#311: with no line to ask git about, the round starts as before" "$out" "corrective $u review round 3"

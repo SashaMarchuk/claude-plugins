@@ -21,8 +21,17 @@ lastrc() { jq -s -r --arg s "$1" '[.[] | select(.kind == "limit-continue" and .s
 limit_owner() { jq -s --arg s "$1" '[.[] | select(.kind == "owner-action" and (.title | tostring | contains("session " + $s + " did not continue")))] | length' "$ledger"; }
 fout() { printf '%s/%s.out' "$HO_FAKE_TERM_DIR" "$(printf '%s' "$(rec "$1" .handle)" | tr -c 'A-Za-z0-9-' '_')"; }
 trof() { ls "$HOME"/.claude/projects/*/"$(rec "$1" .session_id).jsonl" 2>/dev/null | head -n 1; }
+# wait_over: until the newest limit wait has passed.
+wait_over() {
+  local u i=0
+  u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger" 2>/dev/null) || u=0
+  while [ "$(date +%s)" -le "${u:-0}" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+}
 start() {
   local i=0
+  # The case before may have opened a new wait; a launch inside it is refused (74), and that ended
+  # this file in a full suite on a busy machine.
+  wait_over
   launch "$1" >/dev/null
   while [ -z "$(trof "$1")" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
   [ -n "$(trof "$1")" ] || bad "test setup: session $1 opened no transcript" ""
@@ -42,14 +51,13 @@ reading() {
 # cycle that records the hit after that reset time opens the wait for limits.unknown_wait_seconds
 # instead (PR-8; kept short in this file; t_limit_reset.sh proves the until is the reset time).
 hit_and_reset() {
-  local s u i=0
+  local s
   for s in "$@"; do limit_screen "$s"; done
   # The reset sits well past one slow watch cycle, so the hit cycle never sees it pass (a full
   # suite under load once delivered the continue inside the hit cycle, before the case set its screen).
   reading 100 "$(( $(date +%s) + 10 ))"
   "$h" watch "$run" cycle >/dev/null 2>&1 || true
-  u=$(jq -s -r '[.[] | select(.kind == "wait-begin" and .reason == "limit" and .account == "default")] | last | .until // 0 | tostring' "$ledger")
-  while [ "$(date +%s)" -le "$u" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+  wait_over
 }
 
 # ---- S8-24: a continuation of another session in the same second never blocks this one ------

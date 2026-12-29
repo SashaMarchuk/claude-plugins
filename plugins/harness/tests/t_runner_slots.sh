@@ -33,3 +33,13 @@ assert_eq "#251: and no other" 0 "$(printf '%s\n' "$out" | grep -c 't_one' || tr
 rc=0; out=$(run t_none.sh) || rc=$?
 assert_eq "#251: an unknown name fails" 1 "$rc"
 assert_contains "#251: with no name every file runs" "$(run | tr '\n' ' ')" "PASS=2  FAIL=0"
+# The locales: a test file runs under C, or under each locale that it names.
+printf '# Locales: C en_US.UTF-8\nok "lang $LANG"\n' > p/tests/t_two.sh
+out=$(run) || true
+assert_eq "#325: a file runs under C, one with a list under each of them" "t_one.sh t_two.sh t_two.sh (en_US.UTF-8)" "$(printf '%s\n' "$out" | sed -n 's/^--- //p' | tr '\n' ' ' | sed 's/ $//')"
+assert_contains "#325: the file gets that locale" "$out" "lang en_US.UTF-8"
+assert_eq "#325: HO_TEST_LANG runs every file once, under that one" "t_one.sh (en_US.UTF-8) t_two.sh (en_US.UTF-8)" \
+  "$(HO_TEST_LANG=en_US.UTF-8 run | sed -n 's/^--- //p' | tr '\n' ' ' | sed 's/ $//')"
+rc=0; out=$(HO_TEST_LANG=xx_XX.UTF-8 run t_one.sh) || rc=$?
+assert_eq "#325: a locale that the system does not have fails" 1 "$rc"
+assert_contains "#325: and is named" "$out" "does not have the locale xx_XX.UTF-8"

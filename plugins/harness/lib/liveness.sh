@@ -50,7 +50,7 @@ ho_live_ps_ok() { ps -o pid= -p "$$" >/dev/null 2>&1; }
 # so the launcher and the engine print the same text for one process. The generated launcher
 # carries this same function.
 ho_proc_start() {
-  case ${1-} in '' | *[!0-9]*) return 0 ;; esac
+  case ${1-} in '' | *[!0123456789]*) return 0 ;; esac
   LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
 
@@ -165,7 +165,7 @@ ho_live_transcript_root() {
   local profile=$1 envlines=${2-} var def v=""
   var=$(jq -r '.transcript.root_env // ""' "$profile" 2>/dev/null) || var=""
   def=$(jq -r '.transcript.root_default // ""' "$profile" 2>/dev/null) || def=""
-  case $var in '' | *[!A-Z0-9_]*) var="" ;; esac
+  case $var in '' | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*) var="" ;; esac
   if [ -n "$var" ] && [ -n "$envlines" ]; then
     v=$(printf '%s\n' "$envlines" | ho_account_env_parse 2>/dev/null | awk -F '\t' -v k="$var" '$1 == k { v = $2 } END { print v }')
   fi

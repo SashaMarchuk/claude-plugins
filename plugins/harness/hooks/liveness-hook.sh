@@ -68,7 +68,7 @@ ho_hook_main() {
         elif (.message | type) == "string" and (.message | test("permission"; "i")) then "permission_prompt" else "other" end)} else {} end)
     | select(.event != "Notification" or .notice == "permission_prompt")'
   local apid=${HO_SESSION_PID-}
-  case $apid in '' | *[!0-9]* | 0*) apid="" ;; esac
+  case $apid in '' | *[!0123456789]* | 0*) apid="" ;; esac
   [ "${#apid}" -le 10 ] || apid=""
   if [ "$mode" = whole ]; then
     line=$(printf '%s' "$body" | jq -c --arg ev "$ev" --arg own "$own" --arg apid "$apid" "select(type == \"object\") | $pick" 2>/dev/null) || return 0

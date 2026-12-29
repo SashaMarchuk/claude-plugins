@@ -1,4 +1,5 @@
 : "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_close_typed.sh}"
+# Locales: C en_US.UTF-8
 # home#186: the read-back after the exit command is typed into a Codex session, before Enter. With
 # /quit on the input line Codex shows its command popup line ("› /quit  exit Codex") above the
 # input line, hides the shortcuts line and, in a narrow terminal, wraps the model line instead of

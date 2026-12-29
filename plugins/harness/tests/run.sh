@@ -7,6 +7,9 @@
 # finds it first on PATH, through a one-entry folder. A bad value stops the runner.
 # "run.sh t_a.sh t_b.sh" runs only these files. Issue #251: before each file the runner waits for a
 # free place on this machine (tests/slot.sh); HO_TEST_WAIT=0, or CI, turns that off.
+# Locale: a file runs under C. A file whose first or second line is "# Locales: C en_US.UTF-8" runs
+# under each of them. HO_TEST_LANG=<locale> runs every file once, under that one. A locale that this
+# system does not have is a failure: bash would use C without a word, and the run would prove nothing.
 set -euo pipefail
 
 HO_TESTS_DIR=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -43,7 +46,7 @@ if [ "${HO_TEST_SCRUBBED:-}" != 1 ]; then
   bash_bin=$(command -v bash)
   test_home=$(mktemp -d "$tmp_base/ho-test-home.XXXXXX") || ho_summary_fail "mktemp failed"
   rc=0
-  env -i HOME="$test_home" TMPDIR="$tmp_base" LANG=C PATH="$path" \
+  env -i HOME="$test_home" TMPDIR="$tmp_base" LANG=C PATH="$path" HO_TEST_LANG="${HO_TEST_LANG:-}" \
     HO_TEST_SCRUBBED=1 HO_TEST_WAIT="${HO_TEST_WAIT:-$([ -n "${CI:-}" ] && echo 0 || echo 1)}" "$bash_bin" "$HO_TESTS_DIR/run.sh" "$@" || rc=$?
   rm -rf "$test_home"
   [ -z "$jq_dir" ] || rm -rf "$jq_dir"
@@ -129,6 +132,20 @@ EOF_LEFT
   }
 }
 
+# ho_test_locales <test-file>: the locales it runs under.
+ho_test_locales() {
+  if [ -n "${HO_TEST_LANG:-}" ]; then echo "$HO_TEST_LANG"; return 0; fi
+  local l
+  l=$(sed -n '1,2s/^# Locales: //p' "$1")
+  echo "${l:-C}"
+}
+# ho_locale_known <locale>: this system has it (Linux writes UTF-8 as utf8).
+ho_locale_known() {
+  local l
+  l=$(printf '%s' "$1" | sed 's/UTF-8$/utf8/')
+  [ "$1" = C ] || locale -a 2>/dev/null | sed 's/UTF-8$/utf8/' | grep -Fx -e "$l" > /dev/null
+}
+
 found=0
 files=()
 if [ $# -gt 0 ]; then
@@ -140,17 +157,28 @@ if [ $# -gt 0 ]; then
 else
   files=("$HO_TESTS_DIR"/t_*.sh)
 fi
+runs=()
 for test_file in ${files[@]+"${files[@]}"}; do
   [ -f "$test_file" ] || continue
-  ho_slot_take
+  for lang in $(ho_test_locales "$test_file"); do runs+=("$lang $test_file"); done
+done
+for run in ${runs[@]+"${runs[@]}"}; do
+  lang=${run%% *} test_file=${run#* }
   found=1
   name=$(basename "$test_file")
+  [ "$lang" = C ] || name="$name ($lang)"
+  if ! ho_locale_known "$lang"; then
+    echo "FAIL  $name: this system does not have the locale $lang"
+    FAIL=$((FAIL + 1))
+    continue
+  fi
+  ho_slot_take
   echo "--- $name"
   work=$(mktemp -d "$HOME/work.XXXXXX")
   before=$(wc -l < "$HO_TEST_RESULTS")
   rc=0
   # A test that starts this runner itself has its place already.
-  (cd "$work" && export HO_TEST_WAIT=0 && exec bash -euo pipefail -c '. "$1"; . "$2"' _ "$HO_TESTS_DIR/lib.sh" "$test_file") || rc=$?
+  (cd "$work" && unset HO_TEST_LANG && export HO_TEST_WAIT=0 LANG="$lang" && exec bash -euo pipefail -c '. "$1"; . "$2"' _ "$HO_TESTS_DIR/lib.sh" "$test_file") || rc=$?
   ho_sweep "$name" "$work"
   ho_slot_free
   after=$(wc -l < "$HO_TEST_RESULTS")

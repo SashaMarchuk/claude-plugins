@@ -8,7 +8,7 @@ RUN_STEPS='["execute"]'
 thread() {
   local pf="$HO_FAKE_GH_DIR/prs/$1.json"
   jq --arg i "$2" --arg p "$3" --argjson l "$4" --argjson ol "${5:-null}" --arg oc "${6-}" '.threadNodes = ((.threadNodes // []) + [{id: $i, isResolved: false, path: $p, line: $l, originalLine: $ol,
-    comments: {nodes: [{url: "https://github.com/o/r/pull/1#d\($i)", body: "finding \($i)", originalCommit: {oid: $oc}, author: {__typename: "Bot", login: "review-bot"}}]}}])' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
+    comments: {nodes: [{url: "https://github.com/o/r/pull/1#d\($i)", body: "finding \($i)", originalCommit: (if $oc == "" then null else {oid: $oc} end), author: {__typename: "Bot", login: "review-bot"}}]}}])' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
 }
 rounds() { jq -s --arg t "$1" '[.[] | select(.kind == "orch-corrective" and .ticket == $t)] | length' "$run/ledger.jsonl"; }
 status() { "$h" run status "$run" 2>/dev/null; }
@@ -70,6 +70,7 @@ assert_eq "#311: a finding on lines of both tickets is this one's; on the other'
   "$(owner "" greeting.txt 1,2 "$m") $(owner "" greeting.txt 2,3 "$m")"
 owner "" >/dev/null
 jq '.phase = "blocked"' "$run/orch/$t.json" > "$base/copy/orch/$t.json"
+assert_eq "#311: a finding with no line is this ticket's" own "$(own_of greeting.txt)"
 assert_eq "#311: a blocked ticket is not waited for" own "$(own_of)"
 
 thread 1 a1 greeting.txt 1
@@ -103,6 +104,6 @@ thread 2 d2 greeting.txt 2
 out=$(tick)
 assert_contains "#311: a line that the base still has after that merge starts the round" "$out" "corrective $u review round 2"
 work "$u" other.txt best
-thread 2 c2 greeting.txt null
+thread 2 c2 greeting.txt null 1 # an outdated thread whose commit is not known
 out=$(tick)
 assert_contains "#311: with no line to ask git about, the round starts as before" "$out" "corrective $u review round 3"

@@ -2378,7 +2378,7 @@ ho_orch_threads() {
            # The lines and their commit; an outdated thread has them only for the commit it was made on.
            path: ($t.path // ""), lines: (if ($t.diffSide // "RIGHT") != "RIGHT" then ""
              elif $t.line then "\($t.startLine // $t.line),\($t.line)"
-             elif $t.originalLine then "\($t.originalStartLine // $t.originalLine),\($t.originalLine) \(.originalCommit.oid // "-")" else "" end),
+             elif $t.originalLine and .originalCommit.oid then "\($t.originalStartLine // $t.originalLine),\($t.originalLine) \(.originalCommit.oid)" else "" end),
            url: (.url // "" | if test("\\Ahttps://[!-~]+\\z") then . else "" end), body: ((.body // "")[0:4000])}]}' 2>/dev/null
 }
 
@@ -2405,7 +2405,7 @@ ho_orch_waits_for() {
 # git cannot name another one. 2: another ticket is named, but its PR or the base cannot be read now;
 # a later tick looks again.
 ho_orch_line_owner() {
-  local t=$1 path=$2 lines=$3 wt rev c cs lane s o="" x l pr state tip text n
+  local t=$1 path=$2 lines=${3-} wt rev c cs lane s o="" x l pr state tip text n
   case $lines in *[!0-9,]* | "" | ,* | *,) return 1 ;; esac
   [ -n "$path" ] || return 1
   wt=$(ho_orch_get "$t" worktree); rev=${4:-$(ho_orch_get "$t" sha)}
@@ -2444,10 +2444,10 @@ ho_orch_line_owner() {
   fi
   # grep -c reads the whole file: with -q git ends on a closed pipe, and that reads as "no line".
   n=$(git -C "$wt" ls-tree "$tip" -- "$path" 2>/dev/null) || return 2
-  if [ -n "$n" ]; then
+  case $n in *" blob "*)
     n=$(git -C "$wt" cat-file blob "$tip:$path" 2>/dev/null | { LC_ALL=C grep -Fxc -e "$text" || [ $? -eq 1 ]; }) || return 2
-    [ "$n" = 0 ] || return 1
-  fi
+    [ "$n" = 0 ] || return 1 ;;
+  esac
   echo "$o $pr fixed"
 }
 

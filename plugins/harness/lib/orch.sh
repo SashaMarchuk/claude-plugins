@@ -2808,6 +2808,8 @@ ho_orch_tick_lock() {
 ho_orch_tick() {
   local holder rc=0
   mkdir -p "$(ho_orch_dir)"
+  # The restart reads this mark: a turn that ended with no tick is not continued (issue #309).
+  if [ -n "${HO_SESSION_NAME-}" ] && [ -f "$HO_RUN_DIR/sessions/$HO_SESSION_NAME.json" ]; then : > "$HO_RUN_DIR/sessions/$HO_SESSION_NAME.ticked"; fi
   if ! holder=$(ho_orch_tick_lock); then echo "tick-busy $holder"; return 0; fi
   ho_orch_tick1 || rc=$?
   rm -rf "$(ho_orch_dir)/.tick.lock"

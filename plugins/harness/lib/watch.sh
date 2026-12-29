@@ -23,7 +23,9 @@
 # Restart (D23, D37-SESSIONS-4): "watch <run> restart" takes one lock and reads the recorded
 # orchestrator first. A live orchestrator is left alone (unless --idle, the case above, where it
 # is first closed the normal way; if it does not close it is not resumed). A dead one is
-# resumed by its ID; if that fails, a new session starts with <run>/handoff.md when it exists.
+# resumed by its ID; if that fails, a new session starts with <run>/handoff.md when it exists. It
+# starts from there at once when the run ended and was opened again since the session's launch, or
+# when a headless turn ended without one "run tick" (issue #309): a resume would end the same way.
 # At most watch.restarts_per_hour (3) restarts in any hour, counted in the run ledger, shared by
 # every caller. With the cap used up: one owner-action line and one orchestrator-down event in
 # that hour, and nothing restarts until the hour has passed or the next run or resume. Nothing
@@ -234,9 +236,9 @@ ho_watch_limit_restart_due() {
 # limit wait of its account holds, nothing is restarted and nothing is written (C2). --after-limit is the one restart after the
 # reset: it skips the hourly cap and is recorded with after "limit".
 ho_watch_restart() {
-  local idle=0 after="" lock rec name live sid cwd cap n rc=0 how=resume new u base nort ort
+  local idle=0 after="" turn=0 lock rec name live sid cwd cap n rc=0 how=resume new u base nort ort
   while [ $# -gt 0 ]; do
-    case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end ;; esac
+    case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end turn=1 ;; esac
     shift
   done
   ho_run_ended && { echo "harness: the run has ended; the orchestrator is not restarted" >&2; return 75; }
@@ -301,6 +303,10 @@ ho_watch_restart() {
   elif [ -z "$after" ] && [ "$(jq -r '.headless // false' "$rec")" != true ] \
     && { [ -e "$HO_RUN_DIR/sessions/$name.failed" ] || [ "$(jq -r '.status // ""' "$rec")" = boot-failed ]; }; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its last start failed"
+  elif ho_session_saw_end "$name" "$sid"; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "the run ended after its launch and was opened again"
+  elif [ "$turn" -eq 1 ] && [ ! -e "$HO_RUN_DIR/sessions/$name.ticked" ]; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its turn ended without a run tick"
   else
     ho_watch_h session "$HO_RUN_DIR" launch --role orchestrator --name "$new" --cwd "$cwd" --resume "$sid" >/dev/null 2>&1 || rc=$?
   fi

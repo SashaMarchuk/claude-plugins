@@ -453,6 +453,8 @@ ho_rec_reopen() {
     # A session that a later reopen or recovery already replaced is not reopened twice.
     ho_ledger_events | jq -e --arg n "$name" 'select((.kind == "recover-attempt" or .kind == "reopen") and .from == $n and .rc == "0")' >/dev/null 2>&1 && continue
     role=$(jq -r .role "$f"); sid=$(jq -r '.session_id // ""' "$f"); cwd=$(jq -r '.cwd // ""' "$f"); ticket=$(jq -r '.ticket // "" | tostring' "$f")
+    # Issue #309: an orchestrator that saw the run end is not resumed; its own restart starts a new one.
+    [ "$role" != orchestrator ] || ! ho_session_saw_end "$name" "$sid" || continue
     # Issue #154: a session ID exists only in its own runtime, so the reopen runs on the runtime
     # of the session it resumes, read-only if that was (as ho_rec_launch does, H-075); a step on a
     # second runtime is never resumed on the main one.

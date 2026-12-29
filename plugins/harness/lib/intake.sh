@@ -1363,6 +1363,8 @@ ho_in_pause_newest() {
 # ho_in_close_asked: close every session that asked a question and is not closed yet (H-032).
 # A close that fails is tried again at every tick, but reported once per question: one
 # "close-failed <session>" line and one owner-action line, until a newer question resets it.
+# Only a worker or a validator ends after its question. The engine asks for a limit inside the
+# orchestrator's tick, so that question names the orchestrator, which must go on (issue #310).
 ho_in_close_asked() {
   local s kind st
   # Only a session whose newest question has no later question-closed line: a session relaunched
@@ -1374,7 +1376,8 @@ ho_in_close_asked() {
     while read -r s kind; do
       ho_session_name_ok "$s" 2>/dev/null || continue
       [ -f "$HO_RUN_DIR/sessions/$s.json" ] || continue
-      st=$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null) || continue
+      st=$(jq -r 'if .role == "orchestrator" or .role == "watcher" then "stays" else .status // "" end' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null) || continue
+      [ "$st" != stays ] || continue
       if [ "$st" = closed ] || ho_session_close "$s" >/dev/null 2>&1; then
         ho_ledger_append question-closed session "$s"
         echo "closed $s"

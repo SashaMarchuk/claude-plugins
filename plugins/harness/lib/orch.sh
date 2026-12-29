@@ -1228,8 +1228,11 @@ EOF
       return 0
     fi
   fi
+  if ho_orch_away "$t" "$s"; then HO_ORCH_KEEP_HOLD=1; return 0; fi
   # A kept session that does not take this step ends before a new one starts (it holds a slot).
   ho_orch_drop_keep "$t" || { echo "wait $t session-close"; return 0; }
+  if ho_orch_launch_left "$t"; then return 0; fi
+  HO_ORCH_LAUNCHES=$((HO_ORCH_LAUNCHES + 1))
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
@@ -1238,7 +1241,8 @@ EOF
        ho_ledger_append orch-step-start ticket "$t" step "$s" session "$name" how launch
        echo "launched $t $s $name" ;;
     73) echo "wait $t worker-slot" ;;
-    74 | 75 | 76) echo "wait $t launch-refused $rc" ;;
+    74 | 75 | 76) [ "$rc" -ne "$HO_EXIT_TERM_AWAY" ] || HO_ORCH_TERM_AWAY=1
+      echo "wait $t launch-refused $rc" ;;
     *) echo "error $t launch $s rc $rc" ;;
   esac
 }
@@ -1552,6 +1556,9 @@ ho_orch_validate() {
     esac
     return 0
   fi
+  if ho_orch_away "$t" validator; then return 0; fi
+  if ho_orch_launch_left "$t"; then return 0; fi
+  HO_ORCH_LAUNCHES=$((HO_ORCH_LAUNCHES + 1))
   local runs
   runs=$(ho_orch_get "$t" validator_runs); runs=$(( ${runs:-0} + 1 ))
   name="v$t"
@@ -1574,7 +1581,8 @@ ho_orch_validate() {
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
     0) ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
-    73 | 74 | 75 | 76) echo "wait $t validator-launch $rc" ;;
+    73 | 74 | 75 | 76) [ "$rc" -ne "$HO_EXIT_TERM_AWAY" ] || HO_ORCH_TERM_AWAY=1
+      echo "wait $t validator-launch $rc" ;;
     *) echo "error $t validator launch rc $rc" ;;
   esac
 }
@@ -2806,6 +2814,15 @@ ho_orch_merge_guard() {
 # finished; a ticket whose next move starts a session is only noted (HO_ORCH_LATER), and starts
 # after that. The launch itself still goes through ho_orch_advance and every gate.
 HO_ORCH_HOLD_LAUNCH=0 HO_ORCH_LATER=""
+# Issue #291: a launch waits up to terminal.open_timeout_seconds (120) for a terminal app that does not
+# answer. Set after the first such wait: the other launches of the tick would wait as long each, so
+# they are left for the next tick.
+HO_ORCH_TERM_AWAY=""
+# ho_orch_away <ticket> <what>: 0, with one line, when no launch is tried any more in this tick.
+ho_orch_away() {
+  [ -n "$HO_ORCH_TERM_AWAY" ] || return 1
+  echo "wait $1 terminal-away $2"
+}
 # ho_orch_later <ticket>: 0 (noted) while the pass holds launches back.
 ho_orch_later() {
   [ "$HO_ORCH_HOLD_LAUNCH" = 1 ] || return 1
@@ -2970,16 +2987,39 @@ ho_orch_moves() {
 
 # ho_orch_pass <ticket>...: the moves of these tickets, the finished work of all of them before the
 # first launch (issue #293). A step that goes on in its ticket's open session comes before the
-# steps that need a new one: it costs a message, not a launch.
+# steps that need a new one: it costs a message, not a launch. With HO_ORCH_ONE_LAUNCH=1 only one new
+# session starts here; the tickets that need another one are left in HO_ORCH_LEFT for the next pass.
+# The launch itself asks too: a kept session that cannot take its step is replaced by a new one.
+HO_ORCH_ONE_LAUNCH=0 HO_ORCH_LAUNCHES=0 HO_ORCH_LEFT=""
+ho_orch_launch_left() { # <ticket>: 0 when its launch is left for the next pass
+  [ "$HO_ORCH_ONE_LAUNCH" = 1 ] && [ "$HO_ORCH_LAUNCHES" -gt 0 ] || return 1
+  HO_ORCH_LEFT="$HO_ORCH_LEFT$1 "
+}
 ho_orch_pass() {
   local t kept="" fresh=""
-  HO_ORCH_HOLD_LAUNCH=1 HO_ORCH_LATER=""
+  HO_ORCH_HOLD_LAUNCH=1 HO_ORCH_LATER="$HO_ORCH_LEFT" HO_ORCH_LEFT=""
   for t in "$@"; do ho_orch_moves "$t"; done
   HO_ORCH_HOLD_LAUNCH=0
   for t in $HO_ORCH_LATER; do
     if [ -n "$(ho_orch_get "$t" keep)" ]; then kept="$kept$t "; else fresh="$fresh$t "; fi
   done
-  for t in $kept $fresh; do ho_orch_moves "$t"; done
+  for t in $kept; do ho_orch_moves "$t"; done
+  for t in $fresh; do ho_orch_launch_left "$t" || ho_orch_moves "$t"; done
+}
+
+# ho_orch_judged_waits: 0 when a ticket has a verdict or an ended merge that this tick takes after the
+# intake.
+ho_orch_judged_waits() {
+  local f t
+  for f in "$(ho_orch_dir)"/*.json; do
+    [ -f "$f" ] || continue
+    t=$(basename "$f" .json)
+    case $(ho_orch_get "$t" phase) in
+      validate) [ ! -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$t" lane)/$(ho_orch_get "$t" sha).json" ] || return 0 ;;
+      merge) [ ! -s "$(ho_orch_dir)/$t/merge.rc" ] || return 0 ;;
+    esac
+  done
+  return 1
 }
 
 ho_orch_tick1() {
@@ -3005,7 +3045,11 @@ ho_orch_tick1() {
     [ "$(ho_orch_get "$t" phase)" = step ] || continue
     pass+=("$t"); moved="$moved$t "
   done
+  # A verdict and an ended merge are taken after the intake, which must see a change of their ticket
+  # first. Of the launches at most one comes before them (issue #293): a launch can take minutes.
+  if ho_orch_judged_waits; then HO_ORCH_ONE_LAUNCH=1; fi
   ho_orch_pass ${pass[@]+"${pass[@]}"}
+  HO_ORCH_ONE_LAUNCH=0
   # Intake: ready tickets up to the free worker slots (H-002, H-003, H-012). While a limit wait
   # holds, no ticket is taken: the readiness judge and the path vote would call the model.
   rc=0

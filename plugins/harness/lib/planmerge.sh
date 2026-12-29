@@ -205,7 +205,8 @@ ho_pm_twice() {
 
 # ho_pm_tree <repo> <tip> <lane commit> <rules> [store]: the tree of their merge, the shared files
 # merged by rule and everything else as git's own text merge gives it. Prints the tree. 1 with why
-# on stderr when a conflict is not covered; 2 when the two merge with no conflict. With "store" the
+# on stderr when a conflict is not covered; 2 when the two merge with no conflict (the tree of that
+# clean merge is printed). With "store" the
 # new objects go into the repository; without, into a folder that is removed. It depends on the two
 # commits and the rules only, so the same call later gives the same tree.
 ho_pm_tree() {
@@ -229,7 +230,7 @@ ho_pm_tree_in() {
   local tmp=$1 tip=$2 lane=$3 rules=$4 out rc=0 tree why p r s1 s2 s3 x
   export GIT_INDEX_FILE="$tmp/index"
   out=$(ho_pm_git merge-tree --write-tree --messages "$tip" "$lane" 2>/dev/null) || rc=$?
-  case $rc in 0) return 2 ;; 1) ;; *) echo "git merge-tree cannot merge them (exit $rc; it needs git 2.38 or later)" >&2; return 1 ;; esac
+  case $rc in 0) printf '%s\n' "$out" | head -n 1; return 2 ;; 1) ;; *) echo "git merge-tree cannot merge them (exit $rc; it needs git 2.38 or later)" >&2; return 1 ;; esac
   tree=$(printf '%s\n' "$out" | head -n 1)
   ho_pm_git cat-file -e "$tree^{tree}" 2>/dev/null || { echo "git merge-tree gave no tree" >&2; return 1; }
   # Each conflict must be one of content in a listed file; its three versions plain files.

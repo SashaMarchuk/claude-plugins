@@ -169,14 +169,60 @@ ho_loop_vdir_ok() {
 HO_LOOP_PM_MAX=5
 HO_LOOP_PM_SUBJECT="planning files merged with"
 
-# ho_loop_pm_looks <repo> <lane> <sha>: 0 when the commit says it is such a merge. It proves nothing.
-ho_loop_pm_looks() {
-  case $(git -C "$1" log -1 --format=%s "$3" 2>/dev/null) in "finalize($2): $HO_LOOP_PM_SUBJECT "*) return 0 ;; esac
-  return 1
+# ---- base-merge: a waiting pull request takes its moved base (issue #319) ----
+# A pull request can hold commits of another one in an older form. Once that one is merged, GitHub
+# can report a conflict where git itself merges the two cleanly, and it starts no checks. The engine
+# then makes that merge in the lane:
+#   parents: the lane's commit, then the base's tip as the remote has it
+#   subject: finalize(<lane>): base merged with <tip>
+# The verdict of the first parent counts for it only on proof, worked out from git at every use: the
+# second parent is on the remote base, the two merge with no conflict, that merge gives exactly this
+# tree, and the tree is one that was checked already: the tree of the first parent, or the tree of
+# the engine's own confirmed merge of the lane into the integration branch, on which the gate passed.
+HO_LOOP_BM_SUBJECT="base merged with"
+
+# ho_loop_made <repo> <lane> <sha>: 0 when the commit says that the engine made it as one of these two
+# merges; HO_LOOP_MADE is then "planning" or "base". It proves nothing.
+HO_LOOP_MADE=""
+ho_loop_made() {
+  HO_LOOP_MADE=""
+  case $(git -C "$1" log -1 --format=%s "$3" 2>/dev/null) in
+    "finalize($2): $HO_LOOP_PM_SUBJECT "*) HO_LOOP_MADE=planning ;;
+    "finalize($2): $HO_LOOP_BM_SUBJECT "*) HO_LOOP_MADE=base ;;
+    *) return 1 ;;
+  esac
+}
+
+# ho_loop_under_base <repo> <lane> <sha>: the commit under the lane's base merges: the one the engine
+# merged into the integration branch. It proves nothing.
+ho_loop_under_base() {
+  local x=$3 n=0
+  while ho_loop_made "$1" "$2" "$x" && [ "$HO_LOOP_MADE" = base ] && [ "$n" -lt "$HO_LOOP_PM_MAX" ]; do
+    x=$(ho_loop_ref "$1" "$x^1") || return 1
+    n=$((n + 1))
+  done
+  printf '%s\n' "$x"
+}
+
+# ho_loop_base_tree <repo> <lane> <commit> <base commit> [store]: the tree of their merge, when the
+# rule above holds for it; 1 with why on stderr when it does not.
+ho_loop_base_tree() {
+  local repo=$1 lane=$2 c=$3 u=$4 remote base tree x tip m rc=0
+  remote=$(ho_ship_remote) && base=$(ho_ship_base) || return 1
+  git -C "$repo" merge-base --is-ancestor "$u" "refs/remotes/$remote/$base" 2>/dev/null || { echo "$u is not on $remote/$base" >&2; return 1; }
+  tree=$(ho_pm_tree "$repo" "$u" "$c" '{}' ${5:+"$5"}) || rc=$?
+  [ "$rc" -eq 2 ] && [ -n "$tree" ] || { [ "$rc" -eq 1 ] || echo "the merge failed" >&2; return 1; }
+  if [ "$tree" != "$(git -C "$repo" rev-parse -q --verify "$c^{tree}" 2>/dev/null)" ]; then
+    x=$(ho_loop_under_base "$repo" "$lane" "$c") && tip=$(ho_loop_field "$HO_RUN_DIR/integration.json" tip) || return 1
+    m=$(git -C "$repo" rev-list --first-parent --parents "$tip" 2>/dev/null | awk -v x="$x" 'NF == 3 && $3 == x && !n { print $1; n = 1 }') || m=""
+    [ -n "$m" ] && [ "$tree" = "$(git -C "$repo" rev-parse -q --verify "$m^{tree}" 2>/dev/null)" ] \
+      || { echo "the merge with the base gives files that were not checked together" >&2; return 1; }
+  fi
+  printf '%s\n' "$tree"
 }
 
 # ho_loop_judged <lane> <sha>: the commit whose verdict and test results count for <sha>: itself, or
-# the judged commit under proven planning merges. 1 when <sha> says it is one and the proof fails,
+# the judged commit under proven planning and base merges. 1 when <sha> says it is one and the proof fails,
 # or when that cannot be read. HO_LOOP_PROVEN holds what this process has proven already
 # (ho_loop_prove), never anything from a file or the caller's environment.
 HO_LOOP_PROVEN=""
@@ -185,15 +231,19 @@ ho_loop_judged() {
   [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || { printf '%s\n' "$sha"; return 0; }
   case $HO_LOOP_PROVEN in *" $lane/$sha="*) tree=${HO_LOOP_PROVEN#*" $lane/$sha="}; printf '%s\n' "${tree%% *}"; return 0 ;; esac
   repo=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && ho_loop_ref "$repo" "$sha" >/dev/null || return 1
-  while ho_loop_pm_looks "$repo" "$lane" "$sha"; do
+  while ho_loop_made "$repo" "$lane" "$sha"; do
     [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || break
     [ "$n" -lt "$HO_LOOP_PM_MAX" ] || return 1
     n=$((n + 1))
     read -r _ p1 p2 p3 < <(git -C "$repo" rev-list --parents -n 1 "$sha" 2>/dev/null) || return 1
     [ -n "$p2" ] && [ -z "$p3" ] || return 1
-    git -C "$repo" rev-list --first-parent "refs/heads/$branch" 2>/dev/null | grep -x "$p2" >/dev/null || return 1
-    [ -n "$rules" ] || rules=$(ho_pm_rules) || return 1
-    tree=$(ho_pm_tree "$repo" "$p2" "$p1" "$rules" 2>/dev/null) || return 1
+    if [ "$HO_LOOP_MADE" = base ]; then
+      tree=$(ho_loop_base_tree "$repo" "$lane" "$p1" "$p2" 2>/dev/null) || return 1
+    else
+      git -C "$repo" rev-list --first-parent "refs/heads/$branch" 2>/dev/null | grep -x "$p2" >/dev/null || return 1
+      [ -n "$rules" ] || rules=$(ho_pm_rules) || return 1
+      tree=$(ho_pm_tree "$repo" "$p2" "$p1" "$rules" 2>/dev/null) || return 1
+    fi
     [ -n "$tree" ] && [ "$tree" = "$(git -C "$repo" rev-parse -q --verify "$sha^{tree}" 2>/dev/null)" ] || return 1
     sha=$p1
   done
@@ -208,24 +258,25 @@ ho_loop_prove() {
   HO_LOOP_PROVEN="$HO_LOOP_PROVEN $1/$2=$j "
 }
 
-# ho_loop_adopt <lane>: the lane moved to a planning merge of its recorded commit and the record did
+# ho_loop_adopt <lane>: the lane moved to a planning or base merge of its recorded commit and the record did
 # not follow (a cut-off between the two writes): the record takes it, on the same proof.
 ho_loop_adopt() {
   local lj="$HO_RUN_DIR/lanes/$1.json" lwt lsha head a b
   lwt=$(ho_loop_field "$lj" worktree) && lsha=$(ho_loop_field "$lj" sha) || return 0
   head=$(ho_loop_ref "$lwt" HEAD) || return 0
-  [ "$head" != "$lsha" ] && [ "$(ho_loop_ref "$lwt" "$head^1")" = "$lsha" ] && ho_loop_pm_looks "$lwt" "$1" "$head" || return 0
+  [ "$head" != "$lsha" ] && [ "$(ho_loop_ref "$lwt" "$head^1")" = "$lsha" ] && ho_loop_made "$lwt" "$1" "$head" || return 0
   a=$(ho_loop_judged "$1" "$head") && b=$(ho_loop_judged "$1" "$lsha") && [ "$a" = "$b" ] || return 0
   ho_loop_pm_record "$1" "$lsha" "$head"
 }
 
 # ho_loop_pm_record <lane> <old commit> <new commit>
 ho_loop_pm_record() {
-  local lj="$HO_RUN_DIR/lanes/$1.json" new
+  local lj="$HO_RUN_DIR/lanes/$1.json" new why="only the flow's shared planning files were in conflict; the engine merged them by rule"
+  ho_loop_made "$HO_PROJECT_DIR" "$1" "$3" || return 1
+  [ "$HO_LOOP_MADE" = planning ] || why="the pull request's base moved; it merges with no conflict into files that were checked already"
   new=$(jq --arg s "$3" '.sha = $s' "$lj") || return 1
   printf '%s\n' "$new" | ho_atomic_write "$lj" || return 1
-  ho_loop_ledger planning-merged lane "$1" from "$2" sha "$3" base "$(ho_loop_ref "$HO_PROJECT_DIR" "$3^2")" \
-    reason "only the flow's shared planning files were in conflict; the engine merged them by rule"
+  ho_loop_ledger "$HO_LOOP_MADE-merged" lane "$1" from "$2" sha "$3" base "$(ho_loop_ref "$HO_PROJECT_DIR" "$3^2")" reason "$why"
 }
 
 ho_loop_planning_refuse() { ho_loop_ledger planning-merge-refused lane "$1" sha "$2" reason "$3"; ho_loop_err "planning-merge refused: $3"; return 65; }
@@ -274,6 +325,59 @@ ho_loop_planning_merge() {
   ho_loop_locked ho_loop_planning_merge_locked "$1"
 }
 
+# ho_loop_base_refuse <lane> <sha> <base tip> <reason>: 65, with one ledger line per commit, tip and
+# reason: the pull request asks again at every tick.
+ho_loop_base_refuse() {
+  ho_ledger_events | jq -e --arg l "$1" --arg s "$2" --arg b "$3" --arg r "$4" \
+    'select(.kind == "base-merge-refused" and .lane == $l and .sha == $s and .base == $b and .reason == $r)' >/dev/null 2>&1 \
+    || ho_loop_ledger base-merge-refused lane "$1" sha "$2" base "$3" reason "$4"
+  ho_loop_err "base-merge refused: $4"
+  return 65
+}
+
+# base-merge <lane>: see above. 0 the lane is at the new commit, 65 it is not and nothing changed,
+# 69 the lane holds the base already, 70 the base cannot be fetched.
+ho_loop_base_merge_locked() {
+  local lane=$1 lj="$HO_RUN_DIR/lanes/$1.json" sj="$HO_RUN_DIR/ship/$1.json" stopped=0
+  local lwt lbranch lsha worker remote base up tree new why tmp
+  ho_stop_gate "$(jq -r '.ticket // ""' "$lj" 2>/dev/null || true)" || stopped=$?
+  [ "$stopped" -eq 0 ] && [ "$ho_loop_sig" -eq 0 ] || { ho_loop_err "the run is stopped (or its stop state is unknown); no base merge"; return 75; }
+  ho_loop_adopt "$lane" || return 1
+  lwt=$(ho_loop_field "$lj" worktree) && lbranch=$(ho_loop_field "$lj" branch) && lsha=$(ho_loop_field "$lj" sha) || { ho_loop_err "lane record of $lane is unreadable"; return 65; }
+  worker=$(jq -r '.worker_session // ""' "$lj" 2>/dev/null) || worker=""
+  remote=$(ho_ship_remote) && base=$(ho_ship_base) || return 78
+  [ "$(jq -r '"\(.remote) \(.base) \(.pr // "")"' "$sj" 2>/dev/null)" = "$remote $base $(jq -r '.pr // "none"' "$sj" 2>/dev/null)" ] \
+    || { ho_loop_err "lane $lane has no pull request on $remote/$base"; return 65; }
+  git -C "$lwt" fetch -q "$remote" "+refs/heads/$base:refs/remotes/$remote/$base" 2>/dev/null && up=$(ho_loop_ref "$lwt" "refs/remotes/$remote/$base") \
+    || { ho_loop_err "cannot fetch $base from $remote"; return 70; }
+  # A merge that was cut off before its push: the lane has it already.
+  [ "$(ho_loop_field "$sj" sha)" = "$lsha" ] || { ho_loop_made "$lwt" "$lane" "$lsha" && ho_loop_judged "$lane" "$lsha" >/dev/null && return 0; ho_loop_err "lane $lane is at $lsha, which is not the pushed commit"; return 65; }
+  ! git -C "$lwt" merge-base --is-ancestor "$up" "$lsha" 2>/dev/null || { ho_loop_err "lane $lane holds $remote/$base already"; return "$HO_EXIT_NOOP"; }
+  ho_loop_verdict_check "$lane" "$lsha" "$worker" || { ho_loop_base_refuse "$lane" "$lsha" "$up" "$HO_LOOP_VWHY"; return; }
+  [ "$(git -C "$lwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$lbranch" ] && [ "$(ho_loop_ref "$lwt" HEAD)" = "$lsha" ] && ho_loop_clean "$lwt" \
+    || { ho_loop_base_refuse "$lane" "$lsha" "$up" "the lane is not clean at its recorded commit"; return; }
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
+  tree=$(ho_loop_base_tree "$lwt" "$lane" "$lsha" "$up" store 2>"$tmp") || tree=""
+  why=$(head -n 3 "$tmp" | tr '\n' ' '); rm -f "$tmp"
+  [ -n "$tree" ] || { ho_loop_base_refuse "$lane" "$lsha" "$up" "${why:-the merge failed}"; return; }
+  new=$(git -C "$lwt" commit-tree "$tree" -p "$lsha" -p "$up" -m "finalize($lane): $HO_LOOP_BM_SUBJECT $up" \
+      -m "Made by the harness. The base of the pull request moved; the two merge with no conflict into files that were checked already. The validator judged the lane's own commit.") \
+    || { ho_loop_base_refuse "$lane" "$lsha" "$up" "git commit-tree failed"; return; }
+  [ "$(ho_loop_judged "$lane" "$new")" = "$(ho_loop_judged "$lane" "$lsha")" ] || { ho_loop_base_refuse "$lane" "$lsha" "$up" "the new commit does not prove itself"; return; }
+  [ "$ho_loop_sig" -eq 0 ] || return 75
+  if ! git -C "$lwt" -c core.hooksPath=/dev/null merge -q --ff-only "$new" >/dev/null 2>&1 || [ "$(ho_loop_ref "$lwt" HEAD)" != "$new" ]; then
+    ho_loop_base_refuse "$lane" "$lsha" "$up" "the lane cannot move to the merge"; return
+  fi
+  ho_loop_pm_record "$lane" "$lsha" "$new" || return 1
+  printf 'lane %s took its base %s: %s\n' "$lane" "$up" "$new"
+}
+
+ho_loop_base_merge() {
+  [ $# -eq 1 ] || { ho_loop_usage; return 64; }
+  ho_loop_lane_ok "$1" || return 65
+  ho_loop_locked ho_loop_base_merge_locked "$1"
+}
+
 # ho_loop_verdict_check <lane> <sha> <lane worker session>: 0 when the verdict allows a merge;
 # then HO_LOOP_VSNAP holds the record exactly as read (one snapshot). Otherwise 1, and
 # HO_LOOP_VWHY says why.
@@ -281,7 +385,7 @@ ho_loop_verdict_check() {
   local lane=$1 sha worker=$3 vf snap why first sid
   HO_LOOP_VSNAP=""
   HO_LOOP_VWHY=""
-  sha=$(ho_loop_judged "$lane" "$2") || { HO_LOOP_VWHY="no verdict file for $2"; ! ho_loop_pm_looks "$HO_PROJECT_DIR" "$lane" "$2" || HO_LOOP_VWHY="$2 says it only merges planning files into a judged commit, and git does not prove it; it needs a verdict of its own"; return 1; }
+  sha=$(ho_loop_judged "$lane" "$2") || { HO_LOOP_VWHY="no verdict file for $2"; ! ho_loop_made "$HO_PROJECT_DIR" "$lane" "$2" || HO_LOOP_VWHY="$2 says it only merges $([ "$HO_LOOP_MADE" = planning ] && echo "planning files" || echo "the base") into a judged commit, and git does not prove it; it needs a verdict of its own"; return 1; }
   vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
   why=$(ho_loop_vdir_ok "$lane") || { HO_LOOP_VWHY=$why; return 1; }
   if [ -L "$vf" ] || [ ! -f "$vf" ]; then HO_LOOP_VWHY="no verdict file for $sha (a link does not count)"; return 1; fi
@@ -793,6 +897,9 @@ usage: harness loop <run-dir> <verb> [args]
   planning-merge <lane>                        a passed lane conflicts with the integration branch
                                                only in the flow's shared planning files: merge
                                                them by rule into the lane, which keeps its verdict
+  base-merge <lane>                            the base of the lane's waiting pull request moved: merge
+                                               it into the lane, which keeps its verdict, only when
+                                               the result holds files that were checked already
   refresh                                      merge the remote target's new commits into the
                                                integration branch (before a new lane)
   status                                       the integration tip and the confirmed merges
@@ -816,6 +923,7 @@ ho_loop_main() {
     verdict) ho_loop_verdict "$@" || rc=$? ;;
     merge) ho_loop_merge "$@" || rc=$? ;;
     planning-merge) ho_loop_planning_merge "$@" || rc=$? ;;
+    base-merge) ho_loop_base_merge "$@" || rc=$? ;;
     refresh) [ $# -eq 0 ] || { ho_loop_usage; exit 64; }; ho_loop_locked ho_loop_refresh_locked || rc=$? ;;
     status) ho_loop_status || rc=$? ;;
     *) ho_loop_usage; rc=64 ;;

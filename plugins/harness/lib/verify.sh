@@ -184,12 +184,15 @@ ho_vf_block() {
   recs="[]"
   # Only results recorded for this exact commit count; a result from before a fix does not.
   [ ! -f "$(ho_vf_file "$lane")" ] || recs=$(jq -s --arg sha "$sha" --arg j "$j" 'map(select(.sha == $sha or .sha == $j)) | group_by(.check) | map(last)' "$(ho_vf_file "$lane")")
-  local browser_off=0
+  local browser_off=0 made="The harness then merged the integration branch into it; only shared planning files were in conflict, and they were merged by rule. The gate ran on the result."
+  if ho_loop_made "$HO_PROJECT_DIR" "$lane" "$sha" && [ "$HO_LOOP_MADE" = base ]; then
+    made="The base of this pull request moved, and the harness merged it into the lane. There was no conflict, and the files are exactly those of a commit that the validator judged or the gate passed."
+  fi
   if [ "$ui" -eq 1 ]; then
     if [ -z "$flow" ] || ho_vf_steps "$flow" | grep -qx ui-check; then expect="${expect:+$expect,}browser"; else browser_off=1; fi
   fi
   jq -rn --argjson recs "$recs" --arg expect "$expect" --arg ticket "$ticket" --arg sid "$worker" --arg sha "$sha" --arg j "$j" \
-    --arg verdict "$verdict" --arg verifier "$verifier" --argjson off "$browser_off" '
+    --arg made "$made" --arg verdict "$verdict" --arg verifier "$verifier" --argjson off "$browser_off" '
     def none(l): if (l | length) == 0 then ["- none"] else l end;
     ($recs | map(select(.result != "not-done"))) as $done
     | ($expect | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0)) | unique) as $exp
@@ -199,7 +202,7 @@ ho_vf_block() {
     | ["## Verification", "",
        "**Verdict: \($verdict)**", "",
        "### Ticket and session", "- ticket: \($ticket)", "- worker session: \($sid)", "- commit: \($sha)"]
-      + (if $j == $sha then [] else ["- judged commit: \($j). The harness then merged the integration branch into it; only shared planning files were in conflict, and they were merged by rule. The gate ran on the result."] end)
+      + (if $j == $sha then [] else ["- judged commit: \($j). " + $made] end)
       + ["",
        "### Verifier and verdict", "- verifier: \($verifier)", "- verdict: \($verdict)", "",
        "### Checks done"]

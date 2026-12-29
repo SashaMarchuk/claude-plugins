@@ -1771,15 +1771,44 @@ ho_orch_planning_merge() {
   ho_orch_carry "$1" "$2"
 }
 
-# ho_orch_carry <ticket> <lane>: the ticket's commit follows the lane's record after a planning
-# merge, also when a pass was cut off between the two writes.
+# ho_orch_carry <ticket> <lane>: the ticket's commit follows the lane's record after a planning or
+# base merge, also when a pass was cut off between the two writes. The commit under a base merge is in
+# the integration branch, so it stays in .judged: later lanes hold it (ho_orch_risk).
 ho_orch_carry() {
   local sha lsha a b
   sha=$(ho_orch_get "$1" sha)
   lsha=$(jq -r '.sha // ""' "$HO_RUN_DIR/lanes/$2.json" 2>/dev/null) || return 0
   [ -n "$sha" ] && [ -n "$lsha" ] && [ "$sha" != "$lsha" ] || return 0
   a=$(ho_loop_judged "$2" "$lsha") && b=$(ho_loop_judged "$2" "$sha") && [ "$a" = "$b" ] || return 0
-  ho_orch_set "$1" '.sha = $s' --arg s "$lsha"
+  if ho_loop_made "$(ho_orch_get "$1" worktree)" "$2" "$lsha" && [ "$HO_LOOP_MADE" = base ]; then
+    ho_orch_set "$1" '.judged = ((.judged // []) + [.sha] | unique) | .sha = $s' --arg s "$lsha"
+  else ho_orch_set "$1" '.sha = $s' --arg s "$lsha"; fi
+}
+
+# ho_orch_base_merge <ticket> <lane>: 0 when a waiting pull request took its moved base (issue #319):
+# the lane has a new commit that keeps its verdict on proof (ho_loop_base_tree), and the ticket goes
+# to its push again. In the Codex run a pull request held an older form of commits that another one
+# had brought to main; GitHub reported a conflict and started no checks, git merged the two cleanly,
+# and the ticket went through a whole round with no changed file, more than an hour. Only when GitHub
+# says that it cannot merge the head as it is (a conflict, or a base that must be merged first):
+# each push starts the hosted checks again.
+ho_orch_base_merge() {
+  local t=$1 lane=$2 pr v rc=0
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || pr=""
+  [ -n "$pr" ] || return 1
+  # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
+  v=$(gh pr view "$pr" --json state,headRefOid,mergeable,mergeStateStatus $(ho_ship_gh_repo) 2>/dev/null) || return 1
+  jq -e --arg s "$(jq -r '.sha // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" \
+    '.state == "OPEN" and .headRefOid == $s and (.mergeable == "CONFLICTING" or .mergeStateStatus == "BEHIND")' <<<"$v" >/dev/null 2>&1 || return 1
+  # Another lane's merge holds the lock while its gate runs: a later tick looks again.
+  [ ! -d "$HO_RUN_DIR/merge.lock" ] || return 1
+  ho_orch_h loop "$HO_RUN_DIR" base-merge "$lane" >/dev/null 2>"$(ho_orch_dir)/$t/base.err" || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  ho_orch_carry "$t" "$lane" || return 1
+  ho_orch_set "$t" '.phase = "ship"' || return 1
+  # The push asks the person again, for the new head.
+  [ "$(ho_orch_get "$t" human_merge)" != true ] || ho_ledger_append owner-action-resolved title "merge PR #$pr of ticket $t" reason "the pull request took its moved base"
+  echo "base-merged $t $lane"
 }
 
 # ho_orch_verdict_file <ticket>: the verdict that counts for the ticket's commit.
@@ -2058,6 +2087,10 @@ ho_orch_merge_confirmed() {
   sha=$(ho_orch_get "$1" sha)
   [ -n "$lsha" ] || return 1
   [ -z "$sha" ] || [ "$sha" = "$lsha" ] || return 1
+  # A base merge is made after the ticket's merge: the commit under it was merged (issue #319).
+  if ho_loop_made "$HO_PROJECT_DIR" "$2" "$lsha" && [ "$HO_LOOP_MADE" = base ]; then
+    ho_loop_judged "$2" "$lsha" >/dev/null && lsha=$(ho_loop_under_base "$HO_PROJECT_DIR" "$2" "$lsha") || return 1
+  fi
   ho_ledger_events | jq -e --arg l "$2" --arg s "$lsha" 'select(.kind == "merge-confirmed" and .lane == $l and .sha == $s)' >/dev/null 2>&1 || return 1
   branch=$(jq -r '.branch // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
   iwt=$(jq -r '.worktree // ""' "$HO_RUN_DIR/integration.json" 2>/dev/null) || return 1
@@ -2573,16 +2606,16 @@ ho_orch_ship_held() {
   echo "blocked $1 the smoke test failed after the merge (reaction $failed)"
 }
 
-# ho_orch_proof_lost <ticket>: the ticket's commit is a planning merge that no longer proves itself
-# (the flow's rules or the engine changed while its pull request waited): a fresh validator judges
+# ho_orch_proof_lost <ticket>: the ticket's commit is a planning or base merge that no longer proves
+# itself (the flow's rules, the base's history or the engine changed while its pull request waited): a fresh validator judges
 # that commit itself. 1 when nothing is lost.
 ho_orch_proof_lost() {
   local t=$1 sha
   sha=$(ho_orch_get "$t" sha)
-  ho_loop_pm_looks "$(ho_orch_get "$t" worktree)" "$(ho_orch_get "$t" lane)" "$sha" || return 1
+  ho_loop_made "$(ho_orch_get "$t" worktree)" "$(ho_orch_get "$t" lane)" "$sha" || return 1
   ! ho_orch_verdict_file "$t" >/dev/null || return 1
   ho_orch_set "$t" '.phase = "validate" | .validator = "" | .human_merge = false | .validator_base = (.validator_runs // 0) | del(.why, .risk, .threads_wait)' || return 1
-  ho_ledger_append planning-proof-lost ticket "$t" sha "$sha" reason "the merge of its planning files cannot be done again with the same result; a validator judges the commit itself"
+  ho_ledger_append "$HO_LOOP_MADE-proof-lost" ticket "$t" sha "$sha" reason "the merge of its $([ "$HO_LOOP_MADE" = planning ] && echo "planning files" || echo base) cannot be done again with the same result; a validator judges the commit itself"
   echo "validating $t"
 }
 
@@ -2724,6 +2757,7 @@ ho_orch_wait_merge() {
     ho_ledger_append critical-hold-ended ticket "$t" reason "the critical ticket it held is in the remote base now"
   fi
   ! ho_orch_review_round "$t" "$lane" || return 0
+  ! ho_orch_base_merge "$t" "$lane" || return 0
   # PR #224 review: an owner action may ask a person to merge the PR (a silent review bot, a
   # failed CI check). Once GitHub reports the PR merged, git confirms it below instead of another
   # merge attempt, which the same hold would refuse at every tick.
@@ -2929,7 +2963,7 @@ ho_orch_moves() {
     cat "$mf"
     mv=$(tail -n 1 "$mf")
     n=$((n + 1))
-    case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "planning-merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
+    case $mv in "step-done $t "* | "ready $t "* | "verdict $t passed" | "merged $t "* | "planning-merged $t "* | "base-merged $t "* | "reconcile $t "* | "corrective $t "*) ;; *) break ;; esac
   done
   rm -f "$mf"
 }

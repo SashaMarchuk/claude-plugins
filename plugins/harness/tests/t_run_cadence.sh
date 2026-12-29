@@ -20,31 +20,34 @@ assert_contains "the same tick begins the next step in the kept session" "$out" 
 # 1b. A step with no terminal session (D37-RUNTIME-2) is taken only once its process exited, so
 # a result it wrote before the exit does not wake "run wait"; the launcher's exit marker does.
 # The record is edited to that mode for this check only, and put back after it.
+# How long "run wait" waits is counted in its own passes (one sleep each), never in seconds: a busy
+# machine makes a pass slow, not one more (#291).
+sleep_marks "$base/marks"
+passes() { grep -c . "$base/slept" 2>/dev/null || true; }
+waits() { : > "$base/slept"; w=$(PATH="$base/marks:$PATH" T_SLEEP_MARK="$base/slept" "$h" run wait "$run" "$1"); }
 srec="$run/sessions/w$t-plan.json"
 cp "$srec" "$base/srec.keep"
 jq '.mode = "noninteractive"' "$base/srec.keep" > "$srec"
 printf 'pass\n' > "$run/orch/$t/execute.result"
-s0=$(date +%s); w=$("$h" run wait "$run" 3); el=$(( $(date +%s) - s0 ))
-assert_eq "D37-RUNTIME-2 a result before the process exit does not wake run wait (took ${el} s)" yes "$([ "$el" -ge 3 ] && echo yes || echo no)"
+waits 3
+assert_eq "D37-RUNTIME-2 a result before the process exit does not wake run wait" 3 "$(passes)"
 : > "${srec%.json}.ended"
-s0=$(date +%s); w=$("$h" run wait "$run" 3); el=$(( $(date +%s) - s0 ))
-assert_eq "D37-RUNTIME-2 an end marker with no exit code recorded does not wake run wait (took ${el} s)" yes "$([ "$el" -ge 3 ] && echo yes || echo no)"
+waits 3
+assert_eq "D37-RUNTIME-2 an end marker with no exit code recorded does not wake run wait" 3 "$(passes)"
 printf '0\n' > "${srec%.json}.exit"
-s0=$(date +%s); w=$("$h" run wait "$run" 20); el=$(( $(date +%s) - s0 ))
-assert_eq "D37-RUNTIME-2 the recorded exit wakes run wait" due "$w"
-assert_eq "D37-RUNTIME-2 run wait returns well before its maximum after the exit (took ${el} s)" yes "$([ "$el" -le 8 ] && echo yes || echo no)"
+waits 20
+assert_eq "D37-RUNTIME-2 the recorded exit wakes run wait at once" "due 0" "$w $(passes)"
 rm -f "${srec%.json}.ended" "${srec%.json}.exit" "$run/orch/$t/execute.result"
 cp "$base/srec.keep" "$srec"
 
 # 2. "run wait" returns as soon as the running step's result is there, not after the interval.
 printf 'hello\n' > "$wt/greeting.txt"; git -C "$wt" add greeting.txt && git -C "$wt" commit -qm "add greeting"
-( sleep 1; pass execute ) &
-s0=$(date +%s)
-w=$("$h" run wait "$run" 20)
-el=$(( $(date +%s) - s0 ))
+( waits 20; printf '%s\n' "$w" > "$base/woke" ) &
+wait_mark "$base/slept" 1 2 || true
+pass execute; n=$(passes)
 wait
-assert_eq "run wait says the next tick is due" due "$w"
-assert_eq "run wait returns within 4 s of the result, not after the interval (took ${el} s)" yes "$([ "$el" -le 4 ] && echo yes || echo no)"
+assert_eq "run wait says the next tick is due" due "$(cat "$base/woke")"
+assert_eq "run wait returns at its next look after the result, not after the interval (looks: $n, then $(passes))" yes "$([ "$n" -ge 2 ] && [ "$(passes)" -le $((n + 1)) ] && echo yes || echo no)"
 # Counted in ticks, never in seconds: a busy machine makes a tick slow, not the cadence (#291).
 b0=$(begins verify)
 out=$(tick)

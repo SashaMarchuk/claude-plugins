@@ -14,6 +14,7 @@ rule() { local s="" i=0; while [ "$i" -lt "$1" ]; do s="$s─"; i=$((i + 1)); do
 NAMED="$(rule $((W - 15))) ho-worker-w1 ─"
 PLAIN=$(rule "$W")
 P=$(printf '\342\235\257\302\240 ') # the prompt as the real capture holds it, with a no-break space
+issue="home#408"
 MODE="  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents"
 MODEL="  Opus (medium) [█████░░░░░] 26% 131.8k branch t1"
 OPEN="unknown the screen shows no colour, so idle is not proven"
@@ -21,7 +22,7 @@ DRAFT="draft (more than one input line on the screen)"
 # is <label> <want> <opening rule> <its input line> <its closing line> <live opening rule> <live input line>
 is() {
   printf '%s\n' "✻ Working…" " " "$3" "$4" "$5" "  36  a line of output" " " "✻ Worked for 2s" " " "$6" "$7" "$PLAIN" "$MODEL" "$MODE" > "$HO_RUN_DIR/shot"
-  assert_eq "home#408: $1" "$2" "$(ho_deliver_screen "$rec" "$HO_ROOT/runtimes/claude-code.json")"
+  assert_eq "$issue: $1" "$2" "$(ho_deliver_screen "$rec" "$HO_ROOT/runtimes/claude-code.json")"
 }
 over() { printf '%s%s' "$1" "$(rule "$2")"; } # <text> <rule characters after it>
 is "a plain live box alone is not a draft (setup)" "$OPEN" "text" "text" "text" "$NAMED" "$P"
@@ -35,3 +36,26 @@ is "a person's words over the rule" "$DRAFT" "$NAMED" "$P" "$(over "  owner draf
 is "a person's words on the whole line" "$DRAFT" "$NAMED" "$P" "  owner draft text" "$NAMED" "$P"
 is "text in the kept box" "$DRAFT" "$NAMED" "${P}on" "$(over "  ⏵⏵ bypass permissions on" $((W - 26)))" "$NAMED" "$P"
 is "text in the live box" "draft owner text" "$NAMED" "$P" "$(over "  ⏵⏵ bypass permissions on" $((W - 26)))" "$NAMED" "${P}owner text"
+
+# claude-plugins#318: two more empty boxes from a real run at 180 columns. Drawn over the closing rule, the
+# status line left single rule characters where it has a space.
+issue="#318"
+one="  ⏵⏵ bypass permissions on─(shift+tab to cycle) · ← 2 agents"
+is "one rule character left inside the status line" "$OPEN" "$NAMED" "$P" "$one" "$NAMED" "$P"
+is "more than one of them" "$OPEN" "$NAMED" "$P" "  ⏵⏵ bypass─permissions on─(shift+tab to cycle)" "$NAMED" "$P"
+is "text in that kept box" "$DRAFT" "$NAMED" "${P}on" "$one" "$NAMED" "$P"
+is "text in the live box under it" "draft owner text" "$NAMED" "$P" "$one" "$NAMED" "${P}owner text"
+is "a person's words with a rule character" "$DRAFT" "$NAMED" "$P" "  owner draft─text here" "$NAMED" "$P"
+is "two rule characters side by side are a rule" "$DRAFT" "$NAMED" "$P" "  ⏵⏵ bypass permissions on──(shift+tab to cycle)" "$NAMED" "$P"
+is "the same above a live box with no name" "$DRAFT" "$PLAIN" "$P" "$one" "$PLAIN" "$P"
+# The live box shows a hint in its top rule in place of the name, and a list of agents under its status.
+W=180; NAMED="$(rule $((W - 15))) ho-worker-w1 ─"; PLAIN=$(rule "$W")
+HINT='View teammates: `tmux -L claude-swarm-1 a`'
+TEAM="$(rule $((W - ${#HINT} - 3))) $HINT ─"
+AGENTS="$(printf '\n  ⏺ main\n  ◯ general-purpose  Check the build')"
+MODE="$MODE
+$AGENTS"
+is "a hint in place of the name" "$OPEN" "$NAMED" "$P" "$PLAIN" "$TEAM" "$P"
+is "text in that live box" "draft owner text" "$NAMED" "$P" "$PLAIN" "$TEAM" "${P}owner text"
+is "text in the kept box above it" "$DRAFT" "$NAMED" "${P}on" "$PLAIN" "$TEAM" "$P"
+is "another title there is no frame, so its text is a draft" "draft (no frame)" "text" "text" "text" "${TEAM/View teammates/Owner notes}" "${P}on"

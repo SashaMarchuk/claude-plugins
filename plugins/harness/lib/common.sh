@@ -2,6 +2,22 @@
 # Shared helpers for the Harness Orchestrator engine. Sourced by bin/harness.
 # Requires HO_ROOT (the plugin root) to be set.
 
+# ho_locale_ranges (issue #325): a character range in a pattern of this shell ([a-z], [!\ -~]) means its ASCII
+# characters. bash 3.2 of macOS orders a range by the user's locale: under en_US.UTF-8 [a-z] also
+# holds "B" and "é", and [ -~] holds no letter at all. Only the order is set to C, so a length or
+# a cut still counts characters. LC_ALL would win over it, so its value moves to LANG. The order is not
+# exported: the programs, gates and sessions this shell starts keep the user's locale.
+# The hook and the functions that a launcher copies run without this file: they list their characters.
+ho_locale_ranges() {
+  if [ -n "${LC_ALL:-}" ]; then
+    export LANG=$LC_ALL
+    unset LC_ALL LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME
+  fi
+  unset LC_COLLATE
+  LC_COLLATE=C
+}
+ho_locale_ranges
+
 ho_die() {
   printf 'harness: %s\n' "$*" >&2
   exit 1

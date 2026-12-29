@@ -1,4 +1,5 @@
 : "${HO_TESTS_DIR:?start this file with tests/run.sh t_deliver_kept_box.sh}"
+# Locales: C en_US.UTF-8
 # home#408: the input box of the session's start that a terminal kept on screen, half drawn, with
 # the status line over its closing rule. In a real run it read as a second input line, so every close
 # and instruction of the session was held all night as a person's draft. The screen reader itself is
@@ -10,7 +11,7 @@ rec="$HO_RUN_DIR/sessions/w1.json"
 printf '{"role": "worker", "name": "w1", "runtime": "claude-code", "backend": "iterm2"}\n' > "$rec"
 ho_term_capture() { cat "$HO_RUN_DIR/shot"; }
 W=80
-rule() { local s="" i=0; while [ "$i" -lt "$1" ]; do s="$s─"; i=$((i + 1)); done; printf '%s' "$s"; }
+rule() { local s="" i=0; while [ "$i" -lt "$1" ]; do s="${s}─"; i=$((i + 1)); done; printf '%s' "$s"; }
 NAMED="$(rule $((W - 15))) ho-worker-w1 ─"
 PLAIN=$(rule "$W")
 P=$(printf '\342\235\257\302\240 ') # the prompt as the real capture holds it, with a no-break space
@@ -59,3 +60,5 @@ is "a hint in place of the name" "$OPEN" "$NAMED" "$P" "$PLAIN" "$TEAM" "$P"
 is "text in that live box" "draft owner text" "$NAMED" "$P" "$PLAIN" "$TEAM" "${P}owner text"
 is "text in the kept box above it" "$DRAFT" "$NAMED" "${P}on" "$PLAIN" "$TEAM" "$P"
 is "another title there is no frame, so its text is a draft" "draft (no frame)" "text" "text" "text" "${TEAM/View teammates/Owner notes}" "${P}on"
+# A title is ASCII only: a look-alike letter in the hint makes it another title, under every locale.
+is "a hint with a letter outside ASCII is no hint" "draft (no frame)" "text" "text" "text" "${TEAM/teammates/tеammates}" "${P}on"

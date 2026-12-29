@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# Locales: C en_US.UTF-8
 : "${HO_TESTS_DIR:?start this file with tests/run.sh t_limit_reset.sh}"
 # A hit limit waits for the reset and the run continues (H-114, H-113 in use; design D28c,
 # D37-LIFECYCLE-1, PR-5, PR-8). The watch script, which runs no model session, looks at each

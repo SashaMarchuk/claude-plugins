@@ -1000,7 +1000,7 @@ while [ "$c" -lt "$s2len" ]; do
   if printf '%s' "$cut" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
     nm="rr1-cut-$c"
     start "$nm"
-    plainc "$real/busy-full.txt" | awk -v n="$s2" -v l="$cut…" 'NR == n { print l; next } { print }' > "$(fout "$nm")"
+    plainc "$real/busy-full.txt" | awk -v n="$s2" -v l="${cut}…" 'NR == n { print l; next } { print }' > "$(fout "$nm")"
     out=$(deliver "$nm" --text "run the unit tests" 2>&1) && rc=0 || rc=$?
     assert_eq "PR #105 round 1: a colourless busy screen, status line cut at byte $c, gets 0 bytes (exit 1)" "1 0" "$rc $(inbytes "$nm")"
     cuts=$((cuts + 1))
@@ -1121,7 +1121,7 @@ write_user
 # bottom rule stays plain, of the same width. The frame lines are built here, not copied.
 set_runtime claude-code
 W9=40
-rep9() { local i=0 o=""; while [ "$i" -lt "$1" ]; do o="$o─"; i=$((i + 1)); done; printf '%s' "$o"; }
+rep9() { local i=0 o=""; while [ "$i" -lt "$1" ]; do o="${o}─"; i=$((i + 1)); done; printf '%s' "$o"; }
 named9() { printf '%s %s ─' "$(rep9 $((W9 - ${#1} - 3)))" "$1"; }
 box9() { # <top> <bottom> [prompt text]
   printf ' Fake runtime 0.0.0\n\nThe session finished its last step.\n%s\n%s> %s\n%s\n' "$1" "$IC" "${3-}" "$2"

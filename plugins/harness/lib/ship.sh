@@ -271,7 +271,7 @@ ho_ship_media() {
   git -C "$S_WT" fetch -q "$S_REMOTE" "refs/heads/$base" 2>/dev/null || return 0
   tip=$(git -C "$S_WT" rev-parse -q --verify FETCH_HEAD 2>/dev/null) || return 0
   names=$(git -C "$S_WT" diff --name-only --no-renames --diff-filter=AM "$tip...$S_SHA" 2>/dev/null \
-    | grep -iE '^[A-Za-z0-9._/-]+\.(png|jpe?g|gif|webp|mp4|webm|mov)$' | awk -v m="$HO_SHIP_MEDIA_MAX" 'NR <= m') || return 0
+    | LC_ALL=C grep -iE '^[A-Za-z0-9._/-]+\.(png|jpe?g|gif|webp|mp4|webm|mov)$' | awk -v m="$HO_SHIP_MEDIA_MAX" 'NR <= m') || return 0
   [ -n "$names" ] || return 0
   # https://github.com/<owner>/<repo>, from the remote the lane was pushed to.
   url=$(git -C "$S_WT" config --get "remote.$S_REMOTE.url" 2>/dev/null \

@@ -30,6 +30,8 @@ tick() {
 
 # ---- a turn that ended with no tick ---------------------------------------------------------------
 start 55555555-aaaa-4bbb-8ccc-000000000001
+# The new session gets an ID of its own (a system may have no uuidgen for the fake).
+export HO_FAKE_CODEX_TID=55555555-aaaa-4bbb-8ccc-000000000003
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "#309: a turn that ended with no tick is not resumed; a new session starts from the handoff" "handoff turn-end 0" \
   "$(last orchestrator-restart '"\(.how) \(.after)"') $(resumes)"

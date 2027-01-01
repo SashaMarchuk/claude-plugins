@@ -126,3 +126,8 @@ Source: interview R23.3, R20.13; D28, D28a, D77; owner 2026-11-26, 2026-11-29
 #### Scenario: A window has no threshold
 - **WHEN** thresholds are set for the weekly window only and an account also reports a 5-hour window
 - **THEN** no threshold action runs for the 5-hour window
+
+#### Scenario: Another account is over its threshold
+- **WHEN** a threshold pauses new workers, account A is over it, and account B is under it
+- **THEN** a worker that starts on account B starts
+- **AND** a worker that starts on account A waits

@@ -34,7 +34,7 @@
 # which prints a reading as JSON for the account in HO_ACCOUNT. A project config is never read
 # for it (D61: repository files are not trusted).
 #
-# Exit codes: 64 usage, 74 a worker start refused because a threshold paused spawns,
+# Exit codes: 64 usage, 74 a worker start refused because a threshold of its account paused spawns,
 # 78 config error.
 #
 # Requires lib/config.sh, lib/run.sh and lib/sessions.sh (ho_cfg_user, ho_runtime_profile).
@@ -332,7 +332,7 @@ ho_limits_apply() {
               ho_state_stop --type "$type" "limit threshold: account $a window $w at ${used}% (threshold ${at}%)"
             fi
             ;;
-          *) echo "limits: account $a window $w at ${used}% (threshold ${at}%): spawns paused" ;;
+          *) echo "limits: account $a window $w at ${used}% (threshold ${at}%): spawns on this account paused" ;;
         esac
         ;;
     esac
@@ -345,24 +345,28 @@ EOF_ROWS
   printf '%s\n' "$v" | ho_atomic_write "$sf" 2>/dev/null || true
 }
 
-# ho_limits_paused <verdict>: 0 when a window is over a threshold whose action pauses spawns.
+# ho_limits_paused <verdict> <account>: 0 when a window of that account is over a threshold whose
+# action pauses spawns.
 ho_limits_paused() {
-  printf '%s' "$1" | jq -e 'any(.rows[]; .state == "over" and .action == "pause_spawns")' >/dev/null 2>&1
+  printf '%s' "$1" | jq -e --arg a "$2" 'any(.rows[]; .account == $a and .state == "over" and .action == "pause_spawns")' >/dev/null 2>&1
 }
 
 # ho_limits_gate <role>: may a session of this role start? Only workers are gated (the worker cap
-# counts workers too). 0 yes, 74 a threshold paused spawns, 78 a bad threshold config. An
-# unreadable limit never refuses (H-111).
+# counts workers too), each by the account its role starts on ("default": the normal login);
+# another account over its threshold holds nothing back (home#453). 0 yes, 74 a threshold paused
+# spawns, 78 a bad threshold config. An unreadable limit never refuses (H-111).
 ho_limits_gate() {
-  local v rc=0
+  local v a rc=0
   [ "$1" = worker ] || return 0
   v=$(ho_limits_eval) || rc=$?
   [ "$rc" -ne 78 ] || return 78
   [ "$rc" -eq 0 ] && [ -n "$v" ] || return 0
   ho_limits_apply "$v" >/dev/null 2>&1 || true
-  if ho_limits_paused "$v"; then
+  a=$(ho_session_account_name "$1") || a=""
+  a=${a:-default}
+  if ho_limits_paused "$v" "$a"; then
     printf 'harness: a limit threshold paused spawns (%s); the worker was not launched and waits until the window resets or drops below its threshold\n' \
-      "$(printf '%s' "$v" | jq -r '[.rows[] | select(.state == "over") | "\(.account) \(.window) \(.used)% >= \(.at)%"] | join(", ")')" >&2
+      "$(printf '%s' "$v" | jq -r --arg a "$a" '[.rows[] | select(.account == $a and .state == "over" and .action == "pause_spawns") | "\(.account) \(.window) \(.used)% >= \(.at)%"] | join(", ")')" >&2
     return "$HO_EXIT_PAUSED"
   fi
   return 0
@@ -827,7 +831,8 @@ usage: harness limits record                 status line command: read the runti
        harness limits <run-dir> check        read every account, record changes in the run
                                              ledger and run the threshold actions
        harness limits <run-dir> status       one line per account and window (unknown is never OK)
-       harness limits <run-dir> gate [role]  exit 0 a start may go ahead, 74 spawns are paused
+       harness limits <run-dir> gate [role]  exit 0 a start on the role's account may go
+                                             ahead, 74 spawns on it are paused
        harness limits <run-dir> wait <account> [--until EPOCH]
                                              wait for a hit limit to reset; 0 continue, 75 a
                                              stop ended the wait

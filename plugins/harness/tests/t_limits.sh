@@ -57,6 +57,7 @@ assert_exit "H-110: with thresholds off nothing pauses below a limit" 0 "$h" lim
 assert_eq "H-112: with thresholds off no window is over a threshold (no reserve)" "0" "$("$h" limits "$r" check | grep -c '	over')"
 
 # ---- H-110: 90% on any window pauses spawns and stops nothing ----
+setu ".accounts = {list: $two, roles: {worker: \"acct-a\"}}"
 setp '.limits.thresholds = {"*": 90}'
 r=$("$h" run new)
 feed "$r" acct-a "{\"five_hour\":$(win 20),\"odd_window\":$(win 91.5)}" > /dev/null
@@ -79,9 +80,35 @@ feed "$r" acct-a "{\"odd_window\":$(win 95 $(( $(date +%s) - 5 )))}" > /dev/null
 assert_exit "D28b: a window whose reset time passed reads unknown and the pause lifts" 0 "$h" limits "$r" gate worker
 assert_contains "D28b: that window shows unknown, not OK" "$("$h" limits "$r" status)" "acct-a	odd_window	unknown"
 
+# ---- home#453: only the account that the new worker starts on counts ----
+on() { setu ".accounts = {list: $two, roles: {worker: \"$1\"}}"; }
+# start <session>: launch a worker in run $r; prints the exit code.
+start() { local rc=0 run=$r; launch "$1" > "$base/$1.err" 2>&1 || rc=$?; echo "$rc"; }
+r=$("$h" run new)
+feed "$r" acct-a "{\"seven_day\":$(win 95)}" > /dev/null
+feed "$r" acct-b "{\"seven_day\":$(win 10)}" > /dev/null
+on acct-b
+assert_eq "home#453: A over, B under: a worker on B starts" 0 "$(start w-b)"
+assert_eq "home#453: that worker runs on B" acct-b "$(rec w-b .account "$r")"
+on acct-a
+assert_eq "home#453: A over, B under: a worker on A does not start" 74 "$(start w-a)"
+assert_contains "home#453: the refusal names A" "$(cat "$base/w-a.err")" "acct-a seven_day 95% >= 90%"
+setu ".accounts = {list: $two}"
+assert_exit "home#453: a worker on the normal login is not held back by A" 0 "$h" limits "$r" gate worker
+feed "$r" default "{\"seven_day\":$(win 92)}" > /dev/null
+assert_exit "home#453: the normal login over its threshold holds its own worker back" 74 "$h" limits "$r" gate worker
+r=$("$h" run new)
+feed "$r" acct-a "{\"seven_day\":$(win 95)}" > /dev/null
+on acct-b
+assert_exit "home#453: A over, the reading of B is missing: a worker on B starts (H-111)" 0 "$h" limits "$r" gate worker
+feed "$r" acct-b "{\"seven_day\":$(win 96)}" > /dev/null
+assert_exit "home#453: both over: no worker starts on B" 74 "$h" limits "$r" gate worker
+on acct-a
+assert_exit "home#453: both over: no worker starts on A" 74 "$h" limits "$r" gate worker
+
 # ---- H-110: each window has its own threshold; project beats user per window (D28a) ----
 setp '.'
-setu ".accounts = {list: $two} | .limits.thresholds = {five_hour: 80, seven_day: 90}"
+setu ".accounts = {list: $two, roles: {worker: \"acct-a\"}} | .limits.thresholds = {five_hour: 80, seven_day: 90}"
 r=$("$h" run new)
 feed "$r" acct-a "{\"five_hour\":$(win 80),\"seven_day\":$(win 85)}" > /dev/null
 feed "$r" acct-b "{\"seven_day\":$(win 10)}" > /dev/null

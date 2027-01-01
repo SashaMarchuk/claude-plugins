@@ -1547,6 +1547,14 @@ ho_deliver_turn() {
     # threshold, works later). A close of the record ends the hold.
     ho_session_set "$rec" '.turn_held = true | del(.turn_next)' || true
     ho_ledger_append deliver-turn-failed name "$name" new "$new" rc "$rc"
+    # The continue after a limit reset is sent once and nothing sends it again, so a launch refused for
+    # now keeps it in the queue, which the held turn takes later.
+    if [ -n "$want" ] && [ -n "${HO_DELIVER_LIMIT_RESET:-}" ]; then
+      case $rc in 73 | 74 | 75 | 76)
+        ho_deliver_not "$want" "$name" "the next turn cannot start now (launch exit $rc); the instruction stays queued and goes in when it can" "" state held || true
+        return 1 ;;
+      esac
+    fi
     ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
     return 1
   fi

@@ -611,7 +611,7 @@ ho_orch_rearm() {
   phase=$(ho_orch_get "$t" phase)
   case $phase in blocked | done) ;; *) return 0 ;; esac
   ho_orch_steps_again "$t"
-  ho_orch_set "$t" 'del(.block_unsent, .block_waits, .text_waits, .remote_waits, .rearm_due)'
+  ho_orch_set "$t" 'del(.block_unsent, .block_waits, .text_waits, .remote_waits, .rearm_due, .limit_ends)'
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -1377,7 +1377,21 @@ ho_orch_step_result() {
       ! { [ "$sx" = 0 ] && ho_orch_no_ui "$s" "$first"; } || first=pass
       case $sx:$first in
         0:pass | 0:questions | 0:fail:* | 0:blocked:*) cp "${srec%.json}.out" "$res" ;;
-        *) # The engine writes this fail line itself (no result line, a non-zero exit, a signal
+        *) # A hit usage limit is a wait, not a failure (H-114): the session closes, and the step starts
+           # again after the reset (the launch is refused until then), with the changes it had. At most
+           # three times in a row: the notice text in a session's error output could be a quotation.
+           local ln lc
+           ln=$(ho_orch_session "$base"); lc=$(ho_orch_get "$t" limit_ends)
+           if [ "$sx" != 0 ] && [ "${lc:-0}" -lt 3 ] && ho_limits_note_hit "$ln"; then
+             ho_ledger_events | jq -r --arg t "$t" --arg n "$ln" 'select(.kind == "change-to-worker" and .ticket == $t and .session == $n) | .note' \
+               >> "$(ho_orch_dir)/$t/notes.pending"
+             ho_orch_close "$base"
+             ho_orch_set "$t" '.session = "" | .limit_ends = ((.limit_ends // 0) + 1)' || return 1
+             ho_ledger_append orch-step-limit ticket "$t" step "$s" session "$ln"
+             echo "wait $t limit $s"
+             return 0
+           fi
+           # The engine writes this fail line itself (no result line, a non-zero exit, a signal
            # end): it marks it, so it never starts an automatic corrective round (home#216).
            ho_orch_set "$t" '.fail_by_engine = true' || return 1
            # A session with no terminal has ended: when the provider's content filter ended it (issue
@@ -1423,6 +1437,7 @@ ho_orch_step_result() {
         fi
       fi
       [ "$first" = questions ] && ho_orch_set "$t" '.questions = true'
+      ho_orch_set "$t" 'del(.limit_ends)'
       ho_orch_unstable "$t" "$s" "$res"
       # H-028, D2: the step's real result is the worktree's commit after the step.
       local sres

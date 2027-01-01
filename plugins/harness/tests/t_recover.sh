@@ -180,6 +180,13 @@ printf '{"ts":"x","run":"%s","kind":"wait-begin","reason":"outage"}\n{"ts":"x","
 jq -c '.last_tick -= 100' "$r/recovery/$t.json" > "$base/s.json" && mv "$base/s.json" "$r/recovery/$t.json"
 "$h" recover "$r" tick > /dev/null
 assert_eq "D21: an outage that ends inside a limit wait does not start the clock" 0 "$(jq -r .clock "$r/recovery/$t.json")"
+# home#460: two writers opened one wait at the same moment; its one end closes it.
+for k in 'end","reason":"limit"' 'begin","reason":"limit","account":"acct-z"' 'begin","reason":"limit","account":"acct-z"' 'end","reason":"limit","account":"acct-z"'; do
+  printf '{"ts":"x","run":"%s","kind":"wait-%s}\n' "$(basename "$r")" "$k" >> "$r/ledger.jsonl"
+done
+jq -c '.last_tick -= 100' "$r/recovery/$t.json" > "$base/s.json" && mv "$base/s.json" "$r/recovery/$t.json"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: a wait opened twice and ended once is over: the clock runs" yes "$([ "$(jq -r .clock "$r/recovery/$t.json")" -ge 100 ] && echo yes || echo no)"
 
 # ---- H-088 / D32 / D37-LIFECYCLE-2: after a reboot nothing starts by itself ----
 assert_eq "D32: the plugin installs nothing that starts it at login" "" "$(grep -rIlE 'launchctl|LaunchAgents|crontab|systemctl' "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/hooks" || true)"

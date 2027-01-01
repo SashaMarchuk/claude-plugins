@@ -51,11 +51,12 @@ ho_rec_settings() {
 }
 
 # ho_rec_wait_open: 0 while a limit wait or an outage is open in the ledger (D21 clock stops).
-# Waits of different reasons may overlap (an outage inside a limit wait): each reason counts its
-# own begins and ends, and any reason with more begins than ends keeps the clock stopped.
+# Waits of different reasons, or of different accounts, may overlap (an outage inside a limit wait):
+# each is open while its newest line is a begin. Counted, two begins of one wait (the watch script and a
+# tick at the same moment) with its one end stopped the clock for the rest of the run (home#460).
 ho_rec_wait_open() {
   ho_ledger_events | jq -se 'map(select(.kind == "wait-begin" or .kind == "wait-end"))
-    | group_by(.reason // "") | any(.[]; (map(select(.kind == "wait-begin")) | length) > (map(select(.kind == "wait-end")) | length))' >/dev/null 2>&1
+    | group_by([.reason // "", .account // ""]) | any(.[]; last.kind == "wait-begin")' >/dev/null 2>&1
 }
 
 # A launch refused for now (73 no slot, 74 spawns paused, 75 stopped, 76 outage) is not an

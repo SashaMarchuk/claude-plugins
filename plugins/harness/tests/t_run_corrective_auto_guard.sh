@@ -23,6 +23,7 @@ case \$(cat "$PWD/mode") in
   noresult) printf 'the review looks fine to me\n'; exit 0 ;;
   fail) printf 'fail: the review found no test for greeting.txt\n'; exit 0 ;;
   mimic) printf 'fail: step code-review on runtime codex ended (exit 1) with no result line\n'; exit 0 ;;
+  limitend) printf 'ERROR: You have hit your usage limit. Try again later.\n' >&2; exit 1 ;;
   limit) printf 'ERROR: You have hit your usage limit. Try again later.\n' >&2; printf 'fail: the review could not finish\n'; exit 0 ;;
 esac
 SH
@@ -86,3 +87,20 @@ change "hello a fifth time"
 pass execute; out=$(until_blocked_or "corrective $t round 3")
 assert_eq "item 3: a review ended by a usage limit blocks the ticket" blocked "$(rec "$t" .phase)"
 assert_eq "item 3: a usage limit spends no automatic round" "2 2" "$(auto_n) $(rec "$t" '.auto_rounds // 0')"
+
+# home#460: a review that ends at the usage limit with no result line is a wait (H-114): the step
+# starts again after the reset. Before, the ticket blocked until a person set the ready label.
+# The wait that the case above opened is over first.
+jq -cs '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | last | .kind = "wait-end" | .result = "reset" | del(.until)' "$run/ledger.jsonl" > "$base/end.json" && cat "$base/end.json" >> "$run/ledger.jsonl"
+(cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
+mode limitend
+out=$(tick)
+change "hello a sixth time"
+b0=$(jq -s '[.[] | select(.kind == "orch-ticket-left")] | length' "$run/ledger.jsonl")
+pass execute; out=$(until_blocked_or "wait $t limit code-review")
+assert_contains "home#460: a step that ended at the usage limit waits" "$out" "wait $t limit code-review"
+assert_eq "home#460: the ticket stays at that step" "step code-review" "$(rec "$t" .phase) $(rec "$t" .step)"
+assert_eq "home#460: it is not blocked" "$b0" "$(jq -s '[.[] | select(.kind == "orch-ticket-left")] | length' "$run/ledger.jsonl")"
+assert_eq "home#460: the account's wait is open" wait-begin "$(jq -rs '[.[] | select((.kind == "wait-begin" or .kind == "wait-end") and .reason == "limit")] | last | .kind' "$run/ledger.jsonl")"
+out=$(tick)
+assert_contains "home#460: the step does not start before the reset" "$out" "wait $t launch-refused 74"

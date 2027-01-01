@@ -65,6 +65,7 @@ real_bash=$(command -v bash)
 cat > "$base/bin/bash" <<SHIM
 #!$real_bash
 case " \$* " in *" --people "*) [ ! -e "$base/people-off" ] || exit 5 ;; esac
+case " \$* " in *" tickets resume "*) [ ! -e "$base/records-off" ] || exit 5 ;; esac
 exec "$real_bash" "\$@"
 SHIM
 chmod +x "$base/bin/bash"
@@ -90,3 +91,37 @@ out=$(tick)
 assert_eq "finding 35: the next tick tells the tracker" blocked "$(state)"
 out=$(tick)
 assert_eq "finding 35: once" 1 "$(ledger_n orch-block-sent)"
+
+# ---- home#460: the step records cannot be read when a ticket comes back ----
+# The ticket waits. Before, it started again at its first step and lost the findings.
+: > "$base/records-off"; n=$(launches)
+ready; out=$(tick)
+assert_contains "home#460: records that cannot be read make the ticket wait" "$out" "wait $t ticket-records"
+assert_eq "home#460: no step starts on a failed read" "$n" "$(launches)"
+rm -f "$base/records-off"
+out=$(tick)
+assert_contains "home#460: once they can be read the corrective step starts" "$out" "launched $t execute"
+assert_eq "home#460: the first step does not run again" "" "$(printf '%s\n' "$out" | grep "launched $t plan" || true)"
+assert_eq "home#460: the wait leaves no mark" null "$(rec "$t" '.rearm_due // .rearm_waits')"
+
+# ---- home#460: a worker's question that the tracker did not take is asked again ----
+chmod a-w "$(dirname "$tf")"
+printf 'blocked: which greeting?\n' > "$run/orch/$t/execute.result"; out=$(tick)
+assert_eq "home#460: the lane waits for the answer" blocked "$(rec "$t" .phase)"
+assert_eq "home#460: the tracker did not take the question" in-progress "$(state)"
+chmod u+w "$(dirname "$tf")"
+out=$(tick)
+assert_eq "home#460: the next tick asks it" blocked "$(state)"
+assert_eq "home#460: the question is on the ticket once" 1 "$(grep -c '1\. which greeting?' "$tf")"
+assert_eq "home#460: the worker is the one who asked" "$(rec "$t" .ask_session)" "$(jq -rs '[.[] | select(.kind == "question")] | last | .session // empty' "$run/ledger.jsonl")"
+out=$(tick)
+assert_eq "home#460: and not again" 1 "$(grep -c '1\. which greeting?' "$tf")"
+
+# ---- home#460 (review of PR #330): the question is on the ticket and only the label failed ----
+# The next tick sets the label and posts nothing, so the first question stays the newest one.
+sed 's/^status: blocked/status: in-progress/' "$tf" > "$base/t.md" && cat "$base/t.md" > "$tf"
+assert_eq "test setup: the ticket reads in progress again" in-progress "$(state)"
+jq '.block_unsent = "ask"' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+out=$(tick)
+assert_eq "home#460: the label is set" blocked "$(state)"
+assert_eq "home#460: the question is not posted a second time" 1 "$(grep -c '1\. which greeting?' "$tf")"

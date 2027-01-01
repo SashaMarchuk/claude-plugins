@@ -372,7 +372,8 @@ ho_nt_poll() {
   chans=$(ho_nt_channels) || return 78
   [ -f "$HO_RUN_DIR/notify/refs.jsonl" ] || return 0
   raw=$(mktemp "${TMPDIR:-/tmp}/ho-nr.XXXXXX") || return 1
-  for ch in $(jq -c '.[]' <<<"$chans"); do
+  # One channel per line: an argv may hold a space. On fd 3, as the commands below read fd 0.
+  while IFS= read -r ch <&3; do
     label=$(jq -r .label <<<"$ch"); preset=$(jq -r .preset <<<"$ch")
     ho_nt_read "$ch" "$raw" || continue
     sf="$(ho_nt_dir seen)/$label"
@@ -424,7 +425,7 @@ ho_nt_poll() {
         echo "late $ticket $label"
       fi
     done < "$raw"
-  done
+  done 3< <(jq -c '.[]' <<<"$chans")
   rm -f "$raw"
 }
 
@@ -438,7 +439,8 @@ ho_nt_check() {
     echo "no channel: questions and answers stay in the tracker"
     return 0
   fi
-  for ch in $(jq -c '.[]' <<<"$chans"); do
+  # One channel per line: an argv may hold a space. On fd 3, as the commands below read fd 0.
+  while IFS= read -r ch <&3; do
     label=$(jq -r .label <<<"$ch"); via=$(jq -r .via <<<"$ch")
     if [ "$via" = mcp ]; then
       echo "channel $label: mcp $(jq -r .mcp <<<"$ch"): the session checks the connector before the build"
@@ -455,7 +457,7 @@ ho_nt_check() {
       jq -r --arg p "$(jq -r .preset <<<"$ch")" '.[$p].owner_actions[]? | "  owner action: " + .' "$(ho_nt_presets)"
     fi
     rm -f "$out"
-  done
+  done 3< <(jq -c '.[]' <<<"$chans")
   uf=$(ho_user_config)
   if ! jq -e '(.identities // null) | type == "array" and length > 0' "$uf" >/dev/null 2>&1; then
     echo "identity map: missing in the user config, so every channel author is unmapped (identities)"

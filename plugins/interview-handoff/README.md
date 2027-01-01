@@ -24,6 +24,8 @@ The plugin never conducts the interview. It prepares and it analyses.
 
 Three files, always separate. The questions drive the session. The context document lets the interviewer explain a question that did not land, and stops it proposing things you already rejected. The prompt is what you paste.
 
+Every question has its own section in the context document, with the exact files, commands or links that hold the details, and the prompt carries a block of standing rules (yours from the config, or sensible defaults). Before you get the package, two checks run: a script confirms that every named file exists, and a fresh reader plays you and lists each "which one, whose, who" that the text leaves open. What can be found is found and written in, so you are asked only what you alone know.
+
 A fourth file for answers is added only if you turn it on. It is off because interviewers told to write into one have, in practice, written nothing.
 
 ## Rounds
@@ -57,6 +59,7 @@ If your project keeps its requirements in a structured format, `collect` can als
 ## Where the rules live
 
 - `references/interviewer-prompt.md` — how questions are written, and every rule the generated prompt must carry.
+- `references/reader-check.md` — the fresh reader who plays you before the hand-over.
 - `references/analysis.md` — classification, ratification, contradictions, and reversals.
 - `references/config.md` — every key, and which file it is written to.
 - `references/formats/` — one file per requirements format, with what is eligible and where it goes.

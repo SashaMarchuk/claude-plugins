@@ -1780,6 +1780,8 @@ ho_orch_merge() {
   local t=$1 lane rc=0
   lane=$(ho_orch_get "$t" lane)
   if [ -n "$(ho_orch_get "$t" merge_job)" ]; then ho_orch_merge_done "$t" "$lane"; return; fi
+  # The merge guard brings a waiting ticket back here when its base merge no longer proves itself.
+  if ho_orch_proof_lost "$t"; then return 0; fi
   ho_orch_carry "$t" "$lane"
   # A ticket blocked on the tracker is not merged either.
   ho_orch_merge_confirmed "$t" "$lane" || ho_orch_take_text "$t" "$(ho_orch_dir)/$t/ticket.txt" || return 0
@@ -1788,7 +1790,9 @@ ho_orch_merge() {
   case $rc in
     0) ;;
     76) echo "wait $t human-gate merge"; return 0 ;;
-    *) ho_orch_end "$t"; return 0 ;;
+    77) ho_orch_end "$t"; return 0 ;;
+    # Not a "no" of the profile: the check itself failed. The ticket must not end without its merge.
+    *) ho_orch_block "$t" blocked "the check whether the profile merges failed (exit $rc)"; return 0 ;;
   esac
   # Issue #129: a lane whose merge is already confirmed (a pass cut off after the merge and
   # before this record) is never merged again; the ticket moves on.
@@ -2804,6 +2808,37 @@ ho_orch_pr_merged() {
   [ "$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = MERGED ]
 }
 
+# ho_orch_pr_stuck <ticket> <lane>: 0 (one line) when the PR cannot be merged by waiting. A PR that a person
+# closed leaves the run's work for a person; one in conflict with its base, which the engine could not
+# solve itself (ho_orch_base_merge ran before), gets one owner action per head and holds no worker place.
+# Before, such a ticket tried its merge at every tick for ever, and nobody was told (home#460).
+ho_orch_pr_stuck() {
+  local t=$1 pr st="" mg="" ms="" head=""
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || pr=""
+  [ -n "$pr" ] || return 1
+  # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
+  read -r st mg ms head < <(gh pr view "$pr" --json state,mergeable,mergeStateStatus,headRefOid $(ho_ship_gh_repo) 2>/dev/null \
+    | jq -r '"\(.state // "-") \(.mergeable // "-") \(.mergeStateStatus // "-") \(.headRefOid // "-")"' 2>/dev/null) || true
+  # While another lane's merge holds the lock, the engine has not tried the base yet.
+  [ -n "$st" ] && [ ! -d "$HO_RUN_DIR/merge.lock" ] || return 1
+  if [ "$st" = CLOSED ]; then ho_orch_block "$t" review "PR #$pr was closed without a merge"; return 0; fi
+  if [ "$st" = OPEN ] && { [ "$mg" = CONFLICTING ] || [ "$ms" = BEHIND ]; }; then
+    if [ "$(ho_orch_get "$t" pr_stuck)" != "$head" ]; then
+      ho_orch_set "$t" '.pr_stuck = $h' --arg h "$head" || return 1
+      ho_ledger_append owner-action title "bring PR #$pr of ticket $t up to date with its base" \
+        why "GitHub reports it as $([ "$mg" = CONFLICTING ] && echo "in conflict with" || echo behind) its base, and the engine cannot prove a merge of the two, so it waits" \
+        command "harness run send-back $t <file with what to do>, or merge the PR by hand" verify "the PR is merged; the ticket is then done"
+    fi
+    echo "wait $t merge PR #$pr needs its base (owner action)"
+    return 0
+  fi
+  if [ -n "$(ho_orch_get "$t" pr_stuck)" ]; then
+    ho_orch_set "$t" 'del(.pr_stuck)'
+    ho_ledger_append owner-action-resolved title "bring PR #$pr of ticket $t up to date with its base" reason "GitHub no longer reports it behind or in conflict"
+  fi
+  return 1
+}
+
 # A PR that waits: a profile that merges tries again with fresh facts (CI may turn green later);
 # otherwise each tick asks git whether a person merged it (H-046).
 ho_orch_wait_merge() {
@@ -2831,7 +2866,8 @@ ho_orch_wait_merge() {
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in
       0) ho_orch_set "$t" '.phase = "done"'; echo "end $t done" ;;
-      *) if ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
+      *) if ho_orch_pr_stuck "$t" "$lane"; then :
+         elif ho_orch_ci_failed "$t"; then echo "wait $t merge CI failed (owner action)"
          elif ho_orch_review_held "$t"; then echo "wait $t merge review bot (owner action)"
          else echo "wait $t merge $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)"; fi ;;
     esac
@@ -2956,7 +2992,7 @@ ho_orch_free() {
   for f in "$(ho_orch_dir)"/*.json; do
     [ -f "$f" ] || continue
     # home#173: a ticket that only waits for a person to merge its PR holds no worker.
-    case $(jq -r 'if .phase == "wait-merge" and .human_merge == true then "human" else .phase // "" end' "$f") in
+    case $(jq -r 'if .phase == "wait-merge" and (.human_merge == true or (.pr_stuck // "") != "") then "human" else .phase // "" end' "$f") in
       done | blocked | human) ;; *) n=$((n + 1)) ;; esac
   done
   [ "$cap" -gt "$n" ] 2>/dev/null && echo $((cap - n)) || echo 0

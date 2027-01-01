@@ -48,12 +48,26 @@ export HO_FAKE_GH_FAIL="pr create"
 assert_eq "#287: a PR that cannot be opened with the remote away exits 69" 69 "$(ship_rc pr "$lane")"
 assert_eq "#287: it is no failed PR" 0 "$(kinds ship-pr-failed)"
 rm -f "$base/down"
-assert_eq "#287: a PR that GitHub refuses still exits 70" 70 "$(ship_rc pr "$lane")"
+assert_eq "home#460: a PR call that the API answers with HTTP 503 exits 69, although git works" "69 0" "$(ship_rc pr "$lane") $(kinds ship-pr-failed)"
 unset HO_FAKE_GH_FAIL
-assert_eq "#287: the PR opens once the remote answers" 0 "$(ship_rc pr "$lane")"
+# $base/create: "refuse" is GitHub's own no; "lost" opens the PR and loses the answer.
+fake_gh=$(command -v gh)
+cat > "$base/bin/gh" <<SH
+#!/bin/bash
+if [ "\${1-} \${2-}" = "pr create" ]; then case \$(cat "$base/create" 2>/dev/null) in
+  refuse) echo "pull request create failed: HTTP 422: no commits between main and the branch" >&2; exit 1 ;;
+  lost) rm -f "$base/create"; "$fake_gh" "\$@" >/dev/null; echo "unexpected EOF" >&2; exit 1 ;;
+esac; fi
+exec "$fake_gh" "\$@"
+SH
+chmod +x "$base/bin/gh"
+echo refuse > "$base/create"
+assert_eq "#287: a PR that GitHub refuses still exits 70" 70 "$(ship_rc pr "$lane")"
+echo lost > "$base/create"
+assert_eq "home#460: a PR that opened although the answer was lost is taken" 0 "$(HO_FAKE_GH_REMOTE=$base/remote.git ship_rc pr "$lane")"
+assert_eq "home#460: it is the one PR of the branch" "1 1" "$(jq -r .pr "$run/ship/$lane.json") $(find "$HO_FAKE_GH_DIR/prs" -name '*.json' | wc -l | tr -d ' ')"
 
 # The text of the open PR after a new push. The push itself goes through.
-fake_gh=$(command -v gh)
 cat > "$base/bin/gh" <<SH
 #!/bin/bash
 if [ "\${1-} \${2-}" = "pr edit" ] && [ -e "$base/edit-down" ]; then : > "$base/down"; exit 1; fi

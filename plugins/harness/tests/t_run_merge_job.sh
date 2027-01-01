@@ -19,6 +19,15 @@ work() {
 until_file() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
 
 work "$t" greeting.txt
+# home#460: the check whether the profile merges fails. Before, that read as "the profile does not merge",
+# and the validated ticket ended as done with no merge.
+aj="$run/autonomy.json"; [ -f "$aj" ] || bad "test setup: the run's autonomy file" "$(ls "$run")"
+cp "$aj" "$base/autonomy.keep"; printf 'broken\n' > "$aj"
+out=$(tick); [ "$(rec "$t" .phase)" != merge ] || out=$(tick)
+assert_eq "home#460: a merge check that fails blocks the ticket and does not end it" blocked "$(rec "$t" .phase)"
+cp "$base/autonomy.keep" "$aj"
+jq '.phase = "merge" | del(.why)' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+(cd "$proj" && "$h" tickets unblock "$t" && "$h" tickets claim "$t") >/dev/null 2>&1
 before=$(tip)
 out=$(tick)
 assert_contains "finding 23: a gate that runs on leaves the tick" "$out" "merging $t t$t"

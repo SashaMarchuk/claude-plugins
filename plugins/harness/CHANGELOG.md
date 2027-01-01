@@ -1,6 +1,11 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A pull request that waiting does not merge is brought to a person (home#460).** One in conflict with its base that the engine cannot solve, or one behind it, tried its merge at every tick for ever, held a worker place and told nobody. It now gets one owner action and holds no place. One that a person closed moves its ticket to needs-review.
+- **An open pull request whose answer was lost is taken (home#460).** GitHub had opened it, every later try was refused because it exists, and the ticket blocked again after each ready label. A GitHub API that does not answer (a server error, a rate limit) is now a wait as well, although git itself works, and a pull request text that could not be updated stays due.
+- **A failed check of the autonomy profile no longer ends a validated ticket without its merge (home#460).** Only the profile's own "no" ends it; any other error blocks the ticket with the reason.
+- **A base merge that no longer proves itself gets its fresh validator (#319, home#460).** The ticket went to the merge job instead, which refused it, and blocked.
+- **A refresh of the integration branch that was cut off repairs itself (home#460).** Before, every later merge of the run was refused.
 - **A question and its answer survive one failed tracker call (home#460).** When the tracker did not take a worker's question, the ticket waited for an answer that nobody was asked for, and the run never ended. The question is now asked again at the next ticks, as a block already was. A question that is on the ticket with only the label missing is not posted twice, and after ten failed tries a person is told. When the status comment after a person's answer failed, the ticket was in progress with no work for good; the work now resumes whatever that comment does.
 - **A failed read of the step records no longer starts a ticket again from its first step (home#460).** The ticket waits and the next tick reads again; after ten such reads a person is told.
 - **A notification command in a folder with a space works (home#460).** Messages went out, but no reply was read, and with bash 3.2 of macOS the whole intake stopped once one question was sent.

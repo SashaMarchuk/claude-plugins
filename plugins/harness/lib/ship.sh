@@ -110,6 +110,11 @@ ho_ship_base() {
 # answers a read has refused the push; one that does not answer is away.
 ho_ship_away() { ! git -C "$1" ls-remote -q "$2" HEAD >/dev/null 2>&1; }
 
+# ho_ship_api_away <error-file>: 0 when a failed gh call says that GitHub did not answer it (a server
+# error, a rate limit, no connection). Git can work while the API does not, so the look at the git remote
+# alone took such a call for a refusal (home#460).
+ho_ship_api_away() { grep -qiE 'HTTP (429|5[0-9][0-9])|rate limit|error connecting|timed? ?out|no such host|connection (refused|reset)' "$1" 2>/dev/null; }
+
 # ---- push -------------------------------------------------------------------------------------
 ho_ship_push() {
   local lane=${1-} ticket="" title="" lj wt sha prefix branch remote rc got
@@ -177,18 +182,19 @@ ho_ship_push() {
     # The PR body follows the new head: its Verification block is built again (H-053).
     ho_ship_load "$lane" || return $?
     ho_ship_body "$lane" || return $?
-    if gh pr edit "$pr" --body-file "$HO_RUN_DIR/ship/$lane.body.md" $(ho_ship_gh_repo) >/dev/null 2>&1; then
+    if gh pr edit "$pr" --body-file "$HO_RUN_DIR/ship/$lane.body.md" $(ho_ship_gh_repo) >/dev/null 2>"$HO_RUN_DIR/logs/ship-pr.log"; then
       ho_ledger_append ship-pr-body lane "$lane" pr "$pr" sha "$sha"
       printf 'PR #%s now shows the Verification block for %s\n' "$pr" "$sha"
-    elif ho_ship_away "$wt" "$remote"; then
-      # The push itself is done, so the record keeps what is left of it (ho_orch_ship reads this).
-      ho_ship_set "$lane" '.body_due = true' || return 1
-      ho_ship_err "$remote cannot be reached; the body of PR #$pr is updated later"
-      return 69
-    else
-      ho_ship_err "the body of PR #$pr could not be updated; its Verification block is for the old commit"
-      return 70
+      return 0
     fi
+    # The push itself is done, so the record keeps what is left of it (ho_orch_ship reads this).
+    ho_ship_set "$lane" '.body_due = true' || return 1
+    if ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_away "$wt" "$remote"; then
+      ho_ship_err "$remote or its API cannot be reached; the body of PR #$pr is updated later"
+      return 69
+    fi
+    ho_ship_err "the body of PR #$pr could not be updated; its Verification block is for the old commit"
+    return 70
   fi
 }
 
@@ -289,6 +295,20 @@ ho_ship_media() {
 }
 
 # ---- pr ---------------------------------------------------------------------------------------
+# ho_ship_pr_found <base> <body-file>: the URL of the open PR of this branch at this exact commit, with its
+# body set; 1 when there is none. GitHub can open a PR and the answer be lost; every later try was then
+# refused because the PR exists, and the ticket blocked for good (home#460).
+ho_ship_pr_found() {
+  local u
+  # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
+  u=$(gh pr list --head "$S_BRANCH" --base "$1" --state open --json url,headRefOid,isCrossRepository $(ho_ship_gh_repo) 2>/dev/null \
+    | jq -r --arg s "$S_SHA" '[.[] | select(.headRefOid == $s and (.isCrossRepository | not))][0].url // ""' 2>/dev/null) || return 1
+  [ -n "$u" ] || return 1
+  # shellcheck disable=SC2046
+  gh pr edit "${u##*/}" --body-file "$2" $(ho_ship_gh_repo) >/dev/null 2>&1 || return 1
+  printf '%s\n' "$u"
+}
+
 ho_ship_pr() {
   local lane=${1-} prof open worker base body url n rc
   [ $# -eq 1 ] || { ho_ship_usage; return 64; }
@@ -328,7 +348,8 @@ ho_ship_pr() {
   ho_ship_body "$lane" || return $?
   body="$HO_RUN_DIR/ship/$lane.body.md"
   url=$(gh pr create --draft --head "$S_BRANCH" --base "$base" --title "$S_TITLE" --body-file "$body" $(ho_ship_gh_repo) 2>"$HO_RUN_DIR/logs/ship-pr.log") \
-    || { if ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
+    || url=$(ho_ship_pr_found "$base" "$body") \
+    || { if ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE or its API cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
          ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
   url=$(printf '%s\n' "$url" | tail -n 1)
   n=${url##*/}

@@ -1,6 +1,10 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **Remarks that go to a person have a way back (home#460).** After "passed with remarks" under a profile with `remarks: human`, the ready label led to needs-review again every time, and a later clean verdict could not merge. The ready label now starts a corrective round with the remarks, and the new commit can pass and merge.
+- **A run keeps the merge settings it started with (home#460).** The ship step read the autonomy profile from the config of today, and a committed config pulled during a run could end the wait for review bots or drop an always-a-human path with no yes. The profile, `external_review` and the paths are now those of the run start; a path added since counts too.
+- **The start checks `run-rules.md` (home#460).** An unusable file blocked every ticket one by one; now the run does not start.
+- **A process that the gate leaves behind is ended, and `merge.ff=only` in a person's git config stops no refresh (home#460).**
 - **A question and its answer survive one failed tracker call (home#460).** When the tracker did not take a worker's question, the ticket waited for an answer that nobody was asked for, and the run never ended. The question is now asked again at the next ticks, as a block already was. A question that is on the ticket with only the label missing is not posted twice, and after ten failed tries a person is told. When the status comment after a person's answer failed, the ticket was in progress with no work for good; the work now resumes whatever that comment does.
 - **A failed read of the step records no longer starts a ticket again from its first step (home#460).** The ticket waits and the next tick reads again; after ten such reads a person is told.
 - **A notification command in a folder with a space works (home#460).** Messages went out, but no reply was read, and with bash 3.2 of macOS the whole intake stopped once one question was sent.

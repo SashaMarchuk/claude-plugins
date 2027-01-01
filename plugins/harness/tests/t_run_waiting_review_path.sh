@@ -36,6 +36,9 @@ assert_eq "#276 setup: an always-a-human path holds the PR without human_merge" 
 assert_eq "#276: external_review ask starts no round" 0 "$(rounds)"
 assert_contains "#276: but run status names the thread" "$("$h" run status "$run" 2>/dev/null)" "greeting.txt:1"
 jq '.external_review = "react"' "$c" > "$c.t" && mv "$c.t" "$c"
+tick >/dev/null
+assert_eq "home#460: a config changed during the run does not change its external_review" 0 "$(rounds)"
+jq '.external_review = "react"' "$run/merge-policy.json" > "$base/mp.json" && mv "$base/mp.json" "$run/merge-policy.json"
 out=$(tick)
 assert_contains "#276: an open thread on a PR held by a path starts a round" "$out" "corrective $t review round 1 of 3"
 assert_eq "#276: the action about the findings stays open: a round that changes no file keeps the same head, and it is written once per head" 1 \

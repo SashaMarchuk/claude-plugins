@@ -107,7 +107,8 @@ ho_perm_handle() {
   # D129 (home#257, F12 of home#253): a prompt the runtime itself marks as dangerous
   # (permission_prompt.never_answer in the runtime data) is never answered or skipped, whatever
   # the setting: it waits for a person.
-  local pat
+  local pat prof
+  prof=$(ho_deliver_profile "$HO_RUN_DIR/sessions/$name.json" 2>/dev/null) || prof=$(ho_runtime_profile)
   while IFS= read -r pat; do
     [ -n "$pat" ] || continue
     if LC_ALL=C grep -Eq -- "$pat" "$cap" 2>/dev/null; then
@@ -115,7 +116,7 @@ ho_perm_handle() {
       echo owner-action
       return 0
     fi
-  done < <(jq -r '.permission_prompt.never_answer // [] | .[] | strings' "$(ho_runtime_profile)" 2>/dev/null)
+  done < <(jq -r '.permission_prompt.never_answer // [] | .[] | strings' "$prof" 2>/dev/null)
   if [ "$setting" = off ]; then
     ho_perm_escalate "$name" "$digest" "session.permission_prompts is off: the harness does not answer permission prompts"
     echo owner-action
@@ -127,7 +128,7 @@ ho_perm_handle() {
     1) ho_perm_escalate "$name" "$digest" "the analysis did not judge the prompt acceptable"; echo owner-action; return 0 ;;
     *) ho_perm_escalate "$name" "$digest" "the analysis of the prompt failed"; echo owner-action; return 0 ;;
   esac
-  key=$(jq -r '.permission_prompt.accept_once // "" | strings' "$(ho_runtime_profile)" 2>/dev/null) || key=""
+  key=$(jq -r '.permission_prompt.accept_once // "" | strings' "$prof" 2>/dev/null) || key=""
   [ "$key" = enter ] || { ho_perm_escalate "$name" "$digest" "the runtime profile names no accept-once key"; echo owner-action; return 0; }
   # The key goes only to the same screen that was analysed: read it again first.
   again="$cap.again"
@@ -151,12 +152,13 @@ ho_perm_handle() {
 # harness screen <run> permission <session>: read the session's screen and, when it shows a
 # permission prompt, react as the setting says.
 ho_perm_main() {
-  local name=${1-} dir class rc=0
+  local name=${1-} dir class prof rc=0
   [ $# -eq 1 ] && ho_session_name_ok "$name" || { echo "harness: screen <run-dir> permission <session>" >&2; return 64; }
   dir="$HO_RUN_DIR/screen"
   mkdir -p "$dir" && chmod 700 "$dir" 2>/dev/null || true
   ho_session_capture "$name" "$dir/$name.txt" || return $?
-  class=$(ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  prof=$(ho_deliver_profile "$HO_RUN_DIR/sessions/$name.json" 2>/dev/null) || prof=""
+  class=$(ho_screen_classify "$dir/$name.txt" "$prof" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
   [ "$class" = permission ] || { printf '%s\n' "$class"; return "$rc"; }
   ho_perm_handle "$name" "$dir/$name.txt"
 }

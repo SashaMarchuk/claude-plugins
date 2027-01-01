@@ -612,14 +612,22 @@ ho_orch_rearm() {
   # Recovery that gave up (or saw a person's stop) blocked the ticket on the tracker only, and its step is
   # still open here: the ready label starts that step anew, with a new count of attempts (home#460).
   if [ "$phase" = step ] && ho_rec_gave_up "$t"; then
-    local rw
+    local rw rn
+    ho_orch_set "$t" '.rearm_due = true' || return 1
     if rw=$(ho_rec_newest "$t"); then
       case $(ho_rec_live "$rw") in
         closed) ;;
         # Its record is closed first: an open one would be recovered or reopened beside the new work.
-        dead) ho_orch_h session "$HO_RUN_DIR" close "$(jq -r .name "$rw")" >/dev/null 2>&1 || { ho_orch_set "$t" '.rearm_due = true'; return 0; } ;;
+        dead) ho_orch_h session "$HO_RUN_DIR" close "$(jq -r .name "$rw")" >/dev/null 2>&1 || {
+            rn=$(ho_orch_get "$t" rearm_waits); rn=$(( ${rn:-0} + 1 ))
+            ho_orch_set "$t" '.rearm_waits = ($n | tonumber)' --arg n "$rn"
+            [ "$rn" -ne "$HO_ORCH_TEXT_WAITS" ] || ho_ledger_append owner-action title "the ended session $(jq -r .name "$rw") of ticket $t cannot be closed" \
+              why "its close failed at $rn ticks in a row, so the ticket does not start again" \
+              command "harness session $HO_RUN_DIR close $(jq -r .name "$rw")" verify "the command closes it; the next tick then goes on by itself"
+            return 0
+          } ;;
         # A worker that still lives goes on, and normal recovery covers it again.
-        *) rm -f "$(ho_rec_dir)/$t.json"; ho_orch_set "$t" 'del(.rearm_due)'; return 0 ;;
+        *) rm -f "$(ho_rec_dir)/$t.json"; ho_orch_set "$t" 'del(.rearm_due, .rearm_waits)'; return 0 ;;
       esac
     fi
     ho_orch_set "$t" '.phase = "blocked" | .rearm_due = true' || return 1
@@ -1621,11 +1629,11 @@ ho_orch_validate() {
         # fresh one, at most twice (D37-VERIFICATION-6: a fresh validator judges).
         local vr vb
         vr=$(ho_orch_get "$t" validator_runs); vb=$(ho_orch_get "$t" validator_base)
+        # Closed first, or a resume of the run reopens it beside its replacement or on a blocked ticket.
+        [ "$live" = closed ] || ho_orch_close "$base"
         if [ $(( ${vr:-0} - ${vb:-0} )) -ge 3 ] 2>/dev/null; then
           ho_orch_block "$t" blocked "three validator sessions ended with no verdict"
         else
-          # Closed first, or a resume of the run reopens it beside its replacement.
-          [ "$live" = closed ] || ho_orch_close "$base"
           ho_orch_set "$t" '.validator = ""'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"
         fi ;;
       unknown) echo "attention $t $(ho_orch_session "$base") $live" ;;

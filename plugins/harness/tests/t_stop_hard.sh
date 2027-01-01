@@ -187,3 +187,16 @@ assert_eq "home#253 F10: a relative run folder is accepted" 0 "$rc"
 assert_eq "home#253 F10: the stop is the one asked for" "hard:now" "$(jq -r 'select(.kind == "stop") | .type' "$r7/ledger.jsonl" | tail -n 1)"
 assert_eq "home#253 F10: after --, an option word is reason text" 0 \
   "$(r8=$("$h" run new --workers 20); "$h" state "$r8" stop -- "use --type next time" >/dev/null 2>&1; echo $?)"
+
+# ---- home#460: a session that is still launching has no process yet; the stop marks it for its launcher ----
+r9=$("$h" run new --workers 20)
+start "$r9" l1
+pl=$(pid_of "$r9" l1)
+ho_test_kill "$pl"; wait_gone "$pl" || true
+jq --argjson p "$$" --arg s "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$$" | sed 's/^ *//; s/ *$//')" '.status = "launching" | .pid = null | .launch_pid = $p | .launch_start = $s' \
+  "$r9/sessions/l1.json" > "$base/l.json" && mv "$base/l.json" "$r9/sessions/l1.json"
+rm -f "$r9/sessions/l1.pid" "$r9/sessions/l1.ended" "$r9/sessions/l1.closing"
+out=$("$h" state "$r9" stop --type hard:message 2>&1) || true
+assert_contains "home#460: the stop says what it did with it" "$out" "closed l1 (forced, its launch had not ended)"
+assert_eq "home#460: its launcher finds the mark that stops it" yes "$([ -e "$r9/sessions/l1.closing" ] && echo yes || echo no)"
+assert_eq "home#460: its record is closed" closed "$(rec l1 .status "$r9")"

@@ -253,3 +253,26 @@ assert_eq "home#231: an orchestrator a hard stop closed is left to its restart" 
 assert_eq "home#231: a worker whose step was done before the stop stays closed" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w12 ')"
 out=$("$h" recover "$r" reopen --yes)
 assert_eq "home#231: the worker is not reopened twice" "nothing to reopen" "$out"
+
+# ---- home#460: a session resumed in a terminal waits at an empty input line until it is told to go on ----
+r=$("$h" run new)
+t=$(ticket "Reboot with every role")
+role_of() { jq --arg role "$2" '.role = $role' "$r/sessions/$1.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/$1.json"; }
+work "$r" o20 "$t"; die "$r" o20; role_of o20 orchestrator
+work "$r" v20 "$t"; die "$r" v20; role_of v20 validator
+out=$("$h" recover "$r" reopen --yes)
+assert_contains "home#460: the orchestrator is reopened" "$out" "reopen o20 session"
+assert_eq "home#460: its reopen worked" 0 "$(jq -rs '[.[] | select(.kind == "reopen" and .from == "o20")][0].rc' "$r/ledger.jsonl")"
+assert_contains "home#460: the watch script is asked to continue it" "$(jq -r '.continue_pending // ""' "$r/watch/state.json" 2>/dev/null)" "o20-o"
+assert_eq "home#460: a reopened validator gets the continue instruction" 1 \
+  "$(jq -s '[.[] | select(.kind == "worker-continue" and (.name | startswith("v20-o")))] | length' "$r/ledger.jsonl")"
+# A worker whose reopen is refused for now is taken by recovery later. Before, its ticket waited for ever.
+r=$("$h" run new)
+t=$(ticket "Reopen refused for now")
+work "$r" w21 "$t"; die "$r" w21
+printf '{"ts":"x","run":"%s","kind":"outage-begin"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+out=$("$h" recover "$r" reopen --yes)
+assert_contains "home#460: the reopen is refused during an outage" "$out" "rc 76"
+printf '{"ts":"x","run":"%s","kind":"outage-end"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: recovery starts that worker again" 0 "$(jq -rs '[.[] | select(.kind == "recover-attempt" and .from == "w21")][0].rc' "$r/ledger.jsonl")"

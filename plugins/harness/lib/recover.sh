@@ -186,9 +186,9 @@ ho_rec_continue() {
     outcome=$(ho_limits_continue_outcome "$id" "$rc")
   done
   ho_ledger_append worker-continue name "$n" outcome "$outcome" tries "$i"
-  [ "$outcome" = delivered ] || ho_ledger_append owner-action title "worker $n did not take the continue instruction" \
+  [ "$outcome" = delivered ] || ho_ledger_append owner-action title "session $n did not take the continue instruction" \
     why "it was resumed by its ID and waits at an empty input line; the continue instruction ended $outcome after $i tries" \
-    command "harness session $HO_RUN_DIR deliver $n --file $HO_RUN_DIR/continue.md" verify "the worker goes on with its step and writes its result"
+    command "harness session $HO_RUN_DIR deliver $n --file $HO_RUN_DIR/continue.md" verify "the session goes on with its task"
   return 0
 }
 
@@ -471,7 +471,22 @@ ho_rec_reopen() {
     ho_rec_h session "$HO_RUN_DIR" launch --role "$role" --name "$nn" --cwd "$cwd" --resume "$sid" \
       ${ticket:+--ticket "$ticket"} ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
     ho_ledger_append reopen from "$name" session_id "$sid" rc "$rc"
-    { [ "$rc" -ne 0 ] || [ "$role" != worker ] || ! ho_rec_step_open "$ticket"; } || ho_rec_continue "$nn"
+    # A session resumed by its ID in a terminal waits at an empty input line (home#460: after a reboot
+    # the orchestrator sat there and nothing ran a tick). The orchestrator gets its instruction from
+    # the watch script, which starts after this loop: told here, its tick could start the recovery of
+    # a worker that the loop is still to reopen.
+    if [ "$rc" -eq 0 ]; then
+      case $role in
+        worker) ! ho_rec_step_open "$ticket" || ho_rec_continue "$nn" ;;
+        orchestrator)
+          [ "$(jq -r '.headless // false' "$HO_RUN_DIR/sessions/$nn.json" 2>/dev/null)" = true ] \
+            || ho_watch_save "$(ho_watch_state | jq -c --arg n "$nn" '.continue_pending = $n | .continue_tries = 0')" ;;
+        *) ho_rec_continue "$nn" ;;
+      esac
+    elif [ "$role" = worker ] && [ -n "$ticket" ]; then
+      # Its record is closed now, and recovery acts on a closed one only when its state names it.
+      ho_rec_save "$ticket" "$(ho_rec_state "$ticket" | jq -c --arg n "$name" '.pending_from = $n')" || true
+    fi
     printf 'reopen %s session %s rc %s\n' "$name" "$sid" "$rc"
   done 9<<EOF_LIST
 $list

@@ -203,8 +203,11 @@ ho_stop_hard() {
   escalated=$pending
   local bad=0
   for n in $gone; do
-    ho_session_close "$n" >/dev/null 2>&1 || true
-    printf 'stopped %s (process gone)\n' "$n"
+    if ho_session_close "$n" >/dev/null 2>&1; then printf 'stopped %s (process gone)\n' "$n"; continue; fi
+    # A session that is still launching has no process yet, and a close refuses it. The force-close
+    # leaves the mark that its launcher obeys; without it the session started after the stop.
+    ho_stop_record "$id" "$n" "its launch had not ended" || bad=1
+    if ho_stop_force_close "$id" "$n"; then printf 'closed %s (forced, its launch had not ended)\n' "$n"; else bad=1; fi
   done
   for n in $parked; do
     if ho_session_close "$n" >/dev/null 2>&1; then printf 'closed %s (parked)\n' "$n"

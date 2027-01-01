@@ -21,6 +21,14 @@ assert_contains "home#173: the ledger names each voter and its model; a list of 
 assert_contains "home#173: the first step runs" "$out" "launched $t classify w$t-classify"
 assert_contains "home#173: the step's model role reaches its session" "$(grep -v "^-p$(printf '\t')" "$base/claude.log" | tail -n 1)" "opus"
 assert_contains "home#173: the step prompt names the path the vote chose" "$(cat "$run/orch/$t/classify.prompt.md")" "chose the full path"
+# home#460: the tick was cut off during the vote, so the record names no step. Before, that read as
+# "every step passed", and a lane with no work went to the validator.
+"$h" session "$run" close "w$t-classify" >/dev/null 2>&1 || true
+jq '.step = "" | .session = "" | del(.path, .path_votes)' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+out=$(tick)
+assert_contains "home#460: a claim that was cut off in its vote goes on with the first step" "$out" "launched $t classify"
+assert_eq "home#460: the vote runs again" "full 2" "$(rec "$t" .path) $(ledger_n path-vote)"
+assert_eq "home#460: nothing is ready without a worker" "" "$(printf '%s\n' "$out" | grep "ready $t" || true)"
 pass classify; out=$(tick)
 assert_contains "home#173: on the full path the quick step is skipped" "$out" "launched $t plan"
 

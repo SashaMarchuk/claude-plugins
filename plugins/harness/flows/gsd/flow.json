@@ -11,7 +11,7 @@
     "project_signs": [".planning"],
     "shared_files": [
       { "path": ".planning/ROADMAP.md", "merge": "markdown", "unique_lines": "^#+ Phase [0-9.]+" },
-      { "path": ".planning/REQUIREMENTS.md", "merge": "markdown" },
+      { "path": ".planning/REQUIREMENTS.md", "merge": "markdown", "unique_lines": "^[-*] ([[][ xX][]] )?[*][*][A-Z][A-Z0-9]*(-[A-Z0-9]+)*-[0-9]+[*][*]" },
       { "path": ".planning/state.json", "merge": "json", "id": "number", "same": ["milestone"], "cursor": ["next", "updated_at"] },
       { "path": ".planning/STATE.md", "merge": "markdown",
         "same": ["milestone"],

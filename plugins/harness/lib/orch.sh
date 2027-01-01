@@ -906,9 +906,9 @@ ho_orch_rearm_again() {
   [ "$(ho_orch_get "$1" rearm_due)" = true ] || return 0
   st=$(ho_orch_tracker_state "$1")
   # "ready in-progress": a ready label on a ticket in progress, which intake takes away as a stray one.
-  case " $st " in
-    *" in-progress "*) ho_orch_rearm "$1" ;;
-    "  ") ho_orch_records_wait "$1" ;;
+  case $st in
+    in-progress | "ready in-progress") ho_orch_rearm "$1" ;;
+    "") ho_orch_records_wait "$1" ;;
     *) ho_orch_set "$1" 'del(.rearm_due, .rearm_waits)' ;;
   esac
 }
@@ -933,7 +933,7 @@ ho_orch_block_again() {
   [ -n "$how" ] || return 0
   st=$(ho_orch_tracker_state "$t")
   [ -n "$st" ] || return 0
-  case " $st " in *" in-progress "*)
+  case $st in in-progress | "ready in-progress")
     HO_TK_ASK_AGAIN=1 ho_orch_block_tell "$t" "$how" || {
       n=$(ho_orch_get "$t" block_waits); n=$(( ${n:-0} + 1 ))
       ho_orch_set "$t" '.block_waits = ($n | tonumber)' --arg n "$n"

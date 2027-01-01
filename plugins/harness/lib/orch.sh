@@ -609,9 +609,17 @@ ho_orch_claim() {
 ho_orch_rearm() {
   local t=$1 phase steps next id when q
   phase=$(ho_orch_get "$t" phase)
+  # Recovery that gave up (or saw a person's stop) blocked the ticket on the tracker only, and its step is
+  # still open here: the ready label starts that step anew, with a new count of attempts (home#460).
+  if [ "$phase" = step ] && ho_rec_gave_up "$t"; then
+    ho_orch_set "$t" '.phase = "blocked" | .rearm_due = true' || return 1
+    phase=blocked
+  fi
   case $phase in blocked | done) ;; *) return 0 ;; esac
+  rm -f "$(ho_rec_dir)/$t.json"
   ho_orch_steps_again "$t"
-  ho_orch_set "$t" 'del(.block_unsent, .block_waits, .text_waits, .remote_waits, .rearm_due)'
+  # .rearm_due stays until the last write: a tick that dies on the way is made good by the next one.
+  ho_orch_set "$t" 'del(.block_unsent, .block_waits, .text_waits, .remote_waits) | .rearm_due = true'
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -671,9 +679,9 @@ ho_orch_rearm() {
   if [ -n "$fst" ] && [ "$next" = "next $fst" ] && ho_orch_failed_step "$t"; then ho_orch_corrective "$t" "$phase" "$fst"; return 0; fi
   ho_orch_set "$t" 'del(.failed_step, .failed_sha)'
   case $next in
-    "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "${next#next }" ;;
-    complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why)' ;;
-    *) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why)' --arg s "$(ho_orch_next_step "$t")" ;;
+    "next "*) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .rearm_due)' --arg s "${next#next }" ;;
+    complete) ho_orch_set "$t" '.phase = "ready" | .session = "" | .validator = "" | del(.why, .rearm_due)' ;;
+    *) ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .rearm_due)' --arg s "$(ho_orch_next_step "$t")" ;;
   esac
   ho_ledger_append orch-rearm ticket "$t" from "$phase" next "${next:-first}"
 }
@@ -737,7 +745,7 @@ ho_orch_corrective() {
   fi
   # The tree the round starts from: the next automatic round needs a different one (home#216).
   tree=$(git -C "$(ho_orch_get "$t" worktree)" rev-parse -q --verify "$sha^{tree}" 2>/dev/null) || tree=""
-  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha, .threads_wait)
+  ho_orch_set "$t" '.phase = "step" | .step = $s | .session = "" | .validator = "" | del(.why, .failed_step, .failed_sha, .threads_wait, .rearm_due)
     | .round_tree = $tree | .change_step = $s | .redone = [] | (if (.sha // "") != "" then .stale_sha = .sha else . end)
     | .validator_base = (.validator_runs // 0)
     | .findings = $f | .findings_from = $ff | .findings_sha = $sha | .corrective = ((.corrective // 0) + 1)
@@ -1437,8 +1445,7 @@ ho_orch_step_result() {
       [ "$s" != "$(ho_orch_exec_step "$t" strict)" ] || next=$(ho_orch_short "$t" "$next")
       # Night finding 8: after a reconcile step that a failed step started, that step runs again.
       if [ "$s" = reconcile ] && [ -n "$(ho_orch_get "$t" reconcile_resume)" ]; then
-        next=$(ho_orch_get "$t" reconcile_resume)
-        ho_orch_set "$t" 'del(.reconcile_resume, .reconcile_from)'
+        next=$(ho_orch_get "$t" reconcile_resume) # it goes with the write of .step below
         ho_ledger_append orch-reconcile-resume ticket "$t" step "$next"
       fi
       # home#186 (M6): a corrective round goes from its execution step straight back to the step
@@ -1466,7 +1473,7 @@ ho_orch_step_result() {
         ho_orch_close "$base"
       fi
       if [ -n "$next" ]; then
-        ho_orch_set "$t" '.step = $s | .session = "" | .last_worker = $w' --arg s "$next" --arg w "$(ho_orch_session "$base")"
+        ho_orch_set "$t" '(if .step == "reconcile" then del(.reconcile_resume, .reconcile_from) else . end) | .step = $s | .session = "" | .last_worker = $w' --arg s "$next" --arg w "$(ho_orch_session "$base")"
       else
         ho_orch_set "$t" '.phase = "ready" | .session = "" | .last_worker = $w' --arg w "$(ho_orch_session "$base")"
       fi
@@ -1590,6 +1597,10 @@ ho_orch_validate() {
     esac
     return 0
   fi
+  # A launch that a dead tick cut off before its session had a record: it is made again, not counted.
+  if [ -n "$base" ] && [ -z "$(ho_orch_session "$base")" ]; then
+    ho_orch_set "$t" '.validator = "" | .validator_runs = ([(.validator_runs // 1) - 1, 0] | max)'; base=""
+  fi
   if [ -n "$base" ]; then
     local live
     if ho_orch_refusal "$t" validator "$(ho_orch_session "$base")"; then return 0; fi
@@ -1630,11 +1641,17 @@ ho_orch_validate() {
     --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
   { ho_orch_class_text "$t"; ho_orch_short_text "$t"; ho_orch_policy_text validator; } >> "$d/validator.prompt.md"
+  # Counted before the launch: a launch that fails after its record exists has used its name, and the next
+  # tick then finds it dead and replaces it. Counted after it, each later tick asked for the same name and
+  # was refused, for ever (home#460).
+  ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs" || return 0
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role validator --name "$name" --cwd "$(ho_orch_get "$t" worktree)" \
     --prompt "$d/validator.prompt.md" --ticket "$t" >/dev/null 2>"$d/launch.err" || rc=$?
+  [ "$rc" -eq 0 ] || [ -e "$HO_RUN_DIR/sessions/$name.json" ] \
+    || ho_orch_set "$t" '.validator = "" | .validator_runs = ($r | tonumber) - 1' --arg r "$runs"
   case $rc in
-    0) ho_orch_set "$t" '.validator = $n | .validator_runs = ($r | tonumber)' --arg n "$name" --arg r "$runs"; echo "launched $t validator $name" ;;
+    0) echo "launched $t validator $name" ;;
     73 | 74 | 75 | 76) [ "$rc" -ne "$HO_EXIT_TERM_AWAY" ] || HO_ORCH_TERM_AWAY=1
       echo "wait $t validator-launch $rc" ;;
     *) echo "error $t validator launch rc $rc" ;;
@@ -2957,7 +2974,10 @@ ho_orch_free() {
     [ -f "$f" ] || continue
     # home#173: a ticket that only waits for a person to merge its PR holds no worker.
     case $(jq -r 'if .phase == "wait-merge" and .human_merge == true then "human" else .phase // "" end' "$f") in
-      done | blocked | human) ;; *) n=$((n + 1)) ;; esac
+      done | blocked | human) ;;
+      # Nor does one that recovery blocked; its step is open until the ready label.
+      step) [ "$(jq -r '.phase // ""' "$(ho_rec_dir)/$(basename "$f")" 2>/dev/null)" = blocked ] || n=$((n + 1)) ;;
+      *) n=$((n + 1)) ;; esac
   done
   [ "$cap" -gt "$n" ] 2>/dev/null && echo $((cap - n)) || echo 0
 }

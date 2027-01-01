@@ -75,11 +75,13 @@ ho_rec_save() { mkdir -p "$(ho_rec_dir)" && printf '%s\n' "$2" | ho_atomic_write
 # ho_rec_h <args>: the engine itself, as a child process (its own exits stay its own).
 ho_rec_h() { HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" "$@"; }
 
-# ho_rec_ticket_state <ticket>: in-progress, blocked, ... or unknown.
+# ho_rec_ticket_state <ticket>: in-progress, blocked, ..., unknown when no state lists it, or unread when
+# the tracker did not answer: that says nothing about the ticket.
 ho_rec_ticket_state() {
-  local s
+  local s ids
   for s in in-progress blocked ready needs-review done; do
-    ho_rec_h tickets ids "$s" 2>/dev/null | grep -qx -- "$1" && { echo "$s"; return 0; }
+    ids=$(ho_rec_h tickets ids "$s" 2>/dev/null) || { echo unread; return 0; }
+    printf '%s\n' "$ids" | grep -qx -- "$1" && { echo "$s"; return 0; }
   done
   echo unknown
 }
@@ -106,13 +108,22 @@ ho_rec_human_exit() {
     | gsub("^\\s+|\\s+$"; "") == $x' "$tr" >/dev/null 2>&1
 }
 
+# ho_rec_gave_up <ticket>: 0 when recovery does no more for the ticket and no session of it works.
+ho_rec_gave_up() {
+  local rec
+  case $(jq -r '.phase // ""' "$(ho_rec_dir)/$1.json" 2>/dev/null) in blocked | stopped | late) ;; *) return 1 ;; esac
+  rec=$(ho_rec_newest "$1") || return 0
+  case $(ho_rec_live "$rec") in dead | closed) return 0 ;; esac
+  return 1
+}
+
 # ho_rec_human_stop <ticket> <record>: print the signal and return 0 when a human stopped it.
 ho_rec_human_stop() {
   local st=0 ts
   ho_stopped 2>/dev/null || st=$?
   [ "$st" -ne 1 ] && { echo "stop"; return 0; }
   ts=$(ho_rec_ticket_state "$1")
-  case $ts in in-progress) ;; *) echo "ticket state $ts"; return 0 ;; esac
+  case $ts in in-progress) ;; unread) echo unread; return 0 ;; *) echo "ticket state $ts"; return 0 ;; esac
   ho_rec_human_exit "$2" && { echo "exit typed by a human"; return 0; }
   return 1
 }
@@ -195,7 +206,9 @@ ho_rec_continue() {
 ho_rec_launch() {
   local t=$1 rec=$2 how=$3 n=$4 name new cwd pack rc=0
   name=$(jq -r .name "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
-  new="$(ho_rec_base "$name")-r$n"
+  # A new count of attempts (a ready label) meets the names of the earlier one.
+  local k=$n
+  while new="$(ho_rec_base "$name")-r$k"; [ -e "$HO_RUN_DIR/sessions/$new.json" ]; do k=$((k + 1)); done
   # H-075: a new attempt runs on the runtime of the session it replaces, read-only if that was.
   local -a rtargs=()
   local rrt
@@ -240,13 +253,14 @@ ho_rec_newest() {
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
-# ho_rec_block <ticket> <reason>: escalate: blocked with one comment (H-094, D20).
+# ho_rec_block <ticket> <reason>: escalate: blocked with one comment (H-094, D20). 1 when the tracker did
+# not take it: the caller then tries again at the next pass.
 ho_rec_block() {
   local t=$1 why f
   f=$(mktemp "${TMPDIR:-/tmp}/ho-rec.XXXXXX")
   why=$2
   printf '%s\n' "$why" > "$f"
-  ho_rec_h tickets block "$t" "$f" >/dev/null 2>&1 || ho_ledger_append recover-block-failed ticket "$t"
+  ho_rec_h tickets block "$t" "$f" >/dev/null 2>&1 || { rm -f "$f"; return 1; }
   rm -f "$f"
   ho_ledger_append recover-blocked ticket "$t" reason "$why"
 }
@@ -280,8 +294,11 @@ ho_rec_tick_one() {
       # The late attempt (D37-SESSIONS-1).
       if [ "$(jq -r '.late_done' <<<"$s")" != true ] && [ "$(jq -r '.late_due // "null"' <<<"$s")" != null ] \
         && jq -e '.clock >= .late_due' <<<"$s" >/dev/null && [ "$live" != working ]; then
+        local ts
+        ts=$(ho_rec_ticket_state "$t")
+        [ "$ts" != unread ] || { ho_rec_save "$t" "$s"; echo "late attempt for ticket $t waits: the tracker does not answer"; return 0; }
         s=$(jq -c '.late_done = true' <<<"$s"); ho_rec_save "$t" "$s"
-        if [ "$(ho_rec_ticket_state "$t")" != blocked ] || [ "$(ho_ledger_events | jq -r --arg t "$t" 'select(.ticket == $t and (.kind == "recover-blocked" or .kind == "recover-unblocked")) | .kind' | tail -n 1)" != recover-blocked ]; then
+        if [ "$ts" != blocked ] || [ "$(ho_ledger_events | jq -r --arg t "$t" 'select(.ticket == $t and (.kind == "recover-blocked" or .kind == "recover-unblocked")) | .kind' | tail -n 1)" != recover-blocked ]; then
           ho_ledger_append recover-late-skipped ticket "$t" reason "the ticket is no longer blocked for the same reason"
           echo "late attempt skipped for ticket $t"; return 0
         fi
@@ -328,6 +345,7 @@ ho_rec_tick_one() {
   fi
   # A dead session: the fixed order (D20).
   if sig=$(ho_rec_human_stop "$t" "$rec"); then
+    if [ "$sig" = unread ]; then ho_rec_save "$t" "$s"; echo "ticket $t waits: the tracker does not answer"; return 0; fi
     if [ "$sig" = stop ]; then
       # A run-level stop is not sticky: after a resume the ticket is recovered as usual. One
       # ledger line per stop.
@@ -347,12 +365,17 @@ ho_rec_tick_one() {
   fi
   n=$(jq -r .attempts <<<"$s")
   if [ "$n" -ge "$HO_REC_ATTEMPTS" ]; then
-    s=$(jq -c --argjson late "$HO_REC_LATE" '.phase = "blocked" | .late_due = (if $late > 0 then .clock + $late * 3600 else null end)' <<<"$s")
-    ho_rec_save "$t" "$s"
     local cause=""
     ho_ledger_events | jq -e --arg t "$t" 'select(.kind == "oom-check" and .ticket == $t and .result == "confirmed")' >/dev/null 2>&1 \
       && cause=" The cause was a confirmed out-of-memory stop of its container (D37-LIMITS-4)."
-    ho_rec_block "$t" "Recovery attempts ran out: $n attempts failed for this ticket's session.$cause The ticket is blocked; set the ready label to try again."
+    ho_rec_block "$t" "Recovery attempts ran out: $n attempts failed for this ticket's session.$cause The ticket is blocked; set the ready label to try again." || {
+      [ "$(jq -r '.block_failed // false' <<<"$s")" = true ] || ho_ledger_append recover-block-failed ticket "$t"
+      ho_rec_save "$t" "$(jq -c '.block_failed = true' <<<"$s")"
+      echo "ticket $t: attempts ran out, and the tracker does not take the block; the next pass tries again"
+      return 0
+    }
+    s=$(jq -c --argjson late "$HO_REC_LATE" '.phase = "blocked" | del(.block_failed) | .late_due = (if $late > 0 then .clock + $late * 3600 else null end)' <<<"$s")
+    ho_rec_save "$t" "$s"
     echo "ticket $t blocked: attempts ran out"
     return 0
   fi

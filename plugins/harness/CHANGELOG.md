@@ -1,6 +1,11 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A validator whose launch failed is replaced (home#460).** A launch that failed after its record existed used up the name, and every later tick was refused the same name, for ever. It now counts as one of the three validator sessions.
+- **The ready label works after recovery gave up (home#460).** Recovery blocked the ticket on the tracker only: it kept its worker place, and the ready label did nothing. The step now starts anew, with a new count of attempts, and a blocked ticket holds no place.
+- **A tracker that does not answer is no person's stop (home#460).** One failed read during recovery ended the recovery of that ticket for good; recovery now waits for the next pass.
+- **A tick that dies in a re-arm or after a reconcile step loses nothing (home#460).** The ticket was left in progress with no work, or its steps were skipped. The next tick now goes on from there.
+- **The trust owner action of a named account leaves `run status` once it is done (home#460).**
 - **A question and its answer survive one failed tracker call (home#460).** When the tracker did not take a worker's question, the ticket waited for an answer that nobody was asked for, and the run never ended. The question is now asked again at the next ticks, as a block already was. A question that is on the ticket with only the label missing is not posted twice, and after ten failed tries a person is told. When the status comment after a person's answer failed, the ticket was in progress with no work for good; the work now resumes whatever that comment does.
 - **A failed read of the step records no longer starts a ticket again from its first step (home#460).** The ticket waits and the next tick reads again; after ten such reads a person is told.
 - **A notification command in a folder with a space works (home#460).** Messages went out, but no reply was read, and with bash 3.2 of macOS the whole intake stopped once one question was sent.

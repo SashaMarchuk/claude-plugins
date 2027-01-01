@@ -943,10 +943,6 @@ ho_tk_own_login() {
   ho_tk_login_ok "$l" && printf '%s\n' "$l"
   return 0
 }
-# ho_tk_own_known: 0 when the harness's own comments can be told from the others.
-ho_tk_own_known() {
-  ! ho_tk_gh || [ -n "$(ho_tk_own_login)" ] || { ho_tk_err "cannot read the signed-in account"; return 1; }
-}
 # ho_tk_access <login> [repo]: "writer" for write, maintain or admin access; "read-only" for
 # anything else, an unexpected login, or a query that fails (H-008, H-009). The permission
 # field reads "write" for maintain and "read" for triage.
@@ -990,12 +986,14 @@ ho_tk_last_labeled() {
 # ---------------------------------------------------------------- reading comments
 # ho_tk_comments <id>: one JSON object per comment, oldest first:
 #   {n, login, own, author, machine}
+# With HO_TK_OWN_STRICT an account that cannot be read is an error; else no comment counts as own then.
 # machine is the parsed last line only on the harness's own comments, else null; author is the
 # machine author field on an own comment that has one (H-034), else the platform author.
 ho_tk_comments() {
   local id=$1 own json f start
   if ho_tk_gh; then
     own=$(ho_tk_own_login)
+    [ -n "$own" ] || [ -z "${HO_TK_OWN_STRICT:-}" ] || { ho_tk_err "cannot read the signed-in account"; return 1; }
     json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments) || { ho_tk_err "cannot read ticket #$id (it may not exist, or the tracker may be down)"; return 66; }
     printf '%s' "$json" | jq -c --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
       .comments | to_entries[] | (.value.author.login // "") as $login
@@ -1090,7 +1088,7 @@ ho_tk_ask() {
   # HO_TK_ASK_AGAIN: this session asked before and the ask failed. Its question may be on the ticket with
   # only the label missing: then it is not posted twice, so an answer given since then still counts.
   if [ -n "${HO_TK_ASK_AGAIN:-}" ]; then
-    { ho_tk_own_known && cs=$(ho_tk_comments "$id"); } || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
+    cs=$(HO_TK_OWN_STRICT=1 ho_tk_comments "$id") || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
     if printf '%s\n' "$cs" | jq -se --arg s "${HO_SESSION_NAME:-}" '[.[] | select(.own and .machine != null) | .machine
         | select(.event == "question" or .event == "status" or .event == "blocked")] | last | . != null and .event == "question" and .session == $s' >/dev/null 2>&1; then
       rm -f "$tmp"
@@ -1134,8 +1132,7 @@ ho_tk_ask() {
 # ho_tk_step_records <id>: "<step>\t<result>" for each trusted step record, oldest first.
 # With no answer on the harness's own account every comment would read as another person's, and no step as done.
 ho_tk_step_records() {
-  ho_tk_own_known || return 1
-  ho_tk_comments "$1" | jq -r 'select(.own and .machine != null and .machine.event == "step-done")
+  HO_TK_OWN_STRICT=1 ho_tk_comments "$1" | jq -r 'select(.own and .machine != null and .machine.event == "step-done")
     | .machine | select((.step | type) == "string" and (.result | type) == "string") | "\(.step)\t\(.result)"'
 }
 # ho_tk_result_exists <repo> <result>: the step's real result is there (D2).

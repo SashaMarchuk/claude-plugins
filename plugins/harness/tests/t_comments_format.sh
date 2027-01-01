@@ -53,6 +53,7 @@ assert_eq "D13 the own account cannot be read: no machine line is trusted" "0" "
 # home#460: then no step record can be read either; that never says that no step is done.
 rc=0; out=$(HO_FAKE_GH_FAIL_API=user "$h" tickets resume "$t" --repo "$PWD" plan execute 2>/dev/null) || rc=$?
 assert_eq "home#460: an unknown account is a failed read of the step records" "1 " "$rc $out"
+assert_eq "home#460: the account is asked for once per read, so no second answer can differ" 1 "$(: > "$HO_FAKE_GH_DIR/calls.log"; "$h" tickets resume "$t" --repo "$PWD" plan >/dev/null 2>&1; grep -c "^api$(printf '\t')user" "$HO_FAKE_GH_DIR/calls.log")"
 
 # Field values come from closed sets: a role or event outside them is refused, nothing posted.
 n=$(ncomments "$t")

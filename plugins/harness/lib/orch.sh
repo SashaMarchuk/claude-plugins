@@ -905,9 +905,10 @@ ho_orch_rearm_again() {
   local st
   [ "$(ho_orch_get "$1" rearm_due)" = true ] || return 0
   st=$(ho_orch_tracker_state "$1")
-  case $st in
-    in-progress) ho_orch_rearm "$1" ;;
-    "") ho_orch_records_wait "$1" ;;
+  # "ready in-progress": a ready label on a ticket in progress, which intake takes away as a stray one.
+  case " $st " in
+    *" in-progress "*) ho_orch_rearm "$1" ;;
+    "  ") ho_orch_records_wait "$1" ;;
     *) ho_orch_set "$1" 'del(.rearm_due, .rearm_waits)' ;;
   esac
 }
@@ -932,7 +933,7 @@ ho_orch_block_again() {
   [ -n "$how" ] || return 0
   st=$(ho_orch_tracker_state "$t")
   [ -n "$st" ] || return 0
-  if [ "$st" = in-progress ]; then
+  case " $st " in *" in-progress "*)
     HO_TK_ASK_AGAIN=1 ho_orch_block_tell "$t" "$how" || {
       n=$(ho_orch_get "$t" block_waits); n=$(( ${n:-0} + 1 ))
       ho_orch_set "$t" '.block_waits = ($n | tonumber)' --arg n "$n"
@@ -940,8 +941,8 @@ ho_orch_block_again() {
         why "the block failed at $n ticks in a row, so the tracker still shows the ticket in progress; the reason or the question is in $(ho_orch_dir)/$t" \
         command "harness tickets show $t" verify "the ticket is blocked; the next ticks try again by themselves"
       return 0
-    }
-  fi
+    } ;;
+  esac
   ho_orch_set "$t" 'del(.block_unsent, .block_waits)'
   ho_ledger_append orch-block-sent ticket "$t" found "$st"
 }

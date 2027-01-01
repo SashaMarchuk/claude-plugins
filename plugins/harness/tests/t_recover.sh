@@ -74,6 +74,17 @@ out=$("$h" recover "$r" tick)
 assert_contains "H-093: a ticket label changed by hand leaves the ticket stopped" "$out" "left stopped (ticket state ready)"
 assert_eq "H-093: after a hand-changed label nothing is restarted" 0 "$(events "$r" recover-attempt)"
 
+# A tracker that does not answer is no person's stop: recovery goes on when it answers again (home#460).
+r=$("$h" run new)
+t=$(ticket "Tracker away")
+work "$r" w3b "$t"
+die "$r" w3b
+out=$(HO_TICKETS_SOURCE=none-such "$h" recover "$r" tick)
+assert_contains "home#460: an unread tracker makes recovery wait" "$out" "the tracker does not answer"
+assert_eq "home#460: and it is not saved as a person's stop" watching "$(jq -r .phase "$r/recovery/$t.json")"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: with the tracker back the session is recovered" 1 "$(events "$r" recover-attempt)"
+
 # ---- H-094 / D21: attempts run out -> blocked with one comment ----
 jq '.recovery = {attempts: 1, waits_seconds: [0], late_hours: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 r=$("$h" run new)

@@ -180,7 +180,7 @@ ho_watch_back_check() {
   fi
   [ "$due" -eq 1 ] || return 0
   # A limit wait of its account refuses every message; the wait has its own continue after the reset.
-  ! ho_limits_wait_active "$(ho_limits_session_account "$name")" >/dev/null || return 0
+  ! ho_limits_wait_active "$(ho_limits_session_account "$name")" >/dev/null && ! ho_limits_pending "$name" || return 0
   sent=$((sent + 1))
   ho_watch_save "$(jq -c --argjson n "$sent" --argjson now "$now" '.back.sent = $n | .back.last_sent = $now' <<<"$s")"
   local rc=0
@@ -233,6 +233,13 @@ ho_watch_limit_restart_due() {
     | last | . != null and .kind == "wait-end" and .result == "reset" and ($dead == "" or $dead <= .ts)' >/dev/null 2>&1
 }
 
+# ho_watch_unlock <lock>: free the restart lock while it is this process's own.
+ho_watch_unlock() {
+  local held=""
+  read -r held _ 2>/dev/null < "$1/pid" || true
+  [ "$held" != "$$" ] || rm -rf "$1"
+}
+
 # watch <run> restart [--idle] [--after-limit]: the one restart command (D23, D37-SESSIONS-4).
 # For an orchestrator whose runtime says a hit limit in its files (ho_watch_limit_files): while a
 # limit wait of its account holds, nothing is restarted and nothing is written (C2). --after-limit is the one restart after the
@@ -255,8 +262,9 @@ ho_watch_restart() {
     mkdir "$lock" 2>/dev/null || { echo "another restart is under way"; return 0; }
   fi
   printf '%s %s\n' "$$" "$(ho_proc_start "$$")" > "$lock/pid"
+  # The trap fires once: it would run again when the callers return, on a lock that is then another's.
   # shellcheck disable=SC2064
-  trap "rm -rf '$lock'" RETURN
+  trap "ho_watch_unlock '$lock'; trap - RETURN" RETURN
   rec=$(ho_watch_orch) || { echo "harness: the run has no orchestrator record" >&2; return 65; }
   name=$(jq -r .name "$rec"); sid=$(jq -r '.session_id // ""' "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
   if ho_watch_limit_files "$rec" && u=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then

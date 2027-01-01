@@ -196,7 +196,7 @@ ho_test_kill "$pl"; wait_gone "$pl" || true
 jq --argjson p "$$" --arg s "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$$" | sed 's/^ *//; s/ *$//')" '.status = "launching" | .pid = null | .launch_pid = $p | .launch_start = $s' \
   "$r9/sessions/l1.json" > "$base/l.json" && mv "$base/l.json" "$r9/sessions/l1.json"
 rm -f "$r9/sessions/l1.pid" "$r9/sessions/l1.ended" "$r9/sessions/l1.closing"
-out=$("$h" state "$r9" stop --type hard:message 2>&1) || true
+out=$(HO_STOP_LAUNCH_WAIT=1 "$h" state "$r9" stop --type hard:message 2>&1) || true
 assert_contains "home#460: the stop says what it did with it" "$out" "closed l1 (forced, its launch had not ended)"
 assert_eq "home#460: its launcher finds the mark that stops it" yes "$([ -e "$r9/sessions/l1.closing" ] && echo yes || echo no)"
 assert_eq "home#460: its record is closed" closed "$(rec l1 .status "$r9")"

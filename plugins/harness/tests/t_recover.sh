@@ -270,9 +270,19 @@ assert_eq "home#460: a reopened validator gets the continue instruction" 1 \
 r=$("$h" run new)
 t=$(ticket "Reopen refused for now")
 work "$r" w21 "$t"; die "$r" w21
+step_start "$t" execute
 printf '{"ts":"x","run":"%s","kind":"outage-begin"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
 out=$("$h" recover "$r" reopen --yes)
 assert_contains "home#460: the reopen is refused during an outage" "$out" "rc 76"
 printf '{"ts":"x","run":"%s","kind":"outage-end"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
 "$h" recover "$r" tick > /dev/null
 assert_eq "home#460: recovery starts that worker again" 0 "$(jq -rs '[.[] | select(.kind == "recover-attempt" and .from == "w21")][0].rc' "$r/ledger.jsonl")"
+# One whose step is done is not started again (review of PR #332).
+t=$(ticket "Done before the reboot")
+work "$r" w22 "$t"; die "$r" w22
+step_start "$t" execute; mkdir -p "$r/orch/$t"; echo pass > "$r/orch/$t/execute.result"
+printf '{"ts":"x","run":"%s","kind":"outage-begin"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+"$h" recover "$r" reopen --yes > /dev/null || true
+printf '{"ts":"x","run":"%s","kind":"outage-end"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: a worker whose step has its result is not started again" 0 "$(jq -s '[.[] | select(.kind == "recover-attempt" and .from == "w22")] | length' "$r/ledger.jsonl")"

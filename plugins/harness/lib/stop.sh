@@ -93,6 +93,8 @@ ho_stop_force_close() {
   return 0
 }
 
+# How long a hard stop waits for the launch command of a session that is still launching (seconds).
+HO_STOP_LAUNCH_WAIT=${HO_STOP_LAUNCH_WAIT:-10}
 # ho_stop_parked <name> <proof-id> <since>: 0 when the hook log shows a Stop event of the session
 # at or after <since> (the last poll before the transcript showed the stop message).
 ho_stop_parked() {
@@ -180,7 +182,12 @@ ho_stop_hard() {
     rest=""
     for n in $pending; do
       st=$(ho_live_session_state "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null || echo unknown)
-      if [ "$st" = gone ]; then gone="$gone $n"; continue; fi
+      if [ "$st" = gone ]; then
+        # No process yet: a session that is still launching. Its launcher must find the mark now, not
+        # after the wait for the others.
+        [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" != launching ] || : > "$HO_RUN_DIR/sessions/$n.closing" || true
+        gone="$gone $n"; continue
+      fi
       seen="$HO_RUN_DIR/stops/$id/$n.seen"
       # The message landed after the last poll that did not see it, so a Stop event from that
       # second on counts; a session that parks between two polls is not missed.
@@ -201,11 +208,15 @@ ho_stop_hard() {
     if [ "$(date +%s)" -ge "$deadline" ]; then last=1; else sleep 0.5; fi
   done
   escalated=$pending
-  local bad=0
+  local bad=0 i
   for n in $gone; do
+    # A close refuses a record while its launch command runs, and that command writes the record once more
+    # at its end: so it gets a short time to end first. A session that started just before the mark is then
+    # closed as any other.
+    i=0
+    while [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" = launching ] && ho_live_launch_cmd_alive "$HO_RUN_DIR/sessions/$n.json" \
+      && [ "$i" -lt "$HO_STOP_LAUNCH_WAIT" ]; do sleep 1; i=$((i + 1)); done
     if ho_session_close "$n" >/dev/null 2>&1; then printf 'stopped %s (process gone)\n' "$n"; continue; fi
-    # A session that is still launching has no process yet, and a close refuses it. The force-close
-    # leaves the mark that its launcher obeys; without it the session started after the stop.
     ho_stop_record "$id" "$n" "its launch had not ended" || bad=1
     if ho_stop_force_close "$id" "$n"; then printf 'closed %s (forced, its launch had not ended)\n' "$n"; else bad=1; fi
   done

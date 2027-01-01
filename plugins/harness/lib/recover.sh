@@ -481,9 +481,11 @@ ho_rec_reopen() {
         orchestrator)
           [ "$(jq -r '.headless // false' "$HO_RUN_DIR/sessions/$nn.json" 2>/dev/null)" = true ] \
             || ho_watch_save "$(ho_watch_state | jq -c --arg n "$nn" '.continue_pending = $n | .continue_tries = 0')" ;;
-        *) ho_rec_continue "$nn" ;;
+        *) # A validator whose verdict is recorded has nothing left to do.
+          [ "$role" = validator ] && [ -n "$ticket" ] \
+            && [ -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$ticket" lane)/$(ho_orch_get "$ticket" sha).json" ] || ho_rec_continue "$nn" ;;
       esac
-    elif [ "$role" = worker ] && [ -n "$ticket" ]; then
+    elif [ "$role" = worker ] && [ -n "$ticket" ] && ho_rec_step_open "$ticket"; then
       # Its record is closed now, and recovery acts on a closed one only when its state names it.
       ho_rec_save "$ticket" "$(ho_rec_state "$ticket" | jq -c --arg n "$name" '.pending_from = $n')" || true
     fi

@@ -104,3 +104,17 @@ assert_eq "home#460: it is not blocked" "$b0" "$(jq -s '[.[] | select(.kind == "
 assert_eq "home#460: the account's wait is open" wait-begin "$(jq -rs '[.[] | select((.kind == "wait-begin" or .kind == "wait-end") and .reason == "limit")] | last | .kind' "$run/ledger.jsonl")"
 out=$(tick)
 assert_contains "home#460: the step does not start before the reset" "$out" "wait $t launch-refused 74"
+# After the reset it starts again. A change that the step had been given comes back, also when a later
+# turn of its session is the one that hit the limit (review of PR #331).
+over() { jq -cs '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | last | .kind = "wait-end" | .result = "reset" | del(.until)' "$run/ledger.jsonl" > "$base/end.json" && cat "$base/end.json" >> "$run/ledger.jsonl"; }
+over; out=$(tick)
+assert_contains "home#460: after the reset the step starts again" "$out" "launched $t code-review"
+jq -cs --arg t "$t" '[.[] | select(.kind == "orch-step-start" and .ticket == $t)] | last | .kind = "change-to-worker" | .note = "9 alice" | del(.how)' "$run/ledger.jsonl" > "$base/note.json" && cat "$base/note.json" >> "$run/ledger.jsonl"
+out=$(until_blocked_or "wait $t limit code-review")
+assert_eq "home#460: the change is pending again" "9 alice" "$(cat "$run/orch/$t/notes.pending" 2>/dev/null)"
+: > "$run/orch/$t/notes.pending"
+over; out=$(tick); out="$out
+$(until_blocked_or "wait $t limit code-review")"
+assert_contains "home#460: a third end at the limit waits" "$out" "wait $t limit code-review"
+over; out=$(tick); out=$(until_blocked_or "wait $t limit code-review")
+assert_eq "home#460: a fourth in a row blocks the ticket" blocked "$(rec "$t" .phase)"

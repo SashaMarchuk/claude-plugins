@@ -1382,8 +1382,10 @@ ho_orch_step_result() {
            # three times in a row: the notice text in a session's error output could be a quotation.
            local ln lc
            ln=$(ho_orch_session "$base"); lc=$(ho_orch_get "$t" limit_ends)
-           if [ "$sx" != 0 ] && [ "${lc:-0}" -lt 3 ] && ho_limits_note_hit "$ln"; then
-             ho_ledger_events | jq -r --arg t "$t" --arg n "$ln" 'select(.kind == "change-to-worker" and .ticket == $t and .session == $n) | .note' \
+           if [ "$sx" != 0 ] && [ "${lc:-0}" -lt 3 ] && ! ho_limits_session_hit "$ln" refusal >/dev/null && ho_limits_note_hit "$ln"; then
+             # The changes went to the session that began the step; $ln can be a later turn of it.
+             ho_ledger_events | jq -rs --arg t "$t" --arg s "$s" '([.[] | select(.kind == "orch-step-start" and .ticket == $t and .step == $s)] | last | .session) as $n
+               | .[] | select(.kind == "change-to-worker" and .ticket == $t and .step == $s and .session == $n) | .note' \
                >> "$(ho_orch_dir)/$t/notes.pending"
              ho_orch_close "$base"
              ho_orch_set "$t" '.session = "" | .limit_ends = ((.limit_ends // 0) + 1)' || return 1

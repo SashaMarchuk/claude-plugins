@@ -391,7 +391,7 @@ ho_limits_status_lines() {
 # limits.resume_margin_seconds (60): the caller continues the run with no owner action, a
 # session by its ID (D37-LIFECYCLE-1). Exit 75 when a STOP arrives during the wait.
 ho_limits_wait() {
-  local a=${1-} until="" slice margin now left st reading
+  local a=${1-} until="" slice margin now left st
   shift || true
   ho_limits_account_ok "$a" || { echo "harness: limits wait needs an account label (a-z 0-9 -)" >&2; return 64; }
   while [ $# -gt 0 ]; do
@@ -409,11 +409,7 @@ ho_limits_wait() {
     until=$open
   else
     if [ -z "$until" ]; then
-      reading=$(ho_limits_reading "$a")
-      until=$(printf '%s' "$reading" | jq -r 'if . == null then "" else
-          ([.windows[] | select((.used | type) == "number" and .used >= 100) | .resets_at | numbers] | max)
-          // ([.windows[] | select((.used | type) == "number" and (.resets_at | type) == "number")] | max_by(.used) | .resets_at) // "" end' 2>/dev/null) || until=""
-      [ -n "$until" ] || until=$(( $(date +%s) + $(ho_cfg_int '.limits.unknown_wait_seconds' 900) ))
+      until=$(ho_limits_until "$a")
     fi
     ho_ledger_append wait-begin reason limit account "$a" until "$until"
   fi

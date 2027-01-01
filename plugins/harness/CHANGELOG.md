@@ -1,6 +1,10 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **Remarks that go to a person have a way back (home#460).** After "passed with remarks" under a profile with `remarks: human`, the ready label led to needs-review again every time, and a later clean verdict could not merge. The ready label now starts a corrective round with the remarks, and the new commit can pass and merge.
+- **A run keeps the merge settings it started with (home#460).** The ship step read the autonomy profile from the config of today, and a committed config pulled during a run could end the wait for review bots or drop an always-a-human path with no yes. The profile, `external_review` and the paths are now those of the run start; a path added since counts too.
+- **The start checks `run-rules.md` (home#460).** An unusable file blocked every ticket one by one; now the run does not start.
+- **A process that the gate leaves behind is ended, and `merge.ff=only` in a person's git config stops no refresh (home#460).**
 - **A change that arrives in a corrective round reaches every step (home#460).** The round went straight back to the step that had failed, so the steps between, such as the code review, never saw the change.
 - **A claim that was cut off in its path vote goes on with the first step (home#460).** The record named no step, which read as "every step passed", and a lane with no work went to the validator.
 - **A step that the short route left out and that ran after all is no longer owed (#245, home#460).**

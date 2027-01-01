@@ -159,6 +159,12 @@ ho_au_profile() {
 ho_au_always_human() {
   local files f list
   files=$(ho_config_files) || return 78
+  # The paths this run started with hold to its end (ho_orch_merge_freeze); one added since counts too.
+  f="${HO_RUN_DIR-}/merge-policy.json"
+  if [ -n "${HO_RUN_DIR-}" ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+    [ ! -L "$f" ] && jq -er 'if (.always_human_paths | type) == "array" then .always_human_paths[] else error("no list") end' "$f" 2>/dev/null || [ "$(jq -c '.always_human_paths' "$f" 2>/dev/null)" = '[]' ] \
+      || { ho_au_err "$f is unreadable or damaged"; return 78; }
+  fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     list=$(jq -c '.autonomy.always_human_paths // []' "$f" 2>/dev/null) || list=bad

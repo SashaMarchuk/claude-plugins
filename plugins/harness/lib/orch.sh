@@ -217,6 +217,8 @@ ho_orch_start() {
   pf=$(ho_orch_h doctor) || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
   printf '%s\n' "$pf" | grep '^note: ' >&2 || true
   ho_orch_gate_check || return $?
+  # Every prompt needs the person's own run rules (when there are any): one bad file would block each ticket.
+  ho_flow_run_rules >/dev/null || return 78
   # H-150 (task 20a.4): a role with no model for the main runtime stops the run at start.
   ho_in_judge_model >/dev/null || return 78
   ho_in_judge_effort >/dev/null || return 78
@@ -240,6 +242,7 @@ ho_orch_start() {
   [ "$rc" -eq 0 ] || { ho_orch_start_refused limits "$rc"; return "$rc"; }
   rc=0; ho_orch_h autonomy "$HO_RUN_DIR" check start || rc=$?
   [ "$rc" -eq 0 ] || { ho_orch_start_refused autonomy "$rc"; return "$rc"; }
+  ho_orch_merge_freeze || { ho_orch_start_refused "merge policy" 78; return 78; }
   ho_orch_docs_freeze || true # without the file every ticket takes the full route
   ho_orch_policy_freeze || true # without the file every choice goes to a person
   base=$(git -C "$HO_PROJECT_DIR" symbolic-ref -q --short HEAD 2>/dev/null) || { ho_orch_start_refused "no branch checked out" 65; return 65; }
@@ -453,6 +456,37 @@ ho_orch_short() {
   printf '%s\n' "$next"
 }
 
+# ho_orch_merge_freeze: external_review and the always-a-human paths as this run start read them, in
+# <run>/merge-policy.json. A committed config pulled during the run must not end the wait for review bots
+# or drop a path: both are raises, which a person approves at a run start only (home#460).
+ho_orch_merge_freeze() {
+  local er paths
+  er=$(ho_cfg '.external_review' react) && paths=$(ho_au_always_human) || return 1
+  printf '%s' "$paths" | jq -Rs --arg e "$er" '{external_review: $e, always_human_paths: (split("\n") | map(select(. != "")))}' \
+    | ho_atomic_write "$HO_RUN_DIR/merge-policy.json"
+}
+
+# ho_orch_external_review: external_review of this run; the config's for a run with no frozen value, and
+# after a start with "ignore": any other value is stricter, so it holds at once.
+ho_orch_external_review() {
+  local f="$HO_RUN_DIR/merge-policy.json" v=ignore
+  if [ -e "$f" ] || [ -L "$f" ]; then [ ! -L "$f" ] && v=$(jq -er '.external_review | strings' "$f" 2>/dev/null) || return 1; fi
+  if [ "$v" = ignore ]; then ho_cfg '.external_review' react 2>/dev/null; else printf '%s\n' "$v"; fi
+}
+
+# ho_orch_profile_merge <ticket>: when the run's own profile (H-036) lets a merge happen, never what the
+# config says today. Nothing, and one owner action, when it cannot be read.
+ho_orch_profile_merge() {
+  local m
+  m=$(ho_au_profile 2>/dev/null | jq -r '.merge // ""') || m=""
+  if [ -z "$m" ] && [ "$(ho_orch_get "$1" profile_told)" != true ]; then
+    ho_orch_set "$1" '.profile_told = true'
+    ho_ledger_append owner-action title "the run's autonomy profile cannot be read (ticket $1)" why "$HO_RUN_DIR/autonomy.json is damaged, so the engine merges nothing" \
+      command "jq . $HO_RUN_DIR/autonomy.json" verify "the command prints the profile; the next tick goes on"
+  fi
+  printf '%s\n' "$m"
+}
+
 # ho_orch_policy_freeze: issue #247: flow.low_risk and flow.approved_packages as this run start
 # approved them, never the live config (see ho_orch_docs_freeze). Nothing when neither is set. An
 # entry is "<name> <exact version>: <purpose>", on one line. The version has three numbers at least:
@@ -629,6 +663,9 @@ ho_orch_rearm() {
   case $phase in blocked | done) ;; *) return 0 ;; esac
   ho_orch_steps_again "$t"
   ho_orch_set "$t" 'del(.block_unsent, .block_waits, .text_waits, .remote_waits, .rearm_due, .limit_ends)'
+  # A lane that its remarks handed to a person (ho_vf_human) is given back by the ready label: a later
+  # commit may pass and merge. The handed commit itself stays refused: its verdict has remarks.
+  [ -z "$(ho_orch_get "$t" lane)" ] || rm -f "$HO_RUN_DIR/verify/$(ho_orch_get "$t" lane).handed"
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -679,6 +716,8 @@ ho_orch_rearm() {
   # that is not a pass. "complete" would make no new commit and read the same verdict again, so
   # the ticket returns to its execution step for a corrective round instead.
   [ "$next" != complete ] || ! ho_orch_failed_verdict "$t" || [ "$(ho_orch_get "$t" overruled_sha)" = "$(ho_orch_get "$t" sha)" ] || { ho_orch_corrective "$t" "$phase"; return 0; }
+  # The same for remarks that the profile does not take as notes (home#460).
+  if [ "$next" = complete ] && ho_orch_remarks_verdict "$t"; then ho_orch_corrective "$t" "$phase"; return 0; fi
   # A verdict a person overruled (run overrule) is no such case: a new commit and a fresh validator.
   # home#186 (M6): the same for a step that did not pass (verify, a review, a UI check): resuming
   # at that step on the same commit gives the same failures, so the execution step runs first
@@ -695,17 +734,28 @@ ho_orch_rearm() {
   ho_ledger_append orch-rearm ticket "$t" from "$phase" next "${next:-first}"
 }
 
-# ho_orch_failed_verdict <ticket>: 0 when the lane's worktree is still at the judged commit
-# (.sha) and that commit's verdict is there and is neither "passed" nor "passed with remarks".
-# A worktree that moved on (a fix made by hand) is not this case: it gets a new finalize commit.
-ho_orch_failed_verdict() {
-  local sha vf first
+# ho_orch_verdict_line <ticket>: the first line of the verdict on the judged commit (.sha); 1 when there
+# is none or when the lane's worktree moved on.
+ho_orch_verdict_line() {
+  local sha vf
   sha=$(ho_orch_get "$1" sha)
   [ -n "$sha" ] || return 1
   vf="$HO_RUN_DIR/verdicts/$(ho_orch_get "$1" lane)/$sha.json"
   [ -f "$vf" ] && [ ! -L "$vf" ] || return 1
   [ "$(git -C "$(ho_orch_get "$1" worktree)" rev-parse HEAD 2>/dev/null)" = "$sha" ] || return 1
-  first=$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null) || return 1
+  jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null
+}
+
+# ho_orch_remarks_verdict <ticket>: 0 when that verdict is "passed with remarks" and this run's profile
+# does not take remarks as notes.
+ho_orch_remarks_verdict() { [ "$(ho_orch_verdict_line "$1")" = "passed with remarks" ] && ! ho_au_remarks_note; }
+
+# ho_orch_failed_verdict <ticket>: 0 when the lane's worktree is still at the judged commit
+# (.sha) and that commit's verdict is there and is neither "passed" nor "passed with remarks".
+# A worktree that moved on (a fix made by hand) is not this case: it gets a new finalize commit.
+ho_orch_failed_verdict() {
+  local first
+  first=$(ho_orch_verdict_line "$1") || return 1
   case $first in passed | "passed with remarks") return 1 ;; esac
   return 0
 }
@@ -2183,7 +2233,7 @@ This is the engine's reconcile step, not a step of the flow. Every step of this 
 Conflicting files, from the refused merge:
 ${files:-- (see the merge log)}
 
-The result goes to $2 as described under Report: \`pass\`, then the merge commit, the files you resolved and the test counts. A fresh validator then judges the new commit, and the engine merges it with its gate. There is no second reconcile step: another conflict blocks the ticket for a person.
+The result goes to $2 as described under Report: \`pass\`, then the merge commit, the files you resolved and the test counts. A fresh validator then judges the new commit, and the engine merges it with its gate.
 EOF_RECONCILE
 }
 
@@ -2410,7 +2460,7 @@ HO_ORCH_REVIEW_QUERY='query($owner: String!, $name: String!, $n: Int!) { reposit
 # merge waiting, or the read failing, past HO_ORCH_REVIEW_OWNER).
 ho_orch_review() {
   local lane=$1 pr=$2 sha=$3 since raw out
-  if [ "$(ho_cfg '.external_review' react 2>/dev/null)" = ignore ]; then
+  if [ "$(ho_orch_external_review)" = ignore ]; then
     printf '{"review":"none","review_why":"external_review is ignore"}\n'; return 0
   fi
   # The head's clock: the newest push, PR opening or ready mark of this lane in the ledger.
@@ -2597,7 +2647,7 @@ ho_orch_line_owner() {
 # correction of another one (one output line).
 ho_orch_review_round() {
   local t=$1 lane=$2 mode pr raw new n max why="" sst=0 th own at lrc waits="" wo="" fixed="" later="" mine='[]'
-  mode=$(ho_cfg '.external_review' react 2>/dev/null) || mode=unknown
+  mode=$(ho_orch_external_review) || mode=unknown
   pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null) || pr=""
   if [ "$mode" = ignore ] || [ -z "$pr" ]; then ho_orch_set "$t" 'del(.open_threads, .threads_unread, .threads_why, .threads_wait)'; return 1; fi
   raw=$(ho_orch_threads "$pr") || { ho_orch_set "$t" '.threads_unread = true | del(.threads_wait)'; return 1; }
@@ -2812,7 +2862,8 @@ ho_orch_ship() {
       *) ho_orch_block "$t" blocked "ship pr failed (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160))"; return 0 ;;
     esac
   fi
-  merge=$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')
+  merge=$(ho_orch_profile_merge "$t")
+  [ -n "$merge" ] || { echo "wait $t autonomy-profile"; return 0; }
   [ "$merge" != never ] || { ho_orch_end "$t"; return 0; }
   # home#173: a change the validator judged critical (or one that holds such a change) waits for
   # a person to merge it. The run goes on: later tickets build on the run's integration branch,
@@ -2923,7 +2974,9 @@ ho_orch_wait_merge() {
   # PR #224 review: an owner action may ask a person to merge the PR (a silent review bot, a
   # failed CI check). Once GitHub reports the PR merged, git confirms it below instead of another
   # merge attempt, which the same hold would refuse at every tick.
-  if [ "$(ho_orch_h autonomy show 2>/dev/null | jq -r '.merge // "never"')" != never ] \
+  local merge
+  merge=$(ho_orch_profile_merge "$t")
+  if [ -n "$merge" ] && [ "$merge" != never ] \
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ] \
       && ! ho_orch_pr_merged "$lane"; then

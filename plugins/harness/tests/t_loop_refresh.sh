@@ -40,6 +40,17 @@ assert_eq "home#173: a conflict is not merged (70)" 70 "$rc"
 assert_eq "home#173: after a conflict the branch stays at its tip" "$before" "$(git -C "$iwt" rev-parse HEAD)"
 assert_eq "home#173: after a conflict the worktree is clean" "" "$(git -C "$iwt" status --porcelain)"
 assert_eq "home#173: the conflict has its ledger line" 1 "$(jq -c 'select(.kind == "integration-refresh-conflict")' "$run/ledger.jsonl" | wc -l | tr -d ' ')"
+# A person's git setting merge.ff=only stops no refresh of a branch that has commits of its own (home#460).
+git -C "$proj" config merge.ff only
+push ffonly.txt hello
+printf 'run side again\n' > "$iwt/own.txt"; git -C "$iwt" add own.txt; git -C "$iwt" commit -qm "run side again"
+git -C "$iwt" checkout -q "$(jq -r .branch "$run/integration.json")" 2>/dev/null || true
+up=$(git -C "$base/remote.git" rev-parse main)
+git -C "$iwt" fetch -q origin main; git -C "$iwt" -c merge.ff=true merge -q -X ours --no-edit "$up~1" >/dev/null 2>&1 || true
+jq --arg t "$(git -C "$iwt" rev-parse HEAD)" '.tip = $t' "$run/integration.json" > "$base/i.json" && mv "$base/i.json" "$run/integration.json"
+rc=0; "$h" loop "$run" refresh >/dev/null 2>&1 || rc=$?
+assert_eq "home#460: with merge.ff=only a refresh of diverged branches still merges" "0 hello" "$rc $(cat "$iwt/ffonly.txt" 2>/dev/null)"
+git -C "$proj" config --unset merge.ff
 
 # ---- home#460: a refresh cut off between its merge and the write of the tip ----
 # The branch is ahead of the recorded tip. Before, every later merge and refresh of the run was refused.

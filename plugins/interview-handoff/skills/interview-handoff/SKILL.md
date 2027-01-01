@@ -109,7 +109,7 @@ Into the configured output location, defaulting to a folder named for the topic.
 | context | Current state, and what has already been rejected. This is what lets the interviewer explain a question that did not land, and stops it proposing dead ideas. **Every item that touches a technical system** (CI, GitHub, a server, a pipeline, a bot) gets a plain-language explanation here, researched from the real system before the round: what it is, what it does today, and what each option changes. The interviewer explains from this text and never researches live, unless `session.openSources` is on: then it may also open the sources named for that item. |
 | prompt | The prompt the user pastes into the interview session. Built from `<plugin-root>/references/interviewer-prompt.md`. **It names the resolved interview method** by name, by path, and by URL, so the interviewer can follow the method rather than only the rules quoted in the prompt. The URL comes from the stored value, so it survives even when the method was resolved from a local copy. A path on this machine is worth little to an interviewer running elsewhere: **when there is no URL, the method's text goes into the prompt inline**, read at that moment. |
 
-**Every item has its own context section with sources.** In the questions file an item starts with a heading `## <id>. <title>`, and the id holds a digit. The context has a section under the same `## <id>.` with what the person needs to know, ending with a `Sources:` list of the exact places that hold the details: `- file: <path>`, `- command: <command that only reads>`, `- link: <URL>`, or `- none: <why no place holds it>`. File paths are relative to the project folder.
+**Every item has its own context section with sources.** In a questions file every item starts with a heading `## <id>. <title>`, the id holds a digit, and no other `##` heading stands there (`#` for a group, `###` inside an item). A later round gets question files with new names, so the earlier ones stay as they are. The context has a section under the same `## <id>.` with what the person needs to know, ending with a `Sources:` list of the exact places that hold the details: `- file: <path>`, `- command: <command that only reads>`, `- link: <URL>`, or `- none: <why no place holds it>`. The list ends the section. File paths are relative to the project folder, with nothing after them except `:<line>` or `#<anchor>`.
 
 **Each item carries four things and no finished question:** an **id**, one line saying **what breaks** if it is answered wrong, the **options** when there are real ones, and a **recommendation**. The interviewer words the actual question live, fitted to the conversation, and the item is the map it works from. Write finished wording instead only when `questions.style` is set to `written`.
 
@@ -123,9 +123,9 @@ An answers file is added only when configured on. Confirm it with the user befor
 
 ### 4. Check it, always
 
-Both checks are required, in every round and under autopilot. A package that fails one is not handed over.
+Both checks are required, in every round and under autopilot.
 
-1. **The sources.** Run `python3 <plugin-root>/scripts/check-package.py <package folder> <project folder>` and fix every line it prints. It confirms that each item has a context section with sources and that each named file exists.
+1. **The sources.** Run `python3 <plugin-root>/scripts/check-package.py <project folder> <context file> <each question file of this round>` and fix every problem it prints: a package with one is not handed over. It confirms that each item has a context section with sources and that each named file exists.
 2. **The reader.** Follow `<plugin-root>/references/reader-check.md`: a fresh reader plays the person and lists every open "which one, whose, who". Find what can be found and write it into the item; only what the person alone knows stays a question. Changed something: run the first check again.
 
 ### 5. Hand it over

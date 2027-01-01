@@ -6,7 +6,7 @@ Every rule here was paid for. Each one exists because a real session failed with
 
 By default the plugin writes **open items** and the interviewer words the questions live, fitted to the conversation, following the method it was pointed at. The item is the map; the wording is the interviewer's.
 
-That split has one hard consequence, and everything downstream depends on it: **the interviewer names the item id aloud in every confirmation.** "On item three I am recording it as ..." Without that the analysis has nothing to anchor to, because no written question exists to match an answer against, and a session that skips it degrades from an audit into a retelling. It also reads back item by item at the end.
+That split has one hard consequence, and everything downstream depends on it: **the interviewer names the item id aloud in every confirmation.** "On item three I am recording it as ..." Without that the analysis has nothing to anchor to, because no written question exists to match an answer against, and a session that skips it degrades from an audit into a retelling. It also reads back item by item at the end, unless `session.closingReadback` is false.
 
 An item carries an **id**, one line on **what breaks** if it is answered wrong, **options** when there are real ones, and a **recommendation**, which the plugin prepares by default because it has seen the project and the interviewer has not.
 
@@ -123,7 +123,8 @@ yes or clearly picks an option, that is the yes: state it and move on, never ask
 for it again. Otherwise wait for a yes.
 Explain a question from its section in the context document; never research live.
 [session.openSources true, instead: Read the item's section in the context before you
-ask. For a detail, open the sources named there; say so when they do not hold it.]
+ask. For a detail, open the files and run the reading commands named there, nothing
+else; say so when they do not hold the answer.]
 A repeat request is sacred: repeat it, never "let us move on".
 Slower than feels natural. Pin an ambiguous term before recording anything.
 Expect self-correction; ask which version is final. Later beats earlier.

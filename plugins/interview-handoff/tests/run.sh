@@ -392,12 +392,17 @@ if grep -q '^### 4. Check it, always' "$SKILL" && grep -q 'references/reader-che
 else fail "SKILL: IH-084" "the reader check is not a required step"; fi
 if command -v python3 >/dev/null 2>&1; then
   CHECK_PACKAGE="$PLUGIN_DIR/scripts/check-package.py"
-  out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-ok" "$FIX/package-ok" 2>&1); rc=$?
-  if [[ $rc -eq 0 && "$out" == "2 items; 1 files checked; "* ]]; then pass "check-package.py: a whole package passes (IH-085)"
+  out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-ok" "$FIX/package-ok/context.md" "$FIX/package-ok/questions.md" 2>&1); rc=$?
+  if [[ $rc -eq 0 && "$out" == "2 items; 1 files checked; "* ]]; then pass "check-package.py: a whole package passes, an earlier round next to it is left alone (IH-085)"
   else fail "check-package.py: IH-085 good package" "exit $rc: $out"; fi
-  out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-bad" "$FIX/package-bad" 2>&1); rc=$?
-  if [[ $rc -eq 1 && "$out" == *"Q1: no such file: lists/gone.md:12"* && "$out" == *"Q2: no section in context.md"* && "$out" == *"Q3: no Sources list"* ]]; then
-    pass "check-package.py: a missing file, section and source list are each named (IH-085)"
+  out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-bad" "$FIX/package-bad/context.md" "$FIX/package-bad/questions.md" 2>&1); rc=$?
+  want="questions.md: not an item heading '## <id>. <title>': ## Q4 - Which room?
+Q1: not a source line: - lists/plain.md
+Q1: no such file: lists/gone.md:12
+Q2: no section in the context
+Q3: no Sources list in its context section
+3 items; 2 files checked; not checked: 0 commands, 0 links; 0 without a source; 5 problems"
+  if [[ $rc -eq 1 && "$out" == "$want" ]]; then pass "check-package.py: each problem is named, none is skipped (IH-085)"
   else fail "check-package.py: IH-085 bad package" "exit $rc: $out"; fi
 else fail "check-package.py" "python3 not installed"; fi
 if grep -q 'scripts/check-package.py' "$SKILL"; then pass "SKILL: the source check runs before the hand-over (IH-085)"

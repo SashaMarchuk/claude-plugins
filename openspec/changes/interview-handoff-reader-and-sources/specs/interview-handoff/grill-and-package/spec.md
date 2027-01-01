@@ -16,7 +16,7 @@ Before every hand-over, autopilot included, a reader that has seen nothing of th
 - **THEN** the plugin makes the same pass itself and says so at the hand-over
 
 ### Requirement: IH-085 Sources for every item
-Every item SHALL have a section with its id in the context document, ending with a list of the exact files, reading commands or links that hold its details, or the reason why there is none; before the hand-over a script SHALL confirm that each item has such a section and list and that each named file exists, and a package with a problem SHALL NOT be handed over. Commands and links SHALL NOT be run or opened by that script.
+Every item SHALL have a section with its id in the context document, ending with a list of the exact files, reading commands or links that hold its details, or the reason why there is none; before the hand-over a script SHALL confirm that each item has such a section and list and that each named file exists, and a package that this script refuses SHALL NOT be handed over. Commands and links SHALL NOT be run or opened by that script.
 
 #### Scenario: Named file is gone
 - **WHEN** an item's source names a file that does not exist

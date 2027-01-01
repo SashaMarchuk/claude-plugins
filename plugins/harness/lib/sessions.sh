@@ -1612,6 +1612,18 @@ ho_session_launch_one() {
       echo "harness: the run ended while the launch waited; no session is launched" >&2
       return 75
     fi
+  else
+    # The record is there, so a stop from now on finds this launch; one recorded since the first look ends it here.
+    stopped=0
+    case $role in
+      orchestrator | watcher) ho_stop_gate_soft || stopped=$? ;;
+      *) ho_stop_gate "$ticket" || stopped=$? ;;
+    esac
+    if [ "$stopped" -ne 0 ]; then
+      rm -f "$rec"
+      echo "harness: the run was stopped (or its stop state is unknown) meanwhile; no session is launched" >&2
+      return 75
+    fi
   fi
 
   local sid tag ldir launcher title pidfile closing group attempts

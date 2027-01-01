@@ -179,6 +179,10 @@ ho_watch_back_check() {
     return 0
   fi
   [ "$due" -eq 1 ] || return 0
+  # A limit wait of its account refuses every message; the wait has its own continue after the reset.
+  # A wait that is over ends here first, or it would read as neither waiting nor due for its continue.
+  ho_limits_end_due || true
+  ! ho_limits_wait_active "$(ho_limits_session_account "$name")" >/dev/null && ! ho_limits_pending "$name" || return 0
   sent=$((sent + 1))
   ho_watch_save "$(jq -c --argjson n "$sent" --argjson now "$now" '.back.sent = $n | .back.last_sent = $now' <<<"$s")"
   local rc=0
@@ -231,12 +235,19 @@ ho_watch_limit_restart_due() {
     | last | . != null and .kind == "wait-end" and .result == "reset" and ($dead == "" or $dead <= .ts)' >/dev/null 2>&1
 }
 
+# ho_watch_unlock <lock>: free the restart lock while it is this process's own.
+ho_watch_unlock() {
+  local held=""
+  read -r held _ 2>/dev/null < "$1/pid" || true
+  [ "$held" != "$$" ] || rm -rf "$1"
+}
+
 # watch <run> restart [--idle] [--after-limit]: the one restart command (D23, D37-SESSIONS-4).
 # For an orchestrator whose runtime says a hit limit in its files (ho_watch_limit_files): while a
 # limit wait of its account holds, nothing is restarted and nothing is written (C2). --after-limit is the one restart after the
 # reset: it skips the hourly cap and is recorded with after "limit".
 ho_watch_restart() {
-  local idle=0 after="" turn=0 lock rec name live sid cwd cap n rc=0 how=resume new u base nort ort
+  local idle=0 after="" turn=0 lock held rec name live sid cwd cap n rc=0 how=resume new u base nort ort
   while [ $# -gt 0 ]; do
     case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end turn=1 ;; esac
     shift
@@ -245,12 +256,17 @@ ho_watch_restart() {
   ho_watch_outage_open && { echo "the service is down; no restart during an outage"; return 0; }
   mkdir -p "$(ho_watch_dir)"
   lock="$(ho_watch_dir)/restart.lock"
-  mkdir "$lock" 2>/dev/null || {
-    [ -n "$(find "$lock" -maxdepth 0 -mmin +5 2>/dev/null)" ] && rm -rf "$lock" && mkdir "$lock" 2>/dev/null \
-      || { echo "another restart is under way"; return 0; }
-  }
+  # The lock names its holder. A hard stop ends the watch script with TERM, also in the middle of a
+  # restart; the lock that stayed then refused the restart of the next resume (home#460).
+  if ! mkdir "$lock" 2>/dev/null; then
+    held=$(cat "$lock/pid" 2>/dev/null) || held=""
+    ho_session_close_holder_live "$held" || ho_ledger_takeover "$lock" "$held" || true
+    mkdir "$lock" 2>/dev/null || { echo "another restart is under way"; return 0; }
+  fi
+  printf '%s %s\n' "$$" "$(ho_proc_start "$$")" > "$lock/pid"
+  # The trap fires once: it would run again when the callers return, on a lock that is then another's.
   # shellcheck disable=SC2064
-  trap "rm -rf '$lock'" RETURN
+  trap "ho_watch_unlock '$lock'; trap - RETURN" RETURN
   rec=$(ho_watch_orch) || { echo "harness: the run has no orchestrator record" >&2; return 65; }
   name=$(jq -r .name "$rec"); sid=$(jq -r '.session_id // ""' "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
   if ho_watch_limit_files "$rec" && u=$(ho_limits_wait_active "$(ho_limits_session_account "$name")"); then
@@ -310,7 +326,8 @@ ho_watch_restart() {
   else
     ho_watch_h session "$HO_RUN_DIR" launch --role orchestrator --name "$new" --cwd "$cwd" --resume "$sid" >/dev/null 2>&1 || rc=$?
   fi
-  if [ "$rc" -ne 0 ] && [ -s "$HO_RUN_DIR/handoff.md" ]; then
+  # A launch refused for now (73 to 76) is tried again with the same session, never with a new one.
+  if [ "$rc" -ne 0 ] && ! ho_rec_refused_now "$rc" && [ -s "$HO_RUN_DIR/handoff.md" ]; then
     how=handoff; rc=0
     # The handoff names the engine by its path; a run resumed on another build (or another
     # runtime's plugin copy) gets it written again for this engine.
@@ -690,7 +707,7 @@ ho_watch_end_sweep() {
 # watch <run> loop [--cycles N]: the watch script. Ends when the run ends or a hard stop is in
 # force; at the run end it first retries a held close of the orchestrator or the context watcher.
 ho_watch_loop() {
-  local cycles=0 n=0 every holder
+  local cycles=0 n=0 every holder own
   [ "${1-}" = --cycles ] && { cycles=${2-0}; case $cycles in '' | *[!0-9]*) ho_watch_usage; return 64 ;; esac; }
   ho_watch_pid_check >/dev/null 2>&1 && { echo "harness: the watch script already runs for this run" >&2; return 65; }
   ho_watch_hard_stopped && { echo "harness: a hard stop is in force; the watch script does not start (a resume starts it again)" >&2; return 75; }
@@ -704,6 +721,9 @@ ho_watch_loop() {
   [ -z "$holder" ] || printf '%s %s\n' "$holder" "$(ho_proc_start "$holder")" | ho_atomic_write "$(ho_watch_dir)/awake.pid"
   rm -f "$HO_RUN_DIR"/.look.* 2>/dev/null || true
   while :; do
+    # Two that started at the same moment both passed the check above: the one watch.pid names goes on.
+    own=""; read -r own _ 2>/dev/null < "$(ho_watch_dir)/watch.pid" || true
+    [ -z "$own" ] || [ "$own" = "$$" ] || { ho_look_end; return 0; }
     # The end of the run and a hard stop are lines of the ledger.
     if ! ho_look_same ended "$HO_RUN_DIR/ledger.jsonl"; then
       ho_look_mark ended

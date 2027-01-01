@@ -72,6 +72,10 @@ assert_contains "H-110: the refusal names the window and the threshold" "$(cat "
 assert_eq "H-110: the paused worker got no session record" "no" "$([ -e "$r/sessions/w-paused.json" ] && echo yes || echo no)"
 assert_exit "H-110: a pause stops nothing (the run is not stopped)" 1 "$h" state "$r" stopped
 assert_eq "H-110: a pause records no stop line" 0 "$(events "$r" stop)"
+# home#460: a session before its first reply reports no windows; that is no new reading.
+printf '{"model":{"id":"m"}}' | HO_RUN_DIR=$r HO_ACCOUNT=acct-a "$h" limits record > /dev/null
+assert_exit "home#460: a status line with no windows does not open the threshold" 74 "$h" limits "$r" gate worker
+assert_eq "home#460: the last reading stays" 91.5 "$(jq -r .windows.odd_window.used "$r/limits/acct-a.json")"
 "$h" limits "$r" check > /dev/null
 "$h" limits "$r" check > /dev/null
 assert_eq "D28b: one crossing is one ledger line, not one per check" 1 "$(events "$r" limits-over)"

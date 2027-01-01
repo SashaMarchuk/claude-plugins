@@ -114,12 +114,14 @@ i=0; while [ -z "$(trof lead "$r2")" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i
 { sed '$d' "$sf/limit-notice-plain.txt"; printf '%s\n%s> \n%s\n' "$R" "$IC" "$R"; } \
   > "$HO_FAKE_TERM_DIR/$(printf '%s' "$(rec lead .handle "$r2")" | tr -c 'A-Za-z0-9-' '_').out"
 mkdir -p "$r2/limits"
+# The reading is late (98% at the hit) and has a weekly window too: the wait is for the most used window,
+# never for the latest reset of all (home#460).
 # The test waits for the until the wait recorded, not for the reading's reset time: a watch
 # cycle that records the hit after that reset time opens the wait for limits.unknown_wait_seconds
 # instead (PR-8). The PR-8 check above is done, so that wait is short from here on.
 jq '.limits.unknown_wait_seconds = 5' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 jq -cn --argjson r "$(( $(date +%s) + 3 ))" --argjson ts "$(date +%s)" \
-  '{schemaVersion: 2, account: "default", ts: $ts, windows: {five_hour: {used: 100, resets_at: $r}}}' > "$r2/limits/default.json"
+  '{schemaVersion: 2, account: "default", ts: $ts, windows: {five_hour: {used: 98, resets_at: $r}, seven_day: {used: 40, resets_at: ($r + 400000)}}}' > "$r2/limits/default.json"
 "$h" watch "$r2" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: a limit-stopped orchestrator opens the account's wait" 2 \
   "$(jq -s '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | length' "$r2/ledger.jsonl")"

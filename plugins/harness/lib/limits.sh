@@ -74,8 +74,10 @@ ho_limits_keep() {
       def epoch: if type == "number" then floor
         elif type == "string" then (try (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null)
         else null end;
+      # A session before its first reply reports no windows. That is no reading: written, it would hide
+      # the last one, and the threshold of the account would no longer hold (home#460).
       (getpath($w | ltrimstr(".") | split(".")) // {}) as $win
-      | if ($win | type) != "object" then error("no windows") else . end
+      | if ($win | type) != "object" or ($win | length) == 0 then error("no windows") else . end
       | {schemaVersion: 2, account: $acct, ts: $ts,
          windows: ($win | with_entries(select(.key | test("^[A-Za-z0-9_-]{1,40}$"))
            | .value = (if (.value | type) == "object" then {used: .value[$u], resets_at: (.value[$r] | epoch)} else {used: null, resets_at: null} end)))}') \
@@ -389,7 +391,7 @@ ho_limits_status_lines() {
 # limits.resume_margin_seconds (60): the caller continues the run with no owner action, a
 # session by its ID (D37-LIFECYCLE-1). Exit 75 when a STOP arrives during the wait.
 ho_limits_wait() {
-  local a=${1-} until="" slice margin now left st reading
+  local a=${1-} until="" slice margin now left st
   shift || true
   ho_limits_account_ok "$a" || { echo "harness: limits wait needs an account label (a-z 0-9 -)" >&2; return 64; }
   while [ $# -gt 0 ]; do
@@ -407,11 +409,7 @@ ho_limits_wait() {
     until=$open
   else
     if [ -z "$until" ]; then
-      reading=$(ho_limits_reading "$a")
-      until=$(printf '%s' "$reading" | jq -r 'if . == null then "" else
-          ([.windows[] | select((.used | type) == "number" and .used >= 100) | .resets_at | numbers] | max)
-          // ([.windows[] | .resets_at | numbers] | max) // "" end' 2>/dev/null) || until=""
-      [ -n "$until" ] || until=$(( $(date +%s) + $(ho_cfg_int '.limits.unknown_wait_seconds' 900) ))
+      until=$(ho_limits_until "$a")
     fi
     ho_ledger_append wait-begin reason limit account "$a" until "$until"
   fi
@@ -506,7 +504,8 @@ ho_limits_end_due() {
 }
 
 # ho_limits_until <account>: the reset time to wait for: the latest reset of the account's windows
-# at 100% (else of all its windows), else limits.unknown_wait_seconds (900) from now. A reset
+# at 100%, else of its most used window (a late reading shows less than 100% at the hit; the latest
+# reset of all windows made a 5-hour limit wait for the weekly one), else limits.unknown_wait_seconds (900) from now. A reset
 # time that has already passed says nothing (D28b) and never means "continue now" (PR-8).
 ho_limits_until() {
   local reading until now
@@ -514,7 +513,7 @@ ho_limits_until() {
   reading=$(ho_limits_reading "$1")
   until=$(printf '%s' "$reading" | jq -r 'if . == null then "" else
       ([.windows[] | select((.used | type) == "number" and .used >= 100) | .resets_at | numbers] | max)
-      // ([.windows[] | .resets_at | numbers] | max) // "" end' 2>/dev/null) || until=""
+      // ([.windows[] | select((.used | type) == "number" and (.resets_at | type) == "number")] | max_by(.used) | .resets_at) // "" end' 2>/dev/null) || until=""
   case $until in '' | *[!0-9]*) until="" ;; esac
   if [ -z "$until" ] || [ "$until" -le "$now" ]; then until=$(( now + $(ho_cfg_int '.limits.unknown_wait_seconds' 900) )); fi
   printf '%s\n' "$until"
@@ -684,12 +683,14 @@ ho_limits_continue_id() {
 
 # ho_limits_continue_outcome <id> <rc>: delivered, not-sent (delivery proved nothing reached the
 # session: it never got as far as a deliver-request, or its deliver-failed line says sent none),
+# held (the next turn could not start yet; the instruction stays queued and goes in later),
 # or uncertain (anything else: queued, typed with no proof, a message with an unknown outcome).
 ho_limits_continue_outcome() {
   [ "$2" != 0 ] || { echo delivered; return 0; }
   ho_ledger_events | jq -rs --arg id "$1" '
     if any(.[]; .kind == "deliver-request" and .id == $id) | not then "not-sent"
     elif any(.[]; .kind == "deliver-failed" and .id == $id and .sent == "none") then "not-sent"
+    elif any(.[]; .kind == "deliver-failed" and .id == $id and .state == "held") then "held"
     else "uncertain" end' 2>/dev/null || echo uncertain
 }
 
@@ -816,7 +817,7 @@ ho_limits_look() {
           command "harness session $HO_RUN_DIR proof $name $id" verify "proof prints delivered and the session works, or the owner sends the instruction by hand"
       else
         # The third try that sent nothing: one owner action, and no more tries for this hit.
-        ho_limits_pending "$name" || ho_ledger_append owner-action title "session $name did not continue after a limit reset" \
+        [ "$outcome" = held ] || ho_limits_pending "$name" || ho_ledger_append owner-action title "session $name did not continue after a limit reset" \
           why "the continue instruction was not delivered after 3 tries (last exit $rc)" \
           command "harness session $HO_RUN_DIR status $name" verify "the session works again, or it is closed and recovery takes over"
       fi

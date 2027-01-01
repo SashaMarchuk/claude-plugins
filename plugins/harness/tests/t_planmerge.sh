@@ -46,6 +46,10 @@ no "#248: a line both sides rewrote" "both sides changed the line: b"
 one STATE.md '---\nx: 1\n---\n' '---\nx: 2\n---\n' '---\nx: 3\ny:\n  - list\n---\n'
 no "#248: front matter that is more than keys and values" "not key: value"
 
+q='\n### Quick Tasks Completed\n\n| Task | Date |\n|---|---|\n'
+one STATE.md '# S\n\nlog\n' "# S\n\nlog\n${q}| tip | 1 |\n" "# S\n\nlog\n${q}| lane | 2 |\n"
+no "home#460: one new section from both sides" "both sides added the same heading"
+
 # The loss check stands on its own: it finds what the rules would have lost.
 printf '# S\n\n- old\n' > b; printf '# S\n\n- old\n- tip\n' > t; printf '# S\n\n- old\n- lane\n' > l
 st=$(printf '%s' "$rules" | jq -c '.[".planning/STATE.md"]')
@@ -78,6 +82,14 @@ again=$out; tree; assert_eq "#248: the same two commits give the same tree" "$ag
 repo; on tip; sed 's/v1/v2/' r/.planning/STATE.md > x && cat x > r/.planning/STATE.md; printf '# R\n\n## Shipped\n\n- v1: archive\n\n## Notes\n\nn\n' > r/.planning/ROADMAP.md; save
 on lane; sed 's/^- \[ \] 01-01$/- [x] 01-01/' r/.planning/ROADMAP.md > x && cat x > r/.planning/ROADMAP.md; save
 tree; no "#248: one side closed the milestone, and STATE.md itself has no conflict" "differ in milestone"
+
+# home#460: one requirement ID with two meanings.
+repo; printf '# Q\n\n- [ ] **AUTH-01**: a\n' > r/.planning/REQUIREMENTS.md; save
+on tip; printf -- '- [ ] **AUTH-02**: tip\n' >> r/.planning/REQUIREMENTS.md; save
+on lane; printf -- '- [ ] **AUTH-02**: lane\n' >> r/.planning/REQUIREMENTS.md; save
+tree; no "home#460: two lanes that took one requirement ID" "both sides use the same number"
+on lane; printf -- '- [ ] **AUTH-03**: lane\n' >> r/.planning/REQUIREMENTS.md; save
+tree; assert_eq "home#460: with two IDs the same work merges" 0 "$rc"
 
 # A merge driver of the shared repository never runs here: it could put in what no validator saw.
 repo; on tip; printf 'one\nTIP\nthree\n' > r/app.txt; printf '\n- t\n' >> r/.planning/ROADMAP.md; save

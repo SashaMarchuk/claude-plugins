@@ -36,12 +36,16 @@ def edits($b; $s):
       | .pi = $i + 1 | .pj = $j + 1);
 
 # merge_lines: a line one side changed takes that side; both sides' additions stay, the tip's first.
+# One new heading from both sides is refused: kept twice, the second part is a section that a reader of
+# the first one misses.
 # Two additions at one place, the lane's indented: it would hang under an entry of the tip.
 def merge_lines($b; $t; $l):
   if $t == $b then $l elif $l == $b or $t == $l then $t
   else edits($b; $t) as $et | edits($b; $l) as $el
     | [range(0; ($b | length) + 1) as $i
-        | (if $et.ins[$i] != [] and $et.ins[$i] != $el.ins[$i] and (([$el.ins[$i][] | select(test("\\S"))][0] // "") | test("^\\s"))
+        | (if $et.ins[$i] != $el.ins[$i] and any($et.ins[$i][]; . as $x | test("^#{1,6} +\\S") and ($el.ins[$i] | index([$x])) != null)
+           then refuse("both sides added the same heading") else empty end),
+          (if $et.ins[$i] != [] and $et.ins[$i] != $el.ins[$i] and (([$el.ins[$i][] | select(test("\\S"))][0] // "") | test("^\\s"))
            then refuse("both sides added at one place, and the lane's lines are indented") else empty end),
           (if $et.ins[$i] == $el.ins[$i] then $et.ins[$i][] else ($et.ins[$i][], $el.ins[$i][]) end),
           (if $i == ($b | length) then empty

@@ -599,9 +599,21 @@ ho_orch_claim() {
     --arg bsha "$(git -C "$wt" rev-parse HEAD)" \
     '{schemaVersion: 2, ticket: $t, lane: $lane, worktree: $wt, branch: $br, base: $base, base_sha: $bsha, flow: $flow, title: $title,
       phase: "step", step: "", session: "", questions: false}' | ho_atomic_write "$(ho_orch_rec "$t")" || return 1
-  if ho_orch_vote_needed "$t"; then ho_orch_vote "$t" || ho_orch_set "$t" '.path = "full" | .path_votes = "the vote could not run"'; fi
-  ho_orch_set "$t" '.step = $s' --arg s "$(ho_orch_next_step "$t")" || return 1
-  ho_ledger_append orch-claim ticket "$t" lane "$lane" flow "$flow"
+  ho_orch_claim_end "$t"
+}
+
+# ho_orch_claim_end <ticket>: the path vote and the first step of a claimed ticket. The vote can take
+# minutes; a tick that was cut off in it left a record with no step, which read as "every step passed" and
+# sent a lane with no work to the validator (home#460). ho_orch_advance calls it again for such a record.
+ho_orch_claim_end() {
+  local t=$1 s
+  if [ -z "$(ho_orch_get "$t" path)" ] && ho_orch_vote_needed "$t"; then
+    ho_orch_vote "$t" || ho_orch_set "$t" '.path = "full" | .path_votes = "the vote could not run"'
+  fi
+  s=$(ho_orch_next_step "$t")
+  [ -n "$s" ] || return 1
+  ho_orch_set "$t" '.step = $s' --arg s "$s" || return 1
+  ho_ledger_append orch-claim ticket "$t" lane "$(ho_orch_get "$t" lane)" flow "$(ho_orch_get "$t" flow)"
 }
 
 # ho_orch_rearm <ticket>: a ticket of this run that intake hands back (answered, unblocked and
@@ -1307,6 +1319,11 @@ ho_orch_notes_handed() {
   while IFS= read -r line; do
     [ -z "$line" ] || ho_ledger_append change-to-worker ticket "$1" note "$line" session "$2" step "$3"
   done < "$d/notes.pending"
+  # A change that goes into a corrective round is new scope: the round then does not go straight back to
+  # the step that failed, or the steps between (a code review) never see it (D37-INTAKE-6, home#460).
+  if [ -s "$d/notes.pending" ] && [ -n "$(ho_orch_get "$1" resume_step)" ] && [ "$3" = "$(ho_orch_get "$1" change_step)" ]; then
+    ho_orch_set "$1" 'del(.resume_step)' || true
+  fi
   rm -f "$d/notes.pending"
 }
 
@@ -1433,6 +1450,8 @@ ho_orch_step_result() {
         ho_ledger_append orch-step-unsent ticket "$t" step "$s"
       fi
       [ -z "$(ho_orch_get "$t" change_step)" ] || ho_orch_set "$t" '.redone = ((.redone // []) + [$s] | unique)' --arg s "$s"
+      # Issue #245: a step that the short route left out and that ran after all is no longer owed.
+      ho_orch_set "$t" 'if .short then .short -= [$s] | if .short == [] then del(.short) else . end else . end' --arg s "$s"
       next=$(ho_orch_next_step "$t" "$s")
       [ "$s" != "$(ho_orch_exec_step "$t" strict)" ] || next=$(ho_orch_short "$t" "$next")
       # Night finding 8: after a reconcile step that a failed step started, that step runs again.
@@ -2887,6 +2906,10 @@ ho_orch_advance() {
   local t=$1 phase s
   phase=$(ho_orch_get "$t" phase)
   phase=$(ho_orch_merge_guard "$t" "$phase") || { echo "error $t merge-guard"; return 0; }
+  # A claim whose tick was cut off before the first step was set (ho_orch_claim_end).
+  if [ "$phase" = step ] && [ -z "$(ho_orch_get "$t" step)" ]; then
+    ho_orch_claim_end "$t" || { echo "error $t claim"; return 0; }
+  fi
   # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
   # to execution at the next boundary: a step about to start after the execution step, the
   # ready phase, a validation that has its verdict (or no validator), or the merge itself.
@@ -2896,8 +2919,8 @@ ho_orch_advance() {
       step)
         cs=$(ho_orch_get "$t" step)
         if [ -z "$(ho_orch_get "$t" session)" ] \
-          && { [ -z "$cs" ] || [ "$(ho_orch_step_pos "$t" "$cs")" -gt "$(ho_orch_step_pos "$t" "$(ho_orch_exec_step "$t")")" ]; }; then
-          ho_orch_change_return "$t" "step ${cs:-none}"
+          && [ "$(ho_orch_step_pos "$t" "$cs")" -gt "$(ho_orch_step_pos "$t" "$(ho_orch_exec_step "$t")")" ]; then
+          ho_orch_change_return "$t" "step $cs"
         fi ;;
       # A merge job that has begun is past the line (ho_in_merged says the same to intake).
       ready | merge) [ -n "$(ho_orch_get "$t" merge_job)" ] || ho_orch_change_return "$t" "$phase" ;;
@@ -2913,7 +2936,6 @@ ho_orch_advance() {
   case $phase in
     step)
       s=$(ho_orch_get "$t" step)
-      if [ -z "$s" ]; then ho_orch_set "$t" '.phase = "ready"'; ho_orch_ready "$t"; return; fi
       if [ -z "$(ho_orch_get "$t" session)" ]; then ho_orch_later "$t" || ho_orch_launch_step "$t" "$s"
       else ho_orch_step_result "$t" "$s"; fi ;;
     ready) ho_orch_ready "$t" ;;

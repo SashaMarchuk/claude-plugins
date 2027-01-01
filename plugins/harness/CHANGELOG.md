@@ -1,6 +1,10 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A change that arrives in a corrective round reaches every step (home#460).** The round went straight back to the step that had failed, so the steps between, such as the code review, never saw the change.
+- **A claim that was cut off in its path vote goes on with the first step (home#460).** The record named no step, which read as "every step passed", and a lane with no work went to the validator.
+- **A step that the short route left out and that ran after all is no longer owed (#245, home#460).**
+- **The merge of planning files refuses two more cases (home#460).** The same new heading on both sides, and one requirement ID that two lanes took, go to the reconcile step instead of a silent merge.
 - **A question and its answer survive one failed tracker call (home#460).** When the tracker did not take a worker's question, the ticket waited for an answer that nobody was asked for, and the run never ended. The question is now asked again at the next ticks, as a block already was. A question that is on the ticket with only the label missing is not posted twice, and after ten failed tries a person is told. When the status comment after a person's answer failed, the ticket was in progress with no work for good; the work now resumes whatever that comment does.
 - **A failed read of the step records no longer starts a ticket again from its first step (home#460).** The ticket waits and the next tick reads again; after ten such reads a person is told.
 - **A notification command in a folder with a space works (home#460).** Messages went out, but no reply was read, and with bash 3.2 of macOS the whole intake stopped once one question was sent.

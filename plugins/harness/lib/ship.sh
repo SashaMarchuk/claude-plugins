@@ -110,10 +110,15 @@ ho_ship_base() {
 # answers a read has refused the push; one that does not answer is away.
 ho_ship_away() { ! git -C "$1" ls-remote -q "$2" HEAD >/dev/null 2>&1; }
 
-# ho_ship_api_away <error-file>: 0 when a failed gh call says that GitHub did not answer it (a server
+# ho_ship_api_away <error-file> <branch>: 0 when a failed gh call says that GitHub did not answer it (a server
 # error, a rate limit, no connection). Git can work while the API does not, so the look at the git remote
-# alone took such a call for a refusal (home#460).
-ho_ship_api_away() { grep -qiE 'HTTP (429|5[0-9][0-9])|rate limit|error connecting|timed? ?out|no such host|connection (refused|reset)|unreachable|EOF|something went wrong' "$1" 2>/dev/null; }
+# alone took such a call for a refusal (home#460). The branch's own name is left out: it can hold any word.
+ho_ship_api_away() {
+  local log
+  log=$(cat "$1" 2>/dev/null) || return 1
+  [ -z "${2-}" ] || log=${log//"$2"/}
+  printf '%s\n' "$log" | grep -qiE 'HTTP (429|5[0-9][0-9])|rate limit|error connecting|timed? ?out|no such host|connection (refused|reset)|network is unreachable|(unexpected |: )EOF|something went wrong'
+}
 
 # ---- push -------------------------------------------------------------------------------------
 ho_ship_push() {
@@ -189,7 +194,7 @@ ho_ship_push() {
     fi
     # The push itself is done, so the record keeps what is left of it (ho_orch_ship reads this).
     ho_ship_set "$lane" '.body_due = true' || return 1
-    if ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_away "$wt" "$remote"; then
+    if ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" "$branch" || ho_ship_away "$wt" "$remote"; then
       ho_ship_err "$remote or its API cannot be reached; the body of PR #$pr is updated later"
       return 69
     fi
@@ -351,8 +356,11 @@ ho_ship_pr() {
   rm -f "$body.due"
   url=$(gh pr create --draft --head "$S_BRANCH" --base "$base" --title "$S_TITLE" --body-file "$body" $(ho_ship_gh_repo) 2>"$HO_RUN_DIR/logs/ship-pr.log") \
     || url=$(ho_ship_pr_found "$base" "$body") \
-    || { # "already exists" with no PR at this commit: GitHub does not show the pushed head yet.
-         if grep -qi 'already exists' "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE or its API cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
+    || { # "already exists" with no PR at this commit: GitHub does not show the pushed head yet, unless
+         # someone pushed to the branch since.
+         if { grep -qi 'already exists' "$HO_RUN_DIR/logs/ship-pr.log" \
+             && [ "$(git -C "$S_WT" ls-remote "$S_REMOTE" "refs/heads/$S_BRANCH" 2>/dev/null | cut -f 1)" = "$S_SHA" ]; } \
+           || ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" "$S_BRANCH" || ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE or its API cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
          ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
   url=$(printf '%s\n' "$url" | tail -n 1)
   n=${url##*/}

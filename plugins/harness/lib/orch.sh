@@ -2913,10 +2913,8 @@ ho_orch_advance() {
   phase=$(ho_orch_merge_guard "$t" "$phase") || { echo "error $t merge-guard"; return 0; }
   # A claim whose tick was cut off before the first step was set (ho_orch_claim_end).
   if [ "$phase" = step ] && [ -z "$(ho_orch_get "$t" step)" ]; then
-    # The vote calls the model: not in a limit wait and not in a stopped run, as at a pickup.
-    local vst=0
-    ho_stopped >/dev/null 2>&1 || vst=$?
-    if [ "$vst" -ne 1 ] || ho_limits_any_wait_active >/dev/null; then echo "wait $t claim"; return 0; fi
+    # The vote calls the model: not in a limit wait and not past this ticket's stop.
+    if ! ho_stop_gate "$t" >/dev/null 2>&1 || ho_limits_any_wait_active >/dev/null; then echo "wait $t claim"; return 0; fi
     ho_orch_claim_end "$t" || { echo "error $t claim"; return 0; }
     phase=$(ho_orch_get "$t" phase)
   fi

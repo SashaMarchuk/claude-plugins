@@ -91,7 +91,7 @@ repo; printf '# Q\n\n- [ ] **AUTH-01**: a\n' > r/.planning/REQUIREMENTS.md; save
 on tip; printf -- '- [ ] **AUTH-02**: tip\n' >> r/.planning/REQUIREMENTS.md; save
 on lane; printf -- '- [ ] **AUTH-02**: lane\n' >> r/.planning/REQUIREMENTS.md; save
 tree; no "home#460: two lanes that took one requirement ID" "both sides use the same number"
-on tip; sed 's/^- \[ \] \*\*AUTH-02/- [x] **AUTH-02/' r/.planning/REQUIREMENTS.md > x && cat x > r/.planning/REQUIREMENTS.md; save
+on tip; printf -- '- [x] **AUTH-02**: tip\n' >> r/.planning/REQUIREMENTS.md; save
 tree; no "home#460: also when one side has done its requirement" "both sides use the same number"
 on lane; printf -- '- [ ] **AUTH-03**: lane\n' >> r/.planning/REQUIREMENTS.md; save
 tree; assert_eq "home#460: with two IDs the same work merges" 0 "$rc"

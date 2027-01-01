@@ -1,6 +1,10 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A step without a terminal that ends at the usage limit waits for the reset (H-114, home#460).** Its ticket blocked until a person set the ready label. The step now starts again after the reset, at most three times in a row, with the accepted changes it had.
+- **The wait after a limit ends at the right time (home#460).** When the last reading showed less than 100%, the wait took the latest reset of all windows, so a 5-hour limit could wait for the weekly one. It now takes the reset of the most used window.
+- **A session before its first reply no longer opens a usage threshold (home#460).** Its status line holds no usage yet, and it overwrote the account's last reading. So a new worker could start on an account over its threshold.
+- **A limit wait that two writers opened at once no longer stops recovery (home#460).** One end closes it. Before, no dead worker of the run came back. And the continue of a headless session after a reset stays queued when its launch is refused for now.
 - **A question and its answer survive one failed tracker call (home#460).** When the tracker did not take a worker's question, the ticket waited for an answer that nobody was asked for, and the run never ended. The question is now asked again at the next ticks, as a block already was. A question that is on the ticket with only the label missing is not posted twice, and after ten failed tries a person is told. When the status comment after a person's answer failed, the ticket was in progress with no work for good; the work now resumes whatever that comment does.
 - **A failed read of the step records no longer starts a ticket again from its first step (home#460).** The ticket waits and the next tick reads again; after ten such reads a person is told.
 - **A notification command in a folder with a space works (home#460).** Messages went out, but no reply was read, and with bash 3.2 of macOS the whole intake stopped once one question was sent.

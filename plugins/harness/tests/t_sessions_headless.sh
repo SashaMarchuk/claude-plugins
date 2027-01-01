@@ -149,6 +149,17 @@ assert_eq "Headless: the next drain keeps the queued instruction (not dropped as
 "$h" state "$run" resume >/dev/null 2>&1 || true
 out=$("$h" session "$run" turns 2>&1) || true
 assert_contains "Headless: once launching is allowed the held turn starts with the queued instruction" "$out" "DELIVERED id=hlq-nine"
+# home#460: the continue after a limit reset is sent once, so a launch refused for now keeps it queued.
+tid9b=22222222-aaaa-4bbb-8ccc-00000000009b
+HO_FAKE_CODEX_TID=$tid9b launch hw9b >/dev/null 2>&1 || true
+wait_for ended hw9b || true
+sid9b=$(rec hw9b .session_id)
+"$h" state "$run" stop "test stop" >/dev/null 2>&1 || true
+HO_DELIVER_LIMIT_RESET=1 "$h" session "$run" deliver hw9b --id hlq-reset --text "continue" >/dev/null 2>&1 || true
+assert_eq "home#460: a continue whose launch is refused for now stays queued" hlq-reset "$(cat "$run/queue/$sid9b" 2>/dev/null)"
+"$h" state "$run" resume >/dev/null 2>&1 || true
+out=$("$h" session "$run" turns 2>&1) || true
+assert_contains "home#460: it goes in once launching is allowed" "$out" "DELIVERED id=hlq-reset"
 # A close of the held record by its task's end drops the queue as before.
 tid10=22222222-aaaa-4bbb-8ccc-000000000010
 HO_FAKE_CODEX_TID=$tid10 HO_FAKE_CODEX_EXEC_HOLD=60 HO_FAKE_CODEX_EXEC_UNTIL="$base/end10" launch hw10 >/dev/null 2>&1 || true

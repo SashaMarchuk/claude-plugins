@@ -731,6 +731,8 @@ ho_loop_merge_locked() {
     # wait was cut short by a signal while the gate still runs.
     [ "$ho_loop_sig" -eq 0 ] || { ho_group_stop "$gpid"; grc=143; break; }
   done
+  # What the gate left behind in its own process group (a server) would hold its port for the next gate.
+  ho_deliver_stop_group "$gpid" pid-gone
   git -C "$iwt" worktree remove --force "$gw" >/dev/null 2>&1 || rm -rf "$gw"
   git -C "$iwt" worktree prune >/dev/null 2>&1 || true
   ho_loop_ij_guard "$ij" "$isnap" || { touched=1; ho_loop_ledger merge-record-restored lane "$lane" file integration.json reason "it changed while the gate ran"; }
@@ -883,7 +885,7 @@ ho_loop_refresh_locked() {
   if git -C "$iwt" merge-base --is-ancestor "$up" "$old" 2>/dev/null; then return 69; fi
   # A kill between the merge and the write of the tip below is repaired from this (ho_loop_recover).
   jq --arg u "$up" '.refreshing = $u' "$ij" | ho_atomic_write "$ij" || return 1
-  if ! git -C "$iwt" merge -q --no-edit -m "refresh: $remote/$target at $up into $branch" "$up" >/dev/null 2>&1; then
+  if ! git -C "$iwt" merge -q --ff --no-edit -m "refresh: $remote/$target at $up into $branch" "$up" >/dev/null 2>&1; then
     git -C "$iwt" merge --abort >/dev/null 2>&1 || git -C "$iwt" reset -q --hard "$old" >/dev/null 2>&1 || true
     jq 'del(.refreshing)' "$ij" | ho_atomic_write "$ij" || true
     ho_loop_ledger integration-refresh-conflict branch "$branch" tip "$old" upstream "$up" || true

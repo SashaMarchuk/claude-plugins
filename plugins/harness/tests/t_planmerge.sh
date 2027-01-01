@@ -50,6 +50,9 @@ q='\n### Quick Tasks Completed\n\n| Task | Date |\n|---|---|\n'
 one STATE.md '# S\n\nlog\n' "# S\n\nlog\n${q}| tip | 1 |\n" "# S\n\nlog\n${q}| lane | 2 |\n"
 no "home#460: one new section from both sides" "both sides added the same heading"
 
+one STATE.md '# S\n\nlog\n' '# S\n\nlog\n\n## 1.1\n\n### Added\n\n- tip\n' '# S\n\nlog\n\n## 1.2\n\n### Added\n\n- lane\n'
+assert_eq "home#460: the same heading under two new parents is no clash" 0 "$rc"
+
 # The loss check stands on its own: it finds what the rules would have lost.
 printf '# S\n\n- old\n' > b; printf '# S\n\n- old\n- tip\n' > t; printf '# S\n\n- old\n- lane\n' > l
 st=$(printf '%s' "$rules" | jq -c '.[".planning/STATE.md"]')
@@ -88,6 +91,8 @@ repo; printf '# Q\n\n- [ ] **AUTH-01**: a\n' > r/.planning/REQUIREMENTS.md; save
 on tip; printf -- '- [ ] **AUTH-02**: tip\n' >> r/.planning/REQUIREMENTS.md; save
 on lane; printf -- '- [ ] **AUTH-02**: lane\n' >> r/.planning/REQUIREMENTS.md; save
 tree; no "home#460: two lanes that took one requirement ID" "both sides use the same number"
+on tip; sed 's/^- \[ \] \*\*AUTH-02/- [x] **AUTH-02/' r/.planning/REQUIREMENTS.md > x && cat x > r/.planning/REQUIREMENTS.md; save
+tree; no "home#460: also when one side has done its requirement" "both sides use the same number"
 on lane; printf -- '- [ ] **AUTH-03**: lane\n' >> r/.planning/REQUIREMENTS.md; save
 tree; assert_eq "home#460: with two IDs the same work merges" 0 "$rc"
 

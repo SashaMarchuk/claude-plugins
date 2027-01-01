@@ -199,7 +199,7 @@ ho_pm_twice() {
     ho_pm_git ls-tree -r --name-only "$1" 2>/dev/null | awk -v re="$re" 'match($0, re) { n = substr($0, RSTART, RLENGTH); r = substr($0, RLENGTH + 1); sub(/\/.*/, "", r); if (!((n, r) in s)) { s[n, r] = 1; if (++c[n] == 2) print n } }'
   done
   printf '%s' "$2" | jq -r 'to_entries[] | select(.value.unique_lines) | [.key, .value.unique_lines] | join("\u001f")' | while IFS=$'\037' read -r p re; do
-    ho_pm_git cat-file blob "$1:$p" 2>/dev/null | awk -v re="$re" 'match($0, re) { n = substr($0, RSTART, RLENGTH); if (++c[n] == 2) print n }'
+    ho_pm_git cat-file blob "$1:$p" 2>/dev/null | awk -v re="$re" 'match($0, re) { n = substr($0, RSTART, RLENGTH); sub(/^[-*] +([[][ xX][]] +)?/, "", n); if (++c[n] == 2) print n }'
   done
 }
 

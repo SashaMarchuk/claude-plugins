@@ -35,6 +35,11 @@ def edits($b; $s):
       | (if $i < ($b | length) then .kept[$i] = true else . end)
       | .pi = $i + 1 | .pj = $j + 1);
 
+# head_paths: each heading of some lines, with the headings of these lines that it stands under.
+def head_paths: reduce .[] as $x ({at: [], out: []};
+  ([$x | capture("^(?<h>#{1,6}) +\\S").h | length][0] // 0) as $n
+  | if $n == 0 then . else .at = ([.at[] | select(.n < $n)] + [{n: $n, x: $x}]) | .out += [[.at[].x]] end) | .out;
+
 # merge_lines: a line one side changed takes that side; both sides' additions stay, the tip's first.
 # One new heading from both sides is refused: kept twice, the second part is a section that a reader of
 # the first one misses.
@@ -43,7 +48,7 @@ def merge_lines($b; $t; $l):
   if $t == $b then $l elif $l == $b or $t == $l then $t
   else edits($b; $t) as $et | edits($b; $l) as $el
     | [range(0; ($b | length) + 1) as $i
-        | (if $et.ins[$i] != $el.ins[$i] and any($et.ins[$i][]; . as $x | test("^#{1,6} +\\S") and ($el.ins[$i] | index([$x])) != null)
+        | (if $et.ins[$i] != $el.ins[$i] and any($et.ins[$i] | head_paths[]; . as $x | $el.ins[$i] | head_paths | index([$x]) != null)
            then refuse("both sides added the same heading") else empty end),
           (if $et.ins[$i] != [] and $et.ins[$i] != $el.ins[$i] and (([$el.ins[$i][] | select(test("\\S"))][0] // "") | test("^\\s"))
            then refuse("both sides added at one place, and the lane's lines are indented") else empty end),

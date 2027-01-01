@@ -611,7 +611,12 @@ ho_orch_claim_end() {
     ho_orch_vote "$t" || ho_orch_set "$t" '.path = "full" | .path_votes = "the vote could not run"'
   fi
   s=$(ho_orch_next_step "$t")
-  [ -n "$s" ] || return 1
+  if [ -z "$s" ]; then
+    # No answer is a failed read; a flow whose steps all sit on other paths never gets a first step.
+    [ -n "$(ho_orch_steps "$t")" ] || return 1
+    ho_orch_block "$t" blocked "the flow $(ho_orch_get "$t" flow) has no step for this ticket (path: $(ho_orch_get "$t" path))"
+    return 0
+  fi
   ho_orch_set "$t" '.step = $s' --arg s "$s" || return 1
   ho_ledger_append orch-claim ticket "$t" lane "$(ho_orch_get "$t" lane)" flow "$(ho_orch_get "$t" flow)"
 }
@@ -2908,7 +2913,12 @@ ho_orch_advance() {
   phase=$(ho_orch_merge_guard "$t" "$phase") || { echo "error $t merge-guard"; return 0; }
   # A claim whose tick was cut off before the first step was set (ho_orch_claim_end).
   if [ "$phase" = step ] && [ -z "$(ho_orch_get "$t" step)" ]; then
+    # The vote calls the model: not in a limit wait and not in a stopped run, as at a pickup.
+    local vst=0
+    ho_stopped >/dev/null 2>&1 || vst=$?
+    if [ "$vst" -ne 1 ] || ho_limits_any_wait_active >/dev/null; then echo "wait $t claim"; return 0; fi
     ho_orch_claim_end "$t" || { echo "error $t claim"; return 0; }
+    phase=$(ho_orch_get "$t" phase)
   fi
   # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
   # to execution at the next boundary: a step about to start after the execution step, the

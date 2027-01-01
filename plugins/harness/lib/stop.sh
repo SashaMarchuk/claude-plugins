@@ -112,8 +112,10 @@ ho_stop_parked() {
 ho_stop_now() {
   local id=$1 n bad=0
   shift
-  for n in "$@"; do ho_stop_record "$id" "$n" hard:now || bad=1; done
+  for n in "$@"; do [ ! -e "$HO_RUN_DIR/sessions/$n.json" ] || ho_stop_record "$id" "$n" hard:now || bad=1; done
   for n in "$@"; do
+    # A launch that saw the stop by itself has taken its record back.
+    [ -e "$HO_RUN_DIR/sessions/$n.json" ] || continue
     if ho_stop_force_close "$id" "$n"; then printf 'closed %s (forced)\n' "$n"; else bad=1; fi
   done
   return "$bad"
@@ -177,7 +179,7 @@ ho_stop_hard() {
   # Poll every session until it is gone, parked, or the wait ends. After the wait each session is
   # looked at once more: a poll takes seconds on a busy machine, and a session that parked right
   # after its own check in the last poll was force-closed as not parked (#170).
-  local seen rest st last=0
+  local seen rest st last=0 launching=""
   while [ -n "${pending// /}" ]; do
     rest=""
     for n in $pending; do
@@ -185,7 +187,10 @@ ho_stop_hard() {
       if [ "$st" = gone ]; then
         # No process yet: a session that is still launching. Its launcher must find the mark now, not
         # after the wait for the others.
-        [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" != launching ] || : > "$HO_RUN_DIR/sessions/$n.closing" || true
+        if [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" = launching ]; then
+          : > "$HO_RUN_DIR/sessions/$n.closing" || true
+          launching="$launching $n "
+        fi
         gone="$gone $n"; continue
       fi
       seen="$HO_RUN_DIR/stops/$id/$n.seen"
@@ -216,7 +221,10 @@ ho_stop_hard() {
     i=0
     while [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$n.json" 2>/dev/null)" = launching ] && ho_live_launch_cmd_alive "$HO_RUN_DIR/sessions/$n.json" \
       && [ "$i" -lt "$HO_STOP_LAUNCH_WAIT" ]; do sleep 1; i=$((i + 1)); done
-    if ho_session_close "$n" >/dev/null 2>&1; then printf 'stopped %s (process gone)\n' "$n"; continue; fi
+    # The launch saw the stop by itself and took its record back: nothing runs.
+    [ -e "$HO_RUN_DIR/sessions/$n.json" ] || { printf 'stopped %s (its launch ended by itself)\n' "$n"; continue; }
+    # One that was launching ends as force-closed, so a resume takes it up again (ho_rec_reopen).
+    case $launching in *" $n "*) ;; *) ! ho_session_close "$n" >/dev/null 2>&1 || { printf 'stopped %s (process gone)\n' "$n"; continue; } ;; esac
     ho_stop_record "$id" "$n" "its launch had not ended" || bad=1
     if ho_stop_force_close "$id" "$n"; then printf 'closed %s (forced, its launch had not ended)\n' "$n"; else bad=1; fi
   done

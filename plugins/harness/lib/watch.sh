@@ -180,6 +180,8 @@ ho_watch_back_check() {
   fi
   [ "$due" -eq 1 ] || return 0
   # A limit wait of its account refuses every message; the wait has its own continue after the reset.
+  # A wait that is over ends here first, or it would read as neither waiting nor due for its continue.
+  ho_limits_end_due || true
   ! ho_limits_wait_active "$(ho_limits_session_account "$name")" >/dev/null && ! ho_limits_pending "$name" || return 0
   sent=$((sent + 1))
   ho_watch_save "$(jq -c --argjson n "$sent" --argjson now "$now" '.back.sent = $n | .back.last_sent = $now' <<<"$s")"

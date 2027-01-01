@@ -559,11 +559,19 @@ ho_loop_undo() {
 #     the first the recorded tip, the subject "merge(<lane>): <second parent> into <branch>". It
 #     is rolled back the safe way (ho_loop_rollback), and this merge then runs every check again,
 #     the gate included. A rollback that cannot run leaves it to the tip check, which refuses.
+#   - a refresh was cut off (.refreshing names the commit it took): the branch tip is that commit itself
+#     (a fast-forward) or its merge onto the recorded tip. It is rolled back; the next refresh takes it.
 # Anything else is left to the tip check. Returns 1 only when a write fails.
 ho_loop_recover() {
-  local cur p2 subj line r=0
+  local cur p2 subj line up r=0
   [ "$(git -C "$iwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$branch" ] || return 0
   cur=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 0
+  up=$(jq -r '.refreshing // ""' "$ij" 2>/dev/null) || up=""
+  # A refresh that was cut off in a conflict, before its own abort.
+  if [ "$cur" = "$old" ] && [ -n "$up" ] && [ "$(ho_loop_ref "$iwt" MERGE_HEAD)" = "$up" ]; then
+    git -C "$iwt" merge --abort >/dev/null 2>&1 || return 0
+    ho_loop_ledger refresh-recovered branch "$branch" base "$old" tip "$cur" upstream "$up" || return 1
+  fi
   [ "$cur" != "$old" ] || return 0
   line=$(ho_ledger_events | jq -c --arg b "$old" --arg t "$cur" --arg br "$branch" \
     'select(.kind == "merge-confirmed" and .base == $b and .tip == $t and .branch == $br)' 2>/dev/null | tail -n 1) || line=""
@@ -571,6 +579,14 @@ ho_loop_recover() {
     jq --arg tip "$cur" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
     ho_loop_ledger merge-tip-recovered lane "$(printf '%s' "$line" | jq -r '.lane // ""')" branch "$branch" base "$old" tip "$cur" || return 1
     old=$cur
+    return 0
+  fi
+  # A merge commit of the two whose files are not git's own clean merge is a person's work: it stays.
+  if [ -n "$up" ] && { [ "$cur" = "$up" ] || { [ "$(ho_loop_ref "$iwt" "$cur^1")" = "$old" ] && [ "$(ho_loop_ref "$iwt" "$cur^2")" = "$up" ] \
+    && [ "$(git -C "$iwt" merge-tree --write-tree "$old" "$up" 2>/dev/null)" = "$(git -C "$iwt" rev-parse "$cur^{tree}")" ]; }; }; then
+    ho_loop_rollback "$iwt" "$branch" "$old" "$cur" || return 0
+    jq 'del(.refreshing)' "$ij" | ho_atomic_write "$ij" || return 1
+    ho_loop_ledger refresh-recovered branch "$branch" base "$old" tip "$cur" upstream "$up" || return 1
     return 0
   fi
   [ "$(ho_loop_ref "$iwt" "$cur^1")" = "$old" ] || return 0
@@ -856,6 +872,7 @@ ho_loop_refresh_locked() {
   iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && old=$(ho_loop_field "$ij" tip) \
     || { ho_loop_err "integration.json is unreadable"; return 65; }
   [ "$(git -C "$iwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$branch" ] || { ho_loop_err "$branch is not checked out in $iwt"; return 70; }
+  ho_loop_recover || return 70
   cur=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 70
   [ "$cur" = "$old" ] || { ho_loop_err "$branch is at $cur, not at its recorded tip $old; no refresh"; return 70; }
   [ -z "$(git -C "$iwt" status --porcelain 2>/dev/null)" ] || { ho_loop_err "the integration worktree is not clean; no refresh"; return 70; }
@@ -864,14 +881,17 @@ ho_loop_refresh_locked() {
   git -C "$iwt" fetch -q "$remote" "refs/heads/$target" 2>/dev/null || { ho_loop_err "cannot fetch $target from $remote"; return 70; }
   up=$(git -C "$iwt" rev-parse -q --verify FETCH_HEAD) || return 70
   if git -C "$iwt" merge-base --is-ancestor "$up" "$old" 2>/dev/null; then return 69; fi
+  # A kill between the merge and the write of the tip below is repaired from this (ho_loop_recover).
+  jq --arg u "$up" '.refreshing = $u' "$ij" | ho_atomic_write "$ij" || return 1
   if ! git -C "$iwt" merge -q --no-edit -m "refresh: $remote/$target at $up into $branch" "$up" >/dev/null 2>&1; then
     git -C "$iwt" merge --abort >/dev/null 2>&1 || git -C "$iwt" reset -q --hard "$old" >/dev/null 2>&1 || true
+    jq 'del(.refreshing)' "$ij" | ho_atomic_write "$ij" || true
     ho_loop_ledger integration-refresh-conflict branch "$branch" tip "$old" upstream "$up" || true
     ho_loop_err "$remote/$target does not merge cleanly into $branch; the branch stays at $old"
     return 70
   fi
   new=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 70
-  jq --arg tip "$new" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
+  jq --arg tip "$new" '.tip = $tip | del(.refreshing)' "$ij" | ho_atomic_write "$ij" || return 1
   ho_loop_ledger integration-refreshed branch "$branch" base "$old" tip "$new" upstream "$up" || return 1
   printf 'refreshed %s from %s/%s: %s\n' "$branch" "$remote" "$target" "$new"
 }

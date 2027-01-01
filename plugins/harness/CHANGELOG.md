@@ -1,6 +1,15 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A pull request that waiting does not merge is brought to a person (home#460).** One in conflict with its base that the engine cannot solve, or one behind it, tried its merge at every tick for ever, held a worker place and told nobody. It now gets one owner action and holds no place. One that a person closed moves its ticket to needs-review.
+- **An open pull request whose answer was lost is taken (home#460).** GitHub had opened it, every later try was refused because it exists, and the ticket blocked again after each ready label. A GitHub API that does not answer (a server error, a rate limit) is now a wait as well, although git itself works, and a pull request text that could not be updated stays due.
+- **A failed check of the autonomy profile no longer ends a validated ticket without its merge (home#460).** Only the profile's own "no" ends it; any other error blocks the ticket with the reason.
+- **A base merge that no longer proves itself gets its fresh validator (#319, home#460).** The ticket went to the merge job instead, which refused it, and blocked.
+- **A refresh of the integration branch that was cut off repairs itself (home#460).** Before, every later merge of the run was refused.
+- **After a restart of the machine the run goes on by itself (home#460).** `run resume` opened the orchestrator again, but nobody told it to continue, so it sat at an empty input line and no tick ran. The watch script now tells it; a reopened validator or context watcher is told too. A worker whose reopen is refused for now is started by recovery later.
+- **A hard stop reaches a session that is still launching (home#460).** It had no process yet, was reported as stopped, and then started and worked.
+- **A hard stop during a restart of the orchestrator no longer blocks the next resume (home#460).** The restart lock names its holder, and the lock of an ended one is taken over at once.
+- **Three smaller faults of the watch script (home#460).** Two watch scripts that start at the same moment: one ends. A restart that is refused for now never starts a new orchestrator instead. During a limit wait no "service is back" message is sent or counted.
 - **A step without a terminal that ends at the usage limit waits for the reset (H-114, home#460).** Its ticket blocked until a person set the ready label. The step now starts again after the reset, at most three times in a row, with the accepted changes it had.
 - **The wait after a limit ends at the right time (home#460).** When the last reading showed less than 100%, the wait took the latest reset of all windows, so a 5-hour limit could wait for the weekly one. It now takes the reset of the most used window.
 - **A session before its first reply no longer opens a usage threshold (home#460).** Its status line holds no usage yet, and it overwrote the account's last reading. So a new worker could start on an account over its threshold.

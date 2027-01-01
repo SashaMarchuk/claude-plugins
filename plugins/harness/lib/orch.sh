@@ -933,7 +933,8 @@ ho_orch_block_again() {
   [ -n "$how" ] || return 0
   st=$(ho_orch_tracker_state "$t")
   [ -n "$st" ] || return 0
-  case $st in in-progress | "ready in-progress")
+  # Both labels: the change was cut off half-way (ho_tk_gh_set_state adds first), so it is made again.
+  case $how,$st in *,in-progress | *,"ready in-progress" | blocked,"in-progress blocked" | ask,"in-progress blocked" | review,"in-progress needs-review")
     HO_TK_ASK_AGAIN=1 ho_orch_block_tell "$t" "$how" || {
       n=$(ho_orch_get "$t" block_waits); n=$(( ${n:-0} + 1 ))
       ho_orch_set "$t" '.block_waits = ($n | tonumber)' --arg n "$n"

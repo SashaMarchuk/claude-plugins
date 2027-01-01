@@ -801,7 +801,11 @@ ho_tk_l_show() {
     printf 'No comment of a person on this ticket.\n' | ho_tk_fence "$1"
     return
   fi
-  { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; sed '1,/^$/d' "$f"; } | ho_tk_fence "$1"
+  # Only the description, where a caller looks for the person's own lines (ho_in_deps). A file with no
+  # body-lines field has no trusted log, so it is shown whole.
+  local cut=""
+  [ "${HO_TK_SHOW_BODY_ONLY:-}" != 1 ] || cut=$(ho_tk_l_log_start "$f")
+  { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; awk -v c="${cut:-0}" 'c > 0 && NR >= c { exit } on { print } $0 == "" { on = 1 }' "$f"; } | ho_tk_fence "$1"
 }
 
 # ---------------------------------------------------------------- comment format

@@ -653,6 +653,8 @@ ho_in_pickup_steps() {
   # writer's ready label on it is the approval (H-011).
   local cur
   for cur in in-progress done; do
+    # A block whose label change was cut off half-way leaves in-progress too: it is a blocked ticket.
+    [ "$cur" = done ] || case " $state " in *" blocked "* | *" needs-review "*) continue ;; esac
     case " $state " in *" $cur "*)
       ho_tk_set_state "$id" "$cur" || return 2
       ho_ledger_append pickup-skipped ticket "$id" state "$cur" by "${login:-unknown}"
@@ -975,10 +977,17 @@ ho_in_change_ticket() {
   url=$(gh issue create --repo "$HO_TK_REPO" --title "Change to #$id from comment $n" --body-file "$bf" --label "$HO_TK_PREFIX:$st") || { rm -f "$bf"; return 1; }
   rm -f "$bf"
   new=${url##*/}
-  case $new in '' | *[!0-9]*) return 1 ;; esac
-  printf 'Reason: the change in comment %s became a new ticket, #%s (%s).\nNext: The running work does not change.\n' "$n" "$new" "$st" |
-    ho_tk_post "$id" orchestrator change "change became #$new" - || return 1
+  # The ticket is there from here on, so nothing below may fail this comment: a second try made it again.
+  case $new in '' | *[!0-9]*)
+    HO_IN_NEW=unknown
+    ho_ledger_append owner-action title "find the new ticket for comment $n of #$id" why "GitHub made the ticket, but its answer names no number" \
+      command "gh issue list --repo $HO_TK_REPO --search 'Change to #$id from comment $n'" verify "the ticket exists once"
+    return 0 ;;
+  esac
   HO_IN_NEW=$new
+  printf 'Reason: the change in comment %s became a new ticket, #%s (%s).\nNext: The running work does not change.\n' "$n" "$new" "$st" |
+    ho_tk_post "$id" orchestrator change "change became #$new" - \
+    || ho_ledger_append change-notice-failed ticket "$id" comment "$n" new "$new"
 }
 # ho_in_named_targets <text>: the configured targets (other than the ticket repository) the text
 # names, or every one of them when it names none (D37-INTAKE-9).
@@ -1100,6 +1109,8 @@ EOF_REPOS
         fi ;;
     esac
     rm -f "$tf"
+    # Each comment is done once, also when a later one fails.
+    jq -c --argjson n "$k" '.seen = $n' "$wf" | ho_atomic_write "$wf" || return 1
   done
   # The harness's own comments posted during this watch are read too.
   jq -c --argjson n "$((total + extra))" '.seen = $n' "$wf" | ho_atomic_write "$wf"
@@ -1177,12 +1188,14 @@ ho_in_answers() {
   [ -n "$own" ] || return 0
   # A block since the question (event "blocked": `tickets block`, a person's hold) closes it too.
   # The newest own question or status comment decides: a question is open; a status comment is
-  # open only when it records a refused answer (cause answer-refused), so an old answer never
+  # open only when it records a refused answer (cause answer-refused); a refused ready label (from blocked
+  # to blocked) changes nothing and closes no question. So an old answer never
   # resumes a ticket that reached needs-review another way. q is its 0-based index.
   q=$(printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
     [.comments | to_entries[] | select(.value.author.login == $own)
       | {k: .key, m: ((.value.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re))}
-      | select(.m != null and (.m.event == "question" or .m.event == "status" or .m.event == "blocked"))] | last
+      | select(.m != null and (.m.event == "question" or .m.event == "blocked"
+          or (.m.event == "status" and ((.m.from == "blocked" and .m.to == "blocked") | not))))] | last
     | select(. != null and (.m.event == "question" or .m.cause == "answer-refused")) | .k')
   [ -n "$q" ] || return 0
   seen=$(jq -r '.seen // 0' "$af" 2>/dev/null) || seen=0
@@ -1549,7 +1562,7 @@ ho_in_held_file() { printf '%s/intake/held/%s\n' "$HO_RUN_DIR" "$1"; }
 # line. Exit as "tickets show": 66 no such ticket, 69 the tracker cannot be read.
 ho_in_deps() {
   local txt
-  txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  txt=$(HO_TK_SHOW_BODY_ONLY=1; ho_tickets show "$1" 2>/dev/null) || return
   [ -n "$txt" ] || return 69 # an empty answer is a failed read, never "no dependency"
   printf '%s\n' "$txt" | LC_ALL=C awk '
     /^----- END TICKET DATA / || /^--- comment [0-9]+[ :]/ { exit }

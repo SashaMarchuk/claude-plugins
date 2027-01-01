@@ -1,6 +1,11 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A change in a comment becomes one ticket, also when a later call fails (home#460).** The comment was marked as read only after the whole batch, so a failed notice made the same ticket again at every tick.
+- **A refused ready label no longer closes an open question (home#460).** The answer of a person with write access was ignored after it.
+- **A ticket that holds in-progress and blocked is a blocked ticket (home#460).** A label change that was cut off half-way left both, and the next ready label put the ticket in progress with no worker.
+- **The limit notice of a session is read with its own runtime's patterns (home#460).** With Codex as the main runtime, a limit of a Claude session was missed. Permission prompts are read the same way.
+- **An instruction that the watch script sent first is reported as queued, not as never sent (home#460).** On local tickets, a "Depends on" line counts only in the description.
 - **A question and its answer survive one failed tracker call (home#460).** When the tracker did not take a worker's question, the ticket waited for an answer that nobody was asked for, and the run never ended. The question is now asked again at the next ticks, as a block already was. A question that is on the ticket with only the label missing is not posted twice, and after ten failed tries a person is told. When the status comment after a person's answer failed, the ticket was in progress with no work for good; the work now resumes whatever that comment does.
 - **A failed read of the step records no longer starts a ticket again from its first step (home#460).** The ticket waits and the next tick reads again; after ten such reads a person is told.
 - **A notification command in a folder with a space works (home#460).** Messages went out, but no reply was read, and with bash 3.2 of macOS the whole intake stopped once one question was sent.

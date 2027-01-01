@@ -17,7 +17,17 @@ assert_eq "the ticket waits, and a person is asked" "wait-merge 1" "$(rec "$u" .
 out=$(tick); out=$(tick)
 assert_eq "a person is asked once" 1 "$(asked)"
 assert_eq "it holds no worker place: both free places take a ticket" "step step" "$(rec "$third" .phase) $(rec "$fourth" .phase)"
+# GitHub works its state out again after a push to the base: the person is not asked a second time.
+set_pr 2 '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
+tick >/dev/null
+set_pr 2 '.mergeable = "CONFLICTING" | .mergeStateStatus = "DIRTY"'
+tick >/dev/null
+assert_eq "an unknown state in between does not ask again" "1 0" "$(asked) $(jq -s '[.[] | select(.kind == "owner-action-resolved" and (.title | startswith("bring PR #2")))] | length' "$run/ledger.jsonl")"
+# Closed and opened again, as one does to start the checks anew: the ticket stays.
+set_pr 2 '.state = "CLOSED"'; tick >/dev/null
+set_pr 2 '.state = "OPEN"'; tick >/dev/null
+assert_eq "a close with a reopen does not end the ticket" wait-merge "$(rec "$u" .phase)"
 set_pr 2 '.state = "CLOSED"'
-out=$(tick)
+tick >/dev/null; out=$(tick)
 assert_contains "a pull request that a person closed leaves the run's work" "$out" "needs-review $u PR #2 was closed without a merge"
 assert_eq "its ticket is done for the run" done "$(rec "$u" .phase)"

@@ -56,6 +56,7 @@ cat > "$base/bin/gh" <<SH
 #!/bin/bash
 if [ "\${1-} \${2-}" = "pr create" ]; then case \$(cat "$base/create" 2>/dev/null) in
   refuse) echo "pull request create failed: HTTP 422: no commits between main and the branch" >&2; exit 1 ;;
+  exists) echo "a pull request for branch already exists" >&2; exit 1 ;;
   lost) rm -f "$base/create"; "$fake_gh" "\$@" >/dev/null; echo "unexpected EOF" >&2; exit 1 ;;
 esac; fi
 exec "$fake_gh" "\$@"
@@ -63,6 +64,8 @@ SH
 chmod +x "$base/bin/gh"
 echo refuse > "$base/create"
 assert_eq "#287: a PR that GitHub refuses still exits 70" 70 "$(ship_rc pr "$lane")"
+echo exists > "$base/create"
+assert_eq "home#460: a PR that exists but is not shown at this commit yet is a wait" 69 "$(ship_rc pr "$lane")"
 echo lost > "$base/create"
 assert_eq "home#460: a PR that opened although the answer was lost is taken" 0 "$(HO_FAKE_GH_REMOTE=$base/remote.git ship_rc pr "$lane")"
 assert_eq "home#460: it is the one PR of the branch" "1 1" "$(jq -r .pr "$run/ship/$lane.json") $(find "$HO_FAKE_GH_DIR/prs" -name '*.json' | wc -l | tr -d ' ')"

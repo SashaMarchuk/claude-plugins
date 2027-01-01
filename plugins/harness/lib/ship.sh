@@ -113,7 +113,7 @@ ho_ship_away() { ! git -C "$1" ls-remote -q "$2" HEAD >/dev/null 2>&1; }
 # ho_ship_api_away <error-file>: 0 when a failed gh call says that GitHub did not answer it (a server
 # error, a rate limit, no connection). Git can work while the API does not, so the look at the git remote
 # alone took such a call for a refusal (home#460).
-ho_ship_api_away() { grep -qiE 'HTTP (429|5[0-9][0-9])|rate limit|error connecting|timed? ?out|no such host|connection (refused|reset)' "$1" 2>/dev/null; }
+ho_ship_api_away() { grep -qiE 'HTTP (429|5[0-9][0-9])|rate limit|error connecting|timed? ?out|no such host|connection (refused|reset)|unreachable|EOF|something went wrong' "$1" 2>/dev/null; }
 
 # ---- push -------------------------------------------------------------------------------------
 ho_ship_push() {
@@ -296,16 +296,17 @@ ho_ship_media() {
 
 # ---- pr ---------------------------------------------------------------------------------------
 # ho_ship_pr_found <base> <body-file>: the URL of the open PR of this branch at this exact commit, with its
-# body set; 1 when there is none. GitHub can open a PR and the answer be lost; every later try was then
+# body set (a file <body-file>.due says that the body is still to come); 1 when there is none or when it
+# cannot be read, with the error in the log of the create. GitHub can open a PR and the answer be lost; every later try was then
 # refused because the PR exists, and the ticket blocked for good (home#460).
 ho_ship_pr_found() {
   local u
   # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
-  u=$(gh pr list --head "$S_BRANCH" --base "$1" --state open --json url,headRefOid,isCrossRepository $(ho_ship_gh_repo) 2>/dev/null \
+  u=$(gh pr list --head "$S_BRANCH" --base "$1" --state open --json url,headRefOid,isCrossRepository $(ho_ship_gh_repo) 2>>"$HO_RUN_DIR/logs/ship-pr.log" \
     | jq -r --arg s "$S_SHA" '[.[] | select(.headRefOid == $s and (.isCrossRepository | not))][0].url // ""' 2>/dev/null) || return 1
   [ -n "$u" ] || return 1
   # shellcheck disable=SC2046
-  gh pr edit "${u##*/}" --body-file "$2" $(ho_ship_gh_repo) >/dev/null 2>&1 || return 1
+  gh pr edit "${u##*/}" --body-file "$2" $(ho_ship_gh_repo) >/dev/null 2>&1 || : > "$2.due"
   printf '%s\n' "$u"
 }
 
@@ -347,14 +348,17 @@ ho_ship_pr() {
   base=$(ho_ship_base) || return $?
   ho_ship_body "$lane" || return $?
   body="$HO_RUN_DIR/ship/$lane.body.md"
+  rm -f "$body.due"
   url=$(gh pr create --draft --head "$S_BRANCH" --base "$base" --title "$S_TITLE" --body-file "$body" $(ho_ship_gh_repo) 2>"$HO_RUN_DIR/logs/ship-pr.log") \
     || url=$(ho_ship_pr_found "$base" "$body") \
-    || { if ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE or its API cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
+    || { # "already exists" with no PR at this commit: GitHub does not show the pushed head yet.
+         if grep -qi 'already exists' "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" || ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE or its API cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
          ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
   url=$(printf '%s\n' "$url" | tail -n 1)
   n=${url##*/}
   case $n in '' | *[!0-9]*) ho_ship_err "gh pr create gave no PR number: $url"; return 70 ;; esac
   ho_ship_set "$lane" '.pr = ($n | tonumber) | .url = $u | .base = $b' --arg n "$n" --arg u "$url" --arg b "$base" || return 1
+  if [ -e "$body.due" ]; then rm -f "$body.due"; ho_ship_set "$lane" '.body_due = true' || return 1; fi
   ho_ledger_append ship-pr-opened lane "$lane" ticket "$S_TICKET" pr "$n" base "$base" draft true
   printf 'draft PR #%s opened: %s (base %s)\n' "$n" "$url" "$base"
   # D10: only a profile that may merge marks it ready.

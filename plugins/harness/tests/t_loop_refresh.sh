@@ -53,7 +53,7 @@ iwt=$(jq -r .worktree "$run/integration.json")
 git -C "$iwt" reset -q --hard "$(git -C "$base/remote.git" rev-parse main)"
 old=$(git -C "$iwt" rev-parse HEAD)
 jq --arg t "$old" '.tip = $t' "$run/integration.json" > "$base/i.json" && mv "$base/i.json" "$run/integration.json"
-for shape in fast-forward merge; do
+for shape in fast-forward merge; do # the two shapes that a refresh leaves
   if [ "$shape" = merge ]; then
     git -C "$iwt" commit -q --allow-empty -m "run side"; old=$(git -C "$iwt" rev-parse HEAD)
     jq --arg t "$old" '.tip = $t' "$run/integration.json" > "$base/i.json" && mv "$base/i.json" "$run/integration.json"
@@ -68,3 +68,15 @@ for shape in fast-forward merge; do
   assert_eq "home#460: the recorded tip follows the branch again ($shape)" "$(git -C "$iwt" rev-parse HEAD)" "$(jq -r .tip "$run/integration.json")"
   assert_eq "home#460: the target's commit is there ($shape)" "$shape" "$(cat "$iwt/$shape.txt" 2>/dev/null)"
 done
+# Cut off in a conflict, before the abort: the half merge is taken back. A person's own solution stays.
+printf 'mine\n' > "$iwt/both.txt"; git -C "$iwt" add both.txt; git -C "$iwt" commit -qm "mine"; old=$(git -C "$iwt" rev-parse HEAD)
+push both.txt theirs; up=$(git -C "$base/remote.git" rev-parse main)
+git -C "$iwt" fetch -q origin main; git -C "$iwt" merge -q "$up" >/dev/null 2>&1 || true
+cut_off "$old" "$up"
+rc=0; "$h" loop "$run" refresh >/dev/null 2>&1 || rc=$?
+assert_eq "home#460: a refresh cut off in a conflict leaves no half merge" "70 $old " "$rc $(git -C "$iwt" rev-parse HEAD) $(git -C "$iwt" status --porcelain)"
+git -C "$iwt" merge -q "$up" >/dev/null 2>&1 || true
+printf 'mine and theirs\n' > "$iwt/both.txt"; git -C "$iwt" add both.txt; git -C "$iwt" commit -qm "solved by a person"; person=$(git -C "$iwt" rev-parse HEAD)
+cut_off "$old" "$up"
+"$h" loop "$run" refresh >/dev/null 2>&1 || true
+assert_eq "home#460: a person's merge of the two is not rolled back" "$person" "$(git -C "$iwt" rev-parse HEAD)"

@@ -566,6 +566,12 @@ ho_loop_recover() {
   local cur p2 subj line up r=0
   [ "$(git -C "$iwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$branch" ] || return 0
   cur=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 0
+  up=$(jq -r '.refreshing // ""' "$ij" 2>/dev/null) || up=""
+  # A refresh that was cut off in a conflict, before its own abort.
+  if [ "$cur" = "$old" ] && [ -n "$up" ] && [ "$(ho_loop_ref "$iwt" MERGE_HEAD)" = "$up" ]; then
+    git -C "$iwt" merge --abort >/dev/null 2>&1 || return 0
+    ho_loop_ledger refresh-recovered branch "$branch" base "$old" tip "$cur" upstream "$up" || return 1
+  fi
   [ "$cur" != "$old" ] || return 0
   line=$(ho_ledger_events | jq -c --arg b "$old" --arg t "$cur" --arg br "$branch" \
     'select(.kind == "merge-confirmed" and .base == $b and .tip == $t and .branch == $br)' 2>/dev/null | tail -n 1) || line=""
@@ -575,8 +581,9 @@ ho_loop_recover() {
     old=$cur
     return 0
   fi
-  up=$(jq -r '.refreshing // ""' "$ij" 2>/dev/null) || up=""
-  if [ -n "$up" ] && { [ "$cur" = "$up" ] || { [ "$(ho_loop_ref "$iwt" "$cur^1")" = "$old" ] && [ "$(ho_loop_ref "$iwt" "$cur^2")" = "$up" ]; }; }; then
+  # A merge commit of the two whose files are not git's own clean merge is a person's work: it stays.
+  if [ -n "$up" ] && { [ "$cur" = "$up" ] || { [ "$(ho_loop_ref "$iwt" "$cur^1")" = "$old" ] && [ "$(ho_loop_ref "$iwt" "$cur^2")" = "$up" ] \
+    && [ "$(git -C "$iwt" merge-tree --write-tree "$old" "$up" 2>/dev/null)" = "$(git -C "$iwt" rev-parse "$cur^{tree}")" ]; }; }; then
     ho_loop_rollback "$iwt" "$branch" "$old" "$cur" || return 0
     jq 'del(.refreshing)' "$ij" | ho_atomic_write "$ij" || return 1
     ho_loop_ledger refresh-recovered branch "$branch" base "$old" tip "$cur" upstream "$up" || return 1

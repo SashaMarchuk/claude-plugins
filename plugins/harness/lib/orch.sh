@@ -1869,6 +1869,8 @@ ho_orch_base_merge() {
   # Another lane's merge holds the lock while its gate runs: a later tick looks again.
   [ ! -d "$HO_RUN_DIR/merge.lock" ] || return 1
   ho_orch_h loop "$HO_RUN_DIR" base-merge "$lane" >/dev/null 2>"$(ho_orch_dir)/$t/base.err" || rc=$?
+  # A refusal is final for this head and base; a fetch that failed or a stop is not one (ho_orch_pr_stuck).
+  [ "$rc" -ne 65 ] || ho_orch_set "$t" '.base_refused = $h' --arg h "$(jq -r '.sha // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)"
   [ "$rc" -eq 0 ] || return 1
   ho_orch_carry "$t" "$lane" || return 1
   ho_orch_set "$t" '.phase = "ship"' || return 1
@@ -2698,7 +2700,7 @@ ho_orch_remote_away() {
   [ "$n" -ne 1 ] || ho_ledger_append ship-remote-away ticket "$t" step "$2"
   [ "$n" -ne "$HO_ORCH_REMOTE_WAITS" ] || ho_ledger_append owner-action title "the git remote cannot be reached for ticket $t" \
     why "it did not answer at $n ticks in a row, so the ship step ($2) waits: $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160)" \
-    command "git -C $(ho_orch_get "$t" worktree) ls-remote" verify "the command lists the branches; the next tick then goes on by itself"
+    command "git -C $(ho_orch_get "$t" worktree) ls-remote; gh api rate_limit" verify "both commands answer (git and the GitHub API); the next tick then goes on by itself"
   echo "wait $t ship-$2 remote-away"
 }
 
@@ -2808,10 +2810,27 @@ ho_orch_pr_merged() {
   [ "$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = MERGED ]
 }
 
-# ho_orch_pr_stuck <ticket> <lane>: 0 (one line) when the PR cannot be merged by waiting. A PR that a person
-# closed leaves the run's work for a person; one in conflict with its base, which the engine could not
-# solve itself (ho_orch_base_merge ran before), gets one owner action per head and holds no worker place.
-# Before, such a ticket tried its merge at every tick for ever, and nobody was told (home#460).
+# ho_orch_pr_closed <ticket> <lane>: 0 (one line) when a person closed the PR without a merge: the ticket
+# leaves the run's work. Only at the second look in a row: a close and a reopen starts the checks again.
+ho_orch_pr_closed() {
+  local t=$1 pr st
+  pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || pr=""
+  [ -n "$pr" ] || return 1
+  # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
+  st=$(gh pr view "$pr" --json state $(ho_ship_gh_repo) 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=""
+  if [ "$st" != CLOSED ]; then
+    [ -z "$st" ] || [ -z "$(ho_orch_get "$t" pr_closed)" ] || ho_orch_set "$t" 'del(.pr_closed)'
+    return 1
+  fi
+  if [ -z "$(ho_orch_get "$t" pr_closed)" ]; then ho_orch_set "$t" '.pr_closed = true' || return 1; echo "wait $t merge PR #$pr is closed"; return 0; fi
+  ho_orch_set "$t" 'del(.pr_closed)'
+  ho_orch_block "$t" review "PR #$pr was closed without a merge"
+}
+
+# ho_orch_pr_stuck <ticket> <lane>: 0 (one line) when the PR cannot be merged by waiting: it is behind or in
+# conflict with its base, and the engine was refused the merge of the two (.base_refused). It gets one
+# owner action per head and holds no worker place. Before, such a ticket tried its merge at every tick
+# for ever, and nobody was told (home#460).
 ho_orch_pr_stuck() {
   local t=$1 pr st="" mg="" ms="" head=""
   pr=$(jq -r '.pr // ""' "$HO_RUN_DIR/ship/$2.json" 2>/dev/null) || pr=""
@@ -2819,15 +2838,19 @@ ho_orch_pr_stuck() {
   # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
   read -r st mg ms head < <(gh pr view "$pr" --json state,mergeable,mergeStateStatus,headRefOid $(ho_ship_gh_repo) 2>/dev/null \
     | jq -r '"\(.state // "-") \(.mergeable // "-") \(.mergeStateStatus // "-") \(.headRefOid // "-")"' 2>/dev/null) || true
-  # While another lane's merge holds the lock, the engine has not tried the base yet.
-  [ -n "$st" ] && [ ! -d "$HO_RUN_DIR/merge.lock" ] || return 1
-  if [ "$st" = CLOSED ]; then ho_orch_block "$t" review "PR #$pr was closed without a merge"; return 0; fi
-  if [ "$st" = OPEN ] && { [ "$mg" = CONFLICTING ] || [ "$ms" = BEHIND ]; }; then
+  [ "$st" = OPEN ] || return 1
+  # GitHub works the state out again after each push to the base: until then the mark stays.
+  if [ "$mg" = UNKNOWN ] || [ "$mg" = - ]; then
+    [ -n "$(ho_orch_get "$t" pr_stuck)" ] || return 1
+    echo "wait $t merge PR #$pr needs its base (owner action)"
+    return 0
+  fi
+  if [ "$(ho_orch_get "$t" base_refused)" = "$head" ] && { [ "$mg" = CONFLICTING ] || [ "$ms" = BEHIND ]; }; then
     if [ "$(ho_orch_get "$t" pr_stuck)" != "$head" ]; then
       ho_orch_set "$t" '.pr_stuck = $h' --arg h "$head" || return 1
       ho_ledger_append owner-action title "bring PR #$pr of ticket $t up to date with its base" \
         why "GitHub reports it as $([ "$mg" = CONFLICTING ] && echo "in conflict with" || echo behind) its base, and the engine cannot prove a merge of the two, so it waits" \
-        command "harness run send-back $t <file with what to do>, or merge the PR by hand" verify "the PR is merged; the ticket is then done"
+        command "harness run send-back $t --reason-file <file with what to do>, or merge the PR by hand" verify "the PR is merged; the ticket is then done"
     fi
     echo "wait $t merge PR #$pr needs its base (owner action)"
     return 0
@@ -2853,6 +2876,7 @@ ho_orch_wait_merge() {
     ho_orch_set "$t" '.human_merge = false | .risk = "safe" | del(.why)'
     ho_ledger_append critical-hold-ended ticket "$t" reason "the critical ticket it held is in the remote base now"
   fi
+  ! ho_orch_pr_closed "$t" "$lane" || return 0
   ! ho_orch_review_round "$t" "$lane" || return 0
   ! ho_orch_base_merge "$t" "$lane" || return 0
   # PR #224 review: an owner action may ask a person to merge the PR (a silent review bot, a

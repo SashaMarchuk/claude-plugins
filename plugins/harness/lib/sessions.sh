@@ -1727,8 +1727,8 @@ ho_session_launch_one() {
   # check, the trust owner action of an earlier refusal in this run no longer holds. One line
   # records that, and "run status" stops listing it; the ledger keeps the owner action.
   if [ "$trust_rc" -eq 0 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
-      and .title == "project not trusted in the runtime") | .kind' | tail -n 1)" = owner-action ]; then
-    ho_ledger_append owner-action-resolved title "project not trusted in the runtime" name "$name"
+      and .title == ("project not trusted in the runtime" + $w)) | .kind' --arg w "$trust_where" | tail -n 1)" = owner-action ]; then
+    ho_ledger_append owner-action-resolved title "project not trusted in the runtime$trust_where" name "$name"
   fi
   # Project hooks found (above): one ledger line per launch, naming the files and their digests
   # (never their commands), and one owner action per set of file contents.

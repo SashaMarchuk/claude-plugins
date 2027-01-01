@@ -1,6 +1,11 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A validator whose launch failed is replaced (home#460).** A launch that failed after its record existed used up the name, and every later tick was refused the same name, for ever. It now counts as one of the three validator sessions.
+- **The ready label works after recovery gave up (home#460).** Recovery blocked the ticket on the tracker only: it kept its worker place, and the ready label did nothing. The step now starts anew, with a new count of attempts, and a blocked ticket holds no place.
+- **A tracker that does not answer is no person's stop (home#460).** One failed read during recovery ended the recovery of that ticket for good; recovery now waits for the next pass.
+- **A tick that dies in a re-arm or after a reconcile step loses nothing (home#460).** The ticket was left in progress with no work, or its steps were skipped. The next tick now goes on from there.
+- **The trust owner action of a named account leaves `run status` once it is done (home#460).**
 - **A change in a comment becomes one ticket, also when a later call fails (home#460).** The comment was marked as read only after the whole batch, so a failed notice made the same ticket again at every tick.
 - **A refused ready label no longer closes an open question (home#460).** The answer of a person with write access was ignored after it.
 - **A ticket that holds in-progress and blocked is a blocked ticket (home#460).** A label change that was cut off half-way left both, and the next ready label put the ticket in progress with no worker.

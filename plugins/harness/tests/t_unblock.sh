@@ -110,3 +110,12 @@ assert_contains "H-031 the refusal says a person unblocks" "$err" "person"
   lt2=$(ticket "Local blocked, session" blocked)
   assert_exit "H-031 local: unblock from inside a session is refused (exit 77)" 77 env HO_SESSION_NAME=w1 "$h" tickets unblock "$lt2"
 )
+
+# home#460: a block whose label change was cut off half-way leaves in-progress and blocked. A writer's
+# ready label unblocks it like any blocked ticket.
+t9=$(ticket "Half a label change" blocked)
+as harness-bot issue edit "$t9" --repo fake/repo --add-label harness:in-progress >/dev/null
+label alice "$t9" ready
+out=$(tick)
+assert_contains "home#460: in-progress plus blocked is a blocked ticket" "$out" "unblocked $t9"
+assert_eq "home#460: and it is not kept in progress with no work" "" "$(printf '%s\n' "$out" | grep "kept-in-progress $t9" || true)"

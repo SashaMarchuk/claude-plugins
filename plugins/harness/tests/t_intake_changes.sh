@@ -222,3 +222,13 @@ assert_eq "D37-INTAKE-7 a later edit gets no further comment" "$((n0 + 1))" "$(n
 assert_eq "D37-INTAKE-7 an edit is no note for the worker" "" "$(begin "$t7" execute | grep '^change ' || true)"
 assert_contains "D37-INTAKE-7 the session text keeps the description as picked up" "$("$h" intake "$run" text "$t7")" "Export reports as CSV."
 assert_eq "D37-INTAKE-7 the edited description never reaches the session text" "" "$("$h" intake "$run" text "$t7" | grep -F 'Another description' || true)"
+
+# home#460: a failed call after the new ticket was made does not make it again at the next tick.
+t8=$(take "Notice lost")
+n0=$(ls "$HO_FAKE_GH_DIR/issues" | wc -l | tr -d ' ')
+say alice "$t8" "harness:new-ticket
+Also export XML."
+out=$(HO_FAKE_GH_FAIL="issue comment" tick || true)
+assert_contains "home#460: the change becomes a ticket although its notice failed" "$out" "change-ticket $t8"
+tick >/dev/null || true; tick >/dev/null || true
+assert_eq "home#460: and it is made once" "$((n0 + 1))" "$(ls "$HO_FAKE_GH_DIR/issues" | wc -l | tr -d ' ')"

@@ -1,6 +1,11 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A change in a comment becomes one ticket, also when a later call fails (home#460).** The comment was marked as read only after the whole batch, so a failed notice made the same ticket again at every tick.
+- **A refused ready label no longer closes an open question (home#460).** The answer of a person with write access was ignored after it.
+- **A ticket that holds in-progress and blocked is a blocked ticket (home#460).** A label change that was cut off half-way left both, and the next ready label put the ticket in progress with no worker.
+- **The limit notice of a session is read with its own runtime's patterns (home#460).** With Codex as the main runtime, a limit of a Claude session was missed. Permission prompts are read the same way.
+- **An instruction that the watch script sent first is reported as queued, not as never sent (home#460).** On local tickets, a "Depends on" line counts only in the description.
 - **Remarks that go to a person have a way back (home#460).** After "passed with remarks" under a profile with `remarks: human`, the ready label led to needs-review again every time, and a later clean verdict could not merge. The ready label now starts a corrective round with the remarks, and the new commit can pass and merge.
 - **A run keeps the merge settings it started with (home#460).** The ship step read the autonomy profile from the config of today, and a committed config pulled during a run could end the wait for review bots or drop an always-a-human path with no yes. The profile, `external_review` and the paths are now those of the run start; a path added since counts too.
 - **The start checks `run-rules.md` (home#460).** An unusable file blocked every ticket one by one; now the run does not start.

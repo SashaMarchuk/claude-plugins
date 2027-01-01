@@ -1496,7 +1496,7 @@ ho_deliver_headless() {
 # has ended, with every instruction of its queue, and wait for the proof. Exit 0 when <id> (or,
 # with no id, every queued one) is proven delivered; 1 otherwise.
 ho_deliver_turn() {
-  local rec=$1 profile=$2 want=${3-} name sid q ids i tr off prompt new rc=0 a ac st all=0 role cwd
+  local rec=$1 profile=$2 want=${3-} name sid q ids i tr off prompt new other rc=0 a ac st all=0 role cwd
   local -a args=()
   name=$(jq -r .name "$rec"); sid=$(jq -r .session_id "$rec")
   q="$HO_RUN_DIR/queue/$sid"
@@ -1554,6 +1554,15 @@ ho_deliver_turn() {
         ho_deliver_not "$want" "$name" "the next turn cannot start now (launch exit $rc); the instruction stays queued and goes in when it can" "" state held || true
         return 1 ;;
       esac
+    fi
+    # The watch script's drain started the next turn of this queue at the same moment: that turn has the
+    # instruction, or the next drain sends it. It stays queued; "sent none" made the caller send it twice.
+    other=$(ho_deliver_newest_turn "$sid")
+    # A refused launch takes its own record back, so one with the name of this turn is the other's.
+    if [ -n "$want" ] && [ "$rc" -eq 65 ] && { [ -e "$HO_RUN_DIR/sessions/$new.json" ] \
+      || { [ -n "$other" ] && [ "$other" != "$rec" ] && [ "$(jq -r '.status // ""' "$other" 2>/dev/null)" != closed ]; }; }; then
+      ho_deliver_not "$want" "$name" "another turn of the session started at the same moment; the instruction stays in the queue" "" state queued
+      return 1
     fi
     ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
     return 1

@@ -792,6 +792,14 @@ ho_tk_l_rows() { # <state> -> number<TAB>title, oldest first
     printf '%s\t%s\n' "$n" "$(ho_tk_l_title "$f")"
   done | sort -n
 }
+ho_tk_l_below() { # <file> <line, or 0>: the text under the header, up to the first log entry at or after that line
+  LC_ALL=C awk -v c="$2" '
+    !on { on = ($0 == ""); next }
+    held { held = 0; if ($0 ~ /^[0-9T:Z-]+ harness log:$/) exit; print "---" }
+    c > 0 && NR >= c && $0 == "---" { held = 1; next }
+    { print }
+    END { if (held) print "---" }' "$1"
+}
 ho_tk_l_show() {
   local f
   f=$(ho_tk_l_file "$1") || return
@@ -801,7 +809,12 @@ ho_tk_l_show() {
     printf 'No comment of a person on this ticket.\n' | ho_tk_fence "$1"
     return
   fi
-  { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; sed '1,/^$/d' "$f"; } | ho_tk_fence "$1"
+  # Only the description, where a caller looks for the person's own lines (ho_in_deps). A file with no
+  # body-lines field has no trusted log, so it is shown whole. Lines that a person added by hand under the
+  # description make that count too small, so the cut is at the first log entry from there on.
+  local cut=""
+  [ "${HO_TK_SHOW_BODY_ONLY:-}" != 1 ] || cut=$(ho_tk_l_log_start "$f")
+  { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; ho_tk_l_below "$f" "${cut:-0}"; } | ho_tk_fence "$1"
 }
 
 # ---------------------------------------------------------------- comment format
@@ -1067,6 +1080,15 @@ ho_tk_clarify_state() {
       end'
 }
 
+# ho_tk_told_last <id> <event>: 0 when this session's own comment of that event is the newest own question,
+# status or blocked comment on the ticket; 1 when not; 2 when the comments cannot be read.
+ho_tk_told_last() {
+  local cs
+  cs=$(HO_TK_OWN_STRICT=1 ho_tk_comments "$1") || return 2
+  printf '%s\n' "$cs" | jq -se --arg s "${HO_SESSION_NAME:-}" --arg e "$2" '[.[] | select(.own and .machine != null) | .machine
+    | select(.event == "question" or .event == "status" or .event == "blocked")] | last | . != null and .event == $e and (.session // "") == $s' >/dev/null 2>&1 || return 1
+}
+
 # ho_tk_ask <id> <questions-file> [role]: numbered questions in one new comment, then the ticket
 # waits in blocked (H-032, D2). One question per non-empty line; a leading "1." or "-" is dropped.
 # The round limit (clarify.max_rounds, default 3, 0 for none; H-117, D37-NOTIFICATIONS-4): once
@@ -1088,9 +1110,9 @@ ho_tk_ask() {
   # HO_TK_ASK_AGAIN: this session asked before and the ask failed. Its question may be on the ticket with
   # only the label missing: then it is not posted twice, so an answer given since then still counts.
   if [ -n "${HO_TK_ASK_AGAIN:-}" ]; then
-    cs=$(HO_TK_OWN_STRICT=1 ho_tk_comments "$id") || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
-    if printf '%s\n' "$cs" | jq -se --arg s "${HO_SESSION_NAME:-}" '[.[] | select(.own and .machine != null) | .machine
-        | select(.event == "question" or .event == "status" or .event == "blocked")] | last | . != null and .event == "question" and .session == $s' >/dev/null 2>&1; then
+    rc=0; ho_tk_told_last "$id" question || rc=$?
+    [ "$rc" -ne 2 ] || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
+    if [ "$rc" -eq 0 ]; then
       rm -f "$tmp"
       HO_NT_ASKING=1 ho_tk_set_state "$id" blocked || return 1
       HO_TK_ASKED=$n HO_TK_CLARIFY=asked
@@ -1277,8 +1299,11 @@ ho_tickets() {
       local brole
       ho_tk_need_file "${2:-}" || return
       brole=$(ho_tk_role "") || return 64
-      # The reason first: a block never leaves a ticket blocked with no reason (#88).
-      ho_tk_post "$1" "$brole" blocked blocked "$2" || return
+      # The reason first: a block never leaves a ticket blocked with no reason (#88). HO_TK_ASK_AGAIN: a
+      # block that failed is made again; when its reason is there already, only the label was missing.
+      if [ -z "${HO_TK_ASK_AGAIN:-}" ] || ! ho_tk_told_last "$1" blocked; then
+        ho_tk_post "$1" "$brole" blocked blocked "$2" || return
+      fi
       ho_tk_set_state "$1" blocked || return
       echo "OK blocked $1" ;;
     ask)

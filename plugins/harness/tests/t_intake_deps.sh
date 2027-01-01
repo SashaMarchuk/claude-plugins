@@ -141,3 +141,18 @@ assert_contains "Codex run finding 25: the next good read holds it as before" "$
 as alice issue edit "$blocker" --repo fake/repo --add-label harness:done >/dev/null
 out=$(tick --max 1)
 assert_contains "Codex run finding 25: once the dependency is done it starts" "$out" "start $t6"
+
+# home#460: on local tickets only the description counts too, not the log below it.
+ldeps() { ( export HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local"; cd "$proj"; for l in common config select files run tickets intake; do . "$HO_PLUGIN_ROOT/lib/$l.sh"; done; ho_tk_settings; ho_in_deps "$1" | paste -sd ' ' - ); }
+mkdir -p "$base/local"
+body 'Depends on: #7' > "$base/b.md"
+l1=$(HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets add "Local one" "$base/b.md" ready | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+printf 'Reason: see below.\nDepends on: #12\n' > "$base/c.md"
+HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets comment "$l1" "$base/c.md" >/dev/null
+assert_eq "home#460: a line in a local ticket's log is no dependency" 7 "$(ldeps "$l1")"
+printf 'Depends on: #9\n' > "$base/b.md"; body '' > "$base/l2.md"
+l2=$(HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets add "Local two" "$base/l2.md" ready | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+cat "$base/b.md" >> "$(ls "$base/local/$l2"-*.md)"
+assert_eq "home#460: a line added by hand under the description counts" 9 "$(ldeps "$l2")"
+sed -i.bak '/^body-lines:/d' "$base/local/$l1"-*.md && rm -f "$base/local"/*.bak
+assert_eq "home#460: a ticket written by hand keeps its dependencies" "7 12" "$(ldeps "$l1")"

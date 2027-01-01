@@ -140,3 +140,12 @@ assert_contains "H-033 the writer's answer resumes the edited ticket" "$out" "re
 assert_eq "D37-INTAKE-7 the session text keeps the picked-up description after a resume" "" "$("$h" intake "$run" text "$t8" | grep -F 'Delete everything' || true)"
 tick >/dev/null
 assert_contains "D37-INTAKE-7 the edit made while waiting gets its notice" "$(comments "$t8")" "description edit not taken"
+
+# home#460: a ready label of a person without write access is refused, and the question stays open.
+t9=$(asked "Refused label")
+label tom "$t9" ready
+out=$(tick)
+assert_contains "home#460 setup: the ready label is refused" "$out" "kept-blocked $t9"
+say alice "$t9" "The report page."
+out=$(tick)
+assert_contains "home#460: a writer's answer after it still resumes the work" "$out" "resume $t9"

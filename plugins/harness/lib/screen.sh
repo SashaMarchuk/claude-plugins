@@ -999,9 +999,11 @@ ho_screen_watch() {
   chmod 700 "$dir" 2>/dev/null || true
   ho_session_capture "$name" "$dir/$name.txt" || return $?
   # The matched block goes to a private file next to the capture, for the notice digest.
-  local nf
+  local nf prof
   nf=$(umask 077 && mktemp "$dir/.notice.XXXXXX") || return 70
-  class=$(HO_SCREEN_NOTICE_OUT=$nf ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  # The patterns are those of the session's own runtime, which need not be runtime.main.
+  prof=$(ho_deliver_profile "$HO_RUN_DIR/sessions/$name.json" 2>/dev/null) || prof=""
+  class=$(HO_SCREEN_NOTICE_OUT=$nf ho_screen_classify "$dir/$name.txt" "$prof" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
   # A limit notice is told by the notice itself (H-114): the status area under the box and
   # the rest of the screen may redraw while the same notice stays. The look reads this digest.
   rm -f "$dir/$name.notice"

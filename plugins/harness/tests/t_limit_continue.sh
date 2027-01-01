@@ -224,3 +224,9 @@ assert_eq "H-114: the stale notice opens no new wait" "clear" "$("$h" limits "$r
 "$h" watch "$run" cycle >/dev/null 2>&1 || true
 assert_eq "H-114: a different notice is a new limit hit with its own wait" "$((h0 + 1)) $((w0 + 1))" "$(hits s1) $(waits)"
 
+# home#460: the screen is read with the patterns of the session's own runtime, also when the main runtime
+# is another one: a limit of a Claude session was missed in a run whose main runtime is Codex.
+start mix1
+limit_screen mix1
+jq '.runtime.main = "codex"' "$user/config.json" > "$base/mix.json" && mv "$base/mix.json" "$user/config.json"
+assert_eq "home#460: a limit notice of a session on another runtime is seen" limit "$("$h" screen "$run" watch mix1 --no-wait 2>/dev/null | head -n 1 | awk '{ print $1 }')"

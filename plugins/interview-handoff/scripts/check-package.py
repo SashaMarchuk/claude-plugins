@@ -12,12 +12,13 @@ import re
 import sys
 
 ITEM = re.compile(r"^##\s+(\S*\d\S*?)[.:)](?:\s|$)")
+LOOSE = re.compile(r"^\s*[#*]*\s*[^\W\d_]{1,4}-?\d+\w?[.:)]\**\s")  # looks like an item, is no heading "## <id>."
 SOURCE = re.compile(r"^\s*[-*]\s+(file|command|link|none):\s*(.*?)\s*$", re.I)
 
 
 def sections(path):
     """[(id, or None for another heading; heading; lines)] for every "#" and "##" heading outside a code block."""
-    found, fenced = [], False
+    found, fenced = [(None, "", [])], False
     with open(path, encoding="utf-8") as h:
         for line in h:
             if re.match(r"^\s*(```|~~~)[^`~]*$", line):
@@ -26,7 +27,7 @@ def sections(path):
                 m = ITEM.match(line)
                 found.append((m.group(1) if m else None, line.strip(), []))
                 continue
-            if found:
+            if not fenced:
                 found[-1][2].append(line)
     return found
 
@@ -54,11 +55,12 @@ def main(argv):
     root, context, questions = argv[1], argv[2], argv[3:]
     problems, ids, counts = [], [], {"file": 0, "command": 0, "link": 0, "none": 0}
     for f in questions:
-        for i, heading, _ in sections(f):
+        for i, heading, lines in sections(f):
             if i:
                 ids.append(i)
-            elif heading.startswith("##"):
-                problems.append(f"{os.path.basename(f)}: not an item heading '## <id>. <title>': {heading}")
+            bad = [heading] if not i and (heading.startswith("##") or LOOSE.match(heading + " ")) else []
+            problems += [f"{os.path.basename(f)}: not an item heading '## <id>. <title>': {line}"
+                         for line in bad + [x.strip() for x in lines if LOOSE.match(x)]]
     if not ids:
         problems.append("no item in the question files")
     explained = [(i, lines) for i, _, lines in sections(context) if i]

@@ -396,12 +396,14 @@ if command -v python3 >/dev/null 2>&1; then
   if [[ $rc -eq 0 && "$out" == "2 items; 1 files checked; "* ]]; then pass "check-package.py: a whole package passes, an earlier round next to it is left alone (IH-085)"
   else fail "check-package.py: IH-085 good package" "exit $rc: $out"; fi
   out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-bad" "$FIX/package-bad/context.md" "$FIX/package-bad/questions.md" 2>&1); rc=$?
-  want="questions.md: not an item heading '## <id>. <title>': ## Q4 - Which room?
+  want="questions.md: not an item heading '## <id>. <title>': Q5. Before any heading
+questions.md: not an item heading '## <id>. <title>': ## Q4 - Which room?
+questions.md: not an item heading '## <id>. <title>': ### Q6. Too deep
 Q1: not a source line: - lists/plain.md
 Q1: no such file: lists/gone.md:12
 Q2: no section in the context
 Q3: no Sources list in its context section
-3 items; 2 files checked; not checked: 0 commands, 0 links; 0 without a source; 5 problems"
+3 items; 2 files checked; not checked: 0 commands, 0 links; 0 without a source; 7 problems"
   if [[ $rc -eq 1 && "$out" == "$want" ]]; then pass "check-package.py: each problem is named, none is skipped (IH-085)"
   else fail "check-package.py: IH-085 bad package" "exit $rc: $out"; fi
 else fail "check-package.py" "python3 not installed"; fi

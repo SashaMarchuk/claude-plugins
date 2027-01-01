@@ -15,7 +15,7 @@ The shape below is what a written question looks like when `questions.style` is 
 ## How a question is written
 
 ```
-Q1. <title, in plain language>
+## Q1. <title, in plain language>
 
 <One line: what breaks if this is answered wrong.>
 <Body. A concrete worked case, with named people and named things.>

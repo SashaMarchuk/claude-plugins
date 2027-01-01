@@ -316,6 +316,7 @@ ho_rec_tick_one() {
       if [ "$live" = dead ] && [ "$(jq -r '.late_failed // false' <<<"$s")" != true ]; then
         ho_ledger_append recover-late-failed ticket "$t" name "$(jq -r .name "$rec")"
         s=$(jq -c '.late_failed = true' <<<"$s")
+        ho_slot_give_all "$(jq -r .name "$rec")"
       fi
       ho_rec_save "$t" "$s"; return 0 ;;
     stopped) ho_rec_save "$t" "$s"; return 0 ;;
@@ -358,6 +359,7 @@ ho_rec_tick_one() {
       return 0
     fi
     s=$(jq -c '.phase = "stopped"' <<<"$s"); ho_rec_save "$t" "$s"
+    ho_slot_give_all "$(jq -r .name "$rec")"
     ho_ledger_append recover-left ticket "$t" name "$(jq -r .name "$rec")" reason "human stop: $sig"
     echo "ticket $t left stopped ($sig)"
     return 0
@@ -379,6 +381,9 @@ ho_rec_tick_one() {
     }
     s=$(jq -c --argjson late "$HO_REC_LATE" '.phase = "blocked" | del(.block_failed) | .late_due = (if $late > 0 then .clock + $late * 3600 else null end)' <<<"$s")
     ho_rec_save "$t" "$s"
+    # The session is proven dead, and nothing starts it again by itself: its worker place is free, or a run
+    # with one worker takes no ticket any more.
+    ho_slot_give_all "$(jq -r .name "$rec")"
     echo "ticket $t blocked: attempts ran out"
     return 0
   fi

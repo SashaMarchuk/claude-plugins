@@ -88,3 +88,8 @@ printf '#!/bin/sh\necho "branch rule: no" >&2\nexit 1\n' > "$base/remote.git/hoo
 chmod +x "$base/remote.git/hooks/pre-receive"
 assert_eq "#287: a push that git refuses still exits 70" 70 "$(ship_rc push "$lane" --ticket "$t" --title "Other name")"
 assert_eq "#287: and is recorded as failed once" 1 "$(kinds ship-push-failed)"
+
+# home#460: a branch may be named after a time-out; its name in GitHub's own no is no lost connection.
+away() { printf '%s\n' "$1" > "$base/gh.err"; ( . "$HO_PLUGIN_ROOT/lib/common.sh"; . "$HO_PLUGIN_ROOT/lib/ship.sh"; ho_ship_api_away "$base/gh.err" harness/12-fix-timeout && echo away || echo refused ); }
+assert_eq "home#460: a refusal that names the branch stays a refusal" refused "$(away "No commits between main and harness/12-fix-timeout")"
+assert_eq "home#460: a time-out is away" away "$(away "Post https://api.github.com/graphql: net/http: request timed out")"

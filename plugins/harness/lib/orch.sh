@@ -607,11 +607,11 @@ ho_orch_claim() {
 # ho_orch_rearm <ticket>: a ticket of this run that intake hands back (answered, unblocked and
 # ready again) continues from the first step whose real result does not exist (H-028, H-033).
 ho_orch_rearm() {
-  local t=$1 phase steps next id when q
+  local t=$1 phase steps next id when q n
   phase=$(ho_orch_get "$t" phase)
   case $phase in blocked | done) ;; *) return 0 ;; esac
   ho_orch_steps_again "$t"
-  ho_orch_set "$t" 'del(.block_unsent, .text_waits, .remote_waits)'
+  ho_orch_set "$t" 'del(.block_unsent, .text_waits, .remote_waits, .rearm_due)'
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -644,6 +644,19 @@ ho_orch_rearm() {
   else
     # shellcheck disable=SC2086 # one step id per word
     next=$(ho_orch_h tickets resume "$t" --repo "$(ho_orch_get "$t" worktree)" $steps 2>/dev/null | head -n 1)
+    # No answer is a failed read, never "no step is done": that ran the whole flow again and lost the
+    # findings of a failed step. Intake hands the ticket back only once, so the next ticks try again.
+    case $next in
+      "next "* | complete) ho_orch_set "$t" 'del(.rearm_waits)' ;;
+      *)
+        n=$(ho_orch_get "$t" rearm_waits); n=$(( ${n:-0} + 1 ))
+        ho_orch_set "$t" '.rearm_due = true | .rearm_waits = ($n | tonumber)' --arg n "$n"
+        [ "$n" -ne "$HO_ORCH_TEXT_WAITS" ] || ho_ledger_append owner-action title "the step records of ticket $t cannot be read" \
+          why "they could not be read at $n ticks in a row, so the ticket does not go on" \
+          command "harness tickets show $t" verify "the command prints the ticket; the next tick then goes on by itself"
+        echo "wait $t ticket-records"
+        return 0 ;;
+    esac
   fi
   # Issue #245: a step the short route left out has no result, and needs none while the diff holds.
   # Only a step the engine left out itself (.short), and never past a step that failed.
@@ -862,9 +875,16 @@ ho_orch_class_text() {
   [ -z "$cs" ] || printf '\n## Classes of earlier failures\n\nEarlier checks of this ticket failed on these classes: %s. For a failure of the same kind, use the same name in its `Class:` line.\n' "$cs"
 }
 
-# ho_orch_block_tell <ticket> <blocked|review>: the tracker's side of a block.
+# ho_orch_block_tell <ticket> <blocked|review|ask>: the tracker's side of a block. ask: a worker's
+# question, recorded as the worker's, never the orchestrator's (the next poll closes the asking
+# session, H-032).
 ho_orch_block_tell() {
-  if [ "$2" = review ]; then ho_orch_h tickets review "$1" >/dev/null 2>&1
+  local ws
+  if [ "$2" = ask ]; then
+    ws=$(ho_orch_get "$1" ask_session)
+    HO_SESSION_NAME=$ws HO_SESSION_ID=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$ws.json" 2>/dev/null) HO_SESSION_ROLE=worker HO_RUN_DIR=$HO_RUN_DIR \
+      ho_orch_h tickets ask "$1" "$(ho_orch_dir)/$1/questions.md" >/dev/null 2>&1
+  elif [ "$2" = review ]; then ho_orch_h tickets review "$1" >/dev/null 2>&1
   else ho_orch_h tickets block "$1" "$(ho_orch_dir)/$1/why.md" >/dev/null 2>&1; fi
 }
 
@@ -1424,12 +1444,12 @@ ho_orch_step_result() {
     blocked:*)
       ho_orch_close "$base"
       printf '1. %s\n' "${first#blocked: }" > "$(ho_orch_dir)/$t/questions.md"
-      # The worker asked: the question is recorded as the worker's, never the orchestrator's (the
-      # next poll closes the asking session, H-032).
-      local ws
-      ws=$(ho_orch_session "$base")
-      HO_SESSION_NAME=$ws HO_SESSION_ID=$(jq -r '.session_id // ""' "$HO_RUN_DIR/sessions/$ws.json" 2>/dev/null) HO_SESSION_ROLE=worker HO_RUN_DIR=$HO_RUN_DIR \
-        ho_orch_h tickets ask "$t" "$(ho_orch_dir)/$t/questions.md" >/dev/null 2>&1 || true
+      ho_orch_set "$t" '.ask_session = $w | del(.block_unsent)' --arg w "$(ho_orch_session "$base")"
+      ho_orch_block_tell "$t" ask || {
+        # The tracker did not take the question: asked again at the next ticks.
+        ho_orch_set "$t" '.block_unsent = "ask"'
+        ho_ledger_append orch-block-unsent ticket "$t" state ask
+      }
       ho_orch_set "$t" '.phase = "blocked" | .why = $w' --arg w "step $s: $first"
       ho_ledger_append orch-ticket-left ticket "$t" state blocked reason "step $s asked a question"
       echo "blocked $t step $s asked a question"
@@ -2974,6 +2994,7 @@ ho_orch_moves() {
   mf="$(ho_orch_dir)/.moves"
   ho_orch_steps_again "$t"
   ho_orch_block_again "$t"
+  [ "$(ho_orch_get "$t" rearm_due)" != true ] || ho_orch_rearm "$t"
   while [ "$n" -lt "$HO_ORCH_MOVES_MAX" ]; do
     case $(ho_orch_get "$t" phase) in done | blocked) break ;; esac
     ho_orch_advance "$t" > "$mf"

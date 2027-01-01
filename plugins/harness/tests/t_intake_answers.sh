@@ -23,6 +23,16 @@ assert_contains "D5 the resume is one status comment" "$(jq -r '.comments[-1].bo
 out=$(tick)
 assert_eq "H-033 a handled reply is not handled again" "" "$(printf '%s' "$out" | grep -w "$t1" || true)"
 
+# home#460: the status comment fails once after the label changed. The answer still resumes the
+# ticket: no later tick reads the answers of a ticket in progress.
+t1f=$(asked "Comment fails")
+say alice "$t1f" "1. The report page. 2. The export test passes."
+out=$(HO_FAKE_GH_FAIL="issue comment" tick)
+assert_contains "home#460: an answer resumes its ticket although the status comment failed" "$out" "resume $t1f"
+assert_eq "home#460: the ticket is in progress" '["harness:in-progress"]' "$(labels "$t1f")"
+out=$(tick)
+assert_eq "home#460: the answer is not read again as a change" "" "$(printf '%s' "$out" | grep -w "$t1f" || true)"
+
 # claude-plugins#252: a comment whose first line is harness:note is no answer.
 t1n=$(asked "Note while waiting")
 say alice "$t1n" "harness:note

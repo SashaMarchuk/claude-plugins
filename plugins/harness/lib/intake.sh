@@ -946,15 +946,6 @@ ho_in_watch_init() {
     --arg b "$(ho_in_body_digest < "$bf")" \
     '{seen: $n, body: $b, edit_noted: false}' | ho_atomic_write "$(ho_in_watch_file "$id")"
 }
-# ho_in_watch_skip <id>: every comment so far counts as read; the saved description and digest
-# stay. With no watch file yet, a full init.
-ho_in_watch_skip() {
-  local wf n
-  wf=$(ho_in_watch_file "$1")
-  [ -f "$wf" ] || { ho_in_watch_init "$1"; return; }
-  n=$(gh issue view "$1" --repo "$HO_TK_REPO" --json comments 2>/dev/null | jq '.comments | length') || return 1
-  jq -c --argjson n "$n" '.seen = $n' "$wf" | ho_atomic_write "$wf"
-}
 # ho_in_merged <id>: the ticket's lane has a merge-confirmed line in this run after the ticket's
 # newest pickup, so the work the comment is about is already merged. A merge before the newest
 # pickup belongs to an earlier round: the ticket was set ready again (a repair) and its running
@@ -1232,14 +1223,20 @@ EOF_AT
     fi
     if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
       ho_tk_set_state "$id" in-progress || return 1
+      # From here on the ticket is in progress, and no later tick reads its answers: "resume" is printed
+      # whatever fails below. Before, a failed comment left the answered ticket with no work for good.
+      local posted=1 wf
       ho_tk_status_comment "$id" orchestrator "$state" in-progress "a person with write access ($login) answered the questions" \
-        "The work resumes from the first step whose result does not exist yet." || return 1
+        "The work resumes from the first step whose result does not exist yet." ||
+        { posted=0; ho_ledger_append answer-comment-unsent ticket "$id"; }
       ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict resumed
-      mkdir -p "$HO_RUN_DIR/intake/answers" && jq -cn --argjson n "$((total + 1))" '{seen: $n}' | ho_atomic_write "$af" || return 1
+      mkdir -p "$HO_RUN_DIR/intake/answers" && jq -cn --argjson n "$((total + posted))" '{seen: $n}' | ho_atomic_write "$af" || true
       # The answers and the status comment are no ticket change (H-019): the watch reads on from
       # here. The description picked up stays (D37-INTAKE-7): an edit made while the ticket
       # waited still gets its notice at the next watch.
-      ho_in_watch_skip "$id" || return 1
+      wf=$(ho_in_watch_file "$id")
+      if [ -f "$wf" ]; then jq -c --argjson n "$((total + posted))" '.seen = $n' "$wf" | ho_atomic_write "$wf" || true
+      else ho_in_watch_init "$id" || true; fi
       echo "resume $id"
       return 0
     fi

@@ -607,11 +607,11 @@ ho_orch_claim() {
 # ho_orch_rearm <ticket>: a ticket of this run that intake hands back (answered, unblocked and
 # ready again) continues from the first step whose real result does not exist (H-028, H-033).
 ho_orch_rearm() {
-  local t=$1 phase steps next id when q n
+  local t=$1 phase steps next id when q
   phase=$(ho_orch_get "$t" phase)
   case $phase in blocked | done) ;; *) return 0 ;; esac
   ho_orch_steps_again "$t"
-  ho_orch_set "$t" 'del(.block_unsent, .text_waits, .remote_waits, .rearm_due)'
+  ho_orch_set "$t" 'del(.block_unsent, .block_waits, .text_waits, .remote_waits, .rearm_due)'
   # H-165: a step after an unblock starts its own session.
   ho_orch_drop_keep "$t" || ho_orch_set "$t" 'del(.keep, .keep_waits)'
   # home#186: a person's ready label starts a new pass, with its own reconcile step. home#216
@@ -648,14 +648,7 @@ ho_orch_rearm() {
     # findings of a failed step. Intake hands the ticket back only once, so the next ticks try again.
     case $next in
       "next "* | complete) ho_orch_set "$t" 'del(.rearm_waits)' ;;
-      *)
-        n=$(ho_orch_get "$t" rearm_waits); n=$(( ${n:-0} + 1 ))
-        ho_orch_set "$t" '.rearm_due = true | .rearm_waits = ($n | tonumber)' --arg n "$n"
-        [ "$n" -ne "$HO_ORCH_TEXT_WAITS" ] || ho_ledger_append owner-action title "the step records of ticket $t cannot be read" \
-          why "they could not be read at $n ticks in a row, so the ticket does not go on" \
-          command "harness tickets show $t" verify "the command prints the ticket; the next tick then goes on by itself"
-        echo "wait $t ticket-records"
-        return 0 ;;
+      *) ho_orch_records_wait "$t"; return 0 ;;
     esac
   fi
   # Issue #245: a step the short route left out has no result, and needs none while the diff holds.
@@ -901,18 +894,55 @@ $(jq -r '.steps_unsent // [] | .[] | "\(.step)\t\(.result)"' "$(ho_orch_rec "$t"
 EOF_STEPS
 }
 
+# ho_orch_tracker_state <ticket>: its state on the tracker now; nothing when it cannot be read.
+ho_orch_tracker_state() {
+  ho_orch_h intake "$HO_RUN_DIR" text "$1" 2>/dev/null | sed -n '1s/^### Ticket [0-9]* (state: \(.*\))$/\1/p' || true
+}
+
+# ho_orch_rearm_again <ticket>: a ticket that came back while its step records could not be read, tried
+# again. A state that a person set since then stays.
+ho_orch_rearm_again() {
+  local st
+  [ "$(ho_orch_get "$1" rearm_due)" = true ] || return 0
+  st=$(ho_orch_tracker_state "$1")
+  case $st in
+    in-progress) ho_orch_rearm "$1" ;;
+    "") ho_orch_records_wait "$1" ;;
+    *) ho_orch_set "$1" 'del(.rearm_due, .rearm_waits)' ;;
+  esac
+}
+# ho_orch_records_wait <ticket>: the ticket waits for its step records; a person is told after a while.
+ho_orch_records_wait() {
+  local n
+  n=$(ho_orch_get "$1" rearm_waits); n=$(( ${n:-0} + 1 ))
+  ho_orch_set "$1" '.rearm_due = true | .rearm_waits = ($n | tonumber)' --arg n "$n"
+  [ "$n" -ne "$HO_ORCH_TEXT_WAITS" ] || ho_ledger_append owner-action title "the step records of ticket $1 cannot be read" \
+    why "they could not be read at $n ticks in a row, so the ticket does not go on" \
+    command "harness tickets show $1" verify "the command prints the ticket; the next tick then goes on by itself"
+  echo "wait $1 ticket-records"
+}
+
 # ho_orch_block_again <ticket>: a block the tracker did not take (it was down) is told again, only
 # while the tracker still shows the ticket in progress: a state a person set since then stays.
 # Before, such a ticket stayed "in progress" there with no worker, and a ready label on it was
 # taken away as a stray one (home#401).
 ho_orch_block_again() {
-  local t=$1 how st
+  local t=$1 how st n
   how=$(ho_orch_get "$t" block_unsent)
   [ -n "$how" ] || return 0
-  st=$(ho_orch_h intake "$HO_RUN_DIR" text "$t" 2>/dev/null | sed -n '1s/^### Ticket [0-9]* (state: \(.*\))$/\1/p') || st=""
+  st=$(ho_orch_tracker_state "$t")
   [ -n "$st" ] || return 0
-  if [ "$st" = in-progress ]; then ho_orch_block_tell "$t" "$how" || return 0; fi
-  ho_orch_set "$t" 'del(.block_unsent)'
+  if [ "$st" = in-progress ]; then
+    HO_TK_ASK_AGAIN=1 ho_orch_block_tell "$t" "$how" || {
+      n=$(ho_orch_get "$t" block_waits); n=$(( ${n:-0} + 1 ))
+      ho_orch_set "$t" '.block_waits = ($n | tonumber)' --arg n "$n"
+      [ "$n" -ne "$HO_ORCH_TEXT_WAITS" ] || ho_ledger_append owner-action title "ticket $t is blocked, but the tracker does not take it" \
+        why "the block failed at $n ticks in a row, so the tracker still shows the ticket in progress; the reason or the question is in $(ho_orch_dir)/$t" \
+        command "harness tickets show $t" verify "the ticket is blocked; the next ticks try again by themselves"
+      return 0
+    }
+  fi
+  ho_orch_set "$t" 'del(.block_unsent, .block_waits)'
   ho_ledger_append orch-block-sent ticket "$t" found "$st"
 }
 
@@ -1443,7 +1473,10 @@ ho_orch_step_result() {
       ;;
     blocked:*)
       ho_orch_close "$base"
-      printf '1. %s\n' "${first#blocked: }" > "$(ho_orch_dir)/$t/questions.md"
+      local question=${first#blocked:}
+      question=${question#"${question%%[![:space:]]*}"}
+      [ -n "$question" ] || question="Step $s is blocked and its first line holds no question. Its report: $res"
+      printf '1. %s\n' "$question" > "$(ho_orch_dir)/$t/questions.md"
       ho_orch_set "$t" '.ask_session = $w | del(.block_unsent)' --arg w "$(ho_orch_session "$base")"
       ho_orch_block_tell "$t" ask || {
         # The tracker did not take the question: asked again at the next ticks.
@@ -2994,7 +3027,7 @@ ho_orch_moves() {
   mf="$(ho_orch_dir)/.moves"
   ho_orch_steps_again "$t"
   ho_orch_block_again "$t"
-  [ "$(ho_orch_get "$t" rearm_due)" != true ] || ho_orch_rearm "$t"
+  ho_orch_rearm_again "$t"
   while [ "$n" -lt "$HO_ORCH_MOVES_MAX" ]; do
     case $(ho_orch_get "$t" phase) in done | blocked) break ;; esac
     ho_orch_advance "$t" > "$mf"

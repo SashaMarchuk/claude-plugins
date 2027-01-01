@@ -943,6 +943,10 @@ ho_tk_own_login() {
   ho_tk_login_ok "$l" && printf '%s\n' "$l"
   return 0
 }
+# ho_tk_own_known: 0 when the harness's own comments can be told from the others.
+ho_tk_own_known() {
+  ! ho_tk_gh || [ -n "$(ho_tk_own_login)" ] || { ho_tk_err "cannot read the signed-in account"; return 1; }
+}
 # ho_tk_access <login> [repo]: "writer" for write, maintain or admin access; "read-only" for
 # anything else, an unexpected login, or a query that fails (H-008, H-009). The permission
 # field reads "write" for maintain and "read" for triage.
@@ -1083,6 +1087,18 @@ ho_tk_ask() {
       printf "%d. %s\n", n, $0 }' > "$tmp"
   n=$(wc -l < "$tmp" | tr -d ' ')
   if [ "$n" -eq 0 ]; then rm -f "$tmp"; ho_tk_err "no question in $qf; nothing was posted"; return 64; fi
+  # HO_TK_ASK_AGAIN: this session asked before and the ask failed. Its question may be on the ticket with
+  # only the label missing: then it is not posted twice, so an answer given since then still counts.
+  if [ -n "${HO_TK_ASK_AGAIN:-}" ]; then
+    { ho_tk_own_known && cs=$(ho_tk_comments "$id"); } || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
+    if printf '%s\n' "$cs" | jq -se --arg s "${HO_SESSION_NAME:-}" '[.[] | select(.own and .machine != null) | .machine
+        | select(.event == "question" or .event == "status" or .event == "blocked")] | last | . != null and .event == "question" and .session == $s' >/dev/null 2>&1; then
+      rm -f "$tmp"
+      HO_NT_ASKING=1 ho_tk_set_state "$id" blocked || return 1
+      HO_TK_ASKED=$n HO_TK_CLARIFY=asked
+      return 0
+    fi
+  fi
   max=$(ho_cfg_int '.clarify.max_rounds' 3 2>/dev/null) || max=3
   cs=$(ho_tk_clarify_state "$id" "$max") || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
   case $cs in
@@ -1116,7 +1132,9 @@ ho_tk_ask() {
   HO_TK_ASKED=$n HO_TK_CLARIFY=asked
 }
 # ho_tk_step_records <id>: "<step>\t<result>" for each trusted step record, oldest first.
+# With no answer on the harness's own account every comment would read as another person's, and no step as done.
 ho_tk_step_records() {
+  ho_tk_own_known || return 1
   ho_tk_comments "$1" | jq -r 'select(.own and .machine != null and .machine.event == "step-done")
     | .machine | select((.step | type) == "string" and (.result | type) == "string") | "\(.step)\t\(.result)"'
 }

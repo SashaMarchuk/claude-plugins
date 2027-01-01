@@ -116,3 +116,12 @@ assert_eq "home#460: the question is on the ticket once" 1 "$(grep -c '1\. which
 assert_eq "home#460: the worker is the one who asked" "$(rec "$t" .ask_session)" "$(jq -rs '[.[] | select(.kind == "question")] | last | .session // empty' "$run/ledger.jsonl")"
 out=$(tick)
 assert_eq "home#460: and not again" 1 "$(grep -c '1\. which greeting?' "$tf")"
+
+# ---- home#460 (review of PR #330): the question is on the ticket and only the label failed ----
+# The next tick sets the label and posts nothing, so the first question stays the newest one.
+sed 's/^status: blocked/status: in-progress/' "$tf" > "$base/t.md" && cat "$base/t.md" > "$tf"
+assert_eq "test setup: the ticket reads in progress again" in-progress "$(state)"
+jq '.block_unsent = "ask"' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+out=$(tick)
+assert_eq "home#460: the label is set" blocked "$(state)"
+assert_eq "home#460: the question is not posted a second time" 1 "$(grep -c '1\. which greeting?' "$tf")"

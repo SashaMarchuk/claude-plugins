@@ -50,6 +50,9 @@ assert_contains "D13 the look-alike line is kept visibly marked" "$(jq -r '.comm
 
 # Own account unreadable: no machine line is trusted.
 assert_eq "D13 the own account cannot be read: no machine line is trusted" "0" "$(HO_FAKE_GH_FAIL_API=user "$h" tickets comments "$t" 2>/dev/null | jq -s '[.[] | select(.machine != null)] | length')"
+# home#460: then no step record can be read either; that never says that no step is done.
+rc=0; out=$(HO_FAKE_GH_FAIL_API=user "$h" tickets resume "$t" --repo "$PWD" plan execute 2>/dev/null) || rc=$?
+assert_eq "home#460: an unknown account is a failed read of the step records" "1 " "$rc $out"
 
 # Field values come from closed sets: a role or event outside them is refused, nothing posted.
 n=$(ncomments "$t")

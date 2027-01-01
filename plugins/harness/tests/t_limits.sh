@@ -17,7 +17,7 @@ events() { jq -c "select(.kind == \"$2\")" "$1/ledger.jsonl" | wc -l | tr -d ' '
 two='{"acct-a": {"normal_login": true}, "acct-b": {"normal_login": true}}'
 
 # ---- H-109: every added account, every window it has ----
-setu ".accounts = {list: $two}"
+setu ".accounts = {list: $two, roles: {worker: \"acct-a\"}}"
 r=$("$h" run new)
 out=$(feed "$r" acct-a "{\"five_hour\":$(win 12.5),\"seven_day\":$(win 40),\"odd_window\":$(win 7)}")
 assert_eq "D28: with no status line of the user's own the record command prints nothing" "" "$out"
@@ -87,6 +87,7 @@ start() { local rc=0 run=$r; launch "$1" > "$base/$1.err" 2>&1 || rc=$?; echo "$
 r=$("$h" run new)
 feed "$r" acct-a "{\"seven_day\":$(win 95)}" > /dev/null
 feed "$r" acct-b "{\"seven_day\":$(win 10)}" > /dev/null
+cp "$r/limits/acct-a.json" "$base/a.json"
 on acct-b
 assert_eq "home#453: A over, B under: a worker on B starts" 0 "$(start w-b)"
 assert_eq "home#453: that worker runs on B" acct-b "$(rec w-b .account "$r")"
@@ -97,6 +98,15 @@ setu ".accounts = {list: $two}"
 assert_exit "home#453: a worker on the normal login is not held back by A" 0 "$h" limits "$r" gate worker
 feed "$r" default "{\"seven_day\":$(win 92)}" > /dev/null
 assert_exit "home#453: the normal login over its threshold holds its own worker back" 74 "$h" limits "$r" gate worker
+r=$("$h" run new)
+mkdir -p "$user/limits"
+jq '.windows.seven_day.used = 97 | .account = "default"' "$base/a.json" > "$user/limits/default.json"
+assert_exit "home#453: so does its reading from outside this run" 74 "$h" limits "$r" gate worker
+rm -f "$user/limits/default.json"
+setp '.limits.thresholds = {"*": 90} | .accounts = {roles: {worker: "acct-a"}}'
+mkdir -p "$r/limits" && cp "$base/a.json" "$r/limits/acct-a.json"
+assert_exit "home#453: the gate reads the role from the project of the run, also with no HO_PROJECT_DIR" 74 env -u HO_PROJECT_DIR "$h" limits "$r" gate worker
+setp '.limits.thresholds = {"*": 90}'
 r=$("$h" run new)
 feed "$r" acct-a "{\"seven_day\":$(win 95)}" > /dev/null
 on acct-b
@@ -160,7 +170,7 @@ st=$("$h" limits "$r" status)
 assert_contains "D28b: an account with no reading shows unknown in status" "$st" "acct-b	-	unknown"
 "$h" limits "$r" check > /dev/null
 "$h" limits "$r" check > /dev/null
-assert_eq "D28b: unknown is recorded once in the run ledger" 1 "$(events "$r" limits-unknown)"
+assert_eq "D28b: unknown is recorded once per account in the run ledger" "acct-b default" "$(jq -r 'select(.kind == "limits-unknown") | .account' "$r/ledger.jsonl" | sort | paste -sd ' ' -)"
 r_main=$run; run=$r
 rc=0; launch w-unknown > /dev/null 2>&1 || rc=$?
 run=$r_main

@@ -314,6 +314,21 @@ case "$group $cmd" in
       '{number: $n, state: "OPEN", isDraft: $d, headRefName: $h, baseRefName: $b, title: $t, body: $body, repo: $r, mergeCommit: null, reviews: [], comments: []}' > "$dir/prs/$n.json"
     printf 'https://github.com/%s/pull/%s\n' "$repo" "$n"
     ;;
+  "pr list")
+    head="" base=""
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --head) head=$2; shift 2 ;;
+        --base) base=$2; shift 2 ;;
+        --state | --json | --repo) shift 2 ;;
+        *) fail "pr list: unsupported flag $1" ;;
+      esac
+    done
+    oid=$(git -C "${HO_FAKE_GH_REMOTE:-.}" rev-parse -q --verify "refs/heads/$head" 2>/dev/null) || oid=""
+    find "$dir/prs" -name '*.json' -exec cat {} + 2>/dev/null | jq -s --arg h "$head" --arg b "$base" --arg o "$oid" '
+      [.[] | select(.state == "OPEN" and .headRefName == $h and .baseRefName == $b)
+        | {url: "https://github.com/\(.repo)/pull/\(.number)", headRefOid: $o, isCrossRepository: false}]'
+    ;;
   "pr view")
     n=${1:-}; shift
     [ -f "$dir/prs/$n.json" ] || fail "no pull request $n"

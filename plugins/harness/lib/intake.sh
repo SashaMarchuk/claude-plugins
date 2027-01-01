@@ -1012,7 +1012,7 @@ ho_in_active_targets() {
   } | awk 'NF && !seen[tolower($0)]++'
 }
 ho_in_watch() {
-  local id=$1 wf json own seen total k login body first who mode tf note repo named st act extra=0
+  local id=$1 wf json own seen total k login body first who mode tf note repo named st act
   wf=$(ho_in_watch_file "$id")
   [ -f "$wf" ] || { ho_in_watch_init "$id"; return 0; }
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
@@ -1027,7 +1027,6 @@ ho_in_watch() {
     [ "$(jq -r '.edit_noted' "$wf")" != true ]; then
     printf 'The harness works from the description as it was picked up, so an edit to it is not taken into the work.\nPlease add the change as a comment on this ticket; a comment from a person with write access reaches the work at its next step.\n' |
       ho_tk_post "$id" orchestrator edit-noted "description edit not taken" - || return 1
-    extra=1
     jq -c '.edit_noted = true' "$wf" | ho_atomic_write "$wf" || return 1
     ho_ledger_append change-edit ticket "$id"
   fi
@@ -1112,8 +1111,9 @@ EOF_REPOS
     # Each comment is done once, also when a later one fails.
     jq -c --argjson n "$k" '.seen = $n' "$wf" | ho_atomic_write "$wf" || return 1
   done
-  # The harness's own comments posted during this watch are read too.
-  jq -c --argjson n "$((total + extra))" '.seen = $n' "$wf" | ho_atomic_write "$wf"
+  # The harness's own comment of this watch is not counted: a person's may have come before it, and the next
+  # watch leaves the harness's own out by itself.
+  jq -c --argjson n "$total" '.seen = $n' "$wf" | ho_atomic_write "$wf"
 }
 # ho_in_unread_drop <id> <snapshot file>: {"<comment number>": "<why>"} for the comments the watch has not read yet
 # and would not take into the work. A session reads the ticket again just before it records its

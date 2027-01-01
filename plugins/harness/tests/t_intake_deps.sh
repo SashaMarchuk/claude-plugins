@@ -150,5 +150,9 @@ l1=$(HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets add "Loca
 printf 'Reason: see below.\nDepends on: #12\n' > "$base/c.md"
 HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets comment "$l1" "$base/c.md" >/dev/null
 assert_eq "home#460: a line in a local ticket's log is no dependency" 7 "$(ldeps "$l1")"
+printf 'Depends on: #9\n' > "$base/b.md"
+l2=$(HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets add "Local two" "$base/body.$$.md" ready | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+cat "$base/b.md" >> "$(ls "$base/local/$l2"-*.md)"
+assert_eq "home#460: a line added by hand under the description counts" 9 "$(ldeps "$l2")"
 sed -i.bak '/^body-lines:/d' "$base/local/$l1"-*.md && rm -f "$base/local"/*.bak
 assert_eq "home#460: a ticket written by hand keeps its dependencies" "7 12" "$(ldeps "$l1")"

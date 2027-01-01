@@ -1550,7 +1550,9 @@ ho_deliver_turn() {
     # The watch script's drain started the next turn of this queue at the same moment: that turn has the
     # instruction, or the next drain sends it. It stays queued; "sent none" made the caller send it twice.
     other=$(ho_deliver_newest_turn "$sid")
-    if [ -n "$want" ] && [ "$rc" -eq 65 ] && [ -n "$other" ] && [ "$other" != "$rec" ] && [ "$(jq -r '.status // ""' "$other" 2>/dev/null)" != closed ]; then
+    # A refused launch takes its own record back, so one with the name of this turn is the other's.
+    if [ -n "$want" ] && [ "$rc" -eq 65 ] && { [ -e "$HO_RUN_DIR/sessions/$new.json" ] \
+      || { [ -n "$other" ] && [ "$other" != "$rec" ] && [ "$(jq -r '.status // ""' "$other" 2>/dev/null)" != closed ]; }; }; then
       ho_deliver_not "$want" "$name" "another turn of the session started at the same moment; the instruction stays in the queue" "" state queued
       return 1
     fi

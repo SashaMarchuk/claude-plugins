@@ -1,6 +1,10 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A change that arrives in a corrective round reaches every step (home#460).** The round went straight back to the step that had failed, so the steps between, such as the code review, never saw the change.
+- **A claim that was cut off in its path vote goes on with the first step (home#460).** The record named no step, which read as "every step passed", and a lane with no work went to the validator.
+- **A step that the short route left out and that ran after all is no longer owed (#245, home#460).**
+- **The merge of planning files refuses two more cases (home#460).** The same new heading on both sides, and one requirement ID that two lanes took, go to the reconcile step instead of a silent merge.
 - **A pull request that waiting does not merge is brought to a person (home#460).** One in conflict with its base that the engine cannot solve, or one behind it, tried its merge at every tick for ever, held a worker place and told nobody. It now gets one owner action and holds no place. One that a person closed moves its ticket to needs-review.
 - **An open pull request whose answer was lost is taken (home#460).** GitHub had opened it, every later try was refused because it exists, and the ticket blocked again after each ready label. A GitHub API that does not answer (a server error, a rate limit) is now a wait as well, although git itself works, and a pull request text that could not be updated stays due.
 - **A failed check of the autonomy profile no longer ends a validated ticket without its merge (home#460).** Only the profile's own "no" ends it; any other error blocks the ticket with the reason.

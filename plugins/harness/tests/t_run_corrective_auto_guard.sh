@@ -110,6 +110,12 @@ over() { jq -cs '[.[] | select(.kind == "wait-begin" and .reason == "limit")] | 
 over; out=$(tick)
 assert_contains "home#460: after the reset the step starts again" "$out" "launched $t code-review"
 jq -cs --arg t "$t" '[.[] | select(.kind == "orch-step-start" and .ticket == $t)] | last | .kind = "change-to-worker" | .note = "9 alice" | del(.how)' "$run/ledger.jsonl" > "$base/note.json" && cat "$base/note.json" >> "$run/ledger.jsonl"
+# The session went on in a later turn with its own name, and that turn hit the limit.
+sn=$(jq -rs --arg t "$t" '[.[] | select(.kind == "orch-step-start" and .ticket == $t)] | last | .session' "$run/ledger.jsonl")
+i=0; while [ ! -e "$run/sessions/$sn.ended" ] && [ ! -e "$run/sessions/$sn.failed" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+later="$(printf '%s' "$sn" | sed -E 's/-r[0-9]+$//')-r9999999999"
+for x in "$run/sessions/$sn".*; do cp "$x" "$run/sessions/$later.${x#"$run/sessions/$sn."}"; done
+jq --arg n "$later" '.name = $n | .created = "2099-01-01T00:00:00Z"' "$run/sessions/$sn.json" > "$run/sessions/$later.json"
 out=$(until_blocked_or "wait $t limit code-review")
 assert_eq "home#460: the change is pending again" "9 alice" "$(cat "$run/orch/$t/notes.pending" 2>/dev/null)"
 : > "$run/orch/$t/notes.pending"

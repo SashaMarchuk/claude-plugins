@@ -20,10 +20,12 @@ for i in 1 2 3 4; do
 done
 assert_eq "setup: recovery gave up, and the step is still open here" "blocked step" "$(jq -r .phase "$run/recovery/$t.json") $(rec "$t" .phase)"
 starts=$(ledger_n orch-step-start)
+dead=$(ls -t "$run/sessions" | grep "^w$t-.*\.json$" | head -n 1)
 (cd "$proj" && "$h" tickets unblock "$t" >/dev/null 2>&1)
 out=$(tick)
 assert_contains "the ready label takes the ticket up again" "$out" "start $t"
 assert_eq "its step starts anew" "$((starts + 1)) step execute" "$(ledger_n orch-step-start) $(rec "$t" '"\(.phase) \(.step)"')"
+assert_eq "the dead worker's record is closed, so nothing brings it back" closed "$(jq -r .status "$run/sessions/$dead")"
 end_worker
 before=$(ledger_n recover-attempt)
 out=$("$h" recover "$run" tick)
@@ -38,4 +40,5 @@ jq --arg n "v$t" '.name = $n | .role = "validator" | .status = "boot-failed" | .
 pass execute
 for i in 1 2 3 4; do out=$(tick); case $out in *"launched $t validator"*) break ;; esac; done
 assert_contains "a validator whose name is used up is replaced" "$out" "launched $t validator v$t-2"
+assert_eq "and the replaced one is closed" closed "$(jq -r .status "$run/sessions/v$t.json")"
 assert_eq "the failed launch counts" 2 "$(rec "$t" .validator_runs)"

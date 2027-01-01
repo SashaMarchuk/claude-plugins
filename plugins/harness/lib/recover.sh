@@ -108,12 +108,9 @@ ho_rec_human_exit() {
     | gsub("^\\s+|\\s+$"; "") == $x' "$tr" >/dev/null 2>&1
 }
 
-# ho_rec_gave_up <ticket>: 0 when recovery does no more for the ticket and no session of it works.
+# ho_rec_gave_up <ticket>: 0 when recovery does no more for the ticket.
 ho_rec_gave_up() {
-  local rec
-  case $(jq -r '.phase // ""' "$(ho_rec_dir)/$1.json" 2>/dev/null) in blocked | stopped | late) ;; *) return 1 ;; esac
-  rec=$(ho_rec_newest "$1") || return 0
-  case $(ho_rec_live "$rec") in dead | closed) return 0 ;; esac
+  case $(jq -r '.phase // ""' "$(ho_rec_dir)/$1.json" 2>/dev/null) in blocked | stopped | late) return 0 ;; esac
   return 1
 }
 
@@ -253,14 +250,15 @@ ho_rec_newest() {
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
-# ho_rec_block <ticket> <reason>: escalate: blocked with one comment (H-094, D20). 1 when the tracker did
-# not take it: the caller then tries again at the next pass.
+# ho_rec_block <ticket> <reason> [again]: escalate: blocked with one comment (H-094, D20). 1 when the tracker did
+# not take it: the caller then tries again at the next pass ("again": a reason that is there already is
+# not posted twice).
 ho_rec_block() {
   local t=$1 why f
   f=$(mktemp "${TMPDIR:-/tmp}/ho-rec.XXXXXX")
   why=$2
   printf '%s\n' "$why" > "$f"
-  ho_rec_h tickets block "$t" "$f" >/dev/null 2>&1 || { rm -f "$f"; return 1; }
+  HO_TK_ASK_AGAIN=${3:-} ho_rec_h tickets block "$t" "$f" >/dev/null 2>&1 || { rm -f "$f"; return 1; }
   rm -f "$f"
   ho_ledger_append recover-blocked ticket "$t" reason "$why"
 }
@@ -368,9 +366,13 @@ ho_rec_tick_one() {
     local cause=""
     ho_ledger_events | jq -e --arg t "$t" 'select(.kind == "oom-check" and .ticket == $t and .result == "confirmed")' >/dev/null 2>&1 \
       && cause=" The cause was a confirmed out-of-memory stop of its container (D37-LIMITS-4)."
-    ho_rec_block "$t" "Recovery attempts ran out: $n attempts failed for this ticket's session.$cause The ticket is blocked; set the ready label to try again." || {
-      [ "$(jq -r '.block_failed // false' <<<"$s")" = true ] || ho_ledger_append recover-block-failed ticket "$t"
-      ho_rec_save "$t" "$(jq -c '.block_failed = true' <<<"$s")"
+    ho_rec_block "$t" "Recovery attempts ran out: $n attempts failed for this ticket's session.$cause The ticket is blocked; set the ready label to try again." "$(jq -r 'if .block_failed then "1" else "" end' <<<"$s")" || {
+      local bf
+      bf=$(( $(jq -r '.block_failed // 0' <<<"$s") + 1 ))
+      [ "$bf" -ne 1 ] || ho_ledger_append recover-block-failed ticket "$t"
+      [ "$bf" -ne 10 ] || ho_ledger_append owner-action title "ticket $t is blocked, but the tracker does not take it" \
+        why "its session could not be recovered, and the block failed $bf times in a row" command "harness tickets show $t" verify "the ticket is blocked; the next passes try again by themselves"
+      ho_rec_save "$t" "$(jq -c --argjson n "$bf" '.block_failed = $n' <<<"$s")"
       echo "ticket $t: attempts ran out, and the tracker does not take the block; the next pass tries again"
       return 0
     }

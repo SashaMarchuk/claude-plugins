@@ -466,11 +466,25 @@ ho_orch_merge_freeze() {
     | ho_atomic_write "$HO_RUN_DIR/merge-policy.json"
 }
 
-# ho_orch_external_review: external_review of this run; the config's for a run with no frozen value.
+# ho_orch_external_review: external_review of this run; the config's for a run with no frozen value, and
+# after a start with "ignore": any other value is stricter, so it holds at once.
 ho_orch_external_review() {
-  local f="$HO_RUN_DIR/merge-policy.json"
-  if [ -e "$f" ] || [ -L "$f" ]; then [ ! -L "$f" ] && jq -er '.external_review | strings' "$f" 2>/dev/null
-  else ho_cfg '.external_review' react 2>/dev/null; fi
+  local f="$HO_RUN_DIR/merge-policy.json" v=ignore
+  if [ -e "$f" ] || [ -L "$f" ]; then [ ! -L "$f" ] && v=$(jq -er '.external_review | strings' "$f" 2>/dev/null) || return 1; fi
+  if [ "$v" = ignore ]; then ho_cfg '.external_review' react 2>/dev/null; else printf '%s\n' "$v"; fi
+}
+
+# ho_orch_profile_merge <ticket>: when the run's own profile (H-036) lets a merge happen, never what the
+# config says today. Nothing, and one owner action, when it cannot be read.
+ho_orch_profile_merge() {
+  local m
+  m=$(ho_au_profile 2>/dev/null | jq -r '.merge // ""') || m=""
+  if [ -z "$m" ] && [ "$(ho_orch_get "$1" profile_told)" != true ]; then
+    ho_orch_set "$1" '.profile_told = true'
+    ho_ledger_append owner-action title "the run's autonomy profile cannot be read (ticket $1)" why "$HO_RUN_DIR/autonomy.json is damaged, so the engine merges nothing" \
+      command "jq . $HO_RUN_DIR/autonomy.json" verify "the command prints the profile; the next tick goes on"
+  fi
+  printf '%s\n' "$m"
 }
 
 # ho_orch_policy_freeze: issue #247: flow.low_risk and flow.approved_packages as this run start
@@ -2801,8 +2815,7 @@ ho_orch_ship() {
       *) ho_orch_block "$t" blocked "ship pr failed (exit $rc: $(tail -n 1 "$(ho_orch_dir)/$t/ship.err" | cut -c1-160))"; return 0 ;;
     esac
   fi
-  # The run's own profile (H-036), never the config of today; with no answer the next tick asks again.
-  merge=$(ho_au_profile 2>/dev/null | jq -r '.merge // ""') || merge=""
+  merge=$(ho_orch_profile_merge "$t")
   [ -n "$merge" ] || { echo "wait $t autonomy-profile"; return 0; }
   [ "$merge" != never ] || { ho_orch_end "$t"; return 0; }
   # home#173: a change the validator judged critical (or one that holds such a change) waits for
@@ -2862,9 +2875,8 @@ ho_orch_wait_merge() {
   # failed CI check). Once GitHub reports the PR merged, git confirms it below instead of another
   # merge attempt, which the same hold would refuse at every tick.
   local merge
-  merge=$(ho_au_profile 2>/dev/null | jq -r '.merge // ""') || merge=""
-  [ -n "$merge" ] || { echo "wait $t autonomy-profile"; return 0; }
-  if [ "$merge" != never ] \
+  merge=$(ho_orch_profile_merge "$t")
+  if [ -n "$merge" ] && [ "$merge" != never ] \
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ] \
       && ! ho_orch_pr_merged "$lane"; then

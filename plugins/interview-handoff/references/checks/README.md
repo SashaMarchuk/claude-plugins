@@ -25,7 +25,8 @@ Any helper, shipped here or the person's own command, follows it:
 
 ## Shipped helpers
 
-- `gemini-decision-1.py`: Google's Decisions API. Free tier, key in `GEMINI_API_KEY`.
+- `gemini-decision-2.py`: Google's Decisions API, the newer model (15.12.2026). Free tier, key in `GEMINI_API_KEY`. Re-tune `check.threshold`: its values span 0 to 1.
+- `gemini-decision-1.py`: Google's Decisions API, the first model. Free tier, key in `GEMINI_API_KEY`.
 - `typesafe-jev.py`: TypeSafe Jev. Paid, key in `TYPESAFE_API_KEY`.
 
 Both use `decision_api.py`, which holds the shared code and names no provider. To add another decision API, copy one wrapper and change its URL, key variables and request body. Or set the config key to your own command that follows the contract above.

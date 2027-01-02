@@ -569,18 +569,26 @@ EOF_WHO
 ho_in_pick_file() { printf '%s/intake/pickup/%s\n' "$HO_RUN_DIR" "$1"; }
 # ho_in_pick_take <id>: the mark of a new claim; exit 1 while another live intake holds the ticket's mark.
 ho_in_pick_take() {
-  local f pid start _
-  f=$(ho_in_pick_file "$1")
-  mkdir -p "$HO_RUN_DIR/intake/pickup" || return 2
-  if ! (set -C; : > "$f") 2>/dev/null; then
+  local f new pid start _ rc=0
+  f=$(ho_in_pick_file "$1") new="$HO_RUN_DIR/intake/pickup/.new.$$"
+  mkdir -p "$HO_RUN_DIR/intake/pickup" && printf 'claimed 0 %s %s\n' "$$" "$(ho_proc_start "$$")" > "$new" || return 2
+  # A link appears with its whole content, and only one of two intakes can make it.
+  if ! ln "$new" "$f" 2>/dev/null; then
     read -r _ _ pid start < "$f" 2>/dev/null || { pid=""; start=""; }
-    [ -z "$start" ] || [ "$(ho_proc_start "$pid")" != "$start" ] || return 1
+    # Its own mark of an earlier pickup (intake poll is one long process) holds nothing.
+    if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then rc=1
+    else mv -f "$new" "$f" || rc=2; fi
   fi
-  ho_in_pick_mark "$1" claimed || return 2
+  rm -f "$new"
+  return "$rc"
 }
 # ho_in_pick_drop <id>: only a mark that this pickup wrote: another one is the only trace of a ticket that an
 # ended tick left in progress.
-ho_in_pick_drop() { [ "$HO_IN_MARKED" != 1 ] || rm -f "$(ho_in_pick_file "$1")"; }
+ho_in_pick_drop() {
+  local pid="" _
+  [ "$HO_IN_MARKED" = 1 ] && read -r _ _ pid _ < "$(ho_in_pick_file "$1")" 2>/dev/null || return 0
+  [ "$pid" != "$$" ] || rm -f "$(ho_in_pick_file "$1")"
+}
 ho_in_pick_mark() { # <id> <claimed|ready>: ready: the readiness check passed, or a writer answered
   mkdir -p "$HO_RUN_DIR/intake/pickup" && printf '%s 0 %s %s\n' "$2" "$$" "$(ho_proc_start "$$")" | ho_atomic_write "$(ho_in_pick_file "$1")"
 }

@@ -169,9 +169,11 @@ ho_rec_base() { printf '%s\n' "$1" | sed -E 's/-r[0-9]+$//'; }
 
 # ho_rec_step_open <ticket>: 0 when the ticket's last step that reached a worker (orch-step-start)
 # has no result file yet: that worker was cut off in its step. A done step, or no step, is 1.
+# A step whose send or launch was cut off with its tick has no such line yet: the record names it (#336).
 ho_rec_step_open() {
   local s
-  s=$(ho_ledger_events | jq -rs --arg t "$1" '[.[] | select(.kind == "orch-step-start" and ((.ticket // "") | tostring) == $t)] | last | .step // empty' 2>/dev/null) || s=""
+  s=$(jq -r 'if (.session // "") == "" then .delivery.step // ((.launching // "") | split(" ")[0]) // "" else "" end' "$HO_RUN_DIR/orch/$1.json" 2>/dev/null) || s=""
+  [ -n "$s" ] || s=$(ho_ledger_events | jq -rs --arg t "$1" '[.[] | select(.kind == "orch-step-start" and ((.ticket // "") | tostring) == $t)] | last | .step // empty' 2>/dev/null) || s=""
   case $s in '' | */* | .*) return 1 ;; esac
   [ ! -e "$HO_RUN_DIR/orch/$1/$s.result" ]
 }

@@ -40,7 +40,7 @@ assert_contains "#336: with no proof the step starts in a new session" "$out" "l
 assert_eq "#336: the old session is closed" closed "$(jq -r .status "$run/sessions/w$t-plan.json")"
 
 # ---- a launch that outlived its tick and ended with a result ----
-jq --arg l "verify w$t-verify" '.session = "" | .launching = $l' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+jq --arg l "verify w$t-verify-before-a-reopen" '.session = "" | .launching = $l' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
 printf 'pass\nfound by the cut launch\n' > "$run/orch/$t/verify.result"
 out=$(tick)
 case $out in *"step-done $t verify"*) ;; *) out="$out

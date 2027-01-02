@@ -435,14 +435,15 @@ on ho_split(wid)
     return "none"
   end try
   if best is "" then return "none"
+  set made to missing value
   try
-    with timeout of 30 seconds
+    with timeout of $HO_OSA_LIMIT seconds
       tell application "iTerm2"
         tell (first session of (tab bk of (first window whose id is wid)) whose unique ID is best)
           if sideways then
-            split vertically with default profile command "/bin/bash $launcher"
+            set made to (split vertically with default profile command "/bin/bash $launcher")
           else
-            split horizontally with default profile command "/bin/bash $launcher"
+            set made to (split horizontally with default profile command "/bin/bash $launcher")
           end if
         end tell
       end tell
@@ -463,7 +464,7 @@ on ho_split(wid)
             set u1 to (item j of us)
             if us0 does not contain u1 then set end of fresh to u1
           end repeat
-          if (count of fresh) is 0 then return "none"
+          if (count of fresh) is 0 and made is missing value then return "none"
           if (count of fresh) is 1 then return "new " & (item 1 of fresh)
         end if
       end repeat

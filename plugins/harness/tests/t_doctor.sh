@@ -40,7 +40,7 @@ assert_eq "H-154: the readiness check changes no setting and writes no file" "$b
 cp "$proj/.harness/config.json" "$base/safe.json"
 jq '.autonomy.profile = "gated"' "$base/safe.json" > "$proj/.harness/config.json"; select_config "$proj"
 HO_TICKETS_SOURCE=local doc
-assert_contains "#340: a merging profile with no gate is not ready" "$out" "- gate: profile gated merges each ticket"
+assert_contains "#340: a merging profile with no gate is not ready" "$(printf '%s\n' "$out" | grep '^- gate:')" "profile gated merges each ticket"
 jq '.gate = {use: "t", list: {t: {command: "true"}}}' "$user/config.json" > "$base/u.json" && cp "$user/config.json" "$base/u.keep" && mv "$base/u.json" "$user/config.json"
 HO_TICKETS_SOURCE=local doc
 assert_eq "#340: with a gate that item is gone" "" "$(printf '%s\n' "$out" | grep '^- gate:' || true)"

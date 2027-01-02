@@ -12,6 +12,20 @@ closed_child() { # <name> <ignore TERM: 1 or nothing>: force-close that session;
   child=$(cat "$base/$1.child"); wrap=$(rec "$1" .pid)
   echo "$child" >> "$base/extra.pids"
 }
+# Codex from npm: a parent process (node) with the real one below it. This parent ends with 0 on TERM.
+mkdir -p "$base/bin"
+cat > "$base/bin/codex" <<SH
+#!/bin/bash
+[ "\${T_PARENT:-}" = 1 ] && [ "\${1:-}" = exec ] || exec "$HO_TESTS_DIR/fake-bin/codex" "\$@"
+trap 'exit 0' TERM
+"$HO_TESTS_DIR/fake-bin/codex" "\$@" &
+wait "\$!"
+SH
+chmod +x "$base/bin/codex"
+export PATH="$base/bin:$PATH" HO_FAKE_TOOLS_PATH="$base/bin:$PATH"
+T_PARENT=1 closed_child below 1
+c2=$child
+assert_eq "setup: the real runtime runs below its own parent" yes "$([ "$(ps -o ppid= -p "$c2" | tr -d ' ')" != "$wrap" ] && alive "$c2" && echo yes || echo no)"
 closed_child deaf 1
 assert_eq "setup: the runtime runs below its wrapper" "yes yes" "$(alive "$child" && echo yes || echo no) $([ "$child" != "$wrap" ] && echo yes || echo no)"
 c1=$child w1=$wrap
@@ -21,3 +35,5 @@ closed_child plain ""
 assert_eq "#337: a runtime that ignores TERM does not outlive a forced close" "gone gone" "$(alive "$c1" && echo alive || echo gone) $(alive "$w1" && echo alive || echo gone)"
 assert_eq "#337: nor does one that ends on TERM" "gone gone" "$(alive "$child" && echo alive || echo gone) $(alive "$wrap" && echo alive || echo gone)"
 assert_eq "#337: both records are closed" "closed closed" "$(rec deaf .status) $(rec plain .status)"
+assert_eq "#337: nor does a runtime below a parent of its own" gone "$(alive "$c2" && echo alive || echo gone)"
+assert_eq "#337: the exit code is the one of the runtime, not of the signal" 0 "$(head -n 1 "$run/sessions/below.exit" 2>/dev/null)"

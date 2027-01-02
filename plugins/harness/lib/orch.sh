@@ -213,7 +213,8 @@ ho_orch_start() {
   # readiness checks. Its list of missing items and its verdict reach the person (on stderr), with
   # the D49 offer; a missing item stops the start (69) before any run or worker exists. Its notes
   # are shown too, and the start goes on.
-  ho_orch_gate_check || return $?
+  # A missing gate keeps its own exit code; doctor still shows what else is missing.
+  ho_orch_gate_check || { rc=$?; ho_orch_h doctor >&2 || true; return "$rc"; }
   local pf
   pf=$(ho_orch_h doctor) || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
   printf '%s\n' "$pf" | grep '^note: ' >&2 || true
@@ -1864,6 +1865,10 @@ ho_orch_merge_slow() {
     command "look at process $(ho_orch_merge_pids "$1" | head -n 1) and its children; when it hangs, end the gate's own process" verify "harness run status no longer shows this action"
 }
 
+ho_orch_merge_slow_end() {
+  [ -z "$(ho_orch_get "$1" merge_slow)" ] || ho_ledger_append owner-action-resolved title "the merge gate of ticket $1 does not end" reason "it ended"
+}
+
 # ho_orch_merge_run <ticket> <lane>: start the job, or look at it. Exit: the exit code of the
 # merge, or 200 when this tick has nothing more to do for the ticket (one output line).
 ho_orch_merge_run() {
@@ -1894,7 +1899,8 @@ ho_orch_merge_run() {
     # The code may have been written between the two looks.
     [ -s "$d/merge.rc" ] || {
       n=$(ho_orch_get "$t" merge_lost); n=$(( ${n:-0} + 1 ))
-      ho_orch_set "$t" 'del(.merge_job) | .merge_lost = ($n | tonumber)' --arg n "$n"
+      ho_orch_merge_slow_end "$t"
+      ho_orch_set "$t" 'del(.merge_job, .merge_slow) | .merge_lost = ($n | tonumber)' --arg n "$n"
       ho_ledger_append merge-job-lost ticket "$t" lane "$lane" count "$n"
       if [ "$n" -ge 3 ]; then ho_orch_block "$t" blocked "the merge job ended $n times with no exit code"
       else echo "wait $t merge-job-lost"; fi
@@ -1902,7 +1908,7 @@ ho_orch_merge_run() {
     }
   fi
   n=$(head -n 1 "$d/merge.rc" | tr -d ' \r')
-  [ -z "$(ho_orch_get "$t" merge_slow)" ] || ho_ledger_append owner-action-resolved title "the merge gate of ticket $t does not end" reason "it ended"
+  ho_orch_merge_slow_end "$t"
   ho_orch_set "$t" 'del(.merge_job, .merge_lost, .merge_slow)'
   case $n in '' | *[!0-9]*) n=70 ;; esac
   # The merge may have taken a planning merge that a cut-off left without its records.

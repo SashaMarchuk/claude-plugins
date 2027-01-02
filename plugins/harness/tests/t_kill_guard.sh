@@ -14,7 +14,7 @@ w=k""ill
 # "$w-pane"), once every "$w -0" (a liveness read, which sends nothing) is taken out. Allowed:
 # a whole-line comment, a line marked "# $w-guard: <reason>" (the helper bodies, a fake that
 # ends itself), and the lines listed below with their reason.
-allowed='lib/sessions.sh	trap "t=1; '$w' -TERM $c 2>/dev/null" TERM HUP; wait "$c"; rc=$?; n=0; while [ "$t" = 1 ] && [ "$n" -lt 10 ] && '$w' -0 "$c" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done; [ "$t" = 0 ] || ! '$w' -0 "$c" 2>/dev/null || '$w' -KILL "$c" 2>/dev/null; if	the generated launcher passes TERM on to its own job $c (set by $! just before), then KILL to that job alone
+allowed='lib/sessions.sh	[ "$(grp "$p")" != "$(grp $$)" ] || '$w' -KILL "$p" 2>/dev/null; done; wait "$c"	the generated launcher passes TERM on to its own job $c, then KILL to that job and its children, each only in its own process group
 tests/t_sessions_close.sh	p[k]ill|'$w'[a]ll|p[g]rep	the text of a grep, not a call'
 raw=$(cd "$root" && {
   find lib bin hooks tests tools -type f \( -name '*.sh' -o -path 'bin/*' -o -path 'tests/fake-bin/*' \) 2>/dev/null | sort | while IFS= read -r f; do

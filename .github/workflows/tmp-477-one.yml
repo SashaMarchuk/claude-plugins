@@ -1,0 +1,16 @@
+name: tmp-477-one
+on: {push: {branches: ['tmp/477-one']}}
+permissions: {contents: read}
+jobs:
+  one:
+    strategy:
+      fail-fast: false
+      matrix:
+        t: [watch_orchestrator, watch, look_cost, resume_new_engine, run_ask_keeps_orch, run_wiring, recover, run_end]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: bash plugins/harness/tests/run.sh t_${{ matrix.t }}.sh 2>&1 | tee out; tail -n 1 out | grep -Eq 'FAIL=0$'
+        shell: bash

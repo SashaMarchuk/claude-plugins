@@ -563,6 +563,36 @@ EOF_WHO
   HO_IN_TEXT=$(printf '%s' "$raw" | jq -r '"\(.title // "")\n\(.body // "")"') || return 2
 }
 
+# ho_in_pick_file <id>: the mark of a claim under way: "<claimed|ready> <failed claims> <pid> <start time>".
+# It is there from just before the ticket goes in progress until the run has its record (ho_orch_claim), so a
+# tick that dies in between leaves no ticket in progress with no work (#335; ho_orch_pickups_left).
+ho_in_pick_file() { printf '%s/intake/pickup/%s\n' "$HO_RUN_DIR" "$1"; }
+# ho_in_pick_take <id>: the mark of a new claim; exit 1 while another live intake holds the ticket's mark.
+ho_in_pick_take() {
+  local f new pid start _ rc=0
+  f=$(ho_in_pick_file "$1") new="$HO_RUN_DIR/intake/pickup/.new.$$"
+  mkdir -p "$HO_RUN_DIR/intake/pickup" && printf 'claimed 0 %s %s\n' "$$" "$(ho_proc_start "$$")" > "$new" || return 2
+  # A link appears with its whole content, and only one of two intakes can make it.
+  if ! ln "$new" "$f" 2>/dev/null; then
+    read -r _ _ pid start < "$f" 2>/dev/null || { pid=""; start=""; }
+    # Its own mark of an earlier pickup (intake poll is one long process) holds nothing.
+    if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then rc=1
+    else mv -f "$new" "$f" || rc=2; fi
+  fi
+  rm -f "$new"
+  return "$rc"
+}
+# ho_in_pick_drop <id>: only a mark that this pickup wrote: another one is the only trace of a ticket that an
+# ended tick left in progress.
+ho_in_pick_drop() {
+  local pid="" _
+  [ "$HO_IN_MARKED" = 1 ] && read -r _ _ pid _ < "$(ho_in_pick_file "$1")" 2>/dev/null || return 0
+  [ "$pid" != "$$" ] || rm -f "$(ho_in_pick_file "$1")"
+}
+ho_in_pick_mark() { # <id> <claimed|ready>: ready: the readiness check passed, or a writer answered
+  mkdir -p "$HO_RUN_DIR/intake/pickup" && printf '%s 0 %s %s\n' "$2" "$$" "$(ho_proc_start "$$")" | ho_atomic_write "$(ho_in_pick_file "$1")"
+}
+
 # ho_in_pickup <id>: print one result line. Returns 0 only when the ticket starts. A tracker
 # step that fails is never silent: it prints "error <id>" and adds a pickup-error ledger line.
 # A step that fails after the claim moves the ticket to blocked, so no ticket stays in progress
@@ -571,11 +601,11 @@ EOF_WHO
 # fails too, one owner-action line says what a person does.
 ho_in_pickup() {
   local rc=0 left=""
-  HO_IN_STEP=access HO_IN_CLAIMED=0 HO_IN_CLAIM_SURE=1
+  HO_IN_STEP=access HO_IN_CLAIMED=0 HO_IN_CLAIM_SURE=1 HO_IN_MARKED=0
   ho_in_pickup_steps "$1" || rc=$?
   case $rc in
     0) return 0 ;;
-    1) return 1 ;;
+    1) ho_in_pick_drop "$1"; return 1 ;;
   esac
   if [ "$HO_IN_CLAIMED" = 1 ]; then
     # A claim whose result could not be read may have left the ticket ready or in progress: the
@@ -594,8 +624,11 @@ ho_in_pickup() {
         why "$how (${HO_IN_STEP:-unknown}), and the move to blocked failed too" \
         command "harness tickets block $1 <why-file>, or set its blocked label by hand" verify "the ticket carries only the blocked label"
     fi
+    # Still in progress there: the mark stays, and the next tick blocks the ticket.
+    [ "$left" != blocked ] || ho_in_pick_drop "$1"
     ho_ledger_append pickup-error ticket "$1" step "${HO_IN_STEP:-unknown}" state "$left"
   else
+    ho_in_pick_drop "$1"
     ho_ledger_append pickup-error ticket "$1" step "${HO_IN_STEP:-unknown}"
   fi
   echo "error $1"
@@ -791,6 +824,13 @@ EOF_REPOS
 
   # 2. Claim and comment.
   HO_IN_STEP=claim
+  local mrc=0
+  ho_in_pick_take "$id" || mrc=$?
+  case $mrc in
+    0) HO_IN_MARKED=1 ;;
+    1) ho_ledger_append pickup-skipped ticket "$id" reason "another intake of this run has it"; return 1 ;;
+    *) return 2 ;;
+  esac
   if ho_tk_gh; then
     if ! ho_tk_gh_set_state "$id" in-progress --add-assignee "@me"; then
       # The edit may have failed half way, with the in-progress label set (D2, H-030). Read the
@@ -848,7 +888,7 @@ EOF_REPOS
       HO_IN_STEP=working-brief
       ho_in_brief "$id" "$qf.brief" || { ho_in_rm_q "$qf"; return 2; }
       HO_IN_STEP=watch
-      ho_in_watch_init "$id" || { ho_in_rm_q "$qf"; return 2; }
+      ho_in_watch_init "$id" && ho_in_pick_mark "$id" ready || { ho_in_rm_q "$qf"; return 2; }
       ho_in_rm_q "$qf"; echo "start $id"; return 0 ;;
     not-ready)
       ho_tk_ask "$id" "$qf" orchestrator || { ho_in_rm_q "$qf"; return 2; }
@@ -1235,6 +1275,7 @@ EOF_AT
       continue
     fi
     if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
+      ho_in_pick_mark "$id" ready || return 1
       ho_tk_set_state "$id" in-progress || return 1
       # From here on the ticket is in progress, and no later tick reads its answers: "resume" is printed
       # whatever fails below. Before, a failed comment left the answered ticket with no work for good.

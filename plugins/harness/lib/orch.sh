@@ -99,7 +99,8 @@ ho_orch_stop_ended() {
   [ -n "$last" ] && [ -f "$last/ledger.jsonl" ] || return 1
   [ "$(jq -r 'select(.kind == "run-end" or .kind == "resume") | "\(.kind) \(.reason // "")"' "$last/ledger.jsonl" 2>/dev/null | tail -n 1)" = "run-end stop" ] || return 1
   for t in $(cd "$proj" && HO_PROJECT_DIR=$proj "$HO_ROOT/bin/harness" tickets ids in-progress 2>/dev/null); do
-    if [ -f "$last/orch/$t.json" ]; then printf '%s\n' "$last"; return 0; fi
+    # Or with the mark of a claim that the stop cut off before its record (#335).
+    if [ -f "$last/orch/$t.json" ] || [ -f "$last/intake/pickup/$t" ]; then printf '%s\n' "$last"; return 0; fi
   done
   return 1
 }
@@ -624,17 +625,74 @@ ho_orch_claim() {
   # merged on the remote target since (a conflict leaves it as it was, with a ledger line).
   # While a merge job runs, the refresh would wait for its lock: the lane then starts from the last
   # confirmed tip, with no refresh.
+  # With no record no worker ever ran here: a worktree that is not whole was cut off while git made it (#335).
+  if [ -d "$wt" ] && ! { [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" -ef "$wt" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ]; }; then
+    rm -rf "$wt" || { ho_orch_err "cannot remove the unfinished worktree of ticket $t"; return 1; }
+  fi
   if [ ! -d "$wt" ]; then
     from=$(ho_orch_merge_base) || { ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
       from=$(ho_orch_merge_base) || true; }
-    git -C "$HO_PROJECT_DIR" worktree add -q --no-track -b "$branch" "$wt" "$from" >/dev/null 2>&1 \
+    git -C "$HO_PROJECT_DIR" worktree add -q -f -f --no-track -B "$branch" "$wt" "$from" >/dev/null 2>&1 \
       || { ho_orch_err "cannot create the worktree of ticket $t"; return 1; }
   fi
+  # In a folder that is no worktree of its own, git would work on the checkout around it.
+  [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" -ef "$wt" ] || { ho_orch_err "the worktree of ticket $t is not whole"; return 1; }
   jq -n --arg t "$t" --arg lane "$lane" --arg wt "$wt" --arg br "$branch" --arg base "$ibr" --arg flow "$flow" --arg title "${title:-ticket $t}" \
     --arg bsha "$(git -C "$wt" rev-parse HEAD)" \
     '{schemaVersion: 2, ticket: $t, lane: $lane, worktree: $wt, branch: $br, base: $base, base_sha: $bsha, flow: $flow, title: $title,
       phase: "step", step: "", session: "", questions: false}' | ho_atomic_write "$(ho_orch_rec "$t")" || return 1
+  rm -f "$(ho_in_pick_file "$t")"
   ho_orch_claim_end "$t"
+}
+
+# ho_orch_claim_try <ticket>: the claim, and the end of its mark (ho_in_pick_file) once the record holds the
+# ticket. A claim that fails before that keeps the mark with one more failure, for the next tick.
+ho_orch_claim_try() {
+  local f st n rest
+  f=$(ho_in_pick_file "$1")
+  if ho_orch_claim "$1"; then rm -f "$f"; return 0; fi
+  # A record in its first step: ho_orch_advance goes on with it.
+  if [ "$(ho_orch_get "$1" phase)" = step ]; then rm -f "$f"
+  elif read -r st n rest < "$f" 2>/dev/null; then printf '%s %s %s\n' "$st" "$((n + 1))" "$rest" | ho_atomic_write "$f"; fi
+  return 1
+}
+
+# ho_orch_pickups_left: the claims that an ended tick left half done (#335). The caller holds the tick lock.
+# A ticket whose readiness check had passed goes on; any other one is blocked with the reason, and so is one
+# whose claim failed three times. It is never set back to ready: a label the engine sets is newer than an
+# edit made before it, so that edit would count as approved.
+HO_ORCH_CLAIM_TRIES=3
+ho_orch_pickups_left() {
+  local f t st n pid start why
+  for f in "$HO_RUN_DIR"/intake/pickup/*; do
+    t=${f##*/}
+    case $t in '' | *[!0-9]*) continue ;; esac
+    read -r st n pid start < "$f" 2>/dev/null || continue
+    [ -z "$start" ] || [ "$(ho_proc_start "$pid")" != "$start" ] || continue
+    ho_stop_gate "$t" >/dev/null 2>&1 || continue
+    case $(ho_orch_tracker_state "$t") in
+      "") continue ;;
+      in-progress | "ready in-progress") ;;
+      *) rm -f "$f"; continue ;;
+    esac
+    # A block of its record that the tracker did not take is told again by ho_orch_advance.
+    [ -z "$(ho_orch_get "$t" block_unsent)" ] || { rm -f "$f"; continue; }
+    why="the harness was cut off while it checked the ticket's readiness"
+    if [ "$st" = ready ]; then
+      if [ "$n" -lt "$HO_ORCH_CLAIM_TRIES" ]; then
+        if ho_orch_claim_try "$t"; then ho_ledger_append orch-claim-resumed ticket "$t"; echo "start $t"; else echo "error $t claim"; fi
+        continue
+      fi
+      why="its worktree and record could not be made at $n tries"
+    fi
+    mkdir -p "$(ho_orch_dir)/$t" || continue
+    printf 'Reason: %s\nNext: A person with write access checks the ticket and sets the ready label to take it again.\n' "$why" > "$(ho_orch_dir)/$t/why.md"
+    # A block that the tracker does not take is tried again at the next tick.
+    ho_orch_block_tell "$t" blocked || { echo "error $t block"; continue; }
+    rm -f "$f"
+    ho_ledger_append orch-ticket-left ticket "$t" state blocked reason "$why"
+    echo "blocked $t $why"
+  done
 }
 
 # ho_orch_claim_end <ticket>: the path vote and the first step of a claimed ticket. The vote can take
@@ -1209,7 +1267,35 @@ ho_orch_drop_keep() {
   # F8 of home#253: a kept session that cannot be closed (its close is held, and the lifecycle
   # tries it again) still gives back its slot when it is gone or idle.
   [ "$rc" -eq 0 ] || { ho_orch_free_slot "$n"; return 1; }
-  ho_orch_set "$1" 'del(.keep, .keep_waits)'
+  ho_orch_set "$1" 'del(.keep, .keep_waits, .delivery)'
+}
+
+# ho_orch_delivery <ticket>: a step that was being sent into the kept session when its tick died (#336).
+# .delivery {id, step, session} is saved before the send and goes with each known outcome. 0: go on (the step
+# runs in that session, or it starts in a new one); 1: the ticket waits or left the run (one output line).
+ho_orch_delivery() {
+  local t=$1 id s n st w
+  IFS=$'\t' read -r id s n w < <(jq -r '.delivery // empty | [.id, .step, .session, (.waits // 0)] | @tsv' "$(ho_orch_rec "$t")" 2>/dev/null) || return 0
+  if [ -z "$(ho_orch_get "$t" keep)" ]; then ho_orch_set "$t" 'del(.delivery)'; return 0; fi
+  st=$(ho_orch_h session "$HO_RUN_DIR" proof "$n" "$id" 2>/dev/null) || true
+  st=${st%% *}
+  # Queued in the runtime: the session takes it when its turn ends, as after a send that was not cut off. A
+  # session reopened since then has lost its queue.
+  if [ "$st" = delivered ] || { [ "$st" = queued ] && [ "$(ho_orch_keep_name "$t")" = "$n" ]; }; then
+    ho_orch_set "$t" '.session = .keep | del(.keep, .keep_waits, .delivery)' || return 1
+    [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$n" "$s"
+    ho_ledger_append orch-step-start ticket "$t" step "$s" session "$n" how deliver id "$id" found "after a cut-off tick"
+    return 0
+  fi
+  # While the session works, the send may still be on its way.
+  if [ "$w" -lt "$HO_ORCH_KEEP_WAITS" ] && [ -n "$(ho_orch_keep_name "$t")" ]; then
+    ho_orch_set "$t" '.delivery.waits = ((.delivery.waits // 0) + 1)'
+    echo "wait $t session-busy $s"
+    return 1
+  fi
+  ho_orch_drop_keep "$t" && return 0
+  ho_orch_block "$t" blocked "step $s may have been sent to its session $n by a tick that was cut off, and that session could not be closed"
+  return 1
 }
 
 # ho_orch_launch_step <ticket> <step>: the step starts, in the kept session or a new one. Any
@@ -1236,6 +1322,15 @@ ho_orch_launch_step1() {
   # step's session again instead of a second launch.
   local cur clive
   cur=$(ho_orch_session "$sbase")
+  # A launch that outlived its tick (#336): its session has a record and wrote the step's result already. An
+  # older result is not meant: it is deleted before .launching is set.
+  if [ -n "$cur" ] && [ -f "$d/$s.result" ] && case "$(ho_orch_get "$t" launching)" in "$s "*) ;; *) false ;; esac; then
+    ho_orch_set "$t" '.session = $n | .session_key = "" | del(.launching)' --arg n "$sbase" || { echo "error $t launch $s"; return 0; }
+    [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$cur" "$s"
+    ho_ledger_append orch-step-start ticket "$t" step "$s" session "$cur" how launch found "after a cut-off tick"
+    echo "working $t $s"
+    return 0
+  fi
   # A worker whose task ended (its close may be held while it sits idle), or one whose result for
   # the step is already written, is not running the step.
   if [ -n "$cur" ] && [ ! -e "$d/$s.result" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$cur.json" 2>/dev/null)" != closed ] \
@@ -1244,7 +1339,7 @@ ho_orch_launch_step1() {
     case $clive in
       dead | closed) ;;
       *)
-        ho_orch_set "$t" '.session = $n' --arg n "$sbase"
+        ho_orch_set "$t" '.session = $n | del(.launching)' --arg n "$sbase"
         ho_ledger_append orch-step-running ticket "$t" step "$s" session "$cur" liveness "$clive"
         echo "working $t $s"
         return 0 ;;
@@ -1351,10 +1446,12 @@ EOF
     local id sent
     id=$(printf 's%s-%s-%s%s' "$t" "$s" "$(date +%s)" "$RANDOM" | cut -c1-40 | sed 's/-*$//')
     : > "$HO_RUN_DIR/sessions/$kname.shared"
+    # A tick that dies from here on leaves the ID, and the next one asks for its proof (ho_orch_delivery).
+    ho_orch_set "$t" '.delivery = {id: $i, step: $s, session: $n}' --arg i "$id" --arg s "$s" --arg n "$kname" || { echo "error $t launch $s"; return 0; }
     rc=0
     ho_orch_h session "$HO_RUN_DIR" deliver "$kname" --file "$prompt" --id "$id" >/dev/null 2>"$d/launch.err" || rc=$?
     if [ "$rc" -eq 0 ]; then
-      ho_orch_set "$t" '.session = $n | del(.keep, .keep_waits)' --arg n "$(ho_orch_get "$t" keep)"
+      ho_orch_set "$t" '.session = $n | del(.keep, .keep_waits, .delivery)' --arg n "$(ho_orch_get "$t" keep)"
       [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$kname" "$s"
       ho_ledger_append orch-step-start ticket "$t" step "$s" session "$kname" how deliver id "$id"
       echo "continued $t $s $kname"
@@ -1362,7 +1459,7 @@ EOF
     fi
     sent=$(ho_ledger_events | jq -r --arg i "$id" 'select(.kind == "deliver-failed" and .id == $i) | .sent // ""' | tail -n 1)
     if [ "$rc" -eq 1 ] && [ "$sent" = none ] && [ "$(ho_orch_get "$t" keep_waits)" -lt "$HO_ORCH_KEEP_WAITS" ]; then
-      ho_orch_set "$t" '.keep_waits = ((.keep_waits // 0) + 1)'
+      ho_orch_set "$t" '.keep_waits = ((.keep_waits // 0) + 1) | del(.delivery)'
       HO_ORCH_KEEP_HOLD=1
       echo "wait $t session-busy $s"
       return 0
@@ -1379,10 +1476,11 @@ EOF
   ho_orch_drop_keep "$t" || { echo "wait $t session-close"; return 0; }
   if ho_orch_launch_left "$t"; then return 0; fi
   HO_ORCH_LAUNCHES=$((HO_ORCH_LAUNCHES + 1))
+  ho_orch_set "$t" '.launching = $l' --arg l "$s $name" || { echo "error $t launch $s"; return 0; }
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.session = $n | .session_key = $k' --arg n "$sbase" --arg k "$key"
+    0) ho_orch_set "$t" '.session = $n | .session_key = $k | del(.launching)' --arg n "$sbase" --arg k "$key"
        [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$name" "$s"
        ho_ledger_append orch-step-start ticket "$t" step "$s" session "$name" how launch
        echo "launched $t $s $name" ;;
@@ -3103,6 +3201,10 @@ ho_orch_advance() {
     ho_orch_claim_end "$t" || { echo "error $t claim"; return 0; }
     phase=$(ho_orch_get "$t" phase)
   fi
+  if [ "$phase" = step ] && [ -z "$(ho_orch_get "$t" session)" ] && [ -n "$(ho_orch_get "$t" delivery)" ]; then
+    ho_orch_delivery "$t" || return 0
+    phase=$(ho_orch_get "$t" phase)
+  fi
   # D37-INTAKE-6: the merge is the line. Before it, a pending accepted change returns the ticket
   # to execution at the next boundary: a step about to start after the execution step, the
   # ready phase, a validation that has its verdict (or no validator), or the merge itself.
@@ -3335,10 +3437,10 @@ ho_orch_tick1() {
   # holds, no ticket is taken: the readiness judge and the path vote would call the model.
   rc=0
   local lwait=""
-  if lwait=$(ho_limits_any_wait_active); then echo "intake limit-wait $lwait"; fi
+  if lwait=$(ho_limits_any_wait_active); then echo "intake limit-wait $lwait"; else ho_orch_pickups_left; fi
   [ -n "$lwait" ] || while IFS= read -r line; do
     case $line in
-      "start "* | "resume "*) t=${line#* }; ho_orch_claim "$t" && { echo "${line%% *} $t"; taken="$taken$t "; } || echo "error $t claim" ;;
+      "start "* | "resume "*) t=${line#* }; ho_orch_claim_try "$t" && { echo "${line%% *} $t"; taken="$taken$t "; } || echo "error $t claim" ;;
       "") ;;
       *) echo "intake $line" ;;
     esac

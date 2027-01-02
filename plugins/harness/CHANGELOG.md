@@ -1,6 +1,8 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A tick that dies during a pickup leaves no ticket in progress with no work (#335).** The claim came before the readiness check and the run's own record, which takes minutes. The next tick now goes on with a claim whose check had passed and blocks any other one with the reason; a claim that fails three times blocks too.
+- **A step sent into the kept session is not sent again after a cut-off tick (#336).** The next tick asks for the proof of that send first. Before, it deleted the step's result, even a finished one, and sent the step a second time.
 - **A validator whose launch failed is replaced (home#460).** A launch that failed after its record existed used up the name, and every later tick was refused the same name, for ever. It now counts as one of the three validator sessions.
 - **The ready label works after recovery gave up (home#460).** Recovery blocked the ticket on the tracker only: it kept its worker place, and the ready label did nothing. The step now starts anew, with a new count of attempts, and a blocked ticket holds no place.
 - **A tracker that does not answer is no person's stop (home#460).** One failed read during recovery ended the recovery of that ticket for good; recovery now waits for the next pass.

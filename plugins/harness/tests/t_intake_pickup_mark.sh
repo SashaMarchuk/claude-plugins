@@ -25,3 +25,8 @@ assert_eq "#335: its mark is not touched" "$held" "$(cat "$mark/$t2" 2>/dev/null
 # The same mark of an intake that is gone holds nothing.
 printf 'claimed 0 999999 gone\n' > "$mark/$t2"
 assert_contains "#335: the mark of an intake that is gone does not hold a ready ticket" "$(tick)" "start $t2"
+
+# One process that polls for hours is no other intake for itself.
+got=$(HO_RUN_DIR="$run" bash -c 'set -euo pipefail; HO_ROOT=$1; . "$1/lib/common.sh"; for l in "$1"/lib/*.sh; do . "$l"; done
+  HO_IN_MARKED=1; ho_in_pick_take 77; ho_in_pick_mark 77 ready; rc=0; ho_in_pick_take 77 || rc=$?; printf "%s %s " "$rc" "$(cut -d" " -f1,2 "$(ho_in_pick_file 77)")"; ho_in_pick_drop 77; ls -A "$HO_RUN_DIR/intake/pickup" | grep -c "77\|new" || true' x "$HO_PLUGIN_ROOT" 2>&1)
+assert_eq "#335: an intake takes its own earlier mark again, and leaves nothing behind" "0 claimed 0 0" "$got"

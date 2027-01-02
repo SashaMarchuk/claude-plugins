@@ -16,6 +16,7 @@ Later: a PDF export."
 say alice "$t" "Please add a header row."
 out=$(tick)
 assert_eq "setup: one note, one new ticket, one change" "1 1 1" "$(for w in change-noted change-ticket change-applied; do printf '%s\n' "$out" | grep -c "^$w $t" || true; done | tr '\n' ' ' | sed 's/ $//')"
+tick >/dev/null # the harness's own notice is counted now
 del "$t" "An early note."
 say alice "$t" "Also sort the rows."
 # A session reads the ticket before the next tick does.
@@ -55,3 +56,32 @@ out=$(tick)
 assert_contains "#338: an answer after a deleted comment resumes the ticket" "$out" "resume $t2"
 say alice "$t2" "Also keep the title."
 assert_contains "#338: and the next comment is a change, not skipped" "$(tick)" "change-applied $t2"
+
+# ---- a comment that is missing from one answer of GitHub only ----
+t3=$(take "Missing for a moment")
+say alice "$t3" "Please log the export."
+f="$HO_FAKE_GH_DIR/issues/$t3.json"; cp "$f" "$base/full.json"
+# A tick that saved the order and died before it read the comment.
+mkdir -p "$run/intake/comments"; jq -c '[.comments[].id]' "$f" > "$run/intake/comments/$t3.json"
+n=$(find "$HO_FAKE_GH_DIR/issues" -name '*.json' | wc -l | tr -d ' ')
+del "$t3" "Please log the export."
+out=$(tick)
+assert_eq "#338: a missing comment starts nothing" "$n " "$(find "$HO_FAKE_GH_DIR/issues" -name '*.json' | wc -l | tr -d ' ') $(printf '%s\n' "$out" | grep "change-.* $t3" || true)"
+cp "$base/full.json" "$f"
+assert_contains "#338: and it is read when it is back" "$(tick)" "change-applied $t3"
+order=$(cat "$run/intake/comments/$t3.json")
+jq '.comments |= map(.id = 5)' "$f" > "$base/d.json" && cp "$base/d.json" "$f"
+tick >/dev/null 2>&1 || true
+assert_eq "#338: an answer with unusable IDs does not change the saved order" "$order" "$(cat "$run/intake/comments/$t3.json")"
+
+# ---- a person's comment that comes just before the harness's own status comment ----
+t4=$(take "Comment in between")
+HO_SESSION_ROLE=worker "$h" tickets ask "$t4" "$base/q.md" >/dev/null
+say alice "$t4" "The report page."
+out=$(tick)
+assert_contains "setup: the answer resumes the ticket" "$out" "resume $t4"
+# It lands before the status comment and after the read: moved there in the fake's list.
+say alice "$t4" "And keep the footer."
+f="$HO_FAKE_GH_DIR/issues/$t4.json"
+jq '.comments |= (.[:-2] + [.[-1], .[-2]])' "$f" > "$base/d.json" && cp "$base/d.json" "$f"
+assert_contains "#338: a comment from just before the status comment is read" "$(tick)" "change-applied $t4"

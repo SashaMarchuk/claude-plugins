@@ -70,10 +70,11 @@ jq -n --arg r "$remote" '{remote: $r, base: "main"}' > "$HO_RUN_DIR/ship/t104.js
 mkdir -p "$HO_RUN_DIR/orch/104" "$HO_RUN_DIR/orch/100"
 g push -q -f origin "$start:refs/heads/main"
 ho_au_profile() { printf '{"merge": "always"}\n'; } # the profile the run started with
-ho_orch_h() { # ship merge and ship merged, as the wait-merge pass calls them
+ho_orch_h() { # ship merge, ship merged and the ticket, as the wait-merge pass calls them
   case "$1 ${3-}" in
     "ship merge") echo "merge $4" >> "$PWD/merges.log"; return 0 ;;
     "ship merged") return 1 ;;
+    "intake text") printf '### Ticket %s (state: in-progress)\ntext\n' "$4"; return 0 ;; # read before the merge (home#468)
   esac
 }
 jq '.phase = "wait-merge" | .human_merge = true | .risk = "critical"' "$HO_RUN_DIR/orch/104.json" > x.json && mv x.json "$HO_RUN_DIR/orch/104.json"

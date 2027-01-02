@@ -977,13 +977,13 @@ ho_session_launcher_text() {
     # HUP to the wrapper (the recorded process, which a hard stop signals by its exact PID) is
     # passed on to, and one that is still there a second later gets a KILL, so no runtime outlives
     # its wrapper (#337). The same for the runtime's own children: Codex from npm is a node process with the
-    # real one below it. They are read when the TERM comes, and a KILL goes only to a PID that is in the
-    # wrapper's own process group. A headless session (session.mode
+    # real one below it. They are read when the TERM comes, and a child gets the KILL only while it is in
+    # the wrapper's own process group. A headless session (session.mode
     # headless) also exports HO_SESSION_PID, the wrapper's PID, which the liveness hook writes
     # next to the runtime's own session ID, as a terminal session does.
     local nspid=""
     [ "${HO_SL_HEADLESS-}" != 1 ] || nspid=' HO_SESSION_PID=$$; export HO_SESSION_PID;'
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; t=0; k=; term() { t=1; [ -n "$k" ] || k=$(ps -axo pid=,ppid= | while read -r p q; do [ "$q" != "$c" ] || echo "$p"; done); kill -TERM "$c" 2>/dev/null; }; grp() { echo $(ps -o pgid= -p "$1" 2>/dev/null); }; up() { for p in $c $k; do ! kill -0 "$p" 2>/dev/null || return 0; done; return 1; }; trap term TERM HUP; wait "$c"; rc=$?; n=0; while [ "$t" = 1 ] && [ "$n" -lt 10 ] && up; do sleep 0.1; n=$((n + 1)); done; if [ "$t" = 1 ]; then for p in $c $k; do [ "$(grp "$p")" != "$(grp $$)" ] || kill -KILL "$p" 2>/dev/null; done; wait "$c"; r=$?; [ "$r" = 127 ] || rc=$r; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; t=0; k=; term() { t=1; [ -n "$k" ] || k=$(ps -axo pid=,ppid= | while read -r p q; do [ "$q" != "$c" ] || echo "$p"; done); kill -TERM "$c" 2>/dev/null; }; grp() { echo $(ps -o pgid= -p "$1" 2>/dev/null); }; up() { for p in $c $k; do ! kill -0 "$p" 2>/dev/null || return 0; done; return 1; }; trap term TERM HUP; wait "$c"; rc=$?; n=0; while [ "$t" = 1 ] && [ "$n" -lt 10 ] && up; do sleep 0.1; n=$((n + 1)); done; if [ "$t" = 1 ]; then for p in $c $k; do [ "$p" != "$c" ] && [ "$(grp "$p")" != "$(grp $$)" ] || kill -KILL "$p" 2>/dev/null; done; wait "$c"; r=$?; [ "$r" = 127 ] || rc=$r; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$nspid" "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
     # A runtime that chooses its own session ID (hooks_argv) also gets HO_SESSION_PID, this

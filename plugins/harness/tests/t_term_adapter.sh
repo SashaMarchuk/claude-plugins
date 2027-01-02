@@ -212,7 +212,9 @@ assert_eq "iTerm2 pinning (d): a close after a reorder closes the checked sessio
 # session's ID, at the new tab's position. A tab reference is a position, so a read through it
 # names the other session. The open must tag no session but its own, and with two new
 # sessions it cannot tell which one is its own: it fails (70) and tags nothing.
+# One session per tab here: a new pane is found inside its own tab (t_term_panes.sh).
 export HO_FAKE_TERM_DIR="$base/term-insert"
+jq '.terminal.sessions_per_tab = 1' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 ea=$(ho_term_open work ho-worker-a "$launcher" "$o1" "$s1")
 for path in tab window; do
   grp=work; [ "$path" = window ] && grp=control

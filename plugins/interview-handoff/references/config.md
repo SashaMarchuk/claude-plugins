@@ -87,6 +87,15 @@ Everything else. None of it means anything outside this plugin.
     "recommendedBy": "plugin"
   },
 
+  "prompt": {
+    "standingRules": null
+  },
+
+  "session": {
+    "openSources": false,
+    "closingReadback": true
+  },
+
   "language": {
     "questions": null,
     "documents": null,
@@ -126,6 +135,12 @@ Everything else. None of it means anything outside this plugin.
 
 **`questions.recommendedBy`** is `plugin` by default, because the plugin has seen the project, the earlier rounds and the rejected list while the interviewer has seen none of that. Set it to `interviewer` to have the recommendation formed live.
 
+**`prompt.standingRules`** is a list of rules, one sentence each, that every generated prompt carries as its own block. Null uses the default list in `references/interviewer-prompt.md`: an order goes to the collector, and only a plain "right now" is done at once by the interviewer itself. A list replaces the default one, it is not added to it.
+
+**`session.openSources`** says whether the interviewer may open the files and run the reading commands that the context names for an item. False by default: it explains from the context only. Set it to true when the interviewer runs in the project's folder and has a terminal. The sources are written and checked either way.
+
+**`session.closingReadback`** is true by default: the interviewer ends by reading back which items are settled. With false the prompt forbids any summary, and the analysis then works from the id named in each confirmation.
+
 **`language.*`** overrides the general `language` per artifact. Null means fall back to the general key, and an absent general key means detect. Verbatim quotes ignore all of this and stay in the language they were said.
 
 **`classification.labels`** replaces the recommended five. Null keeps them.
@@ -141,7 +156,7 @@ Everything else. None of it means anything outside this plugin.
 
 When the chosen template is not in the current project, ask explicitly before using it there, naming the format: "This project has no <format>. Use it here?". On a no, write the analysis only and record the no for that project, so it is not asked again. Autopilot never answers this question: whether a project adopts a format is not a setting. Which change a topic writes into is not config either: it lives in the context document.
 
-**`check.match`** and **`check.coverage`** are off (null) by default. Each may name a helper under `references/checks/` (such as `gemini-decision-1` or `typesafe-jev`) or hold the person's own command that follows the contract in `references/checks/README.md`, so any decision API can answer. `match` pre-fills the turns ledger with the item each turn answers; `coverage` points at turns the written record may have missed. Neither is ever asked about: turning one on sends the interview to someone else, so only the person sets it, through config mode. Without them `collect` does the same work by reading. **`check.threshold`** is the confidence under which a pre-filled row is matched by hand and the score under which a turn is re-read, 0.7 by default.
+**`check.match`** and **`check.coverage`** are off (null) by default. Each may name a helper under `references/checks/` (such as `gemini-decision-2`, `gemini-decision-1` or `typesafe-jev`) or hold the person's own command that follows the contract in `references/checks/README.md`, so any decision API can answer. `match` pre-fills the turns ledger with the item each turn answers; `coverage` points at turns the written record may have missed. Neither is ever asked about: turning one on sends the interview to someone else, so only the person sets it, through config mode. Without them `collect` does the same work by reading. **`check.threshold`** is the confidence under which a pre-filled row is matched by hand and the score under which a turn is re-read, 0.7 by default.
 
 ## Running with nothing configured
 
@@ -193,7 +208,7 @@ Open with this:
 
 **Close** by naming every value actually written and the exact file each landed in. Name only what was written: answering Q2 with the recommendation means the language is left to detection, nothing is stored for it, and only one file is created. Do not describe a write that did not happen. Then:
 
-> Eleven more settings exist: the interview method, where finished session records are found, an answers file for your interviewer, the classification labels, automatic compression, where the context document starts from, whether the interviewer words the questions live or I write them out, who prepares the recommendation on each item, whether confirmed decisions are also carried into your project's requirements format, such as a spec folder, and two optional helpers from an outside decision model: one that drafts which item each thing you said answers, and one that checks that what you said was all carried. Each keeps its default until the first moment it matters, and I will ask then; the two outside helpers are never asked about, only set by you. To change any one of them at any time, run the config command and name the setting in your own words.
+> Fourteen more settings exist: the interview method, where finished session records are found, an answers file for your interviewer, the classification labels, automatic compression, where the context document starts from, whether the interviewer words the questions live or I write them out, who prepares the recommendation on each item, the standing rules in every prompt, whether the interviewer may open the named sources, whether it reads the answers back at the end, whether confirmed decisions are also carried into your project's requirements format, such as a spec folder, and two optional helpers from an outside decision model: one that drafts which item each thing you said answers, and one that checks that what you said was all carried. Each keeps its default until the first moment it matters, and I will ask then; the two outside helpers are never asked about, only set by you. To change any one of them at any time, run the config command and name the setting in your own words.
 
 ### Autopilot
 
@@ -223,6 +238,9 @@ Never asked by the first run. This order is also their re-run order.
 | `context.source` | ask per package | Run step 3 already asks at the first context build. Recorded as standing only when the person says the choice should hold for future rounds. |
 | `questions.style` | `live` | Never asked proactively: the default is the recommended path. Offered when the person says the questions did not suit them, or when their interviewer turns out not to follow a method. Shown and re-asked on a config re-run, like every other stored value. |
 | `questions.recommendedBy` | `plugin` | Never asked proactively. Offered when the person says the recommendations are off, or wants the interviewer to form them live. Shown and re-asked on a config re-run. |
+| `prompt.standingRules` | the default list | Never asked proactively. Offered when the person corrects how an interviewer handled an order or a rule they want in every interview. Shown and re-asked on a config re-run. |
+| `session.openSources` | off | Never asked proactively. Offered when the person says their interviewer runs in the project or can open files. Shown and re-asked on a config re-run. |
+| `session.closingReadback` | on | Never asked proactively. Offered when the person says the closing summary is in the way. Shown and re-asked on a config re-run. |
 | `requirements.format` | `none` | Never asked proactively, and never detected. Offered only when the person asks for decisions to go into their requirements, or names a format. Then: a template from `references/formats/` or `custom` with their own instruction. Autopilot never turns it on. |
 | `check.coverage` | off | Never asked, never offered: turning it on sends the interview to an outside model. Set only by the person in config mode, naming a helper under `references/checks/` or their own command. `check.threshold` (0.7) is shown with it. |
 | `check.match` | off | The same as `check.coverage`: never asked or offered; set only by the person, a helper under `references/checks/` or their own command. |

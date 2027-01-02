@@ -106,8 +106,10 @@ Into the configured output location, defaulting to a folder named for the topic.
 | File | What goes in it |
 |---|---|
 | questions | **The open items this session must close**, in the order they should be worked, each with an id. May be split across several files when the items fall into real categories. |
-| context | Current state, and what has already been rejected. This is what lets the interviewer explain a question that did not land, and stops it proposing dead ideas. **Every item that touches a technical system** (CI, GitHub, a server, a pipeline, a bot) gets a plain-language explanation here, researched from the real system before the round: what it is, what it does today, and what each option changes. The interviewer explains from this text and never researches live. |
+| context | Current state, and what has already been rejected. This is what lets the interviewer explain a question that did not land, and stops it proposing dead ideas. **Every item that touches a technical system** (CI, GitHub, a server, a pipeline, a bot) gets a plain-language explanation here, researched from the real system before the round: what it is, what it does today, and what each option changes. The interviewer explains from this text and never researches live, unless `session.openSources` is on: then it may also open the sources named for that item. |
 | prompt | The prompt the user pastes into the interview session. Built from `<plugin-root>/references/interviewer-prompt.md`. **It names the resolved interview method** by name, by path, and by URL, so the interviewer can follow the method rather than only the rules quoted in the prompt. The URL comes from the stored value, so it survives even when the method was resolved from a local copy. A path on this machine is worth little to an interviewer running elsewhere: **when there is no URL, the method's text goes into the prompt inline**, read at that moment. |
+
+**Every item has its own context section with sources.** In a questions file every item starts with a heading `## <id>. <title>`, the id holds a digit, and no other `##` heading stands there (`#` for a group, `###` inside an item). A later round gets question files with new names, so the earlier ones stay as they are. The context has a section under the same `## <id>.` with what the person needs to know, ending with a `Sources:` list of the exact places that hold the details: `- file: <path>`, `- command: <command that only reads>`, `- link: <URL>`, or `- none: <why no place holds it>`. The list ends the section. File paths are relative to the project folder, with nothing after them except `:<line>` or `#<anchor>`.
 
 **Each item carries four things and no finished question:** an **id**, one line saying **what breaks** if it is answered wrong, the **options** when there are real ones, and a **recommendation**. The interviewer words the actual question live, fitted to the conversation, and the item is the map it works from. Write finished wording instead only when `questions.style` is set to `written`.
 
@@ -119,9 +121,16 @@ An answers file is added only when configured on. Confirm it with the user befor
 
 **A requirements format.** Only when the person has turned `requirements.format` on and the project has that format (`<plugin-root>/references/config.md`). Otherwise do not mention it. That format's file under `<plugin-root>/references/formats/` adds one more answer to this question and says what it may bring into the round. What it brings is never the person's decision until they confirm it.
 
-### 4. Hand it over
+### 4. Check it, always
 
-Tell the user where the package is and what to paste.
+Both checks are required, in every round and under autopilot.
+
+1. **The sources.** Run `python3 <plugin-root>/scripts/check-package.py <project folder> <context file> <each question file of this round>` and fix every problem it prints: a package with one is not handed over. It confirms that each item has a context section with sources and that each named file exists.
+2. **The reader.** Follow `<plugin-root>/references/reader-check.md`: a fresh reader plays the person and lists every open "which one, whose, who". Find what can be found and write it into the item; only what the person alone knows stays a question. Changed something: run the first check again.
+
+### 5. Hand it over
+
+Tell the user where the package is, what to paste, and how both checks ended, with any point the reader left open.
 
 The prompt you wrote already covers an interviewer that cannot open the files: it is told to say so and ask for the whole package as one block of text, instead of stalling silently or guessing. When that request reaches the user, produce it: context and questions inlined in full, every path into the project stripped, including the ones buried inside the pasted content. See `<plugin-root>/references/interviewer-prompt.md`. This needs no separate command.
 

@@ -232,7 +232,7 @@ if grep -q '"requirements"' "$CONFIG_REF" && grep -q '^| `requirements.format` |
   pass "config.md: requirements.format documented and in the deferred table (IH-047)"
 else fail "config.md: requirements.format" "key not documented or not enumerable"; fi
 
-if grep -q 'Eleven more settings exist' "$CONFIG_REF" && grep -q "requirements format" "$CONFIG_REF"; then
+if grep -q 'Fourteen more settings exist' "$CONFIG_REF" && grep -q "requirements format" "$CONFIG_REF"; then
   pass "config.md: wizard close enumerates the new setting"
 else fail "config.md: wizard close" "closing line does not list requirements format"; fi
 
@@ -332,7 +332,7 @@ if grep -q '"coverage": null' "$CONFIG_REF" && grep -q '^| `check.coverage` | of
 else fail "config.md: IH-082" "check.coverage not documented as off"; fi
 # IH-082/IH-083: helpers are optional, follow one contract, and send nothing without a key.
 if command -v python3 >/dev/null 2>&1; then
-  for h in gemini-decision-1 typesafe-jev; do
+  for h in gemini-decision-2 gemini-decision-1 typesafe-jev; do
     for mode in match coverage; do
       out=$(env -u GEMINI_API_KEY -u GEMINI_API_KEY_FILE -u TYPESAFE_API_KEY -u TYPESAFE_API_KEY_FILE \
         python3 -I -B "$CHECKS/$h.py" $mode "$FIX/check-turns.txt" "$FIX/check-turns.txt" 2>&1); rc=$?
@@ -352,6 +352,21 @@ sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.modu
 t,ids=g.match_input(sys.argv[2]);print(",".join(ids)+"|"+str("Add a Maybe button." in t)+"|"+str(t.count("Keep comments optional")))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
   if [[ "$mi" == "1,3,4|True|1" ]]; then pass "checks/decision_api.py: match sends the text of every turn it asks about, no duplicate copies"
   else fail "checks/decision_api.py: match input" "got: $mi"; fi
+  mw=$(python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+w=g.match_windows(sys.argv[2],60);print(";".join(",".join(i) for _,i in w)+"|"+str(all(t.split("\n")[-1].startswith("#"+i[-1]+" ") for t,i in w)))' "$CHECKS/decision_api.py" "$FIX/check-turns.txt" 2>&1)
+  if [[ "$mw" == "1;3;4|True" ]]; then pass "checks/decision_api.py: a long round is sent in windows, each asks only about its own turns"
+  else fail "checks/decision_api.py: match windows" "got: $mw"; fi
+  TMP_TURNS=$(mktemp); mq=$(printf '#1 00:00:01 AI voice: Should the page keep the comment field for every answer?\n#2 00:00:02 Me voice: Yes.\n' > "$TMP_TURNS" && python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+w=g.match_windows(sys.argv[2],80);print(";".join(",".join(i) for _,i in w)+"|"+str(all("comment field" in t for t,_ in w)))' "$CHECKS/decision_api.py" "$TMP_TURNS" 2>&1); rm -f "$TMP_TURNS"
+  if [[ "$mq" == "2|True" ]]; then pass "checks/decision_api.py: an answer cut off from its question gets the question in its window"
+  else fail "checks/decision_api.py: match window context" "got: $mq"; fi
+  TMP_ITEMS=$(mktemp); ri=$(printf 'А1\tfirst\nБ1\tsecond\nB 2\tthird\n' > "$TMP_ITEMS" && python3 -I -B -c 'import importlib.util,sys
+sp=importlib.util.spec_from_file_location("g",sys.argv[1]);g=importlib.util.module_from_spec(sp);sp.loader.exec_module(g)
+print("|".join(g.read_items(sys.argv[2])))' "$CHECKS/decision_api.py" "$TMP_ITEMS" 2>&1)
+  if [[ "$ri" == "А1|Б1|B 2" ]]; then pass "checks/decision_api.py: item ids kept as written, Cyrillic ids stay distinct"
+  else fail "checks/decision_api.py: read_items" "got: $ri"; fi; rm -f "$TMP_ITEMS"
 HITS=$(grep -il 'gemini\|typesafe\|jev\|google' "$CHECKS/decision_api.py" 2>/dev/null || true)
 if [[ -z "$HITS" ]]; then pass "checks/decision_api.py: names no provider (IH-083)"
 else fail "checks/decision_api.py: IH-083" "a provider is named in the shared code"; fi
@@ -370,6 +385,43 @@ done
 if req_grep 'a session record format only inside its own file under `references/records/`'; then
   pass "OpenSpec: IH-058 amended for references/records/ and references/checks/"
 else fail "OpenSpec: IH-058" "agnosticism requirement does not allow references/records/"; fi
+
+# ============================================================ Reader check, sources, standing rules (IH-084..088)
+if grep -q '^### 4. Check it, always' "$SKILL" && grep -q 'references/reader-check.md' "$SKILL" && grep -q 'lists no open point' "$PLUGIN_DIR/references/reader-check.md"; then
+  pass "SKILL: a fresh reader checks the package before the hand-over (IH-084)"
+else fail "SKILL: IH-084" "the reader check is not a required step"; fi
+if command -v python3 >/dev/null 2>&1; then
+  CHECK_PACKAGE="$PLUGIN_DIR/scripts/check-package.py"
+  out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-ok" "$FIX/package-ok/context.md" "$FIX/package-ok/questions.md" 2>&1); rc=$?
+  if [[ $rc -eq 0 && "$out" == "2 items; 1 files checked; "* ]]; then pass "check-package.py: a whole package passes, an earlier round next to it is left alone (IH-085)"
+  else fail "check-package.py: IH-085 good package" "exit $rc: $out"; fi
+  out=$(python3 -I -B "$CHECK_PACKAGE" "$FIX/package-bad" "$FIX/package-bad/context.md" "$FIX/package-bad/questions.md" 2>&1); rc=$?
+  want="questions.md: not an item heading '## <id>. <title>': Q5. Before any heading
+questions.md: not an item heading '## <id>. <title>': ## Q4 - Which room?
+questions.md: not an item heading '## <id>. <title>': ### Q6. Too deep
+Q1: not a source line: - lists/plain.md
+Q1: no such file: lists/gone.md:12
+Q2: no section in the context
+Q3: no Sources list in its context section
+3 items; 2 files checked; not checked: 0 commands, 0 links; 0 without a source; 7 problems"
+  if [[ $rc -eq 1 && "$out" == "$want" ]]; then pass "check-package.py: each problem is named, none is skipped (IH-085)"
+  else fail "check-package.py: IH-085 bad package" "exit $rc: $out"; fi
+else fail "check-package.py" "python3 not installed"; fi
+if grep -q 'scripts/check-package.py' "$SKILL"; then pass "SKILL: the source check runs before the hand-over (IH-085)"
+else fail "SKILL: IH-085" "check-package.py is not called"; fi
+if grep -q '"standingRules": null' "$CONFIG_REF" && grep -q '^## Standing rules' "$PROMPT_REF" && grep -q '^| `prompt.standingRules` |' "$CONFIG_REF"; then
+  pass "prompt + config: every prompt carries the standing rules (IH-086)"
+else fail "prompt: IH-086" "standing rules block, default or table row missing"; fi
+if grep -q '"openSources": false' "$CONFIG_REF" && grep -q 'session.openSources' "$PROMPT_REF" && grep -q 'session.openSources' "$SKILL"; then
+  pass "prompt + config + SKILL: opening the sources is a setting, off by default (IH-087)"
+else fail "prompt: IH-087" "session.openSources missing"; fi
+if grep -q '"closingReadback": true' "$CONFIG_REF" && grep -q 'session.closingReadback' "$PROMPT_REF"; then
+  pass "prompt + config: the closing read-back can be turned off (IH-088)"
+else fail "prompt: IH-088" "session.closingReadback missing"; fi
+for id in 084 085 086 087 088; do
+  if req_grep "^### Requirement: IH-$id "; then pass "OpenSpec: IH-$id recorded"
+  else fail "OpenSpec: IH-$id" "requirement not written down in specs or an active change"; fi
+done
 
 # ============================================================ Manifest / registry
 if json_valid "$MANIFEST"; then pass "plugin.json: valid JSON"

@@ -2,7 +2,7 @@
 
 **Runs your ticket queue unattended: agent sessions in real terminals (tmux or iTerm2) pick up each ticket, work through a flow, get checked by an independent validator, and merge under the autonomy level you allow.**
 
-Plugin id `harness` · version `1.0.10` · works with Claude Code and Codex · install guide: [docs/INSTALL.md](docs/INSTALL.md)
+Plugin id `harness` · version `1.0.14` · works with Claude Code and Codex · install guide: [docs/INSTALL.md](docs/INSTALL.md)
 
 ## Quick start
 

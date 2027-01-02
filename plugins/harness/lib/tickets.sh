@@ -415,7 +415,7 @@ EOF_WHO
     printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" \
       "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
       def mlast: (.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re);
-      [.comments | to_entries[] | (.value.author.login // "") as $l | (.value | mlast) as $m
+      [.comments | to_entries[] | select(.value.gone != true) | (.value.author.login // "") as $l | (.value | mlast) as $m
         | (if $own == "" or $l == "" then null
            elif $l != $own then (.value | who($own; $re)) as $w
              | if ($w | length) > 0 and all($w[]; $ok[.] == true) then $l else null end
@@ -433,7 +433,7 @@ EOF_WHO
       else "" end;
     ([.comments | to_entries[] | select(.value | ev == "working-brief") | .key] | last) as $lastbrief
     | "Title: \(.title)", "", (.body // ""),
-    (.comments | to_entries[] | (.value | who($own; $re)) as $w | (.value | ev) as $e
+    (.comments | to_entries[] | select(.value.gone != true) | (.value | who($own; $re)) as $w | (.value | ev) as $e
       | if ($briefs == "none" and ($e == "working-brief" or $e == "change"))
           or ($briefs == "latest" and $e == "working-brief" and .key != $lastbrief) then
           "", "--- comment \(.key + 1) by \(.value.author.login): an earlier \(if $e == "change" then "change notice" else "working brief" end) of the harness, left out (the brief is rebuilt from the description and the comments of people) ---"

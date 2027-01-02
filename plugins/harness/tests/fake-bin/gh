@@ -97,7 +97,7 @@ save() { # save <file> <jq filter> [jq args...]; edits the issue JSON in place
 shape='{number, title, body, state, updatedAt,
         labels: [.labels[] | {name: .}],
         assignees: [.assignees[] | {login: .}],
-        comments: [.comments[] | {author: {login: .author}, body}]}'
+        comments: [.comments | to_entries[] | {id: (.value.id // "IC_at_\(.key)"), author: {login: .value.author}, body: .value.body}]}'
 pick() { # pick <comma-separated fields>
   jq -c --arg f "$1" "$shape"' | with_entries(select(.key as $k | ($f | split(",") | index($k))))'
 }
@@ -279,7 +279,7 @@ case "$group $cmd" in
       save "$f" '(.comments | map(.author == $u) | rindex(true)) as $i | .comments[$i].body = $b' \
         --arg u "$user" --rawfile b "$bodyf"
     else
-      save "$f" '.comments += [{author: $u, body: $b}]' --arg u "$user" --rawfile b "$bodyf"
+      save "$f" '.comments += [{id: "IC_\(.comments | length)_\(now)", author: $u, body: $b}]' --arg u "$user" --rawfile b "$bodyf"
     fi
     ;;
   "issue close")
@@ -287,7 +287,7 @@ case "$group $cmd" in
     while [ $# -gt 0 ]; do
       case $1 in
         --repo) shift 2 ;;
-        --comment) save "$f" '.comments += [{author: $u, body: $b}]' --arg u "$user" --arg b "$2"; shift 2 ;;
+        --comment) save "$f" '.comments += [{id: "IC_\(.comments | length)_\(now)", author: $u, body: $b}]' --arg u "$user" --arg b "$2"; shift 2 ;;
         --reason) save "$f" '.stateReason = $r' --arg r "$2"; shift 2 ;;
         *) fail "issue close: unsupported flag $1" ;;
       esac

@@ -913,6 +913,7 @@ ho_in_brief() {
 # tickets have no other authors). State per ticket, set when the work starts:
 #   <run>/intake/watch/<id>.json   {seen: <comments read>, body: <digest>, edit_noted: bool}
 #   <run>/intake/watch/<id>.body   the description as picked up; "intake text" serves it
+#   <run>/intake/comments/<id>.json the IDs of its comments in the order of their numbers (ho_in_aligned)
 #   <run>/notes/<id>/<n>.md        an accepted change, fenced, waiting for the next step boundary
 # A harness report (own account, ending in a machine line) is never a change. For every other comment:
 #   - an author without confirmed write access: a new linked ticket in needs-review
@@ -945,12 +946,35 @@ ho_in_digest() { cksum | awk '{ print $1 "-" $2 }'; }
 # ho_in_body_digest: the digest of a description on stdin; carriage returns and trailing white
 # space do not count, so the bound copy and the tracker's copy of one text match.
 ho_in_body_digest() { jq -Rrs 'gsub("\r"; "") | sub("\\s+$"; "")' | ho_in_digest; }
+# ho_in_aligned <id> <gh-json> [save]: the answer of gh with each comment at the place where this run first
+# saw it (#338). The watch, the answers, the notes, the ledger lines and the hidden comments all name a
+# comment by its number, and on GitHub a deleted comment moves the later ones up. The IDs in their order are in
+# <run>/intake/comments/<id>.json; a deleted comment keeps its place as {gone: true} with no author and no
+# text. Only the tick saves (one at a time); a session reads the same order and adds what is new after it.
+ho_in_aligned() {
+  local f="$HO_RUN_DIR/intake/comments/$1.json" ids out new
+  ids=$(jq -c 'select(type == "array")' "$f" 2>/dev/null) || ids=""
+  [ -n "$ids" ] || ids='[]'
+  # An answer with no comment IDs stays as it is.
+  out=$(printf '%s' "$2" | jq -c --argjson ids "$ids" '
+    if (.comments | type) != "array" or any(.comments[]; (.id? | type) != "string") then . else
+      (.comments | map({key: .id, value: .}) | from_entries) as $by
+      | ($ids | map({key: ., value: true}) | from_entries) as $known
+      | .comments = ([$ids[] | $by[.] // {id: ., gone: true, author: {login: ""}, body: ""}] + [.comments[] | select($known[.id] | not)]) end') || return 1
+  if [ "${3-}" = save ]; then
+    new=$(printf '%s' "$out" | jq -c '[.comments[]?.id? | strings]') || return 1
+    if [ "$new" != "$ids" ]; then
+      mkdir -p "$HO_RUN_DIR/intake/comments" && printf '%s\n' "$new" | ho_atomic_write "$f" || return 1
+    fi
+  fi
+  printf '%s\n' "$out"
+}
 # ho_in_watch_init <id>: every comment so far counts as read; the description as picked up (the
 # revision bound at pickup, else the one read now).
 ho_in_watch_init() {
   local id=$1 json bf
   ho_tk_gh || return 0
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) && json=$(ho_in_aligned "$id" "$json" save) || return 1
   mkdir -p "$HO_RUN_DIR/intake/watch" || return 1
   bf="$HO_RUN_DIR/intake/watch/$id.body"
   if [ ! -f "$bf" ] || [ -L "$bf" ]; then
@@ -1027,7 +1051,7 @@ ho_in_watch() {
   local id=$1 wf json own seen total k login body first who mode tf note repo named st act
   wf=$(ho_in_watch_file "$id")
   [ -f "$wf" ] || { ho_in_watch_init "$id"; return 0; }
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) && json=$(ho_in_aligned "$id" "$json" save) || return 1
   seen=$(jq -r '.seen // 0' "$wf" 2>/dev/null) || seen=0
   case $seen in '' | *[!0-9]*) seen=0 ;; esac
   total=$(printf '%s' "$json" | jq '.comments | length')
@@ -1047,6 +1071,7 @@ ho_in_watch() {
   while [ "$k" -lt "$total" ]; do
     login=$(printf '%s' "$json" | jq -r --argjson k "$k" '.comments[$k].author.login // ""')
     k=$((k + 1))
+    ! printf '%s' "$json" | jq -e --argjson k "$((k - 1))" '.comments[$k].gone == true' >/dev/null 2>&1 || continue
     # The harness's own reports end in a machine line (D13); a plain comment from the same
     # account is a person's (a one-person setup signs in as the person).
     if [ "$login" = "$own" ] && printf '%s' "$json" | jq -e --argjson k "$((k - 1))" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
@@ -1140,6 +1165,7 @@ ho_in_unread_drop() {
   { ho_tk_gh && [ -f "$wf" ]; } || { echo '{}'; return 0; }
   json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>/dev/null) || return 1
   printf '%s' "$json" | jq -e '(.labels | type) == "array" and (.comments | type) == "array"' >/dev/null 2>&1 || return 1
+  json=$(ho_in_aligned "$id" "$json") || return 1
   printf '%s\n' "$json" > "$2" || return 1
   own=$(ho_tk_own_login)
   [ -n "$own" ] || return 1
@@ -1152,7 +1178,7 @@ ho_in_unread_drop() {
     login=$(printf '%s' "$json" | jq -r --argjson k "$k" --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
       .comments[$k] | (.author.login // "-") as $l
       | ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re)) as $m
-      | if $l == $own and $m != null then (if $m.event == "answer" and ($m.author | type) == "string" then $m.author else "" end) else $l end')
+      | if .gone == true then "" elif $l == $own and $m != null then (if $m.event == "answer" and ($m.author | type) == "string" then $m.author else "" end) else $l end')
     body=$(printf '%s' "$json" | jq -r --argjson k "$k" '.comments[$k].body // ""' | LC_ALL=C tr -d '\r')
     k=$((k + 1))
     [ -n "$login" ] || continue
@@ -1195,7 +1221,7 @@ ho_in_watch_all() {
 ho_in_answers() {
   local id=$1 state=$2 af json own q seen total k login who trepo abody repo
   af="$HO_RUN_DIR/intake/answers/$id.json"
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) && json=$(ho_in_aligned "$id" "$json" save) || return 1
   own=$(ho_tk_own_login)
   [ -n "$own" ] || return 0
   # A block since the question (event "blocked": `tickets block`, a person's hold) closes it too.
@@ -1219,7 +1245,7 @@ ho_in_answers() {
     who=$(printf '%s' "$json" | jq -r --argjson k "$k" --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
       .comments[$k] | (.author.login // "") as $l
       | ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re)) as $m
-      | if $l == $own and $m != null then
+      | if .gone == true then "-skip" elif $l == $own and $m != null then
           (if $m.event != "answer" then "-skip" elif ($m.author | type) == "string" then $m.author else "-unmapped" end)
         else $l end')
     k=$((k + 1))

@@ -321,6 +321,10 @@ ho_watch_restart() {
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its last start failed"
   elif ho_session_saw_end "$name" "$sid"; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "the run ended after its launch and was opened again"
+  elif ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name"; then
+    # Kept by name: the handoff is written again below, also when its launch is then refused for now.
+    ho_watch_save "$(ho_watch_state | jq -c --arg n "$name" '.old_engine = $n')"
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its instructions name another engine version"
   elif [ "$turn" -eq 1 ] && [ ! -e "$HO_RUN_DIR/sessions/$name.ticked" ]; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its turn ended without a run tick"
   else

@@ -1271,6 +1271,15 @@ ho_session_saw_end() {
     | $at != null and any(.[$at:][]; .kind == "run-end")' >/dev/null 2>&1
 }
 
+# ho_session_old_engine <prompt-file> <name>: 0 when that prompt of this run names another engine than this one,
+# or when a restart already found so for this session (.old_engine: it has written the prompt again since).
+# A session keeps the engine path of its first prompt: resumed by its ID after an update, an orchestrator
+# or a context watcher went on with the old version beside the new watch script (home#468).
+ho_session_old_engine() {
+  [ "$(ho_watch_state | jq -r '.old_engine // ""')" != "$2" ] || return 0
+  grep -q '/bin/harness' "$1" 2>/dev/null && ! grep -qF -- "$HO_ROOT/bin/harness" "$1"
+}
+
 # ho_session_continue_prompt: the prompt file of a headless turn that resumes a session with no
 # instruction of its own (the orchestrator after its turn ended, a recovery resume).
 HO_SESSION_CONTINUE_TEXT="Continue from where you stopped. Your first prompt in this session still holds your task and its rules; follow it until the task is done (the orchestrator: the run is open, so go on with run tick and run wait until a tick says that it ended)."

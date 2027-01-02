@@ -3055,6 +3055,8 @@ ho_orch_ship() {
     return 0
   fi
   ho_orch_set "$t" '.risk = "safe"'
+  # A ticket that a person blocked while its PR waits is not merged (home#468).
+  ho_orch_take_text "$t" "$(ho_orch_dir)/$t/ticket.txt" || return 0
   rc=0; ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
   [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
   case $rc in
@@ -3154,6 +3156,7 @@ ho_orch_wait_merge() {
       && [ "$(ho_orch_get "$t" human_merge)" != true ] \
       && [ "$(jq -r '.merged // ""' "$HO_RUN_DIR/ship/$lane.json" 2>/dev/null)" = "" ] \
       && ! ho_orch_pr_merged "$lane"; then
+    ho_orch_take_text "$t" "$(ho_orch_dir)/$t/ticket.txt" || return 0
     ho_orch_h ship "$HO_RUN_DIR" merge "$lane" --facts "$(ho_orch_facts "$t")" >/dev/null 2>"$(ho_orch_dir)/$t/ship.err" || rc=$?
     [ "$rc" -eq 0 ] || ! ho_orch_ship_held "$t" "$lane" || return 0
     case $rc in
@@ -3280,8 +3283,10 @@ ho_orch_watcher() {
   fi
   ho_stopped >/dev/null 2>&1 && return 0
   local n=watcher rc=0
-  [ -s "$HO_RUN_DIR/watcher.md" ] || ho_orch_prompt watcher "$HO_RUN_DIR/watcher.md" || return 1
-  [ -z "$s" ] || n="watcher-r$(date +%s)"
+  # Written at each launch: it names the engine by its path, and the run may go on with a newer one.
+  ho_orch_prompt watcher "$HO_RUN_DIR/watcher.md" || return 1
+  # The ended one is closed: left open, a later resume would bring it back beside the new one.
+  [ -z "$s" ] || { n="watcher-r$(date +%s)"; ho_orch_h session "$HO_RUN_DIR" close "$s" >/dev/null 2>&1 || true; }
   ho_orch_h session "$HO_RUN_DIR" launch --role watcher --name "$n" --cwd "$HO_PROJECT_DIR" --prompt "$HO_RUN_DIR/watcher.md" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] && echo "watcher $n" || echo "wait watcher-launch $rc"
 }

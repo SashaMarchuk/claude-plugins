@@ -988,7 +988,8 @@ ho_in_aligned() {
   if [ "${3-}" = save ]; then
     printf '%s' "$2" | jq -se 'length == 1 and (.[0].comments | type) == "array" and all(.[0].comments[]; (.id? | type) == "string")' >/dev/null 2>&1 || return 1
   fi
-  read=$(cat "$(ho_in_watch_file "$1")" "$HO_RUN_DIR/intake/answers/$1.json" 2>/dev/null | jq -s '[.[] | .seen? | numbers] | max // 0' 2>/dev/null) || read=0
+  # One of the two files is often missing; pipefail would drop the count of the other.
+  read=$({ cat "$(ho_in_watch_file "$1")" "$HO_RUN_DIR/intake/answers/$1.json" 2>/dev/null || true; } | jq -s '[.[] | .seen? | numbers] | max // 0' 2>/dev/null) || read=0
   # An answer with no comment IDs stays as it is.
   out=$(printf '%s' "$2" | jq -c --argjson ids "$ids" --argjson read "${read:-0}" '
     if (.comments | type) != "array" or any(.comments[]; (.id? | type) != "string") then . else
@@ -1262,18 +1263,20 @@ ho_in_answers() {
   # The newest own question or status comment decides: a question is open; a status comment is
   # open only when it records a refused answer (cause answer-refused); a refused ready label (from blocked
   # to blocked) changes nothing and closes no question. So an old answer never
-  # resumes a ticket that reached needs-review another way. q is its 0-based index; for the harness's own refusal
-  # it is where the reading stopped then, as a person's comment may have come just before that refusal.
+  # resumes a ticket that reached needs-review another way. q is the 0-based index of
+  # the open question; a refusal does not move it, as a person's comment may have come just before that refusal.
   q=$(printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
     [.comments | to_entries[] | select(.value.author.login == $own)
       | {k: .key, m: ((.value.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re))}
       | select(.m != null and (.m.event == "question" or .m.event == "blocked"
-          or (.m.event == "status" and ((.m.from == "blocked" and .m.to == "blocked") | not))))] | last
-    | select(. != null and (.m.event == "question" or .m.cause == "answer-refused")) | "\(.k) \(.m.event)"')
+          or (.m.event == "status" and ((.m.from == "blocked" and .m.to == "blocked") | not))))] as $e
+    | ($e | last) | select(. != null)
+    | if .m.event == "question" then .k
+      elif .m.cause == "answer-refused" then ([$e[] | select(.m.event == "question") | .k] | last) // .k else empty end')
   [ -n "$q" ] || return 0
   seen=$(jq -r '.seen // 0' "$af" 2>/dev/null) || seen=0
   case $seen in '' | *[!0-9]*) seen=0 ;; esac
-  if [ "${q#* }" = question ] || [ "$seen" -eq 0 ]; then [ "$seen" -gt "${q%% *}" ] || seen=$((${q%% *} + 1)); fi
+  [ "$seen" -gt "$q" ] || seen=$((q + 1))
   total=$(printf '%s' "$json" | jq '.comments | length')
   k=$seen
   while [ "$k" -lt "$total" ]; do

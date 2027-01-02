@@ -1,15 +1,19 @@
 ## ADDED Requirements
 
 ### Requirement: IH-083 Optional turn-to-item draft by any decision API
-`check.match` SHALL be off by default and SHALL never be asked about; when set to a helper under `references/checks/` or to the person's own command that follows the contract in `references/checks/README.md`, `collect` SHALL run it before the turns ledger and SHALL treat its output only as a draft: every drafted row is checked against its turn, and every row under `check.threshold` or marked `off` is matched by hand. Without it, `collect` SHALL do the same matching by reading. Shared helper code SHALL name no provider.
+`check.match` SHALL be off by default and SHALL never be asked about. When it is set to a helper under `references/checks/` or to the person's own command that follows the contract in `references/checks/README.md`, `collect` SHALL run it before the turns ledger and SHALL treat its output only as a draft. Without it, `collect` SHALL do the same matching by reading. Shared helper code SHALL name no provider.
 
 #### Scenario: No decision API configured
 - **WHEN** `check.match` is not set
 - **THEN** collect matches every turn itself and nothing is sent anywhere
 
+#### Scenario: Drafted row
+- **WHEN** the helper drafts a row
+- **THEN** collect SHALL check that row against its turn
+
 #### Scenario: Low-confidence draft
-- **WHEN** the helper drafts a turn with a confidence under `check.threshold`
-- **THEN** collect matches that turn by hand
+- **WHEN** the helper drafts a turn with a confidence under `check.threshold`, or marks it `off`
+- **THEN** collect SHALL match that turn by hand
 
 ## MODIFIED Requirements
 

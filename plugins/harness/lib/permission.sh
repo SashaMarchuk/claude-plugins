@@ -79,7 +79,7 @@ ho_perm_judge() {
   [ "${#argv[@]}" -gt 1 ] || return 2
   out=$(mktemp "${TMPDIR:-/tmp}/ho-perm.XXXXXX") || return 2
   cwd=$(mktemp -d "${TMPDIR:-/tmp}/ho-perm-cwd.XXXXXX") || { rm -f "$out"; return 2; }
-  (cd "$cwd" && ho_group_start "${argv[@]}" < /dev/null > "$out" 2>/dev/null
+  (cd "$cwd" && ho_group_start "${argv[@]}" < <(ho_rt_toolless_stdin "$prof" "$prompt") > "$out" 2>/dev/null
     pid=$HO_GROUP_PID
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 600 ]; do sleep 0.2; i=$((i + 1)); done
     if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; exit 124; fi

@@ -81,6 +81,7 @@
       "-c",
       "service_tier=\"{tier}\""
     ],
+    "prompt_stdin": ["-"],
     "prompt": [
       "{prompt}"
     ]

@@ -36,6 +36,16 @@ assert_contains "H-154: it names the terminal backend it found" "$out" "terminal
 assert_eq "H-154 (D68): the runtime's own check ran (claude doctor)" 1 "$(grep -cx 'doctor' "$HO_FAKE_CLAUDE_LOG" || true)"
 assert_eq "H-154: the readiness check changes no setting and writes no file" "$before" "$(digest)"
 
+# ---- #340: a profile that merges needs the gate that run start asks for ----------------------------
+cp "$proj/.harness/config.json" "$base/safe.json"
+jq '.autonomy.profile = "gated"' "$base/safe.json" > "$proj/.harness/config.json"; select_config "$proj"
+HO_TICKETS_SOURCE=local doc
+assert_contains "#340: a merging profile with no gate is not ready" "$(printf '%s\n' "$out" | grep '^- gate:')" "profile gated merges each ticket"
+jq '.gate = {use: "t", list: {t: {command: "true"}}}' "$user/config.json" > "$base/u.json" && cp "$user/config.json" "$base/u.keep" && mv "$base/u.json" "$user/config.json"
+HO_TICKETS_SOURCE=local doc
+assert_eq "#340: with a gate that item is gone" "" "$(printf '%s\n' "$out" | grep '^- gate:' || true)"
+mv "$base/u.keep" "$user/config.json"; cp "$base/safe.json" "$proj/.harness/config.json"; select_config "$proj"
+
 # ---- H-154 scenario: the start check uses the same command; a logged-out runtime stops it --------
 HO_FAKE_CLAUDE_LOGGED_OUT=1 doc
 assert_eq "H-151: a logged-out runtime is a missing item (exit 69)" 69 "$rc"
@@ -111,7 +121,11 @@ doc
 assert_eq "H-154: read access is not enough for a pushing profile (exit 69)" 69 "$rc"
 assert_contains "H-154: the item names the account and the repository" "$out" "doc-bot has read-only access to doc-owner/doc-repo"
 printf '{"doc-bot": "write"}\n' > "$base/gh/perms.json"
+# A pushing profile also merges each ticket, and every merge needs a gate (#340).
+cp "$user/config.json" "$base/u.keep"
+jq '.gate = {use: "t", list: {t: {command: "true"}}}' "$base/u.keep" > "$user/config.json"
 doc
+cp "$base/u.keep" "$user/config.json"
 assert_eq "H-154: write access is enough for a pushing profile" 0 "$rc"
 assert_contains "H-154: it names the access it found" "$out" "remote access: write (doc-bot on doc-owner/doc-repo)"
 assert_contains "F18 of home#253: a note names the answer verb for a person on the harness's account" "$out" \

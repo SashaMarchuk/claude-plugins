@@ -60,7 +60,7 @@ vote_argv() {
 }
 assert_contains "home#186 D1: a strong voter runs at the strong effort, outside git, with the reduced-tools flags" \
   "$(vote_argv strong)" "codex exec --skip-git-repo-check -c model_reasoning_effort=\"$(effort_of strong)\" --sandbox read-only --ignore-user-config --ignore-rules -c web_search=\"disabled\" --disable shell_tool "
-assert_contains "PR #192 (second review): a voter switches the listed features off, right before the prompt" "$(vote_argv strong)" '--disable hooks PROMPT '
+assert_contains "PR #192 (second review): a voter switches the listed features off, right before the prompt" "$(vote_argv strong)" '--disable hooks - '
 assert_contains "home#186 D1: a checker voter runs at the checker effort" "$(vote_argv checker)" "model_reasoning_effort=\"$(effort_of checker)\""
 
 # D86: an optional per-role service tier, from the user config only. The shipped models.json sets

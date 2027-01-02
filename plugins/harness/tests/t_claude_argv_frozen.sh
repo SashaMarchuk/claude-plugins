@@ -1,7 +1,7 @@
 : "${HO_TESTS_DIR:?start this file with tests/run.sh t_claude_argv_frozen.sh}"
 # home#186 D1: the Codex launch changes (the role's reasoning effort, the hook trust switch, one
 # builder for the checks without a terminal) leave the Claude Code command lines byte for byte
-# as they were. fixtures/claude-code-argv.txt was printed by the engine before those changes,
+# as they were; only the prompt of a tool-less check left the arguments since (#340). fixtures/claude-code-argv.txt was printed by the engine before those changes,
 # with the same calls as below; here the new engine gets an effort for every model and the hook
 # trust switch on, and must print the same lines.
 gen() {

@@ -65,7 +65,8 @@ ho_group_start() {
   local had_m=0
   case $- in *m*) had_m=1 ;; esac
   set -m
-  "$@" &
+  # Said again here: bash gives a background command an empty standard input otherwise.
+  "$@" <&0 &
   HO_GROUP_PID=$!
   [ "$had_m" -eq 1 ] || set +m
 }

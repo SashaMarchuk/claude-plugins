@@ -1066,7 +1066,8 @@ ho_tk_clarify_state() {
     def used_up: .own and .machine != null and .machine.event == "question" and .machine.clarify == "rounds-used-up";
     def question: .own and .machine != null and .machine.event == "question" and (used_up | not);
     def reply: (.own | not) or (.machine != null and .machine.event == "answer");
-    def person: reply or (.machine != null and .machine.event == "status");
+    # A ready label that the harness refused (from blocked to blocked) is no act of a person who may return it.
+    def person: reply or (.machine != null and .machine.event == "status" and ((.machine.from == "blocked" and .machine.to == "blocked") | not));
     map(select(type == "object")) as $c
     | ([range(0; $c | length) | select($c[.] | used_up)] | last) as $u
     | if $u != null and ([$c[$u + 1:][] | select(person)] | length) == 0 then "held"

@@ -12,6 +12,10 @@
 #   "noninteractive" {"argv": [...], "prompt": [...], "resume": [...]}: launch without a terminal
 #   "argv.effort", "noninteractive.effort" optional: how the role's reasoning effort is passed
 #                    ({effort}); a profile without them passes none (home#186 D1)
+#   "noninteractive.prompt_stdin" optional: the arguments that make the runtime read its prompt from
+#                    standard input ([] when it does so with no prompt argument). The checks on
+#                    untrusted text use it, so no other process sees the text in an argument list;
+#                    a profile without it gets the prompt as an argument (#340)
 #   "headless"       optional: the runtime can run with no terminal at all (session.mode
 #                    headless): session_id_prefix and header_mark (its own session ID in the
 #                    banner of its error output), resume_target (the resumed ID, before the
@@ -82,8 +86,8 @@ ho_rt_check() {
       "an interactive runtime needs argv.new and argv.prompt"
     elif (.modes | index("noninteractive")) != null and ((.noninteractive.argv | strs | not) or (.noninteractive.prompt | strs | not)) then
       "a non-interactive runtime needs noninteractive.argv and noninteractive.prompt"
-    elif [.argv.effort, .argv.hook_trust, .noninteractive.effort, .argv.tier, .noninteractive.tier] | any(. != null and (strs | not)) then
-      "argv.effort, argv.hook_trust, noninteractive.effort, argv.tier and noninteractive.tier must be argument lists"
+    elif [.argv.effort, .argv.hook_trust, .noninteractive.effort, .argv.tier, .noninteractive.tier, .noninteractive.prompt_stdin] | any(. != null and (strs | not)) then
+      "argv.effort, argv.hook_trust, noninteractive.effort, argv.tier, noninteractive.tier and noninteractive.prompt_stdin must be argument lists"
     elif has("sandbox") and ((.sandbox | type) != "object" or (.sandbox | to_entries | any(.value | strs | not))) then
       "sandbox must map names to argument lists"
     elif has("sandbox_features") and ((.sandbox_features | type) != "object"
@@ -164,24 +168,30 @@ ho_rt_feature_flags() {
 # the model (noninteractive.model, else argv.model; none for an empty model), the effort
 # (noninteractive.effort; none for an empty effort or a profile without the key, home#186 D1),
 # sandbox.no-tools (with <none> 1 or none in the profile: sandbox.reduced-tools, else nothing),
-# and the prompt. One builder for all three (home#186 D2).
+# and the prompt (with noninteractive.prompt_stdin it is not in the arguments: ho_rt_toolless_stdin gives
+# it on standard input). One builder for all three (home#186 D2).
 # [tier]: the role's service tier (noninteractive.tier, D86); none when empty or not in the profile.
 # With the reduced tools of a profile that has sandbox_features, the feature switches the
 # installed runtime knows (ho_rt_feature_flags) follow them; a required one it does not know
 # gives no command line at all (exit 3, fail closed).
 ho_rt_toolless_argv() {
-  local feat='[]'
+  local feat='[]' p=$5
+  ! ho_rt_prompt_on_stdin "$1" || p=""
   if [ "$6" = 1 ] || ! jq -e '.sandbox["no-tools"] | type == "array"' "$1" >/dev/null 2>&1; then
     feat=$(ho_rt_feature_flags "$1") || return 3
   fi
-  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$5" --arg none "$6" --arg t "${7-}" --argjson feat "$feat" '
+  jq -j --arg sid "$2" --arg m "$3" --arg e "$4" --arg p "$p" --arg none "$6" --arg t "${7-}" --argjson feat "$feat" '
     [.command] + (.noninteractive.argv | map(gsub("\\{session_id\\}"; $sid)))
     + (if $m == "" then [] else ((.noninteractive.model // .argv.model // []) | map(if . == "{model}" then $m else . end)) end)
     + (if $e == "" then [] else ((.noninteractive.effort // []) | map(gsub("\\{effort\\}"; $e))) end)
     + (if $t == "" then [] else ((.noninteractive.tier // []) | map(gsub("\\{tier\\}"; $t))) end)
-    + (if $none == "1" or (.sandbox["no-tools"] | type) != "array" then (.sandbox["reduced-tools"] // []) + $feat else .sandbox["no-tools"] end) + (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end))
+    + (if $none == "1" or (.sandbox["no-tools"] | type) != "array" then (.sandbox["reduced-tools"] // []) + $feat else .sandbox["no-tools"] end) + (.noninteractive.prompt_stdin // (.noninteractive.prompt | map(if . == "{prompt}" then $p else . end)))
     | .[] | ., "\u0000"' "$1"
 }
+
+ho_rt_prompt_on_stdin() { jq -e '.noninteractive.prompt_stdin | type == "array"' "$1" >/dev/null 2>&1; }
+# ho_rt_toolless_stdin <profile> <prompt>: the standard input of that check: the prompt, or nothing.
+ho_rt_toolless_stdin() { ! ho_rt_prompt_on_stdin "$1" || printf '%s\n' "$2"; }
 
 # ho_rt_err_tail <file>: the last non-empty line of a check's error output, for the ledger
 # (home#186 A1): control characters removed, the home folder path written as ~, e-mail

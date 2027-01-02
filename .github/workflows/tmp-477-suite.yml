@@ -1,0 +1,33 @@
+# Temporary: the harness suite in shards, off the Mac (home#477). Never merged.
+name: tmp-477-suite
+on:
+  push:
+    branches: ['tmp/477-**']
+permissions:
+  contents: read
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        shard: [0, 1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Run this shard, three files at a time
+        shell: bash
+        env: {SHARD: '${{ matrix.shard }}'}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          ls plugins/harness/tests/t_*.sh | xargs -n1 basename | awk -v s="$SHARD" 'NR % 5 == s' > "$RUNNER_TEMP/list"
+          export OUT="$RUNNER_TEMP/out"
+          xargs -P 3 -n 1 sh -c '/bin/bash plugins/harness/tests/run.sh "$1" > "$OUT/$1.log" 2>&1 || true' _ < "$RUNNER_TEMP/list"
+          bad=0
+          while read -r f; do
+            if ! tail -n 1 "$OUT/$f.log" | grep -Eq 'PASS=[0-9]+ +FAIL=0$'; then bad=1; echo "== $f"; grep -E '^FAIL|tests:' "$OUT/$f.log" || tail -n 20 "$OUT/$f.log"; fi
+          done < "$RUNNER_TEMP/list"
+          cat "$OUT"/*.log | grep -c '^PASS' || true
+          exit $bad

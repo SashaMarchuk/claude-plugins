@@ -22,6 +22,13 @@ assert_eq "#336: and it has one start line, which names the session" "w$t-plan" 
   "$(jq -r 'select(.kind == "orch-step-start" and .step == "execute") | .session' "$run/ledger.jsonl")"
 assert_eq "#336: the next step goes on in that session, with no delivery left over" "w$t-plan null" "$(rec "$t" .session) $(rec "$t" .delivery)"
 
+# ---- queued in the runtime: the session takes it when its turn ends, however long that is ----
+tr=$(find "$HOME" -name "$(sid_of "w$t-plan").jsonl" | head -n 1)
+jq '.keep = .session | .session = "" | .delivery = {id: "s1-verify-queued-1", step: "verify", session: .keep, waits: 9}' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+jq -cn '{type: "queue-operation", operation: "enqueue", content: "s1-verify-queued-1: go"}' >> "$tr"
+out=$(tick)
+assert_eq "#336: a step found queued runs in its session, as after a send that was not cut off" "w$t-plan null null" "$(rec "$t" .session) $(rec "$t" .delivery) $(rec "$t" .keep)"
+
 # ---- nothing arrived: a few ticks of grace, then a new session ----
 jq '.keep = .session | .session = "" | .delivery = {id: "s1-verify-never-sent", step: "verify", session: .keep}' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
 n=$(delivered verify)
@@ -31,3 +38,12 @@ assert_eq "#336: and is not made again" "$n" "$(delivered verify)"
 for i in 1 2 3 4 5 6; do out=$(tick); case $out in *"launched $t verify"*) break ;; esac; done
 assert_contains "#336: with no proof the step starts in a new session" "$out" "launched $t verify w$t-verify"
 assert_eq "#336: the old session is closed" closed "$(jq -r .status "$run/sessions/w$t-plan.json")"
+
+# ---- a launch that outlived its tick and ended with a result ----
+jq --arg l "verify w$t-verify" '.session = "" | .launching = $l' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+printf 'pass\nfound by the cut launch\n' > "$run/orch/$t/verify.result"
+out=$(tick)
+case $out in *"step-done $t verify"*) ;; *) out="$out
+$(tick)" ;; esac
+assert_contains "#336: the result of a launch that outlived its tick is taken" "$out" "step-done $t verify"
+assert_eq "#336: and the step is not launched again" "1 null" "$(ls "$run/sessions" | grep -c "^w$t-verify.*\.json$") $(rec "$t" .launching)"

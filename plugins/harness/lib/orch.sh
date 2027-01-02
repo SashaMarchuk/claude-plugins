@@ -99,7 +99,8 @@ ho_orch_stop_ended() {
   [ -n "$last" ] && [ -f "$last/ledger.jsonl" ] || return 1
   [ "$(jq -r 'select(.kind == "run-end" or .kind == "resume") | "\(.kind) \(.reason // "")"' "$last/ledger.jsonl" 2>/dev/null | tail -n 1)" = "run-end stop" ] || return 1
   for t in $(cd "$proj" && HO_PROJECT_DIR=$proj "$HO_ROOT/bin/harness" tickets ids in-progress 2>/dev/null); do
-    if [ -f "$last/orch/$t.json" ]; then printf '%s\n' "$last"; return 0; fi
+    # Or with the mark of a claim that the stop cut off before its record (#335).
+    if [ -f "$last/orch/$t.json" ] || [ -f "$last/intake/pickup/$t" ]; then printf '%s\n' "$last"; return 0; fi
   done
   return 1
 }
@@ -625,7 +626,7 @@ ho_orch_claim() {
   # confirmed tip, with no refresh.
   # With no record no worker ever ran here: a worktree that is not whole was cut off while git made it (#335).
   if [ -d "$wt" ] && ! { [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" -ef "$wt" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ]; }; then
-    rm -rf "$wt"
+    rm -rf "$wt" || { ho_orch_err "cannot remove the unfinished worktree of ticket $t"; return 1; }
   fi
   if [ ! -d "$wt" ]; then
     from=$(ho_orch_merge_base) || { ho_orch_h loop "$HO_RUN_DIR" refresh >/dev/null 2>&1 || true
@@ -633,10 +634,13 @@ ho_orch_claim() {
     git -C "$HO_PROJECT_DIR" worktree add -q -f -f --no-track -B "$branch" "$wt" "$from" >/dev/null 2>&1 \
       || { ho_orch_err "cannot create the worktree of ticket $t"; return 1; }
   fi
+  # In a folder that is no worktree of its own, git would work on the checkout around it.
+  [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" -ef "$wt" ] || { ho_orch_err "the worktree of ticket $t is not whole"; return 1; }
   jq -n --arg t "$t" --arg lane "$lane" --arg wt "$wt" --arg br "$branch" --arg base "$ibr" --arg flow "$flow" --arg title "${title:-ticket $t}" \
     --arg bsha "$(git -C "$wt" rev-parse HEAD)" \
     '{schemaVersion: 2, ticket: $t, lane: $lane, worktree: $wt, branch: $br, base: $base, base_sha: $bsha, flow: $flow, title: $title,
       phase: "step", step: "", session: "", questions: false}' | ho_atomic_write "$(ho_orch_rec "$t")" || return 1
+  rm -f "$(ho_in_pick_file "$t")"
   ho_orch_claim_end "$t"
 }
 
@@ -670,6 +674,8 @@ ho_orch_pickups_left() {
       in-progress | "ready in-progress") ;;
       *) rm -f "$f"; continue ;;
     esac
+    # A block of its record that the tracker did not take is told again by ho_orch_advance.
+    [ -z "$(ho_orch_get "$t" block_unsent)" ] || { rm -f "$f"; continue; }
     why="the harness was cut off while it checked the ticket's readiness"
     if [ "$st" = ready ]; then
       if [ "$n" -lt "$HO_ORCH_CLAIM_TRIES" ]; then
@@ -1267,20 +1273,20 @@ ho_orch_drop_keep() {
 # .delivery {id, step, session} is saved before the send and goes with each known outcome. 0: go on (the step
 # runs in that session, or it starts in a new one); 1: the ticket waits or left the run (one output line).
 ho_orch_delivery() {
-  local t=$1 id s n st w max
+  local t=$1 id s n st w
   IFS=$'\t' read -r id s n w < <(jq -r '.delivery // empty | [.id, .step, .session, (.waits // 0)] | @tsv' "$(ho_orch_rec "$t")" 2>/dev/null) || return 0
   if [ -z "$(ho_orch_get "$t" keep)" ]; then ho_orch_set "$t" 'del(.delivery)'; return 0; fi
   st=$(ho_orch_h session "$HO_RUN_DIR" proof "$n" "$id" 2>/dev/null) || true
   st=${st%% *}
-  if [ "$st" = delivered ]; then
+  # Queued in the runtime: the session takes it when its turn ends, as after a send that was not cut off.
+  if [ "$st" = delivered ] || { [ "$st" = queued ] && [ -n "$(ho_orch_keep_name "$t")" ]; }; then
     ho_orch_set "$t" '.session = .keep | del(.keep, .keep_waits, .delivery)' || return 1
     [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$n" "$s"
     ho_ledger_append orch-step-start ticket "$t" step "$s" session "$n" how deliver id "$id" found "after a cut-off tick"
     return 0
   fi
-  # While the session works, the send may still be on its way, or wait for the turn to end.
-  max=$HO_ORCH_KEEP_WAITS; [ "$st" != queued ] || max=$HO_ORCH_TEXT_WAITS
-  if [ "$w" -lt "$max" ] && [ -n "$(ho_orch_keep_name "$t")" ]; then
+  # While the session works, the send may still be on its way.
+  if [ "$w" -lt "$HO_ORCH_KEEP_WAITS" ] && [ -n "$(ho_orch_keep_name "$t")" ]; then
     ho_orch_set "$t" '.delivery.waits = ((.delivery.waits // 0) + 1)'
     echo "wait $t session-busy $s"
     return 1
@@ -1314,6 +1320,15 @@ ho_orch_launch_step1() {
   # step's session again instead of a second launch.
   local cur clive
   cur=$(ho_orch_session "$sbase")
+  # A launch that outlived its tick (#336): its session has a record and wrote the step's result already. An
+  # older result is not meant: it is deleted before .launching is set.
+  if [ -n "$cur" ] && [ -f "$d/$s.result" ] && [ "$(ho_orch_get "$t" launching)" = "$s $cur" ]; then
+    ho_orch_set "$t" '.session = $n | .session_key = "" | del(.launching)' --arg n "$sbase" || { echo "error $t launch $s"; return 0; }
+    [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$cur" "$s"
+    ho_ledger_append orch-step-start ticket "$t" step "$s" session "$cur" how launch found "after a cut-off tick"
+    echo "working $t $s"
+    return 0
+  fi
   # A worker whose task ended (its close may be held while it sits idle), or one whose result for
   # the step is already written, is not running the step.
   if [ -n "$cur" ] && [ ! -e "$d/$s.result" ] && [ "$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$cur.json" 2>/dev/null)" != closed ] \
@@ -1322,7 +1337,7 @@ ho_orch_launch_step1() {
     case $clive in
       dead | closed) ;;
       *)
-        ho_orch_set "$t" '.session = $n' --arg n "$sbase"
+        ho_orch_set "$t" '.session = $n | del(.launching)' --arg n "$sbase"
         ho_ledger_append orch-step-running ticket "$t" step "$s" session "$cur" liveness "$clive"
         echo "working $t $s"
         return 0 ;;
@@ -1459,10 +1474,11 @@ EOF
   ho_orch_drop_keep "$t" || { echo "wait $t session-close"; return 0; }
   if ho_orch_launch_left "$t"; then return 0; fi
   HO_ORCH_LAUNCHES=$((HO_ORCH_LAUNCHES + 1))
+  ho_orch_set "$t" '.launching = $l' --arg l "$s $name" || { echo "error $t launch $s"; return 0; }
   rc=0
   ho_orch_h session "$HO_RUN_DIR" launch --role worker --name "$name" --cwd "$wt" --prompt "$prompt" --ticket "$t" --result "$res" "${rtargs[@]}" >/dev/null 2>"$d/launch.err" || rc=$?
   case $rc in
-    0) ho_orch_set "$t" '.session = $n | .session_key = $k' --arg n "$sbase" --arg k "$key"
+    0) ho_orch_set "$t" '.session = $n | .session_key = $k | del(.launching)' --arg n "$sbase" --arg k "$key"
        [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$name" "$s"
        ho_ledger_append orch-step-start ticket "$t" step "$s" session "$name" how launch
        echo "launched $t $s $name" ;;

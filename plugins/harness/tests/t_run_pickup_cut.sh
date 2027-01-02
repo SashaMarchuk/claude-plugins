@@ -66,3 +66,13 @@ rm -f "$run/worktrees"; mv "$base/worktrees.keep" "$run/worktrees"
 (cd "$proj" && "$h" tickets unblock "$t7" >/dev/null 2>&1)
 out=$(tick)
 assert_contains "#335: and the ready label starts it once the fault is gone" "$out" "launched $t7 execute"
+
+# ---- a hard stop ended the run while its only ticket was in the readiness check ----
+mv "$run/orch" "$base/orch.keep"; mkdir -p "$run/orch"
+ended() { HO_PROJECT_DIR="$proj" bash -c 'set -euo pipefail; HO_ROOT=$1; . "$1/lib/common.sh"; for l in "$1"/lib/*.sh; do . "$l"; done; ho_orch_stop_ended' x "$HO_PLUGIN_ROOT" 2>/dev/null || true; }
+cp "$run/ledger.jsonl" "$base/ledger.keep"
+printf '{"kind": "run-end", "reason": "stop"}\n' >> "$run/ledger.jsonl"
+assert_eq "setup: with no record and no mark the ended run has nothing to resume" "" "$(ended)"
+printf 'claimed 0 999999 gone\n' > "$mark/$t3"
+assert_eq "#335: a run that a stop ended with only a cut-off pickup can be resumed" "$(basename "$run")" "$(basename "$(ended)")"
+rm -rf "$run/orch"; mv "$base/orch.keep" "$run/orch"; cp "$base/ledger.keep" "$run/ledger.jsonl"; rm -f "$mark/$t3"

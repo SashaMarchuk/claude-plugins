@@ -213,10 +213,10 @@ ho_orch_start() {
   # readiness checks. Its list of missing items and its verdict reach the person (on stderr), with
   # the D49 offer; a missing item stops the start (69) before any run or worker exists. Its notes
   # are shown too, and the start goes on.
+  ho_orch_gate_check || return $?
   local pf
   pf=$(ho_orch_h doctor) || { rc=$?; printf '%s\n' "$pf" >&2; return "$rc"; }
   printf '%s\n' "$pf" | grep '^note: ' >&2 || true
-  ho_orch_gate_check || return $?
   # Every prompt needs the person's own run rules (when there are any): one bad file would block each ticket.
   ho_flow_run_rules >/dev/null || return 78
   # H-150 (task 20a.4): a role with no model for the main runtime stops the run at start.
@@ -362,7 +362,7 @@ ho_orch_vote() {
     c=$(mktemp -d "${TMPDIR:-/tmp}/ho-vote-cwd.XXXXXX") || c=""
     [ -n "$c" ] || { printf 'none\n' > "$d/$i.rc"; continue; }
     cwds+=("$c")
-    (cd "$c" && ho_group_start "${argv[@]}" < /dev/null > "$d/$i.out" 2> "$d/$i.err"
+    (cd "$c" && ho_group_start "${argv[@]}" < <(ho_rt_toolless_stdin "$prof" "$prompt") > "$d/$i.out" 2> "$d/$i.err"
       pid=$HO_GROUP_PID; k=0
       while kill -0 "$pid" 2>/dev/null && [ "$k" -lt $((timeout * 5)) ]; do sleep 0.2; k=$((k + 1)); done
       if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; echo 124 > "$d/$i.rc"; exit 124; fi
@@ -1279,8 +1279,8 @@ ho_orch_launch_step1() {
   ho_orch_h flow render "$(ho_orch_get "$t" flow)" worker --step "$fs" \
     --set RUN_ID "$HO_RUN_ID" --set TICKET_ID "$t" --file TICKET_TEXT "$d/ticket.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
-    --set WORKDIR "$wt" --set STEP_RESULT_FILE "$res" > "$prompt" || rc=$?
-  [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the worker prompt of step $s cannot be rendered (exit $rc)"; return 0; }
+    --set WORKDIR "$wt" --set STEP_RESULT_FILE "$res" > "$prompt" 2>"$d/render.err" || rc=$?
+  [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the worker prompt of step $s cannot be rendered (exit $rc): $(ho_rt_err_tail "$d/render.err")"; return 0; }
   # home#173: the path the vote chose goes with every step of the ticket.
   if [ -n "$(ho_orch_get "$t" path)" ]; then
     printf '\n## Path\n\nThe orchestrator\047s vote chose the %s path for this ticket (%s).\n' \
@@ -1750,8 +1750,8 @@ ho_orch_validate() {
     --file PERSON_COMMENTS "$d/people.txt" \
     --set BRANCH "$(ho_orch_get "$t" branch)" --set BASE "$(ho_orch_get "$t" base)" \
     --set WORKDIR "$(ho_orch_get "$t" worktree)" --set VERDICT_FILE "$d/verdict.md" \
-    --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" || rc=$?
-  [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc)"; return 0; }
+    --set LANE "$lane" --set SHA "$sha" > "$d/validator.prompt.md" 2>"$d/render.err" || rc=$?
+  [ "$rc" -eq 0 ] || { ho_orch_block "$t" blocked "the validator prompt cannot be rendered (exit $rc): $(ho_rt_err_tail "$d/render.err")"; return 0; }
   { ho_orch_class_text "$t"; ho_orch_short_text "$t"; ho_orch_policy_text validator; } >> "$d/validator.prompt.md"
   # Counted before the launch: a launch that fails after its record exists has used its name, and the next
   # tick then finds it dead and replaces it. Counted after it, each later tick asked for the same name and
@@ -1854,6 +1854,16 @@ ho_orch_merge_stop() {
   printf 'merge of ticket %s stopped\n' "$t"
 }
 
+# ho_orch_merge_slow <ticket>: a gate that runs for an hour is told to a person once. Nothing is stopped.
+HO_ORCH_MERGE_SLOW=${HO_ORCH_MERGE_SLOW:-3600}
+ho_orch_merge_slow() {
+  [ -z "$(ho_orch_get "$1" merge_slow)" ] && [ $(( $(date +%s) - $(ho_orch_get "$1" merge_job) )) -ge "$HO_ORCH_MERGE_SLOW" ] || return 0
+  ho_orch_set "$1" '.merge_slow = true' || return 0
+  ho_ledger_append owner-action title "the merge gate of ticket $1 does not end" \
+    why "it has run for $((HO_ORCH_MERGE_SLOW / 60)) minutes, and no other ticket of this run merges before it ends; the harness does not stop it" \
+    command "look at process $(ho_orch_merge_pids "$1" | head -n 1) and its children; when it hangs, end the gate's own process" verify "harness run status no longer shows this action"
+}
+
 # ho_orch_merge_run <ticket> <lane>: start the job, or look at it. Exit: the exit code of the
 # merge, or 200 when this tick has nothing more to do for the ticket (one output line).
 ho_orch_merge_run() {
@@ -1877,7 +1887,7 @@ ho_orch_merge_run() {
   # The code counts only when the job's own process has ended. The gate runs code of the ticket,
   # which could write the file while the real gate still runs (security review of PR #253).
   while ho_orch_merge_alive "$t"; do
-    [ "$i" -lt $((HO_ORCH_MERGE_INLINE * 10)) ] || { echo "merging $t $lane"; return 200; }
+    [ "$i" -lt $((HO_ORCH_MERGE_INLINE * 10)) ] || { ho_orch_merge_slow "$t"; echo "merging $t $lane"; return 200; }
     sleep 0.1; i=$((i + 1))
   done
   if [ ! -s "$d/merge.rc" ]; then
@@ -1892,7 +1902,8 @@ ho_orch_merge_run() {
     }
   fi
   n=$(head -n 1 "$d/merge.rc" | tr -d ' \r')
-  ho_orch_set "$t" 'del(.merge_job, .merge_lost)'
+  [ -z "$(ho_orch_get "$t" merge_slow)" ] || ho_ledger_append owner-action-resolved title "the merge gate of ticket $t does not end" reason "it ended"
+  ho_orch_set "$t" 'del(.merge_job, .merge_lost, .merge_slow)'
   case $n in '' | *[!0-9]*) n=70 ;; esac
   # The merge may have taken a planning merge that a cut-off left without its records.
   ho_orch_carry "$t" "$lane"
@@ -3202,8 +3213,16 @@ ho_orch_tick_lock() {
     if [ -n "$hpid" ] && [ "$(ho_proc_start "$hpid")" = "$hstart" ]; then printf '%s\n' "$hpid"; return 1; fi
     # A holder that has made the folder but not yet written its PID: under way, for a minute.
     if [ -z "$hpid" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then printf 'unknown\n'; return 1; fi
-    rm -rf "$lock" 2>/dev/null || true
-    ho_ledger_append orch-tick-lock-taken-over from "${hpid:-none}"
+    # One caller at a time takes it over, and looks again first: the lock may be another caller's new one by now.
+    if ! mkdir "$lock.take" 2>/dev/null; then
+      [ -z "$(find "$lock.take" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$lock.take" 2>/dev/null || true
+      sleep 0.2; continue
+    fi
+    if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$held" ] && { [ -n "$hpid" ] || [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+      rm -rf "$lock" 2>/dev/null || true
+      ho_ledger_append orch-tick-lock-taken-over from "${hpid:-none}"
+    fi
+    rmdir "$lock.take" 2>/dev/null || true
   done
   printf '%s %s\n' "$$" "$(ho_proc_start "$$")" > "$lock/pid"
 }

@@ -1,6 +1,13 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A hard stop ends a session without a terminal (#337).** Its launcher waited for the runtime, so the stop ran out of time and the runtime worked on. The launcher now ends its own runtime process, and the stop waits long enough for it.
+- **Two ticks never run at once after a tick died (#340).** Two callers could both take over the lock of the dead one.
+- **The text of a ticket is no longer in the process list (#340).** The readiness check, the path vote and the permission check gave it to the runtime as an argument; it now goes in on standard input.
+- **A merge job that runs for more than an hour tells a person once (#340).** `HO_ORCH_MERGE_SLOW` sets the seconds.
+- **`harness doctor` finds a missing gate (#340).** It said ready, and `run start` then refused.
+- **A prompt that cannot be written says which file is at fault (#340).** The ticket blocked with an exit code only.
+- **A second block comment no longer counts as the answer of a person (#340).**
 - **A validator whose launch failed is replaced (home#460).** A launch that failed after its record existed used up the name, and every later tick was refused the same name, for ever. It now counts as one of the three validator sessions.
 - **The ready label works after recovery gave up (home#460).** Recovery blocked the ticket on the tracker only: it kept its worker place, and the ready label did nothing. The step now starts anew, with a new count of attempts, and a blocked ticket holds no place.
 - **A tracker that does not answer is no person's stop (home#460).** One failed read during recovery ended the recovery of that ticket for good; recovery now waits for the next pass.

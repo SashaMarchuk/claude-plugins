@@ -975,12 +975,13 @@ ho_session_launcher_text() {
     # proof (<name>.out, <name>.exit), and its error output for the fail line (<name>.out.err,
     # home#173: a refused model name was invisible). The runtime runs as a child that a TERM or
     # HUP to the wrapper (the recorded process, which a hard stop signals by its exact PID) is
-    # passed on to, so no runtime outlives its wrapper. A headless session (session.mode
+    # passed on to, and one that is still there a second later gets a KILL, so no runtime outlives
+    # its wrapper (#337). A headless session (session.mode
     # headless) also exports HO_SESSION_PID, the wrapper's PID, which the liveness hook writes
     # next to the runtime's own session ID, as a terminal session does.
     local nspid=""
     [ "${HO_SL_HEADLESS-}" != 1 ] || nspid=' HO_SESSION_PID=$$; export HO_SESSION_PID;'
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; trap "kill -TERM $c 2>/dev/null" TERM HUP; wait "$c"; rc=$?; if kill -0 "$c" 2>/dev/null; then wait "$c"; rc=$?; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; t=0; trap "t=1; kill -TERM $c 2>/dev/null" TERM HUP; wait "$c"; rc=$?; n=0; while [ "$t" = 1 ] && [ "$n" -lt 10 ] && kill -0 "$c" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done; [ "$t" = 0 ] || ! kill -0 "$c" 2>/dev/null || kill -KILL "$c" 2>/dev/null; if kill -0 "$c" 2>/dev/null; then wait "$c"; rc=$?; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$nspid" "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
     # A runtime that chooses its own session ID (hooks_argv) also gets HO_SESSION_PID, this

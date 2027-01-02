@@ -57,7 +57,10 @@ ho_stop_record() {
 # SIGTERM, then SIGKILL after a short grace, then an existence check of up to 10 seconds (D42d).
 # The process must still carry the session ID; nothing is matched by name. 0 closed, 1 not.
 ho_stop_force_close() {
-  local id=$1 name=$2 rec="$HO_RUN_DIR/sessions/$2.json" sid pid handle tag n
+  local id=$1 name=$2 rec="$HO_RUN_DIR/sessions/$2.json" sid pid handle tag n max=20
+  # The recorded process of a session with no terminal is a wrapper that ends its runtime first, which
+  # takes it about a second (lib/sessions.sh): a KILL before that would leave the runtime alive (#337).
+  [ "$(jq -r '.mode // ""' "$rec")" != noninteractive ] || max=50
   sid=$(jq -r '.session_id // ""' "$rec")
   : > "$HO_RUN_DIR/sessions/$name.closing" 2>/dev/null || true
   pid=$(ho_session_current_pid "$rec" 2>/dev/null) || pid=""
@@ -65,7 +68,7 @@ ho_stop_force_close() {
     ho_ledger_append hard-stop-kill stop_id "$id" name "$name" session_id "$sid" pid "$pid"
     ho_signal TERM "$pid" || true
     n=0
-    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt "$max" ]; do sleep 0.1; n=$((n + 1)); done
     ! kill -0 "$pid" 2>/dev/null || ! ho_session_identity "$pid" "$sid" || ho_signal KILL "$pid" || true
     n=0
     while [ "$(ho_live_sid_state "$pid" "$sid")" != gone ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done

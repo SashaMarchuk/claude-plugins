@@ -134,6 +134,9 @@ ho_doctor_main() {
   printf 'harness doctor: flow %s, main runtime %s, autonomy profile %s\n' "${flow:-none}" "${main:-none}" "${pname:-unknown}"
   printf '%s\n' "$info"
 
+  # The same gate check as run start: a profile that merges needs a gate. Not for a plan that is not saved yet.
+  if [ -z "$plan" ] && [ -n "$prof" ] && ! out=$( (ho_orch_gate_check) 2>&1 ); then miss "gate: ${out##*harness run: }"; fi
+
   ho_doctor_accounts
   # The start check (flow preflight), with the facts this check adds.
   local pf=""

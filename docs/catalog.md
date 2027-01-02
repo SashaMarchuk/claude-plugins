@@ -117,7 +117,7 @@ Universal /g-event skill for scheduling, updating, and cancelling Google Calenda
 
 | Field | Value |
 |---|---|
-| Version | `1.0.14` |
+| Version | `1.0.15` |
 | Source | `./plugins/harness` |
 | Category | development |
 | Keywords | - |

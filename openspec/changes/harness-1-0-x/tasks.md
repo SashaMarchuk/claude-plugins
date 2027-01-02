@@ -74,3 +74,8 @@ Deferred to claude-plugins issues, not tasks of this change: #193 (events instea
 
 - [x] 9.1 `harness config detect`: read-only, no model; the committed configs with their values, the selection, the user default, the runtimes on PATH, the flow systems in use (`system.project_signs`) and installed (`system.version_paths`), the requirements folder and CLI, the tracker, and tracker signs from the runtimes' MCP files (`mcp_configs`, `trackers.json`), names only (H-175)
 - [x] 9.2 `/harness:config`: the `Setup` question first; a committed config taken with one yes (H-176); the quick setup with two questions, the detailed one with at most six, and a detailed setup without detection (H-152, H-175)
+
+## 10. No model session on a clock (home#477)
+
+- [x] 10.1 The watch script notices a hanging orchestrator, comes back after a signal, and the context watcher session is gone (H-098, H-080; D86)
+- [x] 10.2 An orchestrator with a large context is replaced by a fresh one (H-177; D86)

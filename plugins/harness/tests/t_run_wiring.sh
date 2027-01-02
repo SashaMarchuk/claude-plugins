@@ -139,7 +139,7 @@ assert_exit "D32: the watch script runs for the run" 0 "$h" watch "$run" pid-che
 # C2 of the 1.0.4 evaluation: the watch script leads a process group (and session) of its own, so
 # the end of the session that started it (its process group) does not end it.
 wpid=$(cut -d' ' -f1 "$run/watch/watch.pid")
-assert_eq "C2: the watch script runs in a process group of its own" "$wpid" "$(ps -o pgid= -p "$wpid" | tr -d ' ')"
+assert_eq "C2: the watch script runs in the process group of its guard" "$(ps -o ppid= -p "$wpid" | tr -d ' ')" "$(ps -o pgid= -p "$wpid" | tr -d ' ')"
 assert_eq "C2: not in the process group of the shell that started the run" yes \
   "$([ "$(ps -o pgid= -p "$wpid" | tr -d ' ')" != "$(ps -o pgid= -p $$ | tr -d ' ')" ] && echo yes || echo no)"
 if [ "$(uname -s)" = Darwin ]; then
@@ -157,7 +157,7 @@ assert_eq "D32: still one run" 1 "$(ls "$proj/.harness/runs" | wc -l | tr -d ' '
 
 # ---- intake and the first step ---------------------------------------------------------------
 out=$(tick)
-assert_contains "H-098: the first tick starts the context watcher" "$out" "watcher watcher"
+assert_eq "home#477: no model session watches the orchestrator" "" "$(jq -r 'select(.role == "watcher") | .name' "$run"/sessions/*.json)"
 assert_contains "H-002: the tick takes the ready ticket" "$out" "start $t"
 assert_contains "H-064: the ticket's first flow step starts in a worker session" "$out" "launched $t plan w$t-plan"
 assert_eq "H-105: with a worker cap of 1 the second ready ticket is not taken" 0 "$(printf '%s\n' "$out" | grep -c "start $t2" || true)"

@@ -139,7 +139,7 @@ ho_orch_watch_start() {
   if command -v setsid >/dev/null 2>&1; then det=(setsid)
   elif command -v perl >/dev/null 2>&1; then det=(perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 126')
   fi
-  ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop \
+  ( HO_PROJECT_DIR=$HO_PROJECT_DIR nohup ${det[@]+"${det[@]}"} "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" guard \
       >> "$HO_RUN_DIR/logs/watch.log" 2>&1 < /dev/null & )
   echo "watch started"
 }
@@ -3272,23 +3272,24 @@ ho_orch_advance() {
 
 # ---- tick ----------------------------------------------------------------------------------
 
-# The context watcher (H-098, D32, D37-SESSIONS-4): the orchestrator starts it and starts it
-# again when it stopped. It watches the orchestrator; prompts/watcher.md.
-ho_orch_watcher() {
-  local s live
-  s=$(ho_orch_session watcher)
-  if [ -n "$s" ]; then
-    live=$(ho_orch_h session "$HO_RUN_DIR" status "$s" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
-    case $live in working | starting | unknown) return 0 ;; esac
-  fi
-  ho_stopped >/dev/null 2>&1 && return 0
-  local n=watcher rc=0
-  # Written at each launch: it names the engine by its path, and the run may go on with a newer one.
-  ho_orch_prompt watcher "$HO_RUN_DIR/watcher.md" || return 1
-  # The ended one is closed: left open, a later resume would bring it back beside the new one.
-  [ -z "$s" ] || { n="watcher-r$(date +%s)"; ho_orch_h session "$HO_RUN_DIR" close "$s" >/dev/null 2>&1 || true; }
-  ho_orch_h session "$HO_RUN_DIR" launch --role watcher --name "$n" --cwd "$HO_PROJECT_DIR" --prompt "$HO_RUN_DIR/watcher.md" >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] && echo "watcher $n" || echo "wait watcher-launch $rc"
+# ho_orch_handover: prints "handover" when this tick's own orchestrator has a context over
+# watch.orchestrator_context_tokens (150000; 0 switches it off), and marks it for the watch script, which
+# starts a fresh one from the handoff file once the turn ended (home#477). Every request reads the whole
+# context again, and the run's state is in the run folder, not in the session. Never in a session's first
+# hour: a limit below the size of a fresh session would replace it at every tick.
+HO_ORCH_HANDOVER_AGE=${HO_ORCH_HANDOVER_AGE:-3600}
+ho_orch_handover() {
+  local rec="$HO_RUN_DIR/sessions/${HO_SESSION_NAME:-none}.json" max n
+  [ -f "$rec" ] && [ -s "$HO_RUN_DIR/handoff.md" ] || return 0
+  max=$(ho_cfg_int '.watch.orchestrator_context_tokens' 150000)
+  [ "$max" -gt 0 ] || return 0
+  jq -e --argjson age "$HO_ORCH_HANDOVER_AGE" '.role == "orchestrator" and (now - (.created | fromdateiso8601) >= $age)' "$rec" >/dev/null 2>&1 || return 0
+  [ -z "$(find "${rec%.json}.handover-failed" -mmin -60 2>/dev/null)" ] || return 0
+  n=$(ho_live_context "$rec")
+  [ -n "$n" ] && [ "$n" -ge "$max" ] || return 0
+  [ -e "${rec%.json}.handover" ] || ho_ledger_append orchestrator-handover name "$HO_SESSION_NAME" tokens "$n" limit "$max"
+  : > "${rec%.json}.handover"
+  echo handover
 }
 
 # ho_orch_free: worker places left for new tickets. A ticket between two steps holds no worker
@@ -3434,7 +3435,6 @@ ho_orch_judged_waits() {
 ho_orch_tick1() {
   local line t rc f life lout
   if ho_run_ended; then echo ended; return 0; fi
-  ho_orch_watcher
   ho_orch_h watch "$HO_RUN_DIR" pid-check >/dev/null 2>&1 || ho_orch_watch_start
   ho_orch_h limits "$HO_RUN_DIR" check >/dev/null 2>&1 || true
   # A ticket in a step moves first (home#401, finding 9 of the operator): the intake calls the
@@ -3504,6 +3504,7 @@ ho_orch_tick1() {
           i=$((i + 1)); sleep 10
         done ) >/dev/null 2>&1 < /dev/null &
     fi ;;
+  *) ho_orch_handover ;;
   esac
 }
 

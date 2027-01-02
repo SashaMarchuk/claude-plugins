@@ -1,5 +1,12 @@
 # Changelog — harness
 
+## 1.0.15 — no model session on a clock (home#477)
+- **The context watcher session is gone; the watch script does its work.** It asked every 2 minutes whether the orchestrator lives, which the watch script asks every 15 seconds without a model. In one long run it made 33 requests an hour with a context of 440,000 tokens, more than twice the orchestrator's own use, and in 8 days it restarted nothing. A run that began on an earlier version keeps its watcher until it ends or is resumed.
+- **A hanging orchestrator is noticed.** Before, only a dead process was. When for 15 minutes no tick began, no hook event came and no tick runs, the orchestrator gets up to three messages and is then closed and resumed. `watch.orchestrator_quiet_minutes` sets the time; 0 switches it off.
+- **A killed watch script comes back by itself**, also when the orchestrator died with it. Before, the context watcher covered that case.
+- **An orchestrator with a large context is replaced by a fresh one.** At 150,000 tokens it ends its turn after a tick, and a new one goes on from the run's records. `watch.orchestrator_context_tokens` sets the size; 0 switches it off.
+- **Migration:** nothing to do. The settings `models.watcher` and `accounts.roles.watcher` have no effect any more and may stay.
+
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
 - **A deleted comment no longer shifts the ones after it (#338).** The run names a comment by its number, and on GitHub a deleted comment moves the later ones up: a new comment was skipped, and the text of a change that had become its own ticket reached the worker. The run now keeps the IDs of the comments in the order it first saw them (`<run>/intake/comments/<id>.json`), and a deleted comment keeps its number.
 - **Each runtime has its own usage limit (#339).** With no named accounts, Claude Code and Codex are both the account `default`, and their limits were read as one: one over its threshold held back the workers of the other, and a hit limit of one made both wait. Readings, thresholds and waits are now per account and runtime. `limits gate` and `limits wait` take a runtime, and a ledger line carries `runtime`. Readings and waits of a run from before this version still count.

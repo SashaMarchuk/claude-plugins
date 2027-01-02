@@ -491,10 +491,11 @@ ho_rec_reopen() {
     role=$(jq -r .role "$f"); sid=$(jq -r '.session_id // ""' "$f"); cwd=$(jq -r '.cwd // ""' "$f"); ticket=$(jq -r '.ticket // "" | tostring' "$f")
     # Issue #309: an orchestrator that saw the run end is not resumed; its own restart starts a new one.
     [ "$role" != orchestrator ] || ! ho_session_saw_end "$name" "$sid" || continue
-    # home#468: nor is one whose instructions name another engine version; the next tick starts a new watcher.
+    # home#468: nor is one whose instructions name another engine version, or one that is to be replaced.
+    # home#477: the context watcher of a run from before 1.0.15 does not come back; the watch script does its work.
     case $role in
-      orchestrator) ! ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name" || continue ;;
-      watcher) ! ho_session_old_engine "$HO_RUN_DIR/watcher.md" "$name" || continue ;;
+      orchestrator) [ ! -e "$HO_RUN_DIR/sessions/$name.handover" ] && ! ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name" || continue ;;
+      watcher) ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true; continue ;;
     esac
     # Issue #154: a session ID exists only in its own runtime, so the reopen runs on the runtime
     # of the session it resumes, read-only if that was (as ho_rec_launch does, H-075); a step on a

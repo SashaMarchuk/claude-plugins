@@ -6,7 +6,9 @@ RUN_STEPS='["plan","execute"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 o=$(orch_name)
 w=$(rec "$t" .session)
-wn=$(jq -r 'select(.role == "watcher") | .name' "$run"/sessions/*.json)
+# A run from before 1.0.15 may still hold a context watcher (home#477).
+wn=watcher
+"$h" session "$run" launch --role watcher --name watcher --cwd "$proj" --prompt "$base/body.md" >/dev/null 2>&1
 printf '1. Which one?\n' > "$base/q.md"
 # ask <session> <role>: as inside that session, where the launcher exports these variables.
 ask() { # each about a ticket of its own, so that no limit of question rounds comes in

@@ -63,7 +63,6 @@ for o in "orchestrator closed 2026-01-01T00:00:00Z" "orchestrator-r9 running 202
     "$run/sessions/live1.json" > "$run/sessions/$1.json"
 done
 assert_eq "#240: --role gives the newest orchestrator under its new name" orchestrator-r9 "$("$h" session "$run" status --role orchestrator | jq -r .name)"
-assert_contains "#240: the watcher asks by role" "$(cat "$HO_PLUGIN_ROOT/prompts/watcher.md")" 'status --role orchestrator'
 rm -f "$run/sessions/orchestrator.json" "$run/sessions/orchestrator-r9.json"
 
 # One record that cannot be parsed hides no other: neither before nor after it in the order.

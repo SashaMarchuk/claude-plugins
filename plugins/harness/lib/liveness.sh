@@ -340,6 +340,20 @@ ho_live_transcript() {
   return 0
 }
 
+# ho_live_context <record>: the tokens of the session's newest request (its context), from its transcript
+# by the runtime data context_tokens: "at" is the path of the usage object in a line, "sum" the
+# fields that add up. Prints nothing when they cannot be read.
+ho_live_context() {
+  local tr p c
+  p=$(ho_rt_file "$(jq -r '.runtime // ""' "$1" 2>/dev/null)" 2>/dev/null) || return 0
+  c=$(jq -ce '.context_tokens | objects' "$p" 2>/dev/null) || return 0
+  tr=$(ho_live_transcript "$1")
+  [ -n "$tr" ] || return 0
+  tail -n 300 "$tr" 2>/dev/null | jq -rR --argjson c "$c" '(try fromjson catch null)
+    | select(type == "object" and .isSidechain != true) | (try getpath($c.at) catch null) | objects
+    | . as $u | [$c.sum[] as $k | $u[$k] | numbers] | add // 0 | select(. > 0)' 2>/dev/null | tail -n 1
+}
+
 # ho_live_verdict <record>: print the verdict (see the top of this file) and nothing else.
 ho_live_verdict() {
   local rec=$1 status sess cmd lch ended=0

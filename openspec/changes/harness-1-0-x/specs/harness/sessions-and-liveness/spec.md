@@ -1,8 +1,44 @@
 ## RENAMED Requirements
 - FROM: `### Requirement: H-148 Terminal actions are checked by exact proof`
 - TO: `### Requirement: H-148 Every terminal action is checked after it is done, by exact proof`
+- FROM: `### Requirement: H-098 The orchestrator and the context watcher supervise each other, and the orchestrator starts the context watcher`
+- TO: `### Requirement: H-098 The watch script supervises the orchestrator, with no model session`
 
 ## MODIFIED Requirements
+
+### Requirement: H-098 The watch script supervises the orchestrator, with no model session
+The deterministic watch script SHALL check that the orchestrator lives and works, also in standby, and SHALL restart it if it stopped or hangs. The harness MUST NOT run a model session that watches the orchestrator. The orchestrator SHALL start the watch script again if it is gone, and the watch script SHALL also come back after a signal ended it while no orchestrator lives. Restart path: design.md D23. Decided: design.md D86
+
+Source: interview 2026-11-24 R3.4, R3.5, R3.8; owner rule 2027-01-03 (nothing is watched on a clock by a model); D23
+
+#### Scenario: Run start
+- **WHEN** a run starts
+- **THEN** the watch script starts with it, and no session that watches the orchestrator is started
+
+#### Scenario: Orchestrator fails
+- **WHEN** the orchestrator's process is gone while the run goes on
+- **THEN** the watch script runs the restart command from design.md D23, and the orchestrator is restarted
+
+#### Scenario: Orchestrator hangs
+- **WHEN** the orchestrator's process lives, and for the set time no tick began, no hook event came and no tick runs
+- **THEN** the watch script sends it at most 3 messages, and with no hook event after them it closes it the normal way and restarts it
+- **AND** a close that is held writes one owner action in an hour, and nothing is closed by force
+
+#### Scenario: False alarm
+- **WHEN** the orchestrator writes a hook event after the alarm and before the first message, for example after the machine slept
+- **THEN** it gets no message and is not restarted
+
+#### Scenario: Context watcher stops
+- **WHEN** the context watcher of a run that began before `1.0.15` stops
+- **THEN** no new one is started
+
+#### Scenario: Watch script ended by a signal
+- **WHEN** a signal ends the watch script while the run goes on and no hard stop is in force
+- **THEN** it is started again, also when the orchestrator is dead
+
+#### Scenario: Standby
+- **WHEN** the run is in standby
+- **THEN** the watch script keeps running and watching the orchestrator
 
 ### Requirement: H-090 The orchestrator inspects a session's transcript or terminal by its recorded identifier
 The orchestrator SHALL record the identifier of each terminal it launches. Besides the hook log, the orchestrator SHALL be able to read a specific session's terminal or transcript with a low-cost model to judge its status, including whether that session started other sessions. The orchestrator SHALL act on what it finds. Recording the session ID as well is an agent decision; see design.md S8-SESSIONS.
@@ -185,6 +221,24 @@ Decided: design.md D71
 - **THEN** the harness types nothing
 
 ## ADDED Requirements
+
+### Requirement: H-177 An orchestrator with a large context is replaced by a fresh one
+When the orchestrator's context reaches a set size, the harness SHALL replace it, between two ticks, with a fresh orchestrator that goes on from the run's records. The size SHALL be a setting with a default, and SHALL have a value that switches it off. Decided: design.md D86
+
+Source: owner request 2027-01-03 (home#477)
+
+#### Scenario: The size is reached
+- **WHEN** a tick ends and its orchestrator's context is at or over the set size
+- **THEN** the orchestrator ends its turn, its session is closed, and a fresh one starts from the handoff file
+- **AND** this does not count as a restart under the hourly cap
+
+#### Scenario: The close is held
+- **WHEN** the orchestrator's session cannot be closed the normal way, for example because its input line holds a person's text
+- **THEN** it goes on with its context, and the harness does not ask again for an hour
+
+#### Scenario: A fresh session over the size
+- **WHEN** the set size is below the context of a fresh session
+- **THEN** the session is not replaced in its first hour
 
 ### Requirement: H-133 A session survives a terminal app that hangs, quits or restarts
 On a machine that has a session host, a session that the harness starts SHALL keep running when the terminal app hangs, quits or restarts. The terminal app SHALL only show the session, so the owner keeps an interactive view (H-100). With no session host, the harness SHALL say so at start. How sessions are hosted is an agent decision; see design.md D42b.

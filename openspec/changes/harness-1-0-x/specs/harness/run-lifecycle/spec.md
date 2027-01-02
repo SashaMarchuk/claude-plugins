@@ -6,6 +6,22 @@
 
 ## MODIFIED Requirements
 
+### Requirement: H-080 Opt-in standby mode: finished terminals close and only the orchestrator watches the tracker
+The harness SHALL offer a standby mode. In standby, the harness SHALL close every finished terminal, and the orchestrator SHALL stay running as the only component that watches the tracker for new tickets. The watch script SHALL keep running in standby and keep watching the orchestrator, as in H-098. The harness MUST NOT start a separate terminal or session to watch the tracker.
+Source: interview 2026-11-24 R3.1, R3.3, R3.4
+
+#### Scenario: Queue empties in standby
+- **WHEN** standby is on and all tickets of the run are done
+- **THEN** the finished worker terminals close, the orchestrator keeps running and checks the tracker for new tickets, and the watch script keeps running and watches the orchestrator
+
+#### Scenario: New ticket appears in standby
+- **WHEN** the orchestrator is in standby and a new ready ticket appears in the tracker
+- **THEN** the orchestrator picks it up and starts work on it
+
+#### Scenario: No extra tracker watcher
+- **WHEN** the harness enters standby
+- **THEN** no third terminal or session is started to watch the tracker
+
 ### Requirement: H-082 When only tickets on review or blocked by a person remain, the run ends by itself or waits, by a setting
 This requirement covers the state where standby is off, every remaining ticket of the run waits on review (needs-review) or is blocked until a person answers, and no other ticket can move. In that state, the harness SHALL act by the setting `run.on_only_review`. Its values are `end` and `wait`. The default is `end`.
 

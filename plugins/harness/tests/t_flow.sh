@@ -71,7 +71,7 @@ done
 
 # Shipped templates are plain ASCII and hold no double-brace token.
 tpl=$(cd "$HO_PLUGIN_ROOT" && find prompts flows -type f -name '*.md' 2>/dev/null | sort || true)
-assert_eq "H-064 D41: 2 flow role prompts, the orchestrator and watcher prompts, 17 step prompts and the requirements block ship" "22" "$(printf '%s\n' "$tpl" | grep -c . || true)"
+assert_eq "H-064 D41: 2 flow role prompts, the orchestrator prompt, 17 step prompts and the requirements block ship" "21" "$(printf '%s\n' "$tpl" | grep -c . || true)"
 assert_eq "H-064: shipped templates hold no double-brace token" "" \
   "$(cd "$HO_PLUGIN_ROOT" && grep -lE '\{\{|\}\}' $tpl /dev/null || true)"
 assert_eq "H-064: shipped templates are plain ASCII" "" \

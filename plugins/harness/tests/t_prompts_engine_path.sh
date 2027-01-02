@@ -11,7 +11,7 @@ HO_ROOT=$HO_PLUGIN_ROOT
 bare=$(grep -nE '`harness [a-z]|^[[:space:]]*harness [a-z]' "$HO_PLUGIN_ROOT"/prompts/*.md || true)
 assert_eq "home#216: no role prompt has a bare harness command" "" "$bare"
 
-for role in orchestrator watcher; do
+for role in orchestrator; do
   ho_orch_prompt "$role" "$PWD/$role.md"
   assert_eq "home#216: the $role prompt is filled with the engine's absolute path" "yes" \
     "$(grep -qF "\"$HO_PLUGIN_ROOT/bin/harness\" run wait" "$PWD/$role.md" && ! grep -q '@HARNESS@' "$PWD/$role.md" && echo yes || echo no)"

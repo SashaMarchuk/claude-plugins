@@ -209,6 +209,8 @@
     "resets": "resets_at",
     "names": {"300": "five_hour", "10080": "seven_day"}
   },
+  "_comment_context_tokens": "The size of a session's context (lib/liveness.sh ho_live_context): a token_count event of the rollout; input_tokens includes the cached ones.",
+  "context_tokens": {"at": ["payload", "info", "last_token_usage"], "sum": ["input_tokens"]},
   "_comment_limit_hit": "A hit limit (lib/limits.sh): the session's own rollout holds a task_complete event whose payload.error.codex_error_info is usage_limit_exceeded, with the notice text in payload.error.message; a codex exec session prints the same notice to its error output (<name>.out.err). The notice gives the reset time in local time, as in 'try again at Dec 10th, 2026 6:18 PM.'; reset_pattern reads it when no reading gives the reset. The apostrophe in the real text is a curly one, so the match text starts after it.",
   "limit_hit": {
     "line_marks": ["usage_limit_exceeded"],

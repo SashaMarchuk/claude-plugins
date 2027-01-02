@@ -40,9 +40,17 @@
 # limit wait. Each cycle also starts the next turn of a headless session whose instructions wait
 # in its queue (lib/deliver.sh ho_deliver_queue_drain), before the orchestrator is looked at.
 #
-# Supervision (D32): "watch <run> loop" writes <run>/watch/watch.pid ("<pid> <start time>");
-# the orchestrator and the context watcher call "watch <run> pid-check" (0 alive, 1 not) and
-# start the loop again when it is not running. Nothing is installed into the operating system.
+# Supervision (D86, home#477): no model session watches the orchestrator. A session that asked every
+# 2 minutes whether it lives used more tokens than the lead itself and never restarted anything; this
+# script asks the same every cycle for nothing. It does two more things:
+#   - Quiet: an orchestrator whose process lives, but which ran no tick and wrote no hook event for
+#     watch.orchestrator_quiet_minutes (15), gets the messages and then the restart of "Back" above.
+#   - Handover: a tick that finds the orchestrator's context over watch.orchestrator_context_tokens
+#     marks it (<name>.handover); once its turn ended, a fresh one starts from the handoff file.
+# "watch <run> loop" writes <run>/watch/watch.pid ("<pid> <start time>"). The orchestrator's tick
+# calls "watch <run> pid-check" (0 alive, 1 not) and starts the loop again when it is not running;
+# "watch <run> guard" runs the loop as its child and starts it again when a signal ended it, so the
+# loop also comes back while no orchestrator lives. Nothing is installed into the operating system.
 #
 # Exit codes: 64 usage, 65 refused, 73 the restart cap is used up, 75 the run ended.
 
@@ -146,6 +154,7 @@ ho_watch_stop_error() {
 }
 
 HO_WATCH_BACK_TEXT="The service is back after an outage. Continue the run from where you stopped."
+HO_WATCH_QUIET_TEXT="The run is still open, and no tick ran for some time. Continue the run loop now: run tick, then wait, as your instructions say."
 
 # watch <run> back-check: the "service is back" steps after an outage (D37-SESSIONS-3).
 ho_watch_back_check() {
@@ -186,16 +195,57 @@ ho_watch_back_check() {
   sent=$((sent + 1))
   ho_watch_save "$(jq -c --argjson n "$sent" --argjson now "$now" '.back.sent = $n | .back.last_sent = $now' <<<"$s")"
   local rc=0
-  ho_watch_h session "$HO_RUN_DIR" deliver "$name" --text "$HO_WATCH_BACK_TEXT" --id "back-$now-$sent" >/dev/null 2>&1 || rc=$?
-  ho_ledger_append back-message name "$name" n "$sent" rc "$rc"
-  echo "service is back: message $sent to $name (rc $rc)"
+  local text=$HO_WATCH_BACK_TEXT why
+  why=$(jq -r '.back.why // "outage"' <<<"$s")
+  [ "$why" = outage ] || text=$HO_WATCH_QUIET_TEXT
+  ho_watch_h session "$HO_RUN_DIR" deliver "$name" --text "$text" --id "back-$now-$sent" >/dev/null 2>&1 || rc=$?
+  ho_ledger_append back-message name "$name" n "$sent" rc "$rc" why "$why"
+  echo "$why: message $sent to $name (rc $rc)"
+}
+
+# ho_watch_wake <why>: start the steps of ho_watch_back_check (an event within the wait, at most 3
+# messages, the restart) for a reason other than an outage.
+ho_watch_wake() {
+  ho_watch_save "$(ho_watch_state | jq -c --arg w "$1" --argjson now "$(date +%s)" '.back = {phase: "waiting", since: $now, sent: 0, last_sent: 0, why: $w}')"
+}
+
+# ho_watch_quiet_check <orchestrator record>: home#477. The process lives, yet no tick began, no hook
+# event came and no tick runs now for watch.orchestrator_quiet_minutes (15; 0 switches it off): its turn
+# ended or hangs. Nothing is judged from missing facts (no hook log), and a permission prompt and a limit
+# wait have their own paths. A sleep of the machine looks the same at first; the wait for an event
+# before the first message covers it.
+ho_watch_quiet_check() {
+  local rec=$1 n min st age held pid
+  min=$(ho_cfg_int '.watch.orchestrator_quiet_minutes' 15)
+  [ "$min" -gt 0 ] || return 0
+  n=$(basename "$rec" .json)
+  [ -z "$(find "$rec" "$HO_RUN_DIR/sessions/$n.ticked" -mmin "-$min" 2>/dev/null)" ] || return 0
+  held=$(cat "$HO_RUN_DIR/orch/.tick.lock/pid" 2>/dev/null) || held=""
+  pid=${held%% *}
+  case $pid in '' | *[!0-9]*) ;; *) [ "$(ho_proc_start "$pid")" != "${held#* }" ] || return 0 ;; esac
+  ! ho_limits_wait_active "$(ho_limits_session_account "$n")" >/dev/null && ! ho_limits_pending "$n" || return 0
+  st=$(ho_watch_h session "$HO_RUN_DIR" status "$n" 2>/dev/null < /dev/null) || return 0
+  age=$(jq -r 'select(.liveness == "working" and .hooks.state == "present" and .hooks.permission_since == null)
+    | .hooks.last_event_age_seconds // empty | floor' <<<"$st" 2>/dev/null) || age=""
+  [ -n "$age" ] && [ "$age" -ge $((min * 60)) ] || return 0
+  ho_ledger_append orchestrator-quiet name "$n" seconds "$age" last_event "$(jq -r '.hooks.last_event // ""' <<<"$st")"
+  ho_watch_wake quiet
+  echo "orchestrator $n is quiet for $((age / 60)) min"
+}
+
+# ho_watch_handover <name>: 0 when a tick marked this orchestrator for a handover (its context is over
+# the set size). The restart waits for the end of its turn.
+ho_watch_handover() {
+  [ -e "$HO_RUN_DIR/sessions/$1.handover" ] || return 1
+  [ "$(ho_watch_h session "$HO_RUN_DIR" status "$1" 2>/dev/null < /dev/null | jq -r '.activity // ""' 2>/dev/null)" = idle ] || return 0
+  ho_watch_restart --idle --context || true
 }
 
 # ho_watch_restarts_last_hour: restarts recorded in the last hour. The one restart after a limit
 # reset is not counted.
 ho_watch_restarts_last_hour() {
   ho_ledger_events | jq -s --argjson now "$(date +%s)" \
-    '[.[] | select(.kind == "orchestrator-restart" and ((.after // "") | IN("limit", "turn-end") | not)) | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
+    '[.[] | select(.kind == "orchestrator-restart" and ((.after // "") | IN("limit", "turn-end", "context") | not)) | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length'
 }
 
 # ho_watch_continues_last_hour: headless turn-end continues recorded in the last hour.
@@ -249,7 +299,7 @@ ho_watch_unlock() {
 ho_watch_restart() {
   local idle=0 after="" turn=0 lock held rec name live sid cwd cap n rc=0 how=resume new u base nort ort
   while [ $# -gt 0 ]; do
-    case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end turn=1 ;; esac
+    case $1 in --idle) idle=1 ;; --after-limit) after=limit ;; --turn-end) after=turn-end turn=1 ;; --context) after=context ;; esac
     shift
   done
   ho_run_ended && { echo "harness: the run has ended; the orchestrator is not restarted" >&2; return 75; }
@@ -298,6 +348,16 @@ ho_watch_restart() {
     live=$(ho_watch_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
     case $live in dead | closed) ;; *)
       ho_ledger_append orchestrator-restart-failed name "$name" reason "the old process did not close"
+      if [ "$after" = context ]; then
+        # For example a person's text in its input line. It goes on with its large context; no tick
+        # asks for the handover again for an hour.
+        mv -f "$HO_RUN_DIR/sessions/$name.handover" "$HO_RUN_DIR/sessions/$name.handover-failed" 2>/dev/null || true
+        ho_watch_wake handover-failed
+      elif [ "$(ho_ledger_events | jq -s --argjson now "$(date +%s)" '[.[] | select(.kind == "owner-action" and .title == "the orchestrator does not answer and did not close") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length')" -eq 0 ]; then
+        ho_ledger_append owner-action title "the orchestrator does not answer and did not close" \
+          why "session $name took none of the messages and its close was held, so it cannot be restarted" \
+          command "harness session $HO_RUN_DIR status $name" verify "after its terminal is closed the watch script starts it again"
+      fi
       echo "harness: orchestrator $name did not close; it is not resumed" >&2
       return 65 ;;
     esac
@@ -319,6 +379,8 @@ ho_watch_restart() {
   elif [ -z "$after" ] && [ "$(jq -r '.headless // false' "$rec")" != true ] \
     && { [ -e "$HO_RUN_DIR/sessions/$name.failed" ] || [ "$(jq -r '.status // ""' "$rec")" = boot-failed ]; }; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its last start failed"
+  elif [ -e "$HO_RUN_DIR/sessions/$name.handover" ]; then
+    rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its context is over the set size"
   elif ho_session_saw_end "$name" "$sid"; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "the run ended after its launch and was opened again"
   elif ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name"; then
@@ -360,6 +422,7 @@ ho_watch_restart() {
   fi
   case $after in
     limit) echo "orchestrator restarted as $new ($how, rc $rc, after the limit reset)" ;;
+    context) echo "orchestrator replaced by $new ($how, rc $rc, its context was over the set size)" ;;
     turn-end) echo "orchestrator continued as $new ($how, rc $rc, after its headless turn ended)" ;;
     *) echo "orchestrator restarted as $new ($how, rc $rc)" ;;
   esac
@@ -481,7 +544,7 @@ EOF_OPEN
 # with many sessions started hundreds of processes per cycle to learn that nothing had changed. The
 # loop now keeps these facts and reads each group again only when its files changed (ho_look_same).
 # Whether a process lives is no fact of a file: one "ps" asks that for all sessions, at every look.
-HO_W_T0="" HO_W_OUTAGE="" HO_W_NEXT=0 HO_W_PHASE=none HO_W_LIMIT=0 HO_W_SAMPLE=0 HO_W_CONT=""
+HO_W_T0="" HO_W_OUTAGE="" HO_W_NEXT=0 HO_W_PHASE=none HO_W_LIMIT=0 HO_W_SAMPLE=0 HO_W_CONT="" HO_W_QUIET=0
 HO_W_LIMIT_EVERY=60 HO_W_SAMPLE_EVERY=300 HO_W_ORCH="" HO_W_OPEN="" HO_W_PROMPTS=" " HO_W_ALIVE=" " HO_W_USER="" HO_W_ASK=()
 
 ho_watch_facts() {
@@ -605,6 +668,13 @@ ho_watch_cycle() {
   fi
   ho_watch_facts
   [ -z "$HO_W_CONT" ] || ho_watch_continue_pending || true
+  # home#477: a live orchestrator that is to be replaced, or that does nothing. Asked once a minute.
+  if [ "$live" = working ] && [ "$HO_W_PHASE" != waiting ] && [ -z "$HO_W_CONT" ]; then
+    if ! ho_watch_handover "$n" && [ $((now - HO_W_QUIET)) -ge 60 ]; then
+      HO_W_QUIET=$now
+      ho_watch_quiet_check "$rec" || true
+    fi
+  fi
   # H-108: a usage reading every watch.sample_seconds (300) while the run is active.
   if [ $((now - HO_W_SAMPLE)) -ge "$HO_W_SAMPLE_EVERY" ]; then
     ho_res_sample >/dev/null 2>&1 || true
@@ -744,14 +814,31 @@ ho_watch_loop() {
   ho_watch_end "the watch script ended"
 }
 
+# watch <run> guard: run the loop as a child and start it again when a signal ended it (home#477). It
+# runs no check itself. It ends with a loop that ended by itself, with the run or a hard stop (which
+# ends the loop by a signal too), and when another loop runs: a tick started that one, with its own guard.
+ho_watch_guard() {
+  local rc
+  while :; do
+    rc=0
+    "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop || rc=$?
+    [ "$rc" -gt 128 ] || return "$rc"
+    sleep "${HO_WATCH_GUARD_SECONDS:-10}"
+    [ -f "$HO_RUN_DIR/run.json" ] && ! ho_run_ended && ! ho_watch_hard_stopped || return 0
+    ! ho_watch_pid_check >/dev/null 2>&1 || return 0
+    ho_ledger_append watch-restarted exit "$rc"
+  done
+}
+
 ho_watch_usage() {
   cat >&2 <<'USAGE'
 usage: harness watch <run-dir> <verb>
   loop [--cycles N]     the watch script: outage monitor and orchestrator restart, until the run ends
+  guard                 run the loop, and start it again when a signal ended it
   cycle [--now]         one pass of the loop
   outage-check [--now]  one outage check when due; prints up or down
   back-check            the "service is back" steps after an outage
-  restart [--idle] [--after-limit]
+  restart [--idle] [--after-limit] [--context]
                         the one orchestrator restart command (3 per hour; the one restart
                         after a limit reset is not counted)
   pid-check             exit 0 when the watch script of this run runs
@@ -770,6 +857,7 @@ ho_watch_main() {
     # The loop is the engine's own: its ledger lines, and those of the commands it runs, read
     # "engine" (home#216 item 7), also when it inherited the identity of the session that started it.
     loop) export HO_ACTOR=engine; ho_watch_loop "$@" || rc=$? ;;
+    guard) export HO_ACTOR=engine; ho_watch_guard || rc=$? ;;
     cycle) ho_look_end; ho_watch_cycle "$@" || rc=$?; ho_look_end ;;
     outage-check) ho_watch_outage_check "$@" || rc=$? ;;
     back-check) ho_watch_back_check || rc=$? ;;

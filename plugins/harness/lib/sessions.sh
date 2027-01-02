@@ -976,8 +976,8 @@ ho_session_launcher_text() {
     # home#173: a refused model name was invisible). The runtime runs as a child that a TERM or
     # HUP to the wrapper (the recorded process, which a hard stop signals by its exact PID) is
     # passed on to, and one that is still there a second later gets a KILL, so no runtime outlives
-    # its wrapper (#337). The same for the runtime's own children: Codex from npm is a node process with the
-    # real one below it. They are read when the TERM comes, and a child gets the KILL only while it is in
+    # its wrapper (#337). The same for the runtime's own children: what was started can be a small parent
+    # process with the real runtime below it. They are read when the TERM comes, and a child gets the KILL only while it is in
     # the wrapper's own process group. A headless session (session.mode
     # headless) also exports HO_SESSION_PID, the wrapper's PID, which the liveness hook writes
     # next to the runtime's own session ID, as a terminal session does.

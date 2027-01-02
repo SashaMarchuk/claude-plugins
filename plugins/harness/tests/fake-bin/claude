@@ -46,6 +46,10 @@ line=""
 for a in "$@"; do
   if [ -z "$line" ]; then line=$a; else line="$line	$a"; fi
 done
+# A prompt given on standard input (the checks on untrusted text) is logged after the arguments, like
+# one in them; HO_FAKE_CLAUDE_ARGS=<file> gets the arguments alone.
+[ -z "${HO_FAKE_CLAUDE_ARGS:-}" ] || printf '%s\n' "$line" >> "$HO_FAKE_CLAUDE_ARGS"
+case "	$line	" in *"	-p	"*) [ -t 0 ] || { in=$(cat); [ -z "$in" ] || line="$line	$in"; } ;; esac
 printf '%s\n' "$line" >> "$log"
 for ho_fc_v in ${HO_FAKE_CLAUDE_SHOW_ENV:-}; do
   printf 'env %s=%s\n' "$ho_fc_v" "$(printenv "$ho_fc_v" || true)" >> "$log"

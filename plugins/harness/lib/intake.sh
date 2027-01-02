@@ -447,7 +447,7 @@ The comments above are in order; where a later comment of a person changes the d
   fi
   # The judge runs in its own empty folder, without a terminal, and is stopped by its exact
   # process group when it runs past the limit.
-  (cd "$cwd" && ho_group_start "${argv[@]}" < /dev/null > "$out" 2> "$err"
+  (cd "$cwd" && ho_group_start "${argv[@]}" < <(ho_rt_toolless_stdin "$prof" "$prompt") > "$out" 2> "$err"
     pid=$HO_GROUP_PID
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((timeout * 5)) ]; do sleep 0.2; i=$((i + 1)); done
     if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; exit 124; fi

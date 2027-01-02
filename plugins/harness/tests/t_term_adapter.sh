@@ -150,6 +150,7 @@ assert_eq "iTerm2 tags (a): the new session carries its session ID" "$s1" "$(cat
 # The person's own session, untagged, under a handle the harness might hold.
 mkdir -p "$HO_FAKE_TERM_DIR"; pf=$(it_file PERSON-1)
 printf 'W77\n' >> "$HO_FAKE_TERM_DIR/windows"; printf 'W77\n' > "$pf.window"; : > "$pf.in"; printf 'my shell\n' > "$pf.out"
+printf 'PERSON-1\n' >> "$HO_FAKE_TERM_DIR/order" # its tab, so W77 is no empty window
 sleep 30 &
 printf '%s\n' "$!" > "$pf.pid"
 before=$(wc -l < "$HO_FAKE_TERM_DIR/calls.log")

@@ -333,6 +333,7 @@ on ho_own_window(cand)
         if ws1 does not contain cand then
           set ws2 to (id of every window)
           if ws1 = ws2 then return "none"
+          set bare to 0
         else if (count of tabs of (first window whose id is cand)) is 0 then
           set bare to bare + 1
           if bare is 3 then return "none"
@@ -352,6 +353,8 @@ on ho_own_window(cand)
           if (count of s1) > 0 and s1 = s2 then return "none"
         end if
       end tell
+    on error
+      set bare to 0
     end try
     delay 0.2
   end repeat

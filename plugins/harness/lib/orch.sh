@@ -1784,12 +1784,13 @@ ho_orch_validate() {
   if [ -f "$vf" ] && [ ! -L "$vf" ]; then
     first=$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)
     ho_orch_close "$base"
+    [ -z "$(ho_orch_get "$t" validator_limit_ends)" ] || ho_orch_set "$t" 'del(.validator_limit_ends)'
     case $first in passed | "passed with remarks")
       jq -r '.text' "$vf" > "$d/passed.txt" 2>/dev/null && ho_orch_unstable "$t" validator "$d/passed.txt"
       rm -f "$d/passed.txt" ;;
     esac
     case $first in
-      passed) ho_orch_set "$t" '.phase = "merge" | del(.validator_limit_ends)'; echo "verdict $t passed" ;;
+      passed) ho_orch_set "$t" '.phase = "merge"'; echo "verdict $t passed" ;;
       "passed with remarks")
         local rout
         rc=0; rout=$(ho_orch_h verify "$HO_RUN_DIR" remarks "$lane" 2>/dev/null) || rc=$?
@@ -1822,11 +1823,12 @@ ho_orch_validate() {
         # Closed first, or a resume of the run reopens it beside its replacement or on a blocked ticket.
         [ "$live" = closed ] || ho_orch_close "$base"
         # One that ended at a usage limit judged nothing (#339): it is not counted, at most three times in a
-        # row, and the next one starts after the reset.
+        # row, and the next one starts after the reset. The base goes up, not the count down: the count also
+        # names the sessions.
         local vn vl
         vn=$(ho_orch_session "$base"); vl=$(ho_orch_get "$t" validator_limit_ends)
         if [ "${vl:-0}" -lt 3 ] && ho_limits_note_hit "$vn"; then
-          ho_orch_set "$t" '.validator = "" | .validator_runs = ([(.validator_runs // 1) - 1, 0] | max) | .validator_limit_ends = ((.validator_limit_ends // 0) + 1)'
+          ho_orch_set "$t" '.validator = "" | .validator_base = ((.validator_base // 0) + 1) | .validator_limit_ends = ((.validator_limit_ends // 0) + 1)'
           ho_ledger_append orch-validator-limit ticket "$t" session "$vn"
           echo "wait $t limit validator"
           return 0
@@ -1834,7 +1836,7 @@ ho_orch_validate() {
         if [ $(( ${vr:-0} - ${vb:-0} )) -ge 3 ] 2>/dev/null; then
           ho_orch_block "$t" blocked "three validator sessions ended with no verdict"
         else
-          ho_orch_set "$t" '.validator = ""'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"
+          ho_orch_set "$t" '.validator = "" | del(.validator_limit_ends)'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"
         fi ;;
       unknown) echo "attention $t $(ho_orch_session "$base") $live" ;;
       *) echo "validating $t" ;;

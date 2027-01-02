@@ -17,9 +17,10 @@ p=$(jq -r .pid "$s"); ho_test_kill -KILL "$p"
 i=0; while ps -p "$p" >/dev/null 2>&1 && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 out=$(tick)
 assert_contains "#339: a validator that ended at the limit is a wait" "$out" "wait $t limit validator"
-assert_eq "#339: it is not counted" 0 "$(rec "$t" .validator_runs)"
+left() { rec "$t" '(.validator_runs // 0) - (.validator_base // 0)'; }
+assert_eq "#339: it is not counted" 0 "$(left)"
 out=$(tick)
 assert_eq "#339: no validator starts before the reset" "" "$(printf '%s\n' "$out" | grep "launched $t validator" || true)"
 i=0; while [ "$i" -lt 90 ]; do out=$(tick); case $out in *"launched $t validator"*) break ;; esac; sleep 1; i=$((i + 1)); done
 assert_contains "#339: a fresh one starts after it" "$out" "launched $t validator"
-assert_eq "#339: as the first of three" 1 "$(rec "$t" .validator_runs)"
+assert_eq "#339: as the first of three, under a name of its own, with one limit end counted" "1 v$t-2 1" "$(left) $(rec "$t" .validator) $(rec "$t" .validator_limit_ends)"

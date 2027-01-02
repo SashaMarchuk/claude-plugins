@@ -29,6 +29,13 @@ assert_contains "#339: the status shows the main runtime under the account alone
 claude_use 20; codex_use 95
 rc=0; launch w1 >"$base/w1.err" 2>&1 || rc=$?
 assert_eq "#339: a worker of the main runtime starts" 0 "$rc"
+assert_eq "#339: with no error line" "" "$(grep -i 'unbound' "$base/w1.err" || true)"
+rc=0; launch wc --runtime codex --read-only >"$base/wc.err" 2>&1 || rc=$?
+assert_eq "#339: a launch on the runtime over its threshold is refused (exit 74)" 74 "$rc"
+claude_use 96; codex_use 10
+rc=0; launch wd --runtime codex --read-only >"$base/wd.err" 2>&1 || rc=$?
+assert_eq "#339: a launch on it starts while the main runtime is over" 0 "$rc"
+claude_use 20
 
 # ---- a reading of a run from before this version ----
 rm -f "$run"/limits/*.json
@@ -43,11 +50,13 @@ assert_contains "#339: a wait can name the runtime" "$(cat "$base/wait.out")" "a
 printf '{"ts": "2026-12-08T00:00:00Z", "kind": "wait-begin", "reason": "limit", "account": "default", "runtime": "codex", "until": %s}\n' "$later" >> "$ledger"
 rc=0; launch w2 >"$base/w2.err" 2>&1 || rc=$?
 assert_eq "#339: the wait of one runtime holds back no session of the other" 0 "$rc"
-assert_eq "#339: and the tick takes tickets on the main runtime" "" "$("$h" run tick "$run" 2>/dev/null | grep 'intake limit-wait' || true)"
+any() { HO_RUN_DIR="$run" bash -c 'set -euo pipefail; HO_ROOT=$1; . "$1/lib/common.sh"; for l in "$1"/lib/*.sh; do . "$l"; done; if u=$(ho_limits_any_wait_active); then echo "waits"; else echo "free"; fi' x "$HO_PLUGIN_ROOT" 2>&1 | tail -n 1; }
+assert_eq "#339: and the tick takes tickets on the main runtime" free "$(any)"
 printf '{"ts": "2026-12-08T00:00:01Z", "kind": "wait-end", "reason": "limit", "account": "default", "runtime": "codex", "result": "reset"}\n' >> "$ledger"
 printf '{"ts": "2026-12-08T00:00:02Z", "kind": "wait-begin", "reason": "limit", "account": "default", "until": %s}\n' "$later" >> "$ledger"
 rc=0; launch w3 >"$base/w3.err" 2>&1 || rc=$?
 assert_eq "#339: an open wait from before this version holds (exit 74)" 74 "$rc"
+assert_eq "#339: and it holds the tick" waits "$(any)"
 printf '{"ts": "2026-12-08T00:00:03Z", "kind": "wait-end", "reason": "limit", "account": "default", "result": "reset"}\n' >> "$ledger"
 
 # ---- Claude Code without a terminal at its limit ----

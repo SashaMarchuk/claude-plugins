@@ -41,14 +41,14 @@ jq -n --arg c "$base/userline.sh" '{statusLine: {type: "command", command: $c}}'
 want=$(printf '{"model":{"id":"m"}}' | "$base/userline.sh" | od -An -tx1)
 got=$(feed "$r" acct-a "{\"seven_day\":$(win 41)}" | od -An -tx1)
 assert_eq "D28: the user's own status line passes through byte for byte" "$want" "$got"
-assert_eq "D28: the reading is still kept when the user's line runs" 41 "$(jq -r .windows.seven_day.used "$r/limits/acct-a.json")"
+assert_eq "D28: the reading is still kept when the user's line runs" 41 "$(jq -r .windows.seven_day.used "$r/limits/acct-a@claude-code.json")"
 jq -n '{statusLine: {type: "command", command: "echo broken >&2; exit 3"}}' > "$HOME/.claude/settings.json"
 rc=0; out=$(feed "$r" acct-a "{\"seven_day\":$(win 42)}") || rc=$?
 assert_eq "D28: a failing user status line never fails the record command" 0 "$rc"
-assert_eq "D28: a failing user status line never breaks the reading" 42 "$(jq -r .windows.seven_day.used "$r/limits/acct-a.json")"
+assert_eq "D28: a failing user status line never breaks the reading" 42 "$(jq -r .windows.seven_day.used "$r/limits/acct-a@claude-code.json")"
 jq -n --arg h "$h" '{statusLine: {type: "command", command: ($h + " limits record")}}' > "$HOME/.claude/settings.json"
 feed "$r" acct-a "{\"seven_day\":$(win 40)}" > /dev/null
-assert_eq "D28: a user line that is the record command itself does not call itself again" 40 "$(jq -r .windows.seven_day.used "$r/limits/acct-a.json")"
+assert_eq "D28: a user line that is the record command itself does not call itself again" 40 "$(jq -r .windows.seven_day.used "$r/limits/acct-a@claude-code.json")"
 rm -f "$HOME/.claude/settings.json"
 
 # ---- H-110 / H-112: thresholds are off unless set ----
@@ -75,7 +75,7 @@ assert_eq "H-110: a pause records no stop line" 0 "$(events "$r" stop)"
 # home#460: a session before its first reply reports no windows; that is no new reading.
 printf '{"model":{"id":"m"}}' | HO_RUN_DIR=$r HO_ACCOUNT=acct-a "$h" limits record > /dev/null
 assert_exit "home#460: a status line with no windows does not open the threshold" 74 "$h" limits "$r" gate worker
-assert_eq "home#460: the last reading stays" 91.5 "$(jq -r .windows.odd_window.used "$r/limits/acct-a.json")"
+assert_eq "home#460: the last reading stays" 91.5 "$(jq -r .windows.odd_window.used "$r/limits/acct-a@claude-code.json")"
 "$h" limits "$r" check > /dev/null
 "$h" limits "$r" check > /dev/null
 assert_eq "D28b: one crossing is one ledger line, not one per check" 1 "$(events "$r" limits-over)"
@@ -91,7 +91,7 @@ start() { local rc=0 run=$r; launch "$1" > "$base/$1.err" 2>&1 || rc=$?; echo "$
 r=$("$h" run new)
 feed "$r" acct-a "{\"seven_day\":$(win 95)}" > /dev/null
 feed "$r" acct-b "{\"seven_day\":$(win 10)}" > /dev/null
-cp "$r/limits/acct-a.json" "$base/a.json"
+cp "$r/limits/acct-a@claude-code.json" "$base/a.json"
 on acct-b
 assert_eq "home#453: A over, B under: a worker on B starts" 0 "$(start w-b)"
 assert_eq "home#453: that worker runs on B" acct-b "$(rec w-b .account "$r")"

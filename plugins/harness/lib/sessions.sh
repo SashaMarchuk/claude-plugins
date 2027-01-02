@@ -1368,7 +1368,7 @@ ho_session_launch_one() {
   # H-110 (D28): a limit threshold whose action pauses spawns refuses a worker start (74). An
   # unreadable limit never refuses (H-111). It runs first, so a soft stop it records is seen below.
   local lrc=0
-  ho_limits_gate "$role" "$(basename "$profile" .json)" || lrc=$?
+  ho_limits_gate "$role" "$runtime" || lrc=$?
   [ "$lrc" -eq 0 ] || return "$lrc"
   # D22: no new session while the service is down.
   if ho_watch_outage_open; then echo "harness: the service is down (an outage is open in the run ledger); no session is launched" >&2; return "$HO_EXIT_OUTAGE"; fi
@@ -1846,7 +1846,7 @@ ho_session_launch_one() {
   fi
   # A resume appends to the transcript of the session's earlier launches: the size it had now is
   # where this launch starts, so a limit hit read from it is this launch's own (ho_limits_session_hit).
-  if [ -n "$rsid" ]; then
+  if [ -n "$rsid" ] || [ -n "$resume" ]; then
     local toff
     toff=$(ho_session_transcript_size "$sid" "$rec") || toff=""
     [ -z "$toff" ] || ho_session_set "$rec" '.transcript_offset = ($o | tonumber)' --arg o "$toff" || { rm -f "$rec"; return 1; }

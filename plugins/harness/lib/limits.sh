@@ -409,7 +409,7 @@ ho_limits_status_lines() {
 ho_limits_wait() {
   local a=${1-} until="" slice margin now left st
   shift || true
-  a=$(ho_limits_key "$a")
+  [ -z "$a" ] || a=$(ho_limits_key "$a")
   ho_limits_key_ok "$a" || { echo "harness: limits wait needs an account label (a-z 0-9 -)" >&2; return 64; }
   while [ $# -gt 0 ]; do
     case $1 in
@@ -508,6 +508,7 @@ ho_limits_wait_active() {
 # judge and the path vote, which call the model without "session launch", wait too (home#186).
 ho_limits_any_wait_active() {
   local a u main
+  grep -q '"wait-begin"' "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null || return 1
   main=$(ho_limits_runtime)
   while IFS= read -r a; do
     [ -n "$a" ] || continue
@@ -521,6 +522,7 @@ ho_limits_any_wait_active() {
 # so a wait ends per account even when no session of that account runs.
 ho_limits_end_due() {
   local a st=1
+  grep -q '"wait-begin"' "$HO_RUN_DIR/ledger.jsonl" 2>/dev/null || return 0
   ho_stopped 2>/dev/null && st=0
   for a in $(ho_ledger_events | jq -sr --arg m "$(ho_limits_runtime)" '[.[] | select((.kind == "wait-begin" or .kind == "wait-end") and .reason == "limit") | "\(.account)@\(.runtime // $m)"] | unique | .[]' 2>/dev/null); do
     ho_limits_key_ok "$a" || continue
@@ -552,7 +554,7 @@ ho_limits_until() {
 # whose code_path holds one of codes, or the notice text in the tail of its error output
 # (<name>.out.err, a session without a terminal). The reset time is the reading's (a window at
 # 100%), else the one the notice gives (reset_pattern, local time), else ho_limits_until. An event that
-# holds its own reset time (resets_path, epoch seconds) decides before all of them. With "modes" the files
+# holds its own reset time (resets_path, epoch seconds) decides before all of them, a passed one too: over now. With "modes" the files
 # count only for a session of such a mode: the screen of the others shows the notice.
 
 # ho_limits_session_hit <session> [key]: with another key of the runtime data in the same form
@@ -633,7 +635,7 @@ ho_limits_notice_reset() {
 ho_limits_hit_until() {
   local now u
   now=$(date +%s)
-  case ${4-} in '' | *[!0-9]*) ;; *) [ "$4" -le "$now" ] || { printf '%s\n' "$4"; return 0; } ;; esac
+  case ${4-} in '' | *[!0-9]*) ;; *) printf '%s\n' "$4"; return 0 ;; esac
   u=$(ho_limits_reading "$1" | jq -r 'if . == null then "" else
       ([.windows[] | select((.used | type) == "number" and .used >= 100) | .resets_at | numbers] | max) // "" end' 2>/dev/null) || u=""
   case $u in '' | *[!0-9]*) u="" ;; esac
@@ -887,7 +889,7 @@ ho_limits_main() {
   [ $# -ge 2 ] || { ho_limits_usage; exit 64; }
   ho_run_open "$1"
   # The thresholds and the account of a role come from the project of the run.
-  case $2 in check | status | gate) ho_session_bind_project || exit $? ;; esac
+  case $2 in check | status | gate | wait) ho_session_bind_project || exit $? ;; esac
   case $2 in
     check)
       v=$(ho_limits_eval) || exit $?

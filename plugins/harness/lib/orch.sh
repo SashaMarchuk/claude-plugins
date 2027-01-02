@@ -12,7 +12,7 @@
 #           (D42l), limits gate (H-110), autonomy start check (H-036), the run's integration
 #           branch (Rebuild reuse list), the handoff prompt (D23, D24), the orchestrator session
 #           and the watch script (D22, D23, D32).
-#   tick    one pass: the context watcher is alive (H-098); limits are read (H-109); intake takes
+#   tick    one pass: the watch script is alive (H-098); limits are read (H-109); intake takes
 #           ready tickets (H-002, H-003); each taken ticket moves along its pipeline until a move
 #           waits (a finished step is followed by the next step in the same tick):
 #           step gate (state begin, H-086) and autonomy check per step (H-037), a worker session
@@ -3287,6 +3287,10 @@ ho_orch_handover() {
   [ -z "$(find "${rec%.json}.handover-failed" -mmin -60 2>/dev/null)" ] || return 0
   n=$(ho_live_context "$rec")
   [ -n "$n" ] && [ "$n" -ge "$max" ] || return 0
+  # The watch script learns the end of the turn from the hook log (a session with no terminal: from the
+  # end of its process). Without that it would wait for ever, so such a session is not asked.
+  jq -e '.headless == true or ((.hook_events | if type == "string" then . else "Stop" end) | split(" ") | index("Stop") != null)' "$rec" >/dev/null 2>&1 || return 0
+  [ "$(jq -r '.headless // false' "$rec")" = true ] || grep -qF -- "\"$(jq -r .session_id "$rec")\"" "$(ho_live_hook_log)" 2>/dev/null || return 0
   [ -e "${rec%.json}.handover" ] || ho_ledger_append orchestrator-handover name "$HO_SESSION_NAME" tokens "$n" limit "$max"
   : > "${rec%.json}.handover"
   echo handover

@@ -7,7 +7,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: H-098 The watch script supervises the orchestrator, with no model session
-The deterministic watch script SHALL check that the orchestrator lives and works, also in standby, and SHALL restart it if it stopped or hangs. The harness MUST NOT run a model session that watches the orchestrator. The orchestrator SHALL start the watch script again if it is gone, and the watch script SHALL also come back after a signal ended it while no orchestrator lives. Restart path: design.md D23. Decided: design.md D86
+The deterministic watch script SHALL check that the orchestrator lives and works, also in standby, and SHALL restart it if it stopped or hangs. The harness MUST NOT run a model session that watches the orchestrator. The orchestrator SHALL start the watch script again if it is gone, and the watch script SHALL also come back after a signal ended it while no orchestrator lives. Restart path: design.md D23. Decided: design.md D87
 
 Source: interview 2026-11-24 R3.4, R3.5, R3.8; owner rule 2027-01-03 (nothing is watched on a clock by a model); D23
 
@@ -223,7 +223,7 @@ Decided: design.md D71
 ## ADDED Requirements
 
 ### Requirement: H-177 An orchestrator with a large context is replaced by a fresh one
-When the orchestrator's context reaches a set size, the harness SHALL replace it, between two ticks, with a fresh orchestrator that goes on from the run's records. The size SHALL be a setting with a default, and SHALL have a value that switches it off. Decided: design.md D86
+When the orchestrator's context reaches a set size, the harness SHALL replace it, between two ticks, with a fresh orchestrator that goes on from the run's records. The size SHALL be a setting with a default, and SHALL have a value that switches it off. Decided: design.md D87
 
 Source: owner request 2027-01-03 (home#477)
 

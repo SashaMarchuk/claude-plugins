@@ -77,5 +77,5 @@ Deferred to claude-plugins issues, not tasks of this change: #193 (events instea
 
 ## 10. No model session on a clock (home#477)
 
-- [x] 10.1 The watch script notices a hanging orchestrator, comes back after a signal, and the context watcher session is gone (H-098, H-080; D86)
-- [x] 10.2 An orchestrator with a large context is replaced by a fresh one (H-177; D86)
+- [x] 10.1 The watch script notices a hanging orchestrator, comes back after a signal, and the context watcher session is gone (H-098, H-080; D87)
+- [x] 10.2 An orchestrator with a large context is replaced by a fresh one (H-177; D87)

@@ -40,7 +40,7 @@
 # limit wait. Each cycle also starts the next turn of a headless session whose instructions wait
 # in its queue (lib/deliver.sh ho_deliver_queue_drain), before the orchestrator is looked at.
 #
-# Supervision (D86, home#477): no model session watches the orchestrator. A session that asked every
+# Supervision (D87, home#477): no model session watches the orchestrator. A session that asked every
 # 2 minutes whether it lives used more tokens than the lead itself and never restarted anything; this
 # script asks the same every cycle for nothing. It does two more things:
 #   - Quiet: an orchestrator whose process lives, but which ran no tick and wrote no hook event for
@@ -228,16 +228,20 @@ ho_watch_quiet_check() {
   age=$(jq -r 'select(.liveness == "working" and .hooks.state == "present" and .hooks.permission_since == null)
     | .hooks.last_event_age_seconds // empty | floor' <<<"$st" 2>/dev/null) || age=""
   [ -n "$age" ] && [ "$age" -ge $((min * 60)) ] || return 0
+  # A round that ended with a held close is not repeated for an hour, unless an event came since.
+  ! ho_watch_state | jq -e --arg n "$n" --argjson now "$(date +%s)" --argjson age "$age" \
+    '.quiet_held | .name == $n and .t > $now - 3600 and .t >= $now - $age' >/dev/null 2>&1 || return 0
   ho_ledger_append orchestrator-quiet name "$n" seconds "$age" last_event "$(jq -r '.hooks.last_event // ""' <<<"$st")"
   ho_watch_wake quiet
   echo "orchestrator $n is quiet for $((age / 60)) min"
 }
 
-# ho_watch_handover <name>: 0 when a tick marked this orchestrator for a handover (its context is over
-# the set size). The restart waits for the end of its turn.
+# ho_watch_handover <name>: replace an orchestrator that a tick marked for a handover (its context is over
+# the set size), once its turn ended. 1 when there is nothing to replace yet: a turn that hangs or broke
+# off after the mark is for the quiet check.
 ho_watch_handover() {
   [ -e "$HO_RUN_DIR/sessions/$1.handover" ] || return 1
-  [ "$(ho_watch_h session "$HO_RUN_DIR" status "$1" 2>/dev/null < /dev/null | jq -r '.activity // ""' 2>/dev/null)" = idle ] || return 0
+  [ "$(ho_watch_h session "$HO_RUN_DIR" status "$1" 2>/dev/null < /dev/null | jq -r '.activity // ""' 2>/dev/null)" = idle ] || return 1
   ho_watch_restart --idle --context || true
 }
 
@@ -353,7 +357,9 @@ ho_watch_restart() {
         # asks for the handover again for an hour.
         mv -f "$HO_RUN_DIR/sessions/$name.handover" "$HO_RUN_DIR/sessions/$name.handover-failed" 2>/dev/null || true
         ho_watch_wake handover-failed
-      elif [ "$(ho_ledger_events | jq -s --argjson now "$(date +%s)" '[.[] | select(.kind == "owner-action" and .title == "the orchestrator does not answer and did not close") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length')" -eq 0 ]; then
+      else ho_watch_save "$(ho_watch_state | jq -c --arg n "$name" --argjson now "$(date +%s)" '.quiet_held = {name: $n, t: $now}')"
+      fi
+      if [ "$after" != context ] && [ "$(ho_ledger_events | jq -s --argjson now "$(date +%s)" '[.[] | select(.kind == "owner-action" and .title == "the orchestrator does not answer and did not close") | (.ts | try fromdateiso8601 catch 0) | select(. > $now - 3600)] | length')" -eq 0 ]; then
         ho_ledger_append owner-action title "the orchestrator does not answer and did not close" \
           why "session $name took none of the messages and its close was held, so it cannot be restarted" \
           command "harness session $HO_RUN_DIR status $name" verify "after its terminal is closed the watch script starts it again"
@@ -379,7 +385,7 @@ ho_watch_restart() {
   elif [ -z "$after" ] && [ "$(jq -r '.headless // false' "$rec")" != true ] \
     && { [ -e "$HO_RUN_DIR/sessions/$name.failed" ] || [ "$(jq -r '.status // ""' "$rec")" = boot-failed ]; }; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its last start failed"
-  elif [ -e "$HO_RUN_DIR/sessions/$name.handover" ]; then
+  elif [ -e "$HO_RUN_DIR/sessions/$name.handover" ] || [ -e "$HO_RUN_DIR/sessions/$name.handover-tried" ]; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "its context is over the set size"
   elif ho_session_saw_end "$name" "$sid"; then
     rc=65; ho_ledger_append orchestrator-resume-skipped name "$name" session_id "$sid" reason "the run ended after its launch and was opened again"
@@ -408,6 +414,8 @@ ho_watch_restart() {
     echo "orchestrator restart deferred (rc $rc)"
     return 0 ;;
   esac
+  # A handover is outside the hourly cap once. When its launch failed, the next tries count.
+  [ ! -e "$HO_RUN_DIR/sessions/$name.handover" ] || mv -f "$HO_RUN_DIR/sessions/$name.handover" "$HO_RUN_DIR/sessions/$name.handover-tried" 2>/dev/null || true
   # home#186 (M6): a session resumed by its ID gets no new instruction, and one that was told to
   # park before the stop waited 17 minutes after "run resume". It gets one continue instruction
   # (ho_watch_continue_pending, in this and the next cycles).
@@ -659,10 +667,12 @@ ho_watch_cycle() {
     *" $n "*) live=working ;;
     *) live=$(ho_watch_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown ;;
   esac
-  # A record closed by a deferred restart still needs one.
-  if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$(jq -r .name "$rec")" 'select(.kind == "orchestrator-restart-deferred" and .from == $n)' >/dev/null 2>&1; then live=dead; fi
+  # A closed one with no newer one still needs a restart: one that was refused, that failed, or that a
+  # signal ended between the close and the launch (home#477). The end of the run and a hard stop end the loop.
+  if [ "$live" = closed ] && ! ho_run_ended && ! ho_watch_hard_stopped; then live=dead; fi
   if [ "$live" = dead ]; then
     if ho_watch_limit_restart_due "$rec"; then ho_watch_restart --after-limit || true
+    elif [ -e "${rec%.json}.handover" ]; then ho_watch_restart --context || true
     elif ho_watch_turn_ended "$rec"; then ho_watch_restart --turn-end || true
     else ho_watch_restart || true; fi
   fi

@@ -65,11 +65,16 @@ for i in 1 2 3 4; do sleep 1; "$h" watch "$r" back-check > /dev/null 2>&1 || tru
 assert_eq "it gets three messages of this reason" "3 quiet" "$(events back-message) $(field back-message .why)"
 assert_eq "then it is closed and started again" "1 0 closed" "$(events orchestrator-restart) $(field orchestrator-restart .rc) $(rec orch .status "$r")"
 
-# One that hangs in the middle of its turn is not closed by force; a person is told once.
+# One that hangs in the middle of its turn is not closed by force; a person is told once, and it gets
+# no second round of messages within the hour.
 new_run
 old PreToolUse '{"tool":"Bash","tool_use_id":"toolu_2"}'
 printf 'esc to interrupt\n' > "$HO_FAKE_TERM_DIR/$(rec orch .handle "$r" | tr -c 'A-Za-z0-9-\n' '_').out"
-for i in 1 2; do "$h" watch "$r" restart --idle > /dev/null 2>&1 || true; done
+cycle; for i in 1 2 3 4; do sleep 1; "$h" watch "$r" back-check > /dev/null 2>&1 || true; done
+held="$(events orchestrator-restart-failed) $(phase)"
+cycle; cycle
+assert_eq "a round that ended with a held close is not repeated" "1 none 1 3" "$held $(events orchestrator-quiet) $(events back-message)"
+"$h" watch "$r" restart --idle > /dev/null 2>&1 || true
 assert_eq "a close that is held: no restart, one owner action" "0 2 1" \
   "$(events orchestrator-restart) $(events orchestrator-restart-failed) $(jq -c 'select(.kind == "owner-action" and (.title | test("does not answer")))' "$r/ledger.jsonl" | wc -l | tr -d ' ')"
 
@@ -78,23 +83,42 @@ new_run
 tr=""; i=0; while [ -z "$tr" ] && [ "$i" -lt 50 ]; do tr=$("$h" session "$r" status orch | jq -r '.transcript // ""'); i=$((i + 1)); [ -n "$tr" ] || sleep 0.2; done
 usage() { jq -cn --argjson n "$1" '{type: "assistant", message: {role: "assistant", usage: {input_tokens: 2, cache_read_input_tokens: $n, cache_creation_input_tokens: 1000, output_tokens: 9}}}' >> "$tr"; }
 ticks() { HO_ORCH_HANDOVER_AGE=${1:-0} HO_SESSION_NAME=orch HO_SESSION_ROLE=orchestrator HO_SESSION_ID=$(rec orch .session_id "$r") "$h" run tick "$r" 2>/dev/null | grep -c '^handover$' || true; }
+# This test's own shell stands for the watch script, so that no tick starts one; the looks are made by hand.
+fake_loop() { mkdir -p "$r/watch"; printf '%s %s\n' "$$" "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$$" | sed 's/^ *//; s/ *$//')" > "$r/watch/watch.pid"; }
+fake_loop
+i=0; while ! grep -q '"Stop"' "$r/hooks.jsonl" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 usage 148000
 assert_eq "149002 tokens are under the default limit" "0 no" "$(ticks) $([ -e "$r/sessions/orch.handover" ] && echo yes || echo no)"
 usage 149500
 assert_eq "no handover in a session's first hour" 0 "$(ticks 3600)"
+ev=$(rec orch '.hook_events' "$r")
+jq '.hook_events = "PreToolUse PostToolUse"' "$r/sessions/orch.json" > "$base/s.json" && cp "$base/s.json" "$r/sessions/orch.json"
+assert_eq "no handover when nothing would tell that the turn ended" 0 "$(ticks)"
+jq --arg e "$ev" '.hook_events = $e' "$r/sessions/orch.json" > "$base/s.json" && cp "$base/s.json" "$r/sessions/orch.json"
 assert_eq "150502 tokens: the tick says handover" "1 150502 150000" "$(ticks) $(field orchestrator-handover '"\(.tokens) \(.limit)"')"
-# The watch script that the tick started is stopped; each look below is made by hand.
-gp=$(ps -axo pid=,command= | awk -v r="$r" 'index($0, "watch " r " guard") { print $1 }' | head -n 1)
-for p in $gp $(cut -d' ' -f1 "$r/watch/watch.pid" 2>/dev/null); do ho_test_kill "$p"; wait_gone "$p" || true; done
-if [ "$(events orchestrator-restart)" -eq 0 ]; then
-  : > "$r/hooks.jsonl"; hook PreToolUse 0 '{"tool":"Bash","tool_use_id":"toolu_3"}'; cycle
-  assert_eq "in the middle of its turn it is left alone" 0 "$(events orchestrator-restart)"
-  sleep 1; hook Stop 0; cycle
-fi
+: > "$r/hooks.jsonl"; hook PreToolUse 0 '{"tool":"Bash","tool_use_id":"toolu_3"}'; cycle
+assert_eq "in the middle of its turn it is left alone" 0 "$(events orchestrator-restart)"
+old StopFailure; cycle
+assert_eq "a turn that broke off after the mark is seen by the quiet check" "1 0" "$(events orchestrator-quiet) $(events orchestrator-restart)"
+jq '.back = {phase: "none"}' "$r/watch/state.json" > "$base/s.json" && cp "$base/s.json" "$r/watch/state.json"
+: > "$r/hooks.jsonl"; hook Stop 0; cycle
 new=$(field orchestrator-restart .name)
 assert_eq "after its turn a fresh one starts from the handoff" "handoff 0 context closed" "$(field orchestrator-restart '"\(.how) \(.rc) \(.after)"') $(rec orch .status "$r")"
 assert_eq "it is a new session" yes "$([ "$(rec "$new" .session_id "$r")" != "$(rec orch .session_id "$r")" ] && echo yes || echo no)"
 assert_eq "no context watcher was started" 0 "$(jq -r 'select(.role == "watcher") | .name' "$r"/sessions/*.json | wc -l | tr -d ' ')"
+
+# ---- closed, and no new one started: a signal between the close and the launch, a launch that failed ----
+new_run
+"$h" session "$r" close orch > /dev/null 2>&1 || true
+assert_eq "setup: the orchestrator is closed and nothing recorded a restart" "closed 0" "$(rec orch .status "$r") $(events orchestrator-restart)"
+cycle
+assert_eq "a closed orchestrator with no newer one is started again" 1 "$(events orchestrator-restart)"
+new_run
+: > "$r/sessions/orch.handover"
+"$h" session "$r" close orch > /dev/null 2>&1 || true
+cycle
+assert_eq "a handover that was cut off after the close starts a fresh one, outside the cap" "handoff 0 context" "$(field orchestrator-restart '"\(.how) \(.rc) \(.after)"')"
+assert_eq "the mark is used once" "no yes" "$([ -e "$r/sessions/orch.handover" ] && echo yes || echo no) $([ -e "$r/sessions/orch.handover-tried" ] && echo yes || echo no)"
 
 # ---- the watch script comes back after a signal, also with no orchestrator to start it ----
 r=$("$h" run new)
@@ -104,8 +128,6 @@ loop_pid() { cut -d' ' -f1 "$r/watch/watch.pid" 2>/dev/null || true; }
 up() { local i=0; while { [ -z "$(loop_pid)" ] || [ "$(loop_pid)" = "${1-}" ] || ! alive "$(loop_pid)"; } && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done; loop_pid; }
 p1=$(up); ho_test_kill -KILL "$p1"; p2=$(up "$p1")
 assert_eq "a killed watch script is started again" "yes 1" "$([ -n "$p2" ] && [ "$p1" != "$p2" ] && alive "$p2" && echo yes || echo no) $(events watch-restarted)"
-"$h" state "$r" stop hard:now > /dev/null 2>&1 || true
-"$h" run stop hard:now > /dev/null 2>&1 || true
 jq -cn '{ts: (now | todate), kind: "stop", type: "hard:now", tickets: "all", stop_id: "stop-guard"}' >> "$r/ledger.jsonl"
 ho_test_kill "$p2"; wait_gone "$guard" || true
 assert_eq "a hard stop ends the guard too" "ended 1" "$(alive "$guard" && echo runs || echo ended) $(events watch-restarted)"

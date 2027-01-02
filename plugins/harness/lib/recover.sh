@@ -494,7 +494,7 @@ ho_rec_reopen() {
     # home#468: nor is one whose instructions name another engine version, or one that is to be replaced.
     # home#477: the context watcher of a run from before 1.0.15 does not come back; the watch script does its work.
     case $role in
-      orchestrator) [ ! -e "$HO_RUN_DIR/sessions/$name.handover" ] && ! ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name" || continue ;;
+      orchestrator) [ ! -e "$HO_RUN_DIR/sessions/$name.handover" ] && [ ! -e "$HO_RUN_DIR/sessions/$name.handover-tried" ] && ! ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name" || continue ;;
       watcher) ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true; continue ;;
     esac
     # Issue #154: a session ID exists only in its own runtime, so the reopen runs on the runtime

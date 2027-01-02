@@ -1278,8 +1278,9 @@ ho_orch_delivery() {
   if [ -z "$(ho_orch_get "$t" keep)" ]; then ho_orch_set "$t" 'del(.delivery)'; return 0; fi
   st=$(ho_orch_h session "$HO_RUN_DIR" proof "$n" "$id" 2>/dev/null) || true
   st=${st%% *}
-  # Queued in the runtime: the session takes it when its turn ends, as after a send that was not cut off.
-  if [ "$st" = delivered ] || { [ "$st" = queued ] && [ -n "$(ho_orch_keep_name "$t")" ]; }; then
+  # Queued in the runtime: the session takes it when its turn ends, as after a send that was not cut off. A
+  # session reopened since then has lost its queue.
+  if [ "$st" = delivered ] || { [ "$st" = queued ] && [ "$(ho_orch_keep_name "$t")" = "$n" ]; }; then
     ho_orch_set "$t" '.session = .keep | del(.keep, .keep_waits, .delivery)' || return 1
     [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$n" "$s"
     ho_ledger_append orch-step-start ticket "$t" step "$s" session "$n" how deliver id "$id" found "after a cut-off tick"
@@ -1322,7 +1323,7 @@ ho_orch_launch_step1() {
   cur=$(ho_orch_session "$sbase")
   # A launch that outlived its tick (#336): its session has a record and wrote the step's result already. An
   # older result is not meant: it is deleted before .launching is set.
-  if [ -n "$cur" ] && [ -f "$d/$s.result" ] && [ "$(ho_orch_get "$t" launching)" = "$s $cur" ]; then
+  if [ -n "$cur" ] && [ -f "$d/$s.result" ] && case "$(ho_orch_get "$t" launching)" in "$s "*) ;; *) false ;; esac; then
     ho_orch_set "$t" '.session = $n | .session_key = "" | del(.launching)' --arg n "$sbase" || { echo "error $t launch $s"; return 0; }
     [ "$s" = reconcile ] || ho_orch_notes_handed "$t" "$cur" "$s"
     ho_ledger_append orch-step-start ticket "$t" step "$s" session "$cur" how launch found "after a cut-off tick"

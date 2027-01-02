@@ -1720,8 +1720,9 @@ ho_orch_step_result() {
       ho_orch_close "$base"
       ho_orch_set "$t" '.failed_step = $s | .failed_sha = $h | .failed_recorded = ($r == "1") | del(.fail_by_engine)' --arg r "$recorded" --arg s "$s" --arg h "$(git -C "$(ho_orch_get "$t" worktree)" rev-parse HEAD 2>/dev/null)"
       # Night finding 8: a step that failed while the lane conflicts with the integration branch
-      # gets the engine's reconcile step first, not a corrective round (see ho_orch_prereconcile).
-      if [ "$recorded" = 1 ] && ho_orch_prereconcile "$t" "$s"; then return 0; fi
+      # gets the engine's reconcile step first, not a corrective round (see ho_orch_prereconcile). Not for a
+      # session at its limit: its fail line is no finding to come back to.
+      if [ "$recorded" = 1 ] && ! ho_orch_step_limited "$t" && ho_orch_prereconcile "$t" "$s"; then return 0; fi
       if [ "$recorded" = 1 ] && [ "$s" = reconcile ] && [ -n "$(ho_orch_get "$t" reconcile_resume)" ]; then
         ho_orch_prereconcile_failed "$t" "step reconcile did not pass: ${first:0:200}"
         return 0

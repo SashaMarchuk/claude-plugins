@@ -218,7 +218,7 @@ ho_watch_turn_ended() {
 ho_watch_limit_files() {
   local p
   p=$(ho_rt_file "$(jq -r '.runtime // ""' "$1" 2>/dev/null)" 2>/dev/null) || return 1
-  jq -e '.limit_hit | type == "object"' "$p" >/dev/null 2>&1
+  jq -e --arg m "$(jq -r '.mode // "interactive"' "$1" 2>/dev/null)" '.limit_hit | type == "object" and (.modes == null or (.modes | index([$m]) != null))' "$p" >/dev/null 2>&1
 }
 
 # ho_watch_limit_restart_due <orchestrator record>: 0 when the orchestrator died before the newest
@@ -230,8 +230,8 @@ ho_watch_limit_restart_due() {
   ho_watch_limit_files "$rec" || return 1
   a=$(ho_limits_session_account "$(jq -r .name "$rec")")
   dead=$(jq -r '.dead_at // ""' "$rec" 2>/dev/null) || dead=""
-  ho_ledger_events | jq -se --arg a "$a" --arg dead "$dead" '
-    [.[] | select((.kind == "wait-end" and .reason == "limit" and .account == $a) or (.kind == "orchestrator-restart" and .after == "limit"))]
+  ho_ledger_events | jq -se --arg a "$a" --arg dead "$dead" "$HO_LIMITS_JQ"'
+    [.[] | select((.kind == "wait-end" and .reason == "limit" and of($a)) or (.kind == "orchestrator-restart" and .after == "limit"))]
     | last | . != null and .kind == "wait-end" and .result == "reset" and ($dead == "" or $dead <= .ts)' >/dev/null 2>&1
 }
 

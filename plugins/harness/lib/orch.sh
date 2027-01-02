@@ -1357,7 +1357,15 @@ ho_orch_launch_step1() {
     77) ho_orch_block "$t" blocked "the autonomy profile does not allow step $s"; return 0 ;;
     *) echo "error $t autonomy-check $s rc $rc"; return 0 ;;
   esac
-  rc=0; ho_orch_h limits "$HO_RUN_DIR" gate worker >/dev/null 2>&1 || rc=$?
+  # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
+  # step on a runtime with no terminal session runs read-only. Its limits are that runtime's (#339).
+  local plan rt=""
+  local -a rtargs=()
+  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$fs" 'select(.id == $s)') || rc=$?
+  [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
+  rt=$(printf '%s' "$plan" | jq -r '.runtime')
+  rtargs=(--runtime "$rt")
+  rc=0; ho_orch_h limits "$HO_RUN_DIR" gate worker "$rt" >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { echo "wait $t limits"; return 0; }
   ho_orch_take_text "$t" "$d/ticket.txt" || return 0
   # The step gate (D25, H-086): a stop refuses the next step; accepted changes come with it (H-023).
@@ -1425,14 +1433,6 @@ EOF
   [ "$s" != ship ] || ho_orch_short_text "$t" >> "$prompt"
   ho_orch_policy_text worker >> "$prompt"
   [ "$s" != reconcile ] || ho_orch_reconcile_prompt "$t" "$res" "$prompt" || { ho_orch_block "$t" blocked "the reconcile prompt cannot be written"; return 0; }
-  # H-075 (D37-RUNTIME-2): the step runs on its planned runtime, as "flow plan" shows it; a review
-  # step on a runtime with no terminal session runs read-only.
-  local plan rt=""
-  local -a rtargs=()
-  rc=0; plan=$(ho_orch_h flow plan "$(ho_orch_get "$t" flow)" --json 2>/dev/null | jq -c --arg s "$fs" 'select(.id == $s)') || rc=$?
-  [ "$rc" -eq 0 ] && [ -n "$plan" ] || { ho_orch_block "$t" blocked "the runtime of step $s cannot be planned (exit $rc)"; return 0; }
-  rt=$(printf '%s' "$plan" | jq -r '.runtime')
-  rtargs=(--runtime "$rt")
   # home#173: the step's model role (flow "model"), unless the user config sets models.worker.
   local smodel
   smodel=$(printf '%s' "$plan" | jq -r '.model // ""')
@@ -1785,6 +1785,7 @@ ho_orch_validate() {
   if [ -f "$vf" ] && [ ! -L "$vf" ]; then
     first=$(jq -r '.text | split("\n")[0]' "$vf" 2>/dev/null)
     ho_orch_close "$base"
+    [ -z "$(ho_orch_get "$t" validator_limit_ends)" ] || ho_orch_set "$t" 'del(.validator_limit_ends)'
     case $first in passed | "passed with remarks")
       jq -r '.text' "$vf" > "$d/passed.txt" 2>/dev/null && ho_orch_unstable "$t" validator "$d/passed.txt"
       rm -f "$d/passed.txt" ;;
@@ -1822,10 +1823,21 @@ ho_orch_validate() {
         vr=$(ho_orch_get "$t" validator_runs); vb=$(ho_orch_get "$t" validator_base)
         # Closed first, or a resume of the run reopens it beside its replacement or on a blocked ticket.
         [ "$live" = closed ] || ho_orch_close "$base"
+        # One that ended at a usage limit judged nothing (#339): it is not counted, at most three times in a
+        # row, and the next one starts after the reset. The base goes up, not the count down: the count also
+        # names the sessions.
+        local vn vl
+        vn=$(ho_orch_session "$base"); vl=$(ho_orch_get "$t" validator_limit_ends)
+        if [ "${vl:-0}" -lt 3 ] && ho_limits_note_hit "$vn"; then
+          ho_orch_set "$t" '.validator = "" | .validator_base = ((.validator_base // 0) + 1) | .validator_limit_ends = ((.validator_limit_ends // 0) + 1)'
+          ho_ledger_append orch-validator-limit ticket "$t" session "$vn"
+          echo "wait $t limit validator"
+          return 0
+        fi
         if [ $(( ${vr:-0} - ${vb:-0} )) -ge 3 ] 2>/dev/null; then
           ho_orch_block "$t" blocked "three validator sessions ended with no verdict"
         else
-          ho_orch_set "$t" '.validator = ""'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"
+          ho_orch_set "$t" '.validator = "" | del(.validator_limit_ends)'; echo "attention $t $(ho_orch_session "$base") $live validator replaced"
         fi ;;
       unknown) echo "attention $t $(ho_orch_session "$base") $live" ;;
       *) echo "validating $t" ;;

@@ -10,10 +10,11 @@ watcher() { jq -r 'select(.role == "watcher" and .status != "closed") | .name' "
 die() { local p; p=$(jq -r .pid "$run/sessions/$1.json"); ho_test_kill -KILL "$p"; wait_pids_gone "$p"; }
 # The guard first: it starts a killed watch script again.
 unwatch() {
-  local wp p
-  wp=$(awk '{ print $1 }' "$run/watch/watch.pid" 2>/dev/null || true)
-  [ -n "$wp" ] || return 0
-  for p in $(ps -o ppid= -p "$wp" 2>/dev/null) "$wp"; do ho_test_kill "$p"; wait_pids_gone "$p"; done
+  local f p
+  for f in guard watch; do
+    p=$(awk '{ print $1 }' "$run/watch/$f.pid" 2>/dev/null || true)
+    [ -z "$p" ] || { ho_test_kill "$p"; wait_pids_gone "$p"; }
+  done
 }
 i=0; while [ ! -s "$run/watch/watch.pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 unwatch

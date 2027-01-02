@@ -72,7 +72,7 @@ rec() { jq -r "$2" "$run/orch/$1.json"; }
 sid_of() { jq -r .session_id "$run/sessions/$1.json"; }
 ho_test_cleanup() {
   local f p
-  for f in "$HO_FAKE_TERM_DIR"/*.pid "$proj"/.harness/runs/*/sessions/*.json "$proj"/.harness/runs/*/watch/watch.pid; do
+  for f in "$HO_FAKE_TERM_DIR"/*.pid "$proj"/.harness/runs/*/sessions/*.json "$proj"/.harness/runs/*/watch/guard.pid "$proj"/.harness/runs/*/watch/watch.pid; do
     [ -f "$f" ] || continue
     case $f in *.json) p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true) ;; *) p=$(awk '{print $1}' "$f") ;; esac
     case $p in '' | *[!0-9]*) continue ;; esac

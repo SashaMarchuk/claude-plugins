@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_watch_continue_once.sh}"
 # PR #192 review: the watch script's continue instruction to a resumed orchestrator is sent again
 # only when delivery proved it was not sent. Each try has its own instruction ID; an unknown
 # outcome (a started message command, no proof) ends the tries with one owner action, so the

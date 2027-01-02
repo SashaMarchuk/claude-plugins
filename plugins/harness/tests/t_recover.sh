@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_recover.sh}"
 # Recovery: the fixed order for a dead session, attempts, the wait for a limit reset and the
 # reboot case (H-088, H-091, H-092, H-093, H-094, H-114; design D14, D20, D21, D28c, D32,
 # D37-LIFECYCLE-1, D37-LIFECYCLE-2, D37-SESSIONS-1, D42h).
@@ -11,8 +12,16 @@ printf '## Outcome\nWork.\n## Scope\nAll.\n## Acceptance criteria\nDone.\n' > "$
 ticket() { local id; id=$("$h" tickets add "$1" "$base/body.md" | sed -n "s/.*created ticket \([0-9]*\).*/\1/p"); "$h" tickets claim "$id" > /dev/null; printf '%s\n' "$id"; }
 # home#231: a resumed worker gets its continue instruction in one try here (the fake keeps no proof).
 export HO_REC_CONTINUE_TRIES=1 HO_REC_CONTINUE_GAP=0
-# work <run> <name> <ticket>: a worker session of the ticket in the run.
-work() { "$h" session "$1" launch --role worker --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" --ticket "$3" > /dev/null; }
+# work <run> <name> <ticket>: a worker session of the ticket in the run. The launch can return before
+# the fake has written its transcript, and a session that dies without one is not resumed, by
+# design: wait for the file, up to 30 s, where the fake writes one.
+work() {
+  local i=0 sid
+  "$h" session "$1" launch --role worker --name "$2" --cwd "$proj/src" --prompt "$base/prompt.md" --ticket "$3" > /dev/null
+  [ "${HO_FAKE_CLAUDE_TRANSCRIPT:-}" = 1 ] || return 0
+  sid=$(jq -r .session_id "$1/sessions/$2.json")
+  while [ "$i" -lt 300 ] && ! ls "$HOME"/.claude/projects/*/"$sid.jsonl" >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
+}
 # die <run> <name>: the session's process ends (stopped by its exact PID), then reads dead.
 die() {
   local p i=0
@@ -64,6 +73,17 @@ die "$r" w3
 out=$("$h" recover "$r" tick)
 assert_contains "H-093: a ticket label changed by hand leaves the ticket stopped" "$out" "left stopped (ticket state ready)"
 assert_eq "H-093: after a hand-changed label nothing is restarted" 0 "$(events "$r" recover-attempt)"
+
+# A tracker that does not answer is no person's stop: recovery goes on when it answers again (home#460).
+r=$("$h" run new)
+t=$(ticket "Tracker away")
+work "$r" w3b "$t"
+die "$r" w3b
+out=$(HO_TICKETS_SOURCE=none-such "$h" recover "$r" tick)
+assert_contains "home#460: an unread tracker makes recovery wait" "$out" "the tracker does not answer"
+assert_eq "home#460: and it is not saved as a person's stop" watching "$(jq -r .phase "$r/recovery/$t.json")"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: with the tracker back the session is recovered" 1 "$(events "$r" recover-attempt)"
 
 # ---- H-094 / D21: attempts run out -> blocked with one comment ----
 jq '.recovery = {attempts: 1, waits_seconds: [0], late_hours: 0}' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
@@ -171,6 +191,13 @@ printf '{"ts":"x","run":"%s","kind":"wait-begin","reason":"outage"}\n{"ts":"x","
 jq -c '.last_tick -= 100' "$r/recovery/$t.json" > "$base/s.json" && mv "$base/s.json" "$r/recovery/$t.json"
 "$h" recover "$r" tick > /dev/null
 assert_eq "D21: an outage that ends inside a limit wait does not start the clock" 0 "$(jq -r .clock "$r/recovery/$t.json")"
+# home#460: two writers opened one wait at the same moment; its one end closes it.
+for k in 'end","reason":"limit"' 'begin","reason":"limit","account":"acct-z"' 'begin","reason":"limit","account":"acct-z"' 'end","reason":"limit","account":"acct-z"'; do
+  printf '{"ts":"x","run":"%s","kind":"wait-%s}\n' "$(basename "$r")" "$k" >> "$r/ledger.jsonl"
+done
+jq -c '.last_tick -= 100' "$r/recovery/$t.json" > "$base/s.json" && mv "$base/s.json" "$r/recovery/$t.json"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: a wait opened twice and ended once is over: the clock runs" yes "$([ "$(jq -r .clock "$r/recovery/$t.json")" -ge 100 ] && echo yes || echo no)"
 
 # ---- H-088 / D32 / D37-LIFECYCLE-2: after a reboot nothing starts by itself ----
 assert_eq "D32: the plugin installs nothing that starts it at login" "" "$(grep -rIlE 'launchctl|LaunchAgents|crontab|systemctl' "$HO_PLUGIN_ROOT/lib" "$HO_PLUGIN_ROOT/bin" "$HO_PLUGIN_ROOT/hooks" || true)"
@@ -189,6 +216,21 @@ assert_contains "D42h: a session whose process is gone is resumed by its recorde
 assert_eq "D42h: a live session is left alone" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w8')"
 out=$("$h" recover "$r" reopen --yes)
 assert_eq "D42h: a reopened session is not reopened twice" "nothing to reopen" "$out"
+# Issue #154: a session that ran on a second runtime is reopened on that runtime, never on the
+# main one (its session ID exists only there).
+work "$r" w154 "$t"
+sid9=$(jq -r .session_id "$r/sessions/w154.json")
+die "$r" w154
+rsid9=11111111-2222-4333-8444-555555555555
+jq --arg r "$rsid9" '.runtime = "codex" | .runtime_session_id = $r | del(.runtime_session_pid)' "$r/sessions/w154.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/w154.json"
+: > "$HO_FAKE_CLAUDE_LOG"
+export HO_FAKE_CODEX_LOG="$base/codex.log"
+"$h" recover "$r" reopen --yes > /dev/null || true
+assert_eq "#154: the reopen does not resume a codex session on the main runtime" 0 "$(grep -cF -- "$sid9" "$HO_FAKE_CLAUDE_LOG" || true)"
+assert_contains "#154: the reopen resumes it on its own runtime, by that runtime's ID" "$(cat "$base/codex.log" 2>/dev/null)" "$rsid9"
+nr=$(ls "$r"/sessions/w154-o*.json | head -n 1)
+assert_eq "#154: the reopened session keeps its runtime" "codex" "$(jq -r .runtime "$nr")"
+unset HO_FAKE_CODEX_LOG
 # home#231: a hard stop closes a worker in the middle of its step; the resume reopens it. A worker
 # that ended by itself, and an orchestrator a hard stop closed, are not reopened here.
 hard_closed() { # <name> <role> <closed_reason>
@@ -222,3 +264,36 @@ assert_eq "home#231: an orchestrator a hard stop closed is left to its restart" 
 assert_eq "home#231: a worker whose step was done before the stop stays closed" 0 "$(printf '%s\n' "$out" | grep -c 'reopen w12 ')"
 out=$("$h" recover "$r" reopen --yes)
 assert_eq "home#231: the worker is not reopened twice" "nothing to reopen" "$out"
+
+# ---- home#460: a session resumed in a terminal waits at an empty input line until it is told to go on ----
+r=$("$h" run new)
+t=$(ticket "Reboot with every role")
+role_of() { jq --arg role "$2" '.role = $role' "$r/sessions/$1.json" > "$base/s.json" && mv "$base/s.json" "$r/sessions/$1.json"; }
+work "$r" o20 "$t"; die "$r" o20; role_of o20 orchestrator
+work "$r" v20 "$t"; die "$r" v20; role_of v20 validator
+out=$("$h" recover "$r" reopen --yes)
+assert_contains "home#460: the orchestrator is reopened" "$out" "reopen o20 session"
+assert_eq "home#460: its reopen worked" 0 "$(jq -rs '[.[] | select(.kind == "reopen" and .from == "o20")][0].rc' "$r/ledger.jsonl")"
+assert_contains "home#460: the watch script is asked to continue it" "$(jq -r '.continue_pending // ""' "$r/watch/state.json" 2>/dev/null)" "o20-o"
+assert_eq "home#460: a reopened validator gets the continue instruction" 1 \
+  "$(jq -s '[.[] | select(.kind == "worker-continue" and (.name | startswith("v20-o")))] | length' "$r/ledger.jsonl")"
+# A worker whose reopen is refused for now is taken by recovery later. Before, its ticket waited for ever.
+r=$("$h" run new)
+t=$(ticket "Reopen refused for now")
+work "$r" w21 "$t"; die "$r" w21
+step_start "$t" execute
+printf '{"ts":"x","run":"%s","kind":"outage-begin"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+out=$("$h" recover "$r" reopen --yes)
+assert_contains "home#460: the reopen is refused during an outage" "$out" "rc 76"
+printf '{"ts":"x","run":"%s","kind":"outage-end"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: recovery starts that worker again" 0 "$(jq -rs '[.[] | select(.kind == "recover-attempt" and .from == "w21")][0].rc' "$r/ledger.jsonl")"
+# One whose step is done is not started again (review of PR #332).
+t=$(ticket "Done before the reboot")
+work "$r" w22 "$t"; die "$r" w22
+step_start "$t" execute; mkdir -p "$r/orch/$t"; echo pass > "$r/orch/$t/execute.result"
+printf '{"ts":"x","run":"%s","kind":"outage-begin"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+"$h" recover "$r" reopen --yes > /dev/null || true
+printf '{"ts":"x","run":"%s","kind":"outage-end"}\n' "$(basename "$r")" >> "$r/ledger.jsonl"
+"$h" recover "$r" tick > /dev/null
+assert_eq "home#460: a worker whose step has its result is not started again" 0 "$(jq -s '[.[] | select(.kind == "recover-attempt" and .from == "w22")] | length' "$r/ledger.jsonl")"

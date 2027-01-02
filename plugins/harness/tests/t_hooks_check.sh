@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_hooks_check.sh}"
 # The start check names other hooks with no time limit (H-089 scenario "Another hook in the
 # user's settings has no time limit"; design D42l). It reads the settings the sessions will load,
 # names each hook with no time limit or one above preflight.hook_timeout_max_seconds (default

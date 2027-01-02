@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_validator_scope.sh}"
 # home#216 items 1 and 2: what may fail a verdict, the scope decisions of people passed to the
 # validator (PERSON_COMMENTS), and the concrete triggers of the Risk line.
 . "$HO_TESTS_DIR/intake-setup.sh"
@@ -24,7 +25,17 @@ assert_contains "home#216 item 1: outside notes alone keep a pass a pass" "$out"
 assert_contains "615af8d: each criterion's own example is still checked literally" "$out" "example or scenario literally"
 assert_contains "615af8d: a difference from a criterion is still a failure" "$out" "always a failure, never"
 assert_contains "F19 of home#253: each criterion is met or not met, never met with a remark" "$out" "a doubt about a criterion is never a remark"
+assert_contains "night finding 14: each failure names the rule it breaks before its example" "$out" "first name the criterion, requirement or regression it breaks"
+assert_contains "night finding 14: the validator reports every failure in one verdict" "$out" "Report every failure under (a) or (b) in this one verdict"
+assert_contains "#246: a test that fails now and then is run alone, then the full command once more" "$out" "Run it alone three times"
+assert_contains "#246: a repeated failure stays a failure" "$out" "Never repeat a run"
+assert_contains "#261: a failure names its class and how likely it is" "$out" "Class: <name>; unlikely"
+assert_contains "#261: a real leak fails at any likelihood" "$out" "is a failure at any likelihood"
+assert_contains "#261: the word changes no verdict" "$out" "an unlikely case that breaks a criterion is still a failure"
 assert_contains "home#216 item 2: a dependency or lock file change is critical" "$out" "a dependency or the lock file"
+assert_contains "home#401 (finding 12): the validator asks whether a number can be true" "$out" "whether it can be true, not only whether it repeats"
+assert_contains "home#401: the validator reads what the branch itself changed" "$out" "git diff m...b"
+assert_contains "home#401: other tickets' work on a newer base is no failure" "$out" "a failure of this ticket"
 gone "home#216 item 2: process control is not a trigger of its own" "$out" "signals processes"
 assert_contains "home#216 item 2: money is critical" "$out" "touches money"
 assert_contains "home#216 item 2: CI or workflow files are critical" "$out" "changes CI or workflow files"
@@ -73,3 +84,41 @@ t2=$(ticket "No comments")
 assert_contains "home#216: a ticket with no comment of a person says so" "$("$h" intake "$run" text "$t2" --people)" \
   "No comment of a person on this ticket."
 assert_exit "home#216: intake text refuses an unknown option" 64 "$h" intake "$run" text "$t" --everyone
+
+# ---- night finding 14: a failed verify step names the rule before its example ----
+for fl in basic gsd; do
+  vo=$("$h" flow render "$fl" worker --step verify --set RUN_ID r --set TICKET_ID 41 --file TICKET_TEXT "$base/t41.txt" \
+    --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 || true)
+  assert_contains "night finding 14: the $fl verify step's fail line names the rule before its example" "$vo" "stated as the rule the code must follow"
+done
+
+# ---- finding 43 of the Codex-only runs: a stated number is measured before the validator does it ----
+for fl in basic gsd; do
+  for st in execute verify; do
+    vo=$("$h" flow render "$fl" worker --step "$st" --set RUN_ID r --set TICKET_ID 41 --file TICKET_TEXT "$base/t41.txt" \
+      --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 || true)
+    assert_contains "finding 43: the $fl $st step measures a stated limit at the number and one unit past it" "$(printf '%s' "$vo" | tr -s '\n ' ' ')" \
+      "measure that same quantity at the number and one unit past it"
+  done
+done
+
+# ---- issues #288 and #294: a new limit is tried on ordinary valid input; criteria in conflict ----
+step_text() { "$h" flow render "$1" worker --step "$2" --set RUN_ID r --set TICKET_ID 41 --file TICKET_TEXT "$base/t41.txt" \
+  --set BRANCH b --set BASE m --set WORKDIR /w --set STEP_RESULT_FILE /r --set VERDICT_FILE /v --set LANE t1 --set SHA 0123abc 2>&1 | tr -s '\n ' ' '; }
+for s in "basic execute" "gsd execute" "gsd quick" "basic verify" "gsd verify"; do
+  vo=$(step_text ${s% *} ${s#* })
+  assert_contains "#288: the $s step runs a large valid input of each format against a new limit" "$vo" "adds a refusal, a limit or a filter, also run one realistic, large, valid input of each format it reads"
+  case $s in
+    *verify) assert_contains "#294: the $s step reports a check that runs only later as blocked" "$vo" "A check that can run only after this step (on the pull request, after the merge or the release) is reported as blocked" ;;
+    *) assert_contains "#294: the $s step asks a person about criteria in conflict" "$vo" "A criterion that contradicts an existing requirement, or another criterion, is a question for a person" ;;
+  esac
+done
+
+# ---- issue #308: a new provider call or server work is tried with replay, limits and parallel calls ----
+for fl in basic gsd; do
+  assert_contains "#308: the $fl verify step tries a new provider call or server work" "$(step_text "$fl" verify)" \
+    "with a stored record or replay (the call must use it and not go out again), at its size limit, after a time-out, and with several calls at once"
+done
+vo=$("$h" flow render basic validator "${va[@]}" --file PERSON_COMMENTS "$base/p41.txt" 2>&1 | tr -s '\n ' ' ')
+assert_contains "#308: the validator tries it too" "$vo" "with a stored record or replay, at its size limit, after a time-out and with several calls at once"
+assert_contains "#308: and never with a paid call" "$vo" "never with a paid or an outside call"

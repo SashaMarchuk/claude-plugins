@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ledger_actor.sh}"
 # home#216 item 7: every ledger line names who wrote it, in the field "actor": "engine" for the
 # engine's own loops (the watch script, the detached lifecycle check), "<role>:<name>" for a
 # command run inside a harness session, "person" for a command run from a shell with neither.

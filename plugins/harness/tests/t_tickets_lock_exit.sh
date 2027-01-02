@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_lock_exit.sh}"
 # Design reuse list (ticket queue, locked writes) and field note I3: a failure under the
 # ticket lock must never read as success. The EXIT trap must keep the real exit code.
 cat > probe.sh <<PROBE

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_comments.sh}"
 # H-024 (D13): every report is a new comment; no earlier comment is edited or deleted.
 # Approved hand patch: "issue comment" without --edit-last. The fake gh keeps real comment
 # state and implements --edit-last, so a regression would rewrite a stored comment.

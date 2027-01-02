@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_trust.sh}"
 # D37-FLOW-8 (trust boundary for committed config), interim fail-closed step until the local
 # approval record exists (Codex security review of #90): the session launcher never takes the
 # permission mode or the runtime binary from the project.
@@ -18,6 +19,7 @@ assert_eq "D37-FLOW-8: a refused permission mode starts no runtime" "" "$(grep -
 
 set_cfg "$pcfg" '.session.permissions = ""'
 launch p2 >/dev/null
+logged "$(rec p2 .session_id)"
 assert_contains "D37-FLOW-8: an empty project placeholder is ignored; the user mode is used" "$(grep -F "$(rec p2 .session_id)" "$HO_FAKE_CLAUDE_LOG" | head -n 1)" "--permission-mode	dontAsk"
 
 # A user value false is a value, not "unset": it is refused, never replaced by bypass
@@ -30,6 +32,7 @@ assert_eq "D37-FLOW-8: no launch with false got the bypass flag" "" "$(grep -F -
 set_cfg "$ucfg" '.session.permissions = "dontAsk"'
 set_cfg "$pcfg" 'del(.session.permissions)'
 launch p3 >/dev/null
+logged "$(rec p3 .session_id)"
 args=$(grep -F "$(rec p3 .session_id)" "$HO_FAKE_CLAUDE_LOG" | head -n 1)
 assert_contains "D37-FLOW-8: the user mode dontAsk reaches the session" "$args" "--permission-mode	dontAsk"
 assert_eq "D37-FLOW-8: the user mode dontAsk gives no bypass flag" "" "$(printf '%s' "$args" | tr '\t' '\n' | grep -x -- '--dangerously-skip-permissions' || true)"

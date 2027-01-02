@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_notify_rounds.sh}"
 # The clarification round limit (issue #128; H-117, D37-NOTIFICATIONS-4). One round is one
 # follow-up question and the reply to it; the first question is no follow-up, and a question
 # with no reply uses no round. When the reply to the last follow-up is still not enough, the
@@ -61,6 +62,14 @@ rc=0; out=$(ask "$t" "$base/missing.md") || rc=$?
 assert_eq "D37-NOTIFICATIONS-4: a second ask after the used-up comment posts nothing" "0 $b" "$rc $(ncomments "$t")"
 assert_eq "D37-NOTIFICATIONS-4: and sends nothing" "$bq" "$(wc -l < "$HO_FAKE_CHANNEL_DIR/tg/sent.jsonl")"
 assert_contains "D37-NOTIFICATIONS-4: the session is told nothing was posted" "$out" "nothing was posted"
+
+# #340: a ready label that is refused (a reader set it) is no act of a person who may return the ticket.
+label rita "$t" ready
+out=$(tick)
+assert_contains "setup: the reader's ready label is refused" "$out" "kept-blocked $t"
+b=$(ncomments "$t")
+out=$(ask "$t" "$base/missing.md") || true
+assert_eq "#340: after a refused ready label nothing is posted either" "$b" "$(ncomments "$t")"
 
 # A writer returns the ticket in the usual way (a tracker reply); a new clarification may begin.
 answered "$t"

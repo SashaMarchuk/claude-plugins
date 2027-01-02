@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_screen_trust.sh}"
 # Pre-trust needs the person's consent (PR #97 review, the Codex security finding on the
 # launch): a working folder is trusted for the runtime only when the person has already
 # trusted the project folder there, and the project folder itself is never written. Reuse

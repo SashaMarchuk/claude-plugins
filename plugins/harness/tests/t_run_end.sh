@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_end.sh}"
 # H-079 (a run ends when all tickets are done; standby off by default), H-080 (opt-in standby:
 # finished terminals close, the orchestrator watches the tracker, no extra watcher), H-081
 # (worker sessions close when their task ends; only what this run started is closed), H-082

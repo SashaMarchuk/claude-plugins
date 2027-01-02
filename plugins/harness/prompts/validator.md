@@ -33,13 +33,34 @@ Flow `@FLOW_NAME@`:
 
 ## Method
 
-1. Read the diff of branch @BRANCH@ against @BASE@, in @WORKDIR@. Check every acceptance
+1. Read what the branch itself changed: `git diff @BASE@...@BRANCH@` (three dots: from their
+   common ancestor), in @WORKDIR@. Other tickets merge into @BASE@ while this one is worked on, so
+   a plain comparison of the two shows their work as if this branch had deleted it. That is never
+   a failure of this ticket: the engine merges the branch and runs the gate on the merged tree.
+   To judge how the change works with the newer @BASE@, test a merge of the two in a throwaway
+   worktree outside the lane, and remove it. Check every acceptance
    criterion against the code, not against status files, commit messages or the worker's notes.
 2. Run the repository's own gates yourself (tests, type checks, lint). Output you ran beats
-   output you were told about.
+   output you were told about. Start a test suite or a build with a lower priority:
+   `nice -n 10 <command>`; its exit code stays the same.
+   A failed test that this diff does not touch (not the test, not the code it runs) may be unstable.
+   Run it alone three times on @BRANCH@. When all three pass, run the full command once more. When
+   that is green too, the gate is green: record the counts of that second run, and write one line
+   `Unstable test: <name>` in your verdict, with the first failure and the reruns as evidence. When
+   it fails alone, or anything fails in the second full run, the gate is red. Never repeat a run
+   until it passes.
 3. Look for silent failures, security problems (injection, secrets, access), work that no
    ticket asked for, and evidence that does not say what the worker claims. Name each one, and
    sort it as the verdict below says: a failure or an `Outside acceptance` note.
+   Ask of every number in the evidence whether it can be true, not only whether it repeats: the
+   same score for every candidate, a score at chance level, or a better system that gains nothing
+   points at a fault in the measurement. Such a result that an acceptance criterion rests on is
+   a gap under (a).
+   Ask whether the change adds a call to an outside provider, or work that a request to a server can
+   start. If so, test it yourself with a stored record or replay, at its size limit, after a time-out
+   and with several calls at once, against a fake or a recorded provider and never with a paid or an
+   outside call. A call that ignores the project's record, work with no size limit, or a crash there
+   is a fault of this change: report it as the verdict below sorts it.
 4. Check that every step of the flow above that had to run did run and passed. A step that
    the worker checked for itself does not count as an independent check.
 5. Never ask a question and never wait for an answer. Never push, open a pull request or merge.
@@ -63,6 +84,22 @@ Write your verdict to @VERDICT_FILE@. The first line is exactly one of:
   - (b) a regression: a defect or a security hole that this diff introduces or makes worse,
     anywhere in the repository, inside the ticket's scope or not. A red repository gate counts.
 
+For each failure, first name the criterion, requirement or regression it breaks, stated as the
+rule the code must follow, then your example of it: the worker of the next round fixes the rule,
+not only your example. Report every failure under (a) or (b) in this one verdict; do not stop at
+the first one. A failure that you could have found now and that a later
+validator finds costs the ticket a whole corrective round.
+
+Weigh each failure before you write it. Say what harm it does in practice: a rule about leaks or
+loss is broken only when something is really leaked or lost, and text that is fixed and public
+anyway (a program's own message, a function name) reveals nothing. A real leak or a loss of data
+is a failure at any likelihood. Then end each failure with one line of its own:
+`Class: <name>; likely` or `Class: <name>; unlikely`. The name says the kind of case in a few
+lower-case words with hyphens (`secret-equals-common-word`), not the example. `unlikely` is an
+input that hardly comes up unless someone builds it for this test. The word changes no verdict:
+an unlikely case that breaks a criterion is still a failure. When the same class fails again, the
+engine asks a person whether to set a limit.
+
 Anything else you find never sets line 1 to `failed`: an edge case or input that no criterion,
 named requirement or scenario covers, a hardening idea, a better design, or a defect that was
 there before this diff and that it does not make worse. Put each one under the heading
@@ -74,7 +111,9 @@ stays `passed`. Use `passed with remarks` only for remarks about the ticket's ow
 The second line is the risk of merging this change without a person:
 
 - `Risk: critical - <why>` - a person should merge it, because the change does one of these:
-  - adds or changes a dependency or the lock file;
+  - adds or changes a dependency or the lock file. A package that a script or a check fetches into an
+    isolated, temporary environment counts too, unless the project's list of approved packages
+    below, the ticket or a person's comment names it with that exact version and purpose;
   - touches money (payments, billing, prices);
   - touches credentials, secrets, access or permissions;
   - deletes or migrates data that cannot be restored;
@@ -90,6 +129,10 @@ Then list the evidence for each criterion. Put your notes, if any, under a `Note
 with the `Outside acceptance` heading inside it.
 
 ## Record it
+
+First read the comments of people once more, because one may have come while you worked:
+`"@HARNESS@" intake "$HO_RUN_DIR" text @TICKET_ID@ --people`. The rules under "Scope decisions of
+people" hold for a new one too. When the command fails, go on without it.
 
 The engine counts only what you record from this session (lane @LANE@, commit @SHA@):
 

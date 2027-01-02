@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_claim_words.sh}"
 # The words after a failed claim say what is known (D2, H-030, H-031; #110). When the claim
 # fails and the state cannot be read after it, the ticket may still be ready: the owner action
 # says "may be in progress", the ledger state is unknown, and a blocked comment names no

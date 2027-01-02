@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_entry.sh}"
 # Design Rebuild "one entry script": harness <verb> [args].
 h="$HO_PLUGIN_ROOT/bin/harness"
 

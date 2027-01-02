@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_watch.sh}"
 # The watch script: outage monitor and dead-orchestrator restart (H-095, H-096, H-097, H-098;
 # design D22, D23, D32, D37-SESSIONS-3, D37-SESSIONS-4). The service is a fake curl built here.
 # shellcheck source=sessions-setup.sh
@@ -74,6 +75,15 @@ sleep 1; hook "$r" orch PostToolUse
 assert_eq "H-097: the first hook event after the message marks it back" 2 "$(events "$r" orchestrator-back)"
 "$h" watch "$r" back-check > /dev/null
 assert_eq "H-097: after the marker no more messages go out" 1 "$(events "$r" back-message)"
+# home#460: while the orchestrator's account waits for a limit reset, no message is sent or counted.
+lim() { printf '{"ts":"x","run":"%s","kind":"wait-%s","reason":"limit","account":"default","until":"%s","result":"reset"}\n' "$(basename "$r")" "$1" "$(( $(date +%s) + 600 ))" >> "$r/ledger.jsonl"; }
+lim begin
+echo down > "$FAKE_HTTP_STATE"; "$h" watch "$r" outage-check --now > /dev/null
+sleep 1; echo up > "$FAKE_HTTP_STATE"; "$h" watch "$r" outage-check --now > /dev/null
+for i in 1 2 3 4; do "$h" watch "$r" back-check > /dev/null 2>&1 || true; done
+assert_eq "home#460: no back message during a limit wait" 1 "$(events "$r" back-message)"
+assert_eq "home#460: and no restart of a live orchestrator" 0 "$(events "$r" orchestrator-restart)"
+lim end
 # Three messages at most; then the restart path.
 echo down > "$FAKE_HTTP_STATE"; "$h" watch "$r" outage-check --now > /dev/null
 sleep 1; echo up > "$FAKE_HTTP_STATE"; "$h" watch "$r" outage-check --now > /dev/null
@@ -142,7 +152,6 @@ assert_eq "home#231: the second restart also starts from the handoff" "handoff 0
 # that follows takes a name of its own instead of being refused as "already registered" (65).
 newest=$(jq -r 'select(.kind == "orchestrator-restart") | .name' "$r/ledger.jsonl" | tail -n 1)
 die "$r" "$newest"
-jq '.session.boot_timeout_seconds = 3' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 sleep 1
 HO_FAKE_CLAUDE_FAIL_RESUME=1 "$h" watch "$r" restart > /dev/null 2>&1 || true
 last=$(jq -c 'select(.kind == "orchestrator-restart")' "$r/ledger.jsonl" | tail -n 1)
@@ -150,7 +159,6 @@ assert_eq "home#231: after a failed resume launch the handoff starts" "handoff 0
 assert_eq "home#231: the failed resume launch left its own record" 1 "$(jq -c 'select(.kind == "session-boot-failed")' "$r/ledger.jsonl" | wc -l | tr -d ' ')"
 assert_eq "home#231: the handoff session has a name other than the failed launch's" yes \
   "$([ "$(printf '%s' "$last" | jq -r .name)" != "$(jq -r 'select(.kind == "session-boot-failed") | .name' "$r/ledger.jsonl" | tail -n 1)" ] && echo yes || echo no)"
-jq '.session.boot_timeout_seconds = 30' "$pcfg" > "$base/c.json" && mv "$base/c.json" "$pcfg"
 
 # ---- D37-SESSIONS-4: a soft stop does not hold back the restart; a refused launch is deferred ----
 r=$("$h" run new)
@@ -159,6 +167,20 @@ die "$r" lead
 "$h" state "$r" stop "testing a soft stop" > /dev/null
 "$h" watch "$r" restart > /dev/null 2>&1 || true
 assert_eq "D37-SESSIONS-4: during a soft stop the orchestrator is restarted as usual" "0" "$(jq -r 'select(.kind == "orchestrator-restart") | .rc' "$r/ledger.jsonl")"
+# home#460: a hard stop ended the watch script in the middle of a restart; its lock stayed. The next
+# restart takes it over at once. A lock whose holder lives is left alone.
+started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" | sed 's/^ *//; s/ *$//'; }
+r=$("$h" run new)
+orch "$r" lead1
+die "$r" lead1
+sleep 0 & ended=$!; wait "$ended"
+mkdir -p "$r/watch/restart.lock"
+printf '%s %s\n' "$$" "$(started "$$")" > "$r/watch/restart.lock/pid"
+assert_contains "home#460: a restart that runs is left alone" "$("$h" watch "$r" restart 2>&1 || true)" "another restart is under way"
+printf '%s x\n' "$ended" > "$r/watch/restart.lock/pid"
+"$h" watch "$r" restart > /dev/null 2>&1 || true
+assert_eq "home#460: the lock of an ended restart does not hold back the next one" 0 "$(jq -r 'select(.kind == "orchestrator-restart") | .rc' "$r/ledger.jsonl")"
+assert_eq "home#460: the lock is gone after it" no "$([ -e "$r/watch/restart.lock" ] && echo yes || echo no)"
 r=$("$h" run new)
 orch "$r" lead2
 die "$r" lead2
@@ -178,6 +200,15 @@ assert_exit "D32: while the watch script runs, pid-check exits 0" 0 "$h" watch "
 assert_exit "D32: a second watch script for the run is refused" 65 "$h" watch "$r" loop --cycles 1
 wait "$lp" 2>/dev/null || true
 assert_exit "D32: after the watch script ends, pid-check exits 1" 1 "$h" watch "$r" pid-check
+# home#460: two that started at the same moment: the one that watch.pid does not name ends.
+"$h" watch "$r" loop --cycles 60 > /dev/null 2>&1 &
+lp=$!
+echo "$lp" >> "$base/extra.pids"
+i=0; while [ "$(cut -d' ' -f1 "$r/watch/watch.pid" 2>/dev/null)" != "$lp" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+printf '%s x\n' "$$" > "$r/watch/watch.pid"
+assert_eq "home#460: a second watch script of one run ends by itself" yes "$(wait_gone "$lp" && echo yes || echo no)"
+assert_eq "home#460: it leaves the record of the other one" "$$ x" "$(cat "$r/watch/watch.pid")"
+rm -f "$r/watch/watch.pid"
 assert_eq "D32: the plugin installs nothing into the operating system" "" "$(grep -lE 'launchctl|LaunchAgents' "$HO_PLUGIN_ROOT/lib/watch.sh" || true)"
 
 # ---- H-138 / D42j: one wake assertion for the whole run, bound to the watch process ---------

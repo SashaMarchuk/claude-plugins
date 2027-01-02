@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_flow_hints.sh}"
 # H-067 (#101, D37-FLOW-2): harness settings reach a chosen flow system's step only as hints, and
 # "flow hints" lists them for the run ledger at start.
 h="$HO_PLUGIN_ROOT/bin/harness"

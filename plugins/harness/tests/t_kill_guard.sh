@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_kill_guard.sh}"
 # home#186: every signal the engine and the tests send goes through one checked helper. A plain
 # "k""ill <value>" treats 0 as the caller's own process group, a negative value as a process
 # group and -1 as every process of the user, so one bad PID from a record or a PID file is
@@ -13,7 +14,7 @@ w=k""ill
 # "$w-pane"), once every "$w -0" (a liveness read, which sends nothing) is taken out. Allowed:
 # a whole-line comment, a line marked "# $w-guard: <reason>" (the helper bodies, a fake that
 # ends itself), and the lines listed below with their reason.
-allowed='lib/sessions.sh	trap "'$w' -TERM $c 2>/dev/null"	the generated launcher passes TERM on to its own job $c (set by $! just before)
+allowed='lib/sessions.sh	[ "$(grp "$p")" != "$(grp $$)" ] || '$w' -KILL "$p" 2>/dev/null; done; wait "$c"	the generated launcher passes TERM on to its own job $c, then KILL to that job and its children, a child only in the launcher own process group
 tests/t_sessions_close.sh	p[k]ill|'$w'[a]ll|p[g]rep	the text of a grep, not a call'
 raw=$(cd "$root" && {
   find lib bin hooks tests tools -type f \( -name '*.sh' -o -path 'bin/*' -o -path 'tests/fake-bin/*' \) 2>/dev/null | sort | while IFS= read -r f; do

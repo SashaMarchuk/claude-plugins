@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_headless_orch.sh}"
 # The orchestrator in session.mode headless: a codex exec orchestrator ends when its turn ends.
 # The watch script continues it the restart way, by its thread ID with the continue prompt
 # (codex exec resume), recorded with after "turn-end": outside the hourly restart cap, under
@@ -20,7 +21,13 @@ ended() { [ -e "$run/sessions/$1.ended" ] || [ -e "$run/sessions/$1.failed" ]; }
 wait_for() { local i=0; while ! "$@" && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; "$@"; }
 newest() { jq -r 'select(.kind == "orchestrator-restart") | .name' "$ledger" | tail -n 1; }
 resumes() { grep -c '^exec	resume' "$base/codex.log" 2>/dev/null || true; }
-cycle() { "$h" watch "$run" cycle >/dev/null 2>&1 || true; }
+# Each fake turn counts as one that did a "run tick": without that mark the next start is a new session
+# from the handoff (t_restart_fresh.sh).
+cycle() {
+  local f
+  for f in "$run"/sessions/orchestrator*.json; do [ ! -f "$f" ] || : > "${f%.json}.ticked"; done
+  "$h" watch "$run" cycle >/dev/null 2>&1 || true
+}
 printf 'you are the orchestrator\n' > "$run/handoff.md"
 
 # ---- a turn that ended cleanly is continued, outside the restart cap -------------------------------

@@ -60,10 +60,18 @@ ho_run_open() {
 # ho_stop_file: the first STOP file that exists beside the logical or the physical run path, or in the current project;
 # with none, the place beside the logical run path (where a STOP would be written).
 ho_stop_file() {
-  local d f
+  local f
+  while IFS= read -r f; do
+    [ ! -e "$f" ] || { printf '%s\n' "$f"; return 0; }
+  done < <(ho_stop_places)
+  printf '%s/STOP\n' "$(dirname "$(dirname "$HO_RUN_DIR")")"
+}
+
+# ho_stop_places: every path where a STOP file stops this run, one per line.
+ho_stop_places() {
+  local d
   for d in "$HO_RUN_DIR" ${HO_RUN_DIR_PHYS:+"$HO_RUN_DIR_PHYS"}; do
-    f="$(dirname "$(dirname "$d")")/STOP"
-    [ -e "$f" ] && { printf '%s\n' "$f"; return 0; }
+    printf '%s/STOP\n' "$(dirname "$(dirname "$d")")"
   done
   # The run's own project counts too: its runs folder may be a link elsewhere. The project is
   # the one recorded in run.json at start (#88), so a run opened by its physical path from
@@ -71,11 +79,7 @@ ho_stop_file() {
   # before the field existed falls back to the project the engine runs in.
   d=$(jq -r '.project // empty | strings' "$HO_RUN_DIR/run.json" 2>/dev/null) || d=""
   case $d in /*) ;; *) d=$(ho_project_root 2>/dev/null) || d="" ;; esac
-  if [ -n "$d" ]; then
-    f="$d/.harness/STOP"
-    [ -e "$f" ] && { printf '%s\n' "$f"; return 0; }
-  fi
-  printf '%s/STOP\n' "$(dirname "$(dirname "$HO_RUN_DIR")")"
+  [ -z "$d" ] || printf '%s/.harness/STOP\n' "$d"
 }
 
 # ho_ledger_actor: who writes a ledger line (home#216 item 7), a label for reading, never for
@@ -571,6 +575,17 @@ ho_workers_arg() {
 
 # ho_run_new [--workers N] [--standby on|off]: the worker cap given at launch beats the config
 # (H-104); so does the standby flag (OPEN-9).
+# ho_run_started_with <project>: a JSON object with the engine version, the main runtime and the
+# project config the lookup reads now (its path under the project, or "" for none). A value that
+# cannot be read is "". Read at run start (run.json .startedWith) and again at a resume.
+ho_run_started_with() {
+  local ver rt cf
+  ver=$( (ho_version) 2>/dev/null) || ver=""
+  rt=$( (ho_cfg '.runtime.main' '') 2>/dev/null) || rt=""
+  cf=$( (ho_sel_project_config "$1") 2>/dev/null) || cf=""
+  jq -cn --arg v "$ver" --arg r "$rt" --arg c "${cf#"$1"/}" '{version: $v, runtime: $r, config: $c}'
+}
+
 ho_run_new() {
   local proj runs id dir tries=0 workers="" standby=""
   while [ $# -gt 0 ]; do
@@ -614,9 +629,12 @@ ho_run_new() {
   # Issue #129: the user config folder the run starts with, so every session gets the same one.
   local udir
   udir=$(ho_user_dir) || { rm -rf "$dir"; exit 65; }
+  # S1 (home#231 night): what the run starts with, so a resume can say what changed since.
+  local started
+  started=$(ho_run_started_with "$proj")
   jq -n --argjson schema "$HO_RUN_SCHEMA" --arg engine "$HO_ENGINE" --arg id "$id" --arg ts "$(ho_now)" --arg u "$udir" \
-    --arg proj "$(cd -P "$proj" && pwd -P)" \
-    '{schemaVersion: $schema, engine: $engine, runId: $id, created: $ts, userDir: $u, project: $proj}' | ho_atomic_write "$dir/run.json" || exit 1
+    --arg proj "$(cd -P "$proj" && pwd -P)" --argjson started "$started" \
+    '{schemaVersion: $schema, engine: $engine, runId: $id, created: $ts, userDir: $u, project: $proj, startedWith: $started}' | ho_atomic_write "$dir/run.json" || exit 1
   HO_RUN_DIR=$dir
   HO_RUN_DIR_PHYS=""
   HO_RUN_ID=$id

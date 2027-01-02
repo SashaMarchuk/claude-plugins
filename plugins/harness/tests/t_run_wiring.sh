@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_wiring.sh}"
 # The run wiring end to end (issue #110, T11 #44; tasks.md 8.1, 9.1, 17.1, 17.3): one local
 # ticket from ready to merged through "run start" and "run tick", with the fake runtime, the
 # fake terminal and the fake gh; a soft stop on the way and a resume.
@@ -142,6 +143,8 @@ assert_eq "C2: the watch script runs in a process group of its own" "$wpid" "$(p
 assert_eq "C2: not in the process group of the shell that started the run" yes \
   "$([ "$(ps -o pgid= -p "$wpid" | tr -d ' ')" != "$(ps -o pgid= -p $$ | tr -d ' ')" ] && echo yes || echo no)"
 if [ "$(uname -s)" = Darwin ]; then
+  # The fake writes its line a little after the start returns (#182): wait for it, as below.
+  i=0; while ! grep -q -- " -i -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
   assert_eq "H-138, D42j: the attended controlling session gets one wake assertion bound to its exact process" 1 \
     "$(grep -c -- " -i -w $(cat "$base/cc.pid")\$" "$HO_FAKE_CAFFEINATE_LOG" || true)"
   i=0; while ! grep -q -- " -i -w $(cut -d' ' -f1 "$run/watch/watch.pid" 2>/dev/null)\$" "$HO_FAKE_CAFFEINATE_LOG" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
@@ -251,6 +254,22 @@ assert_eq "E5: the merge facts say failed" failed "$(jq -r .ci "$run/orch/$t/fac
 assert_eq "E5: one owner action for the failed check" "$((oa + 1)) 1" "$(ledger_n owner-action) $(ledger_n ci-failed)"
 out=$(tick)
 assert_eq "E5: a second tick on the same PR head adds none" "$((oa + 1))" "$(ledger_n owner-action)"
+# issue #249: a check cut off twice on one commit gets one owner action with its times.
+cut() { # <minute it ended> <run number>
+  jq --arg e "2026-12-28T04:$1:00Z" --arg u "https://ci.invalid/job/$2" '.statusCheckRollup = [{name: "tests", conclusion: "CANCELLED", startedAt: "2026-12-28T04:00:00Z", completedAt: $e, detailsUrl: $u}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
+}
+cut_actions() { jq -r 'select(.kind == "owner-action" and ((.title // "") | contains("cut off twice"))) | .why' "$run/ledger.jsonl"; }
+cut 10 1; out=$(tick); out=$(tick)
+assert_eq "#249: one cut-off run, seen at two ticks, is one line and no owner action" "1 0" "$(ledger_n ci-cut) $(cut_actions | grep -c . || true)"
+# Review of PR #282: another workflow's job of the same name is another check.
+jq '.statusCheckRollup += [.statusCheckRollup[0] | .workflowName = "Nightly" | .detailsUrl = "https://ci.invalid/job/9"]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"; out=$(tick)
+assert_eq "#249: a job of the same name in another workflow is counted alone" "2 0" "$(ledger_n ci-cut) $(cut_actions | grep -c . || true)"
+cut 11 2; out=$(tick); out=$(tick)
+assert_eq "#249: the second one on the same commit gives one owner action" "3 1" "$(ledger_n ci-cut) $(cut_actions | grep -c . || true)"
+assert_contains "#249: it shows how long each run took" "$(cut_actions)" "after 10 and 11 minutes"
+assert_contains "#249: the merge still waits" "$out" "wait $t merge CI failed"
+cp "$pf" "$base/pf"; printf 'no JSON\n' > "$pf"; out=$(tick); cp "$base/pf" "$pf"
+assert_eq "#249: checks that cannot be read are unknown, never empty" unknown "$(jq -r .ci "$run/orch/$t/facts.json")"
 jq '.statusCheckRollup = [{name: "ci", conclusion: "SUCCESS"}]' "$pf" > "$pf.t" && mv "$pf.t" "$pf"
 out=$(tick)
 assert_contains "H-045: with green CI the full profile merges and the ticket is done" "$out" "end $t done"

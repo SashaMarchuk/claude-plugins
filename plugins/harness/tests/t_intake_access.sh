@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_access.sh}"
 # Intake by label with the write-access check (tasks.md 12.1; H-002, H-003, H-008, H-009,
 # H-011; D2 order; D37-INTAKE-9). The fake gh records who set each label, as the events
 # endpoint does, and answers the collaborator permission endpoint from perms.json.
@@ -192,7 +193,7 @@ label alice "$t12" ready
 out=$(PATH="$base/gh-shim:$PATH" tick 2>/dev/null || true)
 assert_contains "D37-INTAKE-9 an unreadable ticket text is no pickup" "$out" "error $t12"
 assert_eq "D37-INTAKE-9 the ticket with unreadable text is not claimed" '["harness:ready"]' "$(labels "$t12")"
-assert_contains "D37-INTAKE-9 the failed read is recorded in the ledger" "$(jq -c --arg t "$t12" 'select(.kind == "pickup-error" and .ticket == $t)' "$run/ledger.jsonl")" '"step":"bind"'
+assert_contains "D37-INTAKE-9 the failed read is recorded in the ledger" "$(jq -c --arg t "$t12" 'select(.kind == "pickup-error" and .ticket == $t)' "$run/ledger.jsonl")" '"step":"depends-on"'
 out=$(tick)
 assert_contains "D37-INTAKE-9 once the text can be read the ticket is taken" "$out" "start $t12"
 t13=$(ticket "Port the export to fake/api" "" "## Outcome

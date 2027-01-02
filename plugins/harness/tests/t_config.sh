@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_config.sh}"
 # Design Rebuild reuse list: config lookup (project, then user, then default),
 # schemaVersion 2 config templates; D28a reuses the same lookup order.
 h="$HO_PLUGIN_ROOT/bin/harness"

@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_limits_space.sh}"
 # The Codex limits reader keeps whole paths (review of PR #192): a CODEX_HOME with a space in
 # its name, and a user folder with a space that holds its own copy of the Codex runtime
 # profile, still give a reading. Word splitting of either path list read nothing (null), and

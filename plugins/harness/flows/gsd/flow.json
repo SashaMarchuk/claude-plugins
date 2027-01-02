@@ -9,6 +9,25 @@
     "install": "npx @opengsd/gsd-core@latest (installs GSD for each runtime it supports; run it once per runtime that runs a GSD step)",
     "version_paths": ["{config_dir}/gsd-core/VERSION", "{config_dir}/get-shit-done/VERSION"],
     "project_signs": [".planning"],
+    "shared_files": [
+      { "path": ".planning/ROADMAP.md", "merge": "markdown", "unique_lines": "^#+ Phase [0-9.]+" },
+      { "path": ".planning/REQUIREMENTS.md", "merge": "markdown", "unique_lines": "^[-*] ([[][ xX][]] )?[*][*][A-Z][A-Z0-9]*(-[A-Z0-9]+)*-[0-9]+[*][*]" },
+      { "path": ".planning/state.json", "merge": "json", "id": "number", "same": ["milestone"], "cursor": ["next", "updated_at"] },
+      { "path": ".planning/STATE.md", "merge": "markdown",
+        "same": ["milestone"],
+        "unique_dirs": "^\\.planning/phases/[0-9.]+-",
+        "cursor_lead": ["current_phase", "status", "stopped_at", "Phase", "Status", "Stopped at"],
+        "cursor_under": ["Current Position", "Session", "Session Continuity"],
+        "front_cursor": ["current_phase", "current_phase_name", "current_plan", "status", "stopped_at", "last_updated", "last_activity", "last_activity_desc", "state_head"],
+        "cursor": ["Phase", "Plan", "Status", "Last activity", "Next action", "Last session", "Stopped at", "Resume file"],
+        "cursor_totals": ["Phase"],
+        "counters": {
+          "progress.total_phases": { "lines": ".planning/ROADMAP.md", "match": "^#+ Phase [0-9]" },
+          "progress.completed_phases": { "files": "^\\.planning/phases/[^/]+/[^/]+-VERIFICATION\\.md$", "most": "progress.total_phases" },
+          "progress.total_plans": { "files": "^\\.planning/phases/[^/]+/[^/]+-PLAN\\.md$" },
+          "progress.completed_plans": { "files": "^\\.planning/phases/[^/]+/[^/]+-SUMMARY\\.md$", "most": "progress.total_plans" } },
+        "percent": { "progress.percent": ["progress.completed_phases", "progress.total_phases"] } }
+    ],
     "steps": ["grill", "plan", "quick", "execute", "code-review", "verify", "ui-check"],
     "skills": ["gsd-phase", "gsd-discuss-phase", "gsd-plan-phase", "gsd-quick", "gsd-execute-phase", "gsd-code-review", "gsd-ui-review"],
     "agents": ["gsd-verifier"]

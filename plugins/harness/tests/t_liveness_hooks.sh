@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_liveness_hooks.sh}"
 # The liveness reader uses the hook log when it exists (H-089, H-090; D20, D37-SESSIONS-2).
 # Hook records add facts; they never change a verdict, so a dead process ID always wins.
 # Every time in a hook line is crafted relative to now, so the time edges are exact.

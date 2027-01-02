@@ -1,6 +1,7 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_claude_argv_frozen.sh}"
 # home#186 D1: the Codex launch changes (the role's reasoning effort, the hook trust switch, one
 # builder for the checks without a terminal) leave the Claude Code command lines byte for byte
-# as they were. fixtures/claude-code-argv.txt was printed by the engine before those changes,
+# as they were; only the prompt of a tool-less check left the arguments since (#340). fixtures/claude-code-argv.txt was printed by the engine before those changes,
 # with the same calls as below; here the new engine gets an effort for every model and the hook
 # trust switch on, and must print the same lines.
 gen() {
@@ -36,4 +37,6 @@ assert_eq "home#186 D1: the Claude Code profile names no effort or hook trust ar
 jq '.models.roles.strong["claude-code"] = {"model": "opus", "effort": "NOT A WORD"}' "$user/config.json" > "$base/u.json" && mv "$base/u.json" "$user/config.json"
 rc=0; launch ce1 --model strong >/dev/null 2>&1 || rc=$?
 assert_eq "home#186 D1: a Claude Code launch ignores the role's effort (exit 0)" 0 "$rc"
+# The launch returns before the fake has written its line: wait for the line, up to 30 s.
+i=0; while [ "$i" -lt 300 ] && ! grep -qF -- "--session-id	$(rec ce1 .session_id)" "$HO_FAKE_CLAUDE_LOG" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 assert_contains "home#186 D1: the Claude Code launch uses the role's model" "$(grep -F -- "--session-id	$(rec ce1 .session_id)" "$HO_FAKE_CLAUDE_LOG" | head -n 1)" "--model	opus"

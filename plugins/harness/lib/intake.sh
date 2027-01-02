@@ -447,7 +447,7 @@ The comments above are in order; where a later comment of a person changes the d
   fi
   # The judge runs in its own empty folder, without a terminal, and is stopped by its exact
   # process group when it runs past the limit.
-  (cd "$cwd" && ho_group_start "${argv[@]}" < /dev/null > "$out" 2> "$err"
+  (cd "$cwd" && ho_group_start "${argv[@]}" < <(ho_rt_toolless_stdin "$prof" "$prompt") > "$out" 2> "$err"
     pid=$HO_GROUP_PID
     while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((timeout * 5)) ]; do sleep 0.2; i=$((i + 1)); done
     if kill -0 "$pid" 2>/dev/null; then ho_group_stop "$pid"; exit 124; fi
@@ -563,6 +563,36 @@ EOF_WHO
   HO_IN_TEXT=$(printf '%s' "$raw" | jq -r '"\(.title // "")\n\(.body // "")"') || return 2
 }
 
+# ho_in_pick_file <id>: the mark of a claim under way: "<claimed|ready> <failed claims> <pid> <start time>".
+# It is there from just before the ticket goes in progress until the run has its record (ho_orch_claim), so a
+# tick that dies in between leaves no ticket in progress with no work (#335; ho_orch_pickups_left).
+ho_in_pick_file() { printf '%s/intake/pickup/%s\n' "$HO_RUN_DIR" "$1"; }
+# ho_in_pick_take <id>: the mark of a new claim; exit 1 while another live intake holds the ticket's mark.
+ho_in_pick_take() {
+  local f new pid start _ rc=0
+  f=$(ho_in_pick_file "$1") new="$HO_RUN_DIR/intake/pickup/.new.$$"
+  mkdir -p "$HO_RUN_DIR/intake/pickup" && printf 'claimed 0 %s %s\n' "$$" "$(ho_proc_start "$$")" > "$new" || return 2
+  # A link appears with its whole content, and only one of two intakes can make it.
+  if ! ln "$new" "$f" 2>/dev/null; then
+    read -r _ _ pid start < "$f" 2>/dev/null || { pid=""; start=""; }
+    # Its own mark of an earlier pickup (intake poll is one long process) holds nothing.
+    if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then rc=1
+    else mv -f "$new" "$f" || rc=2; fi
+  fi
+  rm -f "$new"
+  return "$rc"
+}
+# ho_in_pick_drop <id>: only a mark that this pickup wrote: another one is the only trace of a ticket that an
+# ended tick left in progress.
+ho_in_pick_drop() {
+  local pid="" _
+  [ "$HO_IN_MARKED" = 1 ] && read -r _ _ pid _ < "$(ho_in_pick_file "$1")" 2>/dev/null || return 0
+  [ "$pid" != "$$" ] || rm -f "$(ho_in_pick_file "$1")"
+}
+ho_in_pick_mark() { # <id> <claimed|ready>: ready: the readiness check passed, or a writer answered
+  mkdir -p "$HO_RUN_DIR/intake/pickup" && printf '%s 0 %s %s\n' "$2" "$$" "$(ho_proc_start "$$")" | ho_atomic_write "$(ho_in_pick_file "$1")"
+}
+
 # ho_in_pickup <id>: print one result line. Returns 0 only when the ticket starts. A tracker
 # step that fails is never silent: it prints "error <id>" and adds a pickup-error ledger line.
 # A step that fails after the claim moves the ticket to blocked, so no ticket stays in progress
@@ -571,11 +601,11 @@ EOF_WHO
 # fails too, one owner-action line says what a person does.
 ho_in_pickup() {
   local rc=0 left=""
-  HO_IN_STEP=access HO_IN_CLAIMED=0 HO_IN_CLAIM_SURE=1
+  HO_IN_STEP=access HO_IN_CLAIMED=0 HO_IN_CLAIM_SURE=1 HO_IN_MARKED=0
   ho_in_pickup_steps "$1" || rc=$?
   case $rc in
     0) return 0 ;;
-    1) return 1 ;;
+    1) ho_in_pick_drop "$1"; return 1 ;;
   esac
   if [ "$HO_IN_CLAIMED" = 1 ]; then
     # A claim whose result could not be read may have left the ticket ready or in progress: the
@@ -594,8 +624,11 @@ ho_in_pickup() {
         why "$how (${HO_IN_STEP:-unknown}), and the move to blocked failed too" \
         command "harness tickets block $1 <why-file>, or set its blocked label by hand" verify "the ticket carries only the blocked label"
     fi
+    # Still in progress there: the mark stays, and the next tick blocks the ticket.
+    [ "$left" != blocked ] || ho_in_pick_drop "$1"
     ho_ledger_append pickup-error ticket "$1" step "${HO_IN_STEP:-unknown}" state "$left"
   else
+    ho_in_pick_drop "$1"
     ho_ledger_append pickup-error ticket "$1" step "${HO_IN_STEP:-unknown}"
   fi
   echo "error $1"
@@ -653,6 +686,8 @@ ho_in_pickup_steps() {
   # writer's ready label on it is the approval (H-011).
   local cur
   for cur in in-progress done; do
+    # A block whose label change was cut off half-way leaves in-progress too: it is a blocked ticket.
+    [ "$cur" = done ] || case " $state " in *" blocked "* | *" needs-review "*) continue ;; esac
     case " $state " in *" $cur "*)
       ho_tk_set_state "$id" "$cur" || return 2
       ho_ledger_append pickup-skipped ticket "$id" state "$cur" by "${login:-unknown}"
@@ -789,6 +824,13 @@ EOF_REPOS
 
   # 2. Claim and comment.
   HO_IN_STEP=claim
+  local mrc=0
+  ho_in_pick_take "$id" || mrc=$?
+  case $mrc in
+    0) HO_IN_MARKED=1 ;;
+    1) ho_ledger_append pickup-skipped ticket "$id" reason "another intake of this run has it"; return 1 ;;
+    *) return 2 ;;
+  esac
   if ho_tk_gh; then
     if ! ho_tk_gh_set_state "$id" in-progress --add-assignee "@me"; then
       # The edit may have failed half way, with the in-progress label set (D2, H-030). Read the
@@ -846,7 +888,7 @@ EOF_REPOS
       HO_IN_STEP=working-brief
       ho_in_brief "$id" "$qf.brief" || { ho_in_rm_q "$qf"; return 2; }
       HO_IN_STEP=watch
-      ho_in_watch_init "$id" || { ho_in_rm_q "$qf"; return 2; }
+      ho_in_watch_init "$id" && ho_in_pick_mark "$id" ready || { ho_in_rm_q "$qf"; return 2; }
       ho_in_rm_q "$qf"; echo "start $id"; return 0 ;;
     not-ready)
       ho_tk_ask "$id" "$qf" orchestrator || { ho_in_rm_q "$qf"; return 2; }
@@ -899,11 +941,15 @@ ho_in_brief() {
 # tickets have no other authors). State per ticket, set when the work starts:
 #   <run>/intake/watch/<id>.json   {seen: <comments read>, body: <digest>, edit_noted: bool}
 #   <run>/intake/watch/<id>.body   the description as picked up; "intake text" serves it
+#   <run>/intake/comments/<id>.json the IDs of its comments in the order of their numbers (ho_in_aligned)
 #   <run>/notes/<id>/<n>.md        an accepted change, fenced, waiting for the next step boundary
 # A harness report (own account, ending in a machine line) is never a change. For every other comment:
 #   - an author without confirmed write access: a new linked ticket in needs-review
 #     (H-021, D37-INTAKE-2); the running work does not change;
-#   - a writer: the first line harness:apply or harness:new-ticket chooses, else
+#   - a writer: the first line harness:note says that the comment changes no work (issue #252):
+#     the later steps and the validator read it as any comment of a person, and the ticket does not
+#     return to its execution step. It needs the same write access as an applied change, because a
+#     decision in it binds the validator. harness:apply or harness:new-ticket chooses, else
 #     tickets.changes.mode (apply by default, new-ticket, ignore; H-022, D37-INTAKE-6). apply
 #     after the ticket's lane merged in its current round (after its newest pickup) becomes a
 #     new linked ticket; a merge of an earlier round does not (home#186). An applied change that names a
@@ -928,12 +974,42 @@ ho_in_digest() { cksum | awk '{ print $1 "-" $2 }'; }
 # ho_in_body_digest: the digest of a description on stdin; carriage returns and trailing white
 # space do not count, so the bound copy and the tracker's copy of one text match.
 ho_in_body_digest() { jq -Rrs 'gsub("\r"; "") | sub("\\s+$"; "")' | ho_in_digest; }
+# ho_in_aligned <id> <gh-json> [save]: the answer of gh with each comment at the place where this run first
+# saw it (#338). The watch, the answers, the notes, the ledger lines and the hidden comments all name a
+# comment by its number, and on GitHub a deleted comment moves the later ones up. The IDs in their order are in
+# <run>/intake/comments/<id>.json; a deleted comment keeps its place as {gone: true} with no author and no
+# text. Only the tick saves (one at a time); a session reads the same order and adds what is new after it.
+# A missing comment that neither the watch nor the answers have read yet gets no place: one that is missing from
+# one answer only is then read when it comes back. With save, an answer that is not usable fails (1).
+ho_in_aligned() {
+  local f="$HO_RUN_DIR/intake/comments/$1.json" ids out new read
+  ids=$(jq -c 'select(type == "array")' "$f" 2>/dev/null) || ids=""
+  [ -n "$ids" ] || ids='[]'
+  if [ "${3-}" = save ]; then
+    printf '%s' "$2" | jq -se 'length == 1 and (.[0].comments | type) == "array" and all(.[0].comments[]; (.id? | type) == "string")' >/dev/null 2>&1 || return 1
+  fi
+  # One of the two files is often missing; pipefail would drop the count of the other.
+  read=$({ cat "$(ho_in_watch_file "$1")" "$HO_RUN_DIR/intake/answers/$1.json" 2>/dev/null || true; } | jq -s '[.[] | .seen? | numbers] | max // 0' 2>/dev/null) || read=0
+  # An answer with no comment IDs stays as it is.
+  out=$(printf '%s' "$2" | jq -c --argjson ids "$ids" --argjson read "${read:-0}" '
+    if (.comments | type) != "array" or any(.comments[]; (.id? | type) != "string") then . else
+      (.comments | map({key: .id, value: .}) | from_entries) as $by
+      | ($ids | map({key: ., value: true}) | from_entries) as $known
+      | .comments = ([$ids | to_entries[] | .key as $k | .value | $by[.] // (select($k < $read) | {id: ., gone: true, author: {login: ""}, body: ""})] + [.comments[] | select($known[.id] | not)]) end') || return 1
+  if [ "${3-}" = save ]; then
+    new=$(printf '%s' "$out" | jq -c '[.comments[]?.id? | strings]') || return 1
+    if [ "$new" != "$ids" ]; then
+      mkdir -p "$HO_RUN_DIR/intake/comments" && printf '%s\n' "$new" | ho_atomic_write "$f" || return 1
+    fi
+  fi
+  printf '%s\n' "$out"
+}
 # ho_in_watch_init <id>: every comment so far counts as read; the description as picked up (the
 # revision bound at pickup, else the one read now).
 ho_in_watch_init() {
   local id=$1 json bf
   ho_tk_gh || return 0
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) && json=$(ho_in_aligned "$id" "$json" save) || return 1
   mkdir -p "$HO_RUN_DIR/intake/watch" || return 1
   bf="$HO_RUN_DIR/intake/watch/$id.body"
   if [ ! -f "$bf" ] || [ -L "$bf" ]; then
@@ -943,15 +1019,6 @@ ho_in_watch_init() {
     --arg b "$(ho_in_body_digest < "$bf")" \
     '{seen: $n, body: $b, edit_noted: false}' | ho_atomic_write "$(ho_in_watch_file "$id")"
 }
-# ho_in_watch_skip <id>: every comment so far counts as read; the saved description and digest
-# stay. With no watch file yet, a full init.
-ho_in_watch_skip() {
-  local wf n
-  wf=$(ho_in_watch_file "$1")
-  [ -f "$wf" ] || { ho_in_watch_init "$1"; return; }
-  n=$(gh issue view "$1" --repo "$HO_TK_REPO" --json comments 2>/dev/null | jq '.comments | length') || return 1
-  jq -c --argjson n "$n" '.seen = $n' "$wf" | ho_atomic_write "$wf"
-}
 # ho_in_merged <id>: the ticket's lane has a merge-confirmed line in this run after the ticket's
 # newest pickup, so the work the comment is about is already merged. A merge before the newest
 # pickup belongs to an earlier round: the ticket was set ready again (a repair) and its running
@@ -959,6 +1026,8 @@ ho_in_watch_skip() {
 # because its first round had merged).
 ho_in_merged() {
   local lj lanes=""
+  # A merge job that runs has passed the line: its lane can no longer take a change (home#401).
+  jq -e '.phase == "merge" and (.merge_job // "") != ""' "$HO_RUN_DIR/orch/$1.json" >/dev/null 2>&1 && return 0
   for lj in "$HO_RUN_DIR"/lanes/*.json; do
     [ -f "$lj" ] || continue
     [ "$(jq -r '.ticket // ""' "$lj" 2>/dev/null)" = "$1" ] || continue
@@ -979,10 +1048,17 @@ ho_in_change_ticket() {
   url=$(gh issue create --repo "$HO_TK_REPO" --title "Change to #$id from comment $n" --body-file "$bf" --label "$HO_TK_PREFIX:$st") || { rm -f "$bf"; return 1; }
   rm -f "$bf"
   new=${url##*/}
-  case $new in '' | *[!0-9]*) return 1 ;; esac
-  printf 'Reason: the change in comment %s became a new ticket, #%s (%s).\nNext: The running work does not change.\n' "$n" "$new" "$st" |
-    ho_tk_post "$id" orchestrator change "change became #$new" - || return 1
+  # The ticket is there from here on, so nothing below may fail this comment: a second try made it again.
+  case $new in '' | *[!0-9]*)
+    HO_IN_NEW=unknown
+    ho_ledger_append owner-action title "find the new ticket for comment $n of #$id" why "GitHub made the ticket, but its answer names no number" \
+      command "gh issue list --repo $HO_TK_REPO --search 'Change to #$id from comment $n'" verify "the ticket exists once"
+    return 0 ;;
+  esac
   HO_IN_NEW=$new
+  printf 'Reason: the change in comment %s became a new ticket, #%s (%s).\nNext: The running work does not change.\n' "$n" "$new" "$st" |
+    ho_tk_post "$id" orchestrator change "change became #$new" - \
+    || ho_ledger_append change-notice-failed ticket "$id" comment "$n" new "$new"
 }
 # ho_in_named_targets <text>: the configured targets (other than the ticket repository) the text
 # names, or every one of them when it names none (D37-INTAKE-9).
@@ -1007,10 +1083,10 @@ ho_in_active_targets() {
   } | awk 'NF && !seen[tolower($0)]++'
 }
 ho_in_watch() {
-  local id=$1 wf json own seen total k login body first who mode tf note repo named st act extra=0
+  local id=$1 wf json own seen total k login body first who mode tf note repo named st act
   wf=$(ho_in_watch_file "$id")
   [ -f "$wf" ] || { ho_in_watch_init "$id"; return 0; }
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json body,comments 2>/dev/null) && json=$(ho_in_aligned "$id" "$json" save) || return 1
   seen=$(jq -r '.seen // 0' "$wf" 2>/dev/null) || seen=0
   case $seen in '' | *[!0-9]*) seen=0 ;; esac
   total=$(printf '%s' "$json" | jq '.comments | length')
@@ -1022,7 +1098,6 @@ ho_in_watch() {
     [ "$(jq -r '.edit_noted' "$wf")" != true ]; then
     printf 'The harness works from the description as it was picked up, so an edit to it is not taken into the work.\nPlease add the change as a comment on this ticket; a comment from a person with write access reaches the work at its next step.\n' |
       ho_tk_post "$id" orchestrator edit-noted "description edit not taken" - || return 1
-    extra=1
     jq -c '.edit_noted = true' "$wf" | ho_atomic_write "$wf" || return 1
     ho_ledger_append change-edit ticket "$id"
   fi
@@ -1031,6 +1106,7 @@ ho_in_watch() {
   while [ "$k" -lt "$total" ]; do
     login=$(printf '%s' "$json" | jq -r --argjson k "$k" '.comments[$k].author.login // ""')
     k=$((k + 1))
+    ! printf '%s' "$json" | jq -e --argjson k "$((k - 1))" '.comments[$k].gone == true' >/dev/null 2>&1 || continue
     # The harness's own reports end in a machine line (D13); a plain comment from the same
     # account is a person's (a one-person setup signs in as the person).
     if [ "$login" = "$own" ] && printf '%s' "$json" | jq -e --argjson k "$((k - 1))" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
@@ -1046,7 +1122,7 @@ ho_in_watch() {
       who=reader st=needs-review
     else
       who=writer st=ready
-      case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=$HO_IN_CHANGES ;; esac
+      case $first in harness:apply) mode=apply ;; harness:new-ticket) mode=new-ticket ;; harness:note) mode=note ;; *) mode=$HO_IN_CHANGES ;; esac
       [ "$mode" = apply ] && ho_in_merged "$id" && mode=new-ticket
       # A writer's new ticket starts ready, labelled by the harness account, so the author's own
       # access is checked here as a pickup would (D37-FLOW-8 c, D37-INTAKE-9): on every target
@@ -1070,7 +1146,7 @@ EOF_NT
         ho_in_change_ticket "$id" "$k" "$login" "$tf" "$st" || { rm -f "$tf"; return 1; }
         ho_ledger_append change ticket "$id" comment "$k" by "$login" result "new-ticket" new "$HO_IN_NEW"
         echo "change-ticket $id $HO_IN_NEW" ;;
-      apply)
+      apply | note)
         # D37-FLOW-8, H-020: the author needs write access on every target the ticket works in
         # after the change: its active set from pickup (every configured target when unknown)
         # and each target the comment names, whether or not the comment names one.
@@ -1089,6 +1165,9 @@ EOF_REPOS
           ho_ledger_append change ticket "$id" comment "$k" by "$login" result needs-review repo "$named"
           echo "needs-review $id"
           k=$total
+        elif [ "$mode" = note ]; then
+          ho_ledger_append change ticket "$id" comment "$k" by "$login" result noted
+          echo "change-noted $id"
         else
           mkdir -p "$HO_RUN_DIR/notes/$id" || { rm -f "$tf"; return 1; }
           note="$HO_RUN_DIR/notes/$id/$k.md"
@@ -1101,9 +1180,55 @@ EOF_REPOS
         fi ;;
     esac
     rm -f "$tf"
+    # Each comment is done once, also when a later one fails.
+    jq -c --argjson n "$k" '.seen = $n' "$wf" | ho_atomic_write "$wf" || return 1
   done
-  # The harness's own comments posted during this watch are read too.
-  jq -c --argjson n "$((total + extra))" '.seen = $n' "$wf" | ho_atomic_write "$wf"
+  # The harness's own comment of this watch is not counted: a person's may have come before it, and the next
+  # watch leaves the harness's own out by itself.
+  jq -c --argjson n "$total" '.seen = $n' "$wf" | ho_atomic_write "$wf"
+}
+# ho_in_unread_drop <id> <snapshot file>: {"<comment number>": "<why>"} for the comments the watch has not read yet
+# and would not take into the work. A session reads the ticket again just before it records its
+# result (issue #252), so a comment can reach it before the watch has judged its author: the same
+# rules hold here, write access on every target the work touches included. The ticket as it was
+# judged is written to the snapshot file and shown from there: a second read could hold a comment
+# that nobody judged. Fails when the comments cannot be read.
+ho_in_unread_drop() {
+  local id=$1 wf json own seen total k login body first mode repo why out='{}'
+  wf=$(ho_in_watch_file "$id")
+  ho_tk_settings || return 1
+  { ho_tk_gh && [ -f "$wf" ]; } || { echo '{}'; return 0; }
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>/dev/null) || return 1
+  printf '%s' "$json" | jq -e '(.labels | type) == "array" and (.comments | type) == "array"' >/dev/null 2>&1 || return 1
+  json=$(ho_in_aligned "$id" "$json") || return 1
+  printf '%s\n' "$json" > "$2" || return 1
+  own=$(ho_tk_own_login)
+  [ -n "$own" ] || return 1
+  seen=$(jq -r '.seen // 0' "$wf" 2>/dev/null) || seen=0
+  case $seen in '' | *[!0-9]*) seen=0 ;; esac
+  total=$(printf '%s' "$json" | jq '.comments | length') || return 1
+  k=$seen
+  while [ "$k" -lt "$total" ]; do
+    # The author that counts: of a recorded answer its author field; "" for another harness report.
+    login=$(printf '%s' "$json" | jq -r --argjson k "$k" --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
+      .comments[$k] | (.author.login // "-") as $l
+      | ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re)) as $m
+      | if .gone == true then "" elif $l == $own and $m != null then (if $m.event == "answer" and ($m.author | type) == "string" then $m.author else "" end) else $l end')
+    body=$(printf '%s' "$json" | jq -r --argjson k "$k" '.comments[$k].body // ""' | LC_ALL=C tr -d '\r')
+    k=$((k + 1))
+    [ -n "$login" ] || continue
+    first=$(printf '%s\n' "$body" | awk 'NF { print tolower($0); exit }' | tr -d ' \t') why=""
+    case $first in harness:apply | harness:note) mode=apply ;; harness:new-ticket) mode=new-ticket ;; *) mode=${HO_IN_CHANGES:-$(ho_in_changes_mode)} ;; esac
+    [ "$mode" = apply ] || why="not read by the run yet; its first line or the change setting keeps it out of this work"
+    while IFS= read -r repo; do
+      [ -n "$repo" ] && [ -z "$why" ] || continue
+      [ "$(ho_tk_access "$login" "$repo")" = writer ] || why="its author has no confirmed write access to $repo, a target repository of this ticket"
+    done <<EOF_UT
+$(ho_in_active_targets "$id" "$body")
+EOF_UT
+    [ -z "$why" ] || out=$(printf '%s' "$out" | jq -c --arg k "$k" --arg w "$why" '.[$k] = $w') || return 1
+  done
+  printf '%s\n' "$out"
 }
 # ho_in_watch_all: every in-progress ticket this run picked up.
 ho_in_watch_all() {
@@ -1131,17 +1256,23 @@ ho_in_watch_all() {
 ho_in_answers() {
   local id=$1 state=$2 af json own q seen total k login who trepo abody repo
   af="$HO_RUN_DIR/intake/answers/$id.json"
-  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) || return 1
+  json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments 2>/dev/null) && json=$(ho_in_aligned "$id" "$json" save) || return 1
   own=$(ho_tk_own_login)
   [ -n "$own" ] || return 0
+  # A block since the question (event "blocked": `tickets block`, a person's hold) closes it too.
   # The newest own question or status comment decides: a question is open; a status comment is
-  # open only when it records a refused answer (cause answer-refused), so an old answer never
-  # resumes a ticket that reached needs-review another way. q is its 0-based index.
+  # open only when it records a refused answer (cause answer-refused); a refused ready label (from blocked
+  # to blocked) changes nothing and closes no question. So an old answer never
+  # resumes a ticket that reached needs-review another way. q is the 0-based index of
+  # the open question; a refusal does not move it, as a person's comment may have come just before that refusal.
   q=$(printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
     [.comments | to_entries[] | select(.value.author.login == $own)
       | {k: .key, m: ((.value.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re))}
-      | select(.m != null and (.m.event == "question" or .m.event == "status"))] | last
-    | select(. != null and (.m.event == "question" or .m.cause == "answer-refused")) | .k')
+      | select(.m != null and (.m.event == "question" or .m.event == "blocked"
+          or (.m.event == "status" and ((.m.from == "blocked" and .m.to == "blocked") | not))))] as $e
+    | ($e | last) | select(. != null)
+    | if .m.event == "question" then .k
+      elif .m.cause == "answer-refused" then ([$e[] | select(.m.event == "question") | .k] | last) // .k else empty end')
   [ -n "$q" ] || return 0
   seen=$(jq -r '.seen // 0' "$af" 2>/dev/null) || seen=0
   case $seen in '' | *[!0-9]*) seen=0 ;; esac
@@ -1152,7 +1283,7 @@ ho_in_answers() {
     who=$(printf '%s' "$json" | jq -r --argjson k "$k" --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
       .comments[$k] | (.author.login // "") as $l
       | ((.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re)) as $m
-      | if $l == $own and $m != null then
+      | if .gone == true then "-skip" elif $l == $own and $m != null then
           (if $m.event != "answer" then "-skip" elif ($m.author | type) == "string" then $m.author else "-unmapped" end)
         else $l end')
     k=$((k + 1))
@@ -1171,16 +1302,31 @@ ho_in_answers() {
 $(ho_in_active_targets "$id" "$abody")
 EOF_AT
     fi
+    # A comment that says it changes no work is no answer (issue #252): a note
+    # "superseded by #236" once started the retired ticket again. Without write access on every
+    # target its text stays out of the work, as such an answer does.
+    if printf '%s' "$json" | jq -e --argjson k "$((k - 1))" '(.comments[$k].body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | first // ""
+      | ascii_downcase | gsub("[ \t]"; "") == "harness:note"' >/dev/null 2>&1; then
+      [ -z "$trepo" ] || ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict not-applied repo "$trepo"
+      continue
+    fi
     if [ "$login" != -unmapped ] && [ -z "$trepo" ] && [ "$(ho_tk_access "$login")" = writer ]; then
+      ho_in_pick_mark "$id" ready || return 1
       ho_tk_set_state "$id" in-progress || return 1
+      # From here on the ticket is in progress, and no later tick reads its answers: "resume" is printed
+      # whatever fails below. Before, a failed comment left the answered ticket with no work for good.
+      local wf
       ho_tk_status_comment "$id" orchestrator "$state" in-progress "a person with write access ($login) answered the questions" \
-        "The work resumes from the first step whose result does not exist yet." || return 1
+        "The work resumes from the first step whose result does not exist yet." ||
+        ho_ledger_append answer-comment-unsent ticket "$id"
       ho_ledger_append answer ticket "$id" comment "$k" by "$login" verdict resumed
-      mkdir -p "$HO_RUN_DIR/intake/answers" && jq -cn --argjson n "$((total + 1))" '{seen: $n}' | ho_atomic_write "$af" || return 1
-      # The answers and the status comment are no ticket change (H-019): the watch reads on from
-      # here. The description picked up stays (D37-INTAKE-7): an edit made while the ticket
+      mkdir -p "$HO_RUN_DIR/intake/answers" && jq -cn --argjson n "$total" '{seen: $n}' | ho_atomic_write "$af" || true
+      # The answers are no ticket change (H-019): the watch reads on from here. The harness's own status
+      # comment is not counted: a person's may have come before it, and the watch leaves the own one out. The description picked up stays (D37-INTAKE-7): an edit made while the ticket
       # waited still gets its notice at the next watch.
-      ho_in_watch_skip "$id" || return 1
+      wf=$(ho_in_watch_file "$id")
+      if [ -f "$wf" ]; then jq -c --argjson n "$total" '.seen = $n' "$wf" | ho_atomic_write "$wf" || true
+      else ho_in_watch_init "$id" || true; fi
       echo "resume $id"
       return 0
     fi
@@ -1197,7 +1343,7 @@ EOF_AT
         "$why" \
         "A person with write access revalidates it with their own reply on this ticket; that reply resumes the work." |
         ho_tk_post "$id" orchestrator status "blocked -> needs-review" - from blocked to needs-review cause answer-refused || return 1
-      state=needs-review total=$((total + 1))
+      state=needs-review
       echo "needs-review $id"
     fi
   done
@@ -1292,9 +1438,8 @@ ho_in_pause_newest() {
     jq -cn --arg u "$u" --arg ty "$type" '{for: $u, type: $ty}' | ho_atomic_write "$HO_RUN_DIR/pauses/$t.json" || return 1
     ho_ledger_append urgent-pause ticket "$t" for "$u" type "$type"
     if [ "$type" = hard ]; then
-      for s in "$HO_RUN_DIR"/sessions/*.json; do
-        [ -f "$s" ] && [ "$(jq -r '.ticket // ""' "$s" 2>/dev/null)" = "$t" ] || continue
-        ho_session_close "$(basename "$s" .json)" >/dev/null 2>&1 || true
+      for s in $(ho_sess_q 'select(type == "object" and ((.ticket // "") | tostring) == $t and .status != "closed") | .name // empty' --arg t "$t"); do
+        ho_session_close "$s" >/dev/null 2>&1 || true
       done
     fi
     echo "pause $t for $u"
@@ -1305,6 +1450,8 @@ ho_in_pause_newest() {
 # ho_in_close_asked: close every session that asked a question and is not closed yet (H-032).
 # A close that fails is tried again at every tick, but reported once per question: one
 # "close-failed <session>" line and one owner-action line, until a newer question resets it.
+# Only a worker or a validator ends after its question. The engine asks for a limit inside the
+# orchestrator's tick, so that question names the orchestrator, which must go on (issue #310).
 ho_in_close_asked() {
   local s kind st
   # Only a session whose newest question has no later question-closed line: a session relaunched
@@ -1316,7 +1463,8 @@ ho_in_close_asked() {
     while read -r s kind; do
       ho_session_name_ok "$s" 2>/dev/null || continue
       [ -f "$HO_RUN_DIR/sessions/$s.json" ] || continue
-      st=$(jq -r '.status // ""' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null) || continue
+      st=$(jq -r 'if .role == "orchestrator" or .role == "watcher" then "stays" else .status // "" end' "$HO_RUN_DIR/sessions/$s.json" 2>/dev/null) || continue
+      [ "$st" != stays ] || continue
       if [ "$st" = closed ] || ho_session_close "$s" >/dev/null 2>&1; then
         ho_ledger_append question-closed session "$s"
         echo "closed $s"
@@ -1491,7 +1639,8 @@ ho_in_held_file() { printf '%s/intake/held/%s\n' "$HO_RUN_DIR" "$1"; }
 # line. Exit as "tickets show": 66 no such ticket, 69 the tracker cannot be read.
 ho_in_deps() {
   local txt
-  txt=$(ho_tickets show "$1" 2>/dev/null) || return
+  txt=$(HO_TK_SHOW_BODY_ONLY=1; ho_tickets show "$1" 2>/dev/null) || return
+  [ -n "$txt" ] || return 69 # an empty answer is a failed read, never "no dependency"
   printf '%s\n' "$txt" | LC_ALL=C awk '
     /^----- END TICKET DATA / || /^--- comment [0-9]+[ :]/ { exit }
     { l = tolower($0); sub(/\r$/, "", l) }
@@ -1510,17 +1659,19 @@ ho_in_state_of() {
 }
 
 # ho_in_held <id>: 0 when the ready ticket must not be picked up now (one output line: "held
-# <id> ..." or "blocked <id> ..."); 1 when it may be. A dependency that cannot be read holds the
-# ticket for this tick (fail closed).
+# <id> ...", "blocked <id> ..." or "error <id>"); 1 when it may be. A dependency that cannot be
+# read holds the ticket for this tick (fail closed), and so does the ticket's own text: its
+# pickup does not look at the Depends on line again, so one failed read let a held ticket start
+# (home#401). Its hold record stays as it was.
 ho_in_held() {
   local id=$1 deps rc=0 d st wait="" why="" hf old
   hf=$(ho_in_held_file "$id")
   deps=$(ho_in_deps "$id") || rc=$?
   case $rc in
     0) ;;
-    # A ticket that cannot be read is left to its pickup, which reads it again and records the
-    # failure (D37-INTAKE-9).
-    *) return 1 ;;
+    # Recorded and reported as a pickup that failed on an unreadable ticket (D37-INTAKE-9).
+    *) ho_ledger_append pickup-error ticket "$id" step depends-on
+       echo "error $id"; return 0 ;;
   esac
   [ -n "$deps" ] || { rm -f "$hf"; return 1; }
   # shellcheck disable=SC2086 # one id per word
@@ -1648,19 +1799,26 @@ ho_intake_main() {
       tid=$(ho_stop_ticket_arg "${1-}") || exit 64
       case ${2-} in '') ;; --people) people=1 ;; *) ho_in_usage; exit 64 ;; esac
       bf="$HO_RUN_DIR/intake/watch/$tid.body"
+      # The comments the watch has not judged yet pass the same rules (issue #252). This is read
+      # before the ledger: a comment the watch judges in between is then in one of the two.
+      local unread snap
+      snap=$(mktemp "${TMPDIR:-/tmp}/ho-ticket.XXXXXX") || exit 1
+      unread=$(ho_in_unread_drop "$tid" "$snap") || { rm -f "$snap"; ho_in_err "the newest comments of ticket $tid cannot be checked"; exit 69; }
       # H-022 (D37-INTAKE-6): a change the run did not accept (ignored, or a new linked ticket)
       # never reaches the work; its comment is shown as read only (H-144).
       local drop
-      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied")
+      drop=$(ho_ledger_events | jq -sc --arg t "$tid" 'map(select(.ticket == $t and ((.kind == "change" and .result != "applied" and .result != "noted")
           or (.kind == "answer" and .verdict == "not-applied" and .repo != null))))
         | map({key: (.comment | tostring), value: (if .kind == "answer" then "an answer without write access to \(.repo)"
             elif .result == "new-ticket" then "it became ticket #\(.new)"
             elif .result == "ignored" then "ignored by the change setting" else "not accepted: \(.result)" end)}) | from_entries') || drop='{}'
+      drop=$(jq -cn --argjson a "$unread" --argjson b "$drop" '$a + $b') || { rm -f "$snap"; exit 1; }
       local tf="$HO_RUN_DIR/intake/watch/$tid.title"
       [ -f "$tf" ] && [ ! -L "$tf" ] || tf=""
       # Only the newest working brief: an older one may send work to a ticket closed since.
-      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
-      else HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi ;;
+      if [ -f "$bf" ] && [ ! -L "$bf" ]; then HO_TK_SHOW_JSON_FILE=$snap HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop HO_TK_SHOW_BODY_FILE=$bf HO_TK_SHOW_TITLE_FILE=$tf ho_tickets show "$tid" || rc=$?
+      else HO_TK_SHOW_JSON_FILE=$snap HO_TK_SHOW_PEOPLE=$people HO_TK_SHOW_BRIEFS=latest HO_TK_SHOW_DROP=$drop ho_tickets show "$tid" || rc=$?; fi
+      rm -f "$snap" ;;
     context) ho_in_context || rc=$? ;;
     poll) ho_in_interval >/dev/null || exit $?; ho_in_poll "$@" || rc=$? ;;
     *) ho_in_usage; rc=64 ;;

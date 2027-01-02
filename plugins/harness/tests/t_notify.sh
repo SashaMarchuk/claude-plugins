@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_notify.sh}"
 # Notification channels (T38; H-115, H-116, H-117, H-118, H-119, H-120, H-121, H-122, H-123;
 # D36, S8-28a, D37-FLOW-8, D37-NOTIFICATIONS-2, D37-NOTIFICATIONS-3, D37-NOTIFICATIONS-5).
 # Fake channels only (tests/fake-bin/fake-channel); never a real channel or token.
@@ -108,6 +109,17 @@ out=$(tick)
 assert_contains "H-118 the recorded answer from a writer resumes the ticket" "$out" "resume $t5"
 out=$("$h" notify "$run" poll)
 assert_eq "H-120 a reply read once is not handled again" "" "$out"
+
+# home#460: a channel command in a folder with a space. Its replies are read, and the intake goes on.
+mkdir -p "$base/my tools"
+ln -s "$(command -v fake-channel)" "$base/my tools/send"
+userconf "$(jq -c --arg c "$base/my tools/send" '{channels: {tg: (.channels.tg | .argv = [$c, "tg"])}}' <<<"$three")"
+assert_contains "home#460: the check reads a command with a space" "$(cd "$proj" && "$h" notify check 2>&1)" "channel tg: ok"
+ts=$(asked "Path with a space")
+reply tg ms1 "$(sent tg | jq -r --arg t "$ts" 'select(.kind == "question" and .ticket == $t) | .ref')" 111 "1. The report page. 2. The test."
+out=$(tick)
+assert_contains "home#460: its reply resumes the ticket in the intake tick" "$out" "resume $ts"
+userconf "$three"
 
 # H-122 D37-NOTIFICATIONS-3: an unmapped and a shared sender are unmapped; the answer waits.
 t6=$(asked "Unmapped sender")

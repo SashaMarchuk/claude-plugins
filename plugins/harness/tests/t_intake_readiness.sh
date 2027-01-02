@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_readiness.sh}"
 # Readiness check at every pickup (H-012, H-013; D6 default content, D8 no fixed structure).
 # The judge is the main runtime run without a terminal and with no tools, from its runtime profile;
 # the fake claude prints the verdict set in HO_FAKE_CLAUDE_STDOUT.
@@ -8,14 +9,18 @@ verdicts() { jq -c --arg t "$1" 'select(.kind == "readiness" and .ticket == $t) 
 # H-012 a clear free-form ticket with no headings passes and goes to work (D8).
 t1=$(ticket "Free form" "" "Please make the report page export CSV. Done when the export test passes and one CSV file lands in out/.")
 label alice "$t1" ready
-out=$(tick)
+out=$(HO_FAKE_CLAUDE_ARGS="$base/args.log" tick)
 assert_contains "H-012 D8 a clear free-form ticket without headings goes to work" "$out" "start $t1"
 assert_eq "H-012 the verdict is recorded in the ledger" '"ready" ' "$(verdicts "$t1")"
 args=$(grep '^-p	' "$HO_FAKE_CLAUDE_LOG" | tail -1)
 assert_contains "H-012 the judge runs read-only (sandbox flags from the runtime profile)" "$args" "--permission-mode	plan"
 prompt=$(cat "$HO_FAKE_CLAUDE_LOG")
 assert_contains "H-018 the ticket text reaches the judge inside the untrusted fence" "$prompt" "BEGIN TICKET DATA [id $t1]"
+assert_eq "#340: no ticket text is in the judge's arguments, which other processes can read" "0 0" \
+  "$([ -s "$base/args.log" ]; echo $?) $(grep -c 'TICKET DATA\|export CSV' "$base/args.log" || true)"
 assert_contains "H-013 D6 no content set: the judge gets the default list" "$prompt" "- outcome"
+assert_contains "#294: the judge names a criterion that no step can check before the merge" "$prompt" "It can be checked only after the merge, on the pull request or in the released product"
+assert_contains "#294: the judge names a criterion that contradicts another text" "$prompt" "It contradicts another criterion, or a requirement in the ticket or in the files after it"
 assert_contains "H-013 D6 the default list holds the done-check" "$prompt" "- done-check"
 
 # H-012 a hand-set label on a thin ticket: the check runs, and the ticket does not go to work.

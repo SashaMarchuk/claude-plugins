@@ -50,7 +50,7 @@ ho_live_ps_ok() { ps -o pid= -p "$$" >/dev/null 2>&1; }
 # so the launcher and the engine print the same text for one process. The generated launcher
 # carries this same function.
 ho_proc_start() {
-  case ${1-} in '' | *[!0-9]*) return 0 ;; esac
+  case ${1-} in '' | *[!0123456789]*) return 0 ;; esac
   LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
 
@@ -165,7 +165,7 @@ ho_live_transcript_root() {
   local profile=$1 envlines=${2-} var def v=""
   var=$(jq -r '.transcript.root_env // ""' "$profile" 2>/dev/null) || var=""
   def=$(jq -r '.transcript.root_default // ""' "$profile" 2>/dev/null) || def=""
-  case $var in '' | *[!A-Z0-9_]*) var="" ;; esac
+  case $var in '' | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*) var="" ;; esac
   if [ -n "$var" ] && [ -n "$envlines" ]; then
     v=$(printf '%s\n' "$envlines" | ho_account_env_parse 2>/dev/null | awk -F '\t' -v k="$var" '$1 == k { v = $2 } END { print v }')
   fi
@@ -449,22 +449,23 @@ ho_live_hooks() {
       # A line timed in the future (beyond a minute of clock skew) is ignored: it could hold the
       # quiet flag off for ever (#110).
       | select(.t <= $now + 60)] as $r
-    # The reduce is parenthesized before "as": jq 1.7 (the macOS default) requires it. Open
-    # calls live in one object keyed by call ID, so the pass stays linear with no Stop (#110).
-    | (reduce $r[] as $e ({open: {}, stop_error: null, perm: null};
+    # The reduce is parenthesized before "as": jq 1.7 (the macOS default) requires it.
+    | (reduce $r[] as $e ({stop_error: null, perm: null};
         (if $e.event == "Notification" then (if $e.notice == "permission_prompt" then .perm = (.perm // $e.t) else . end)
          elif $e.event != "SessionStart" then .perm = null else . end)
-        | if $e.event == "PreToolUse" and (($e.tool_use_id // "") | type) == "string" and ($e.tool_use_id // "") != "" then
-          .open[$e.tool_use_id] = {tool: $e.tool, tool_use_id: $e.tool_use_id, t: $e.t}
-        elif $e.event == "PostToolUse" or $e.event == "PostToolUseFailure" then
-          (($e.tool_use_id // "") | tostring) as $id | del(.open[$id])
-        elif $e.event == "Stop" or $e.event == "StopFailure" or $e.event == "SessionEnd" then
-          .open = {}
-          | if $e.event == "StopFailure" then .stop_error = ($e.error // "unknown")
-            elif $e.event == "Stop" then .stop_error = null else . end
-        else . end)) as $s
+        | if $e.event == "StopFailure" then .stop_error = ($e.error // "unknown")
+          elif $e.event == "Stop" then .stop_error = null else . end)) as $s
+    # The open calls: after the last end of a turn, the calls whose newest line is their start.
+    # Grouped by call ID, never kept in one object: jq copies that object at each change, so a
+    # session with 157,000 lines and no Stop took 14 s for one status (#240).
+    | ([range(($r | length) - 1; -1; -1) | select($r[.].event | . == "Stop" or . == "StopFailure" or . == "SessionEnd")] | first // -1) as $cut
+    | ([$r[($cut + 1):][]
+        | if .event == "PreToolUse" and ((.tool_use_id // "") | type) == "string" and (.tool_use_id // "") != "" then {id: .tool_use_id, tool, t}
+          elif .event == "PostToolUse" or .event == "PostToolUseFailure" then {id: ((.tool_use_id // "") | tostring), t: null}
+          else empty end]
+        | group_by(.id) | map(last | select(.t != null) | {tool, tool_use_id: .id, t})) as $calls
     | ($r | last) as $last
-    | (if $tr then [$s.open[]] | sort_by(.t)
+    | (if $tr then $calls | sort_by(.t)
          | map({tool, tool_use_id, age_seconds: ([$now - .t, 0] | max)}) else [] end) as $open
     | ($open | map(select(.age_seconds < $max)) | length > 0) as $running
     | (if $last == null then null else ([$now - $last.t, 0] | max) end) as $age
@@ -614,9 +615,17 @@ EOF_P
 
 # ho_live_status_one <record>: one JSON line of facts. A running record whose process is gone
 # turns "dead" here, once, with one ledger line (H-090: the record is kept current, D42h).
+# Night finding 19: not while a live close of that session holds its close lock. The process
+# going away is then the end of that close, which marks the record closed itself; until then the
+# session reads "unknown", so no reader takes it for a death (recovery, a restart, a limit hit).
+# A closer that dies leaves a stale lock, and the next read marks the record dead as before.
 ho_live_status_one() {
   local rec=$1 verdict pid="" tr="" tstate=missing tage=null tbytes=null now t hooks
   verdict=$(ho_live_verdict "$rec")
+  if [ "$verdict" = dead ] && [ "$(jq -r '.status // ""' "$rec" 2>/dev/null)" = running ] \
+    && ho_session_close_under_way "$(basename "$rec" .json)"; then
+    verdict=unknown
+  fi
   # Only a running record is brought up to date here; a launching one belongs to its launch.
   if [ "$verdict" = working ]; then
     if [ "$(jq -r '.status // ""' "$rec" 2>/dev/null)" = running ]; then pid=$(ho_session_live_pid "$rec" 2>/dev/null || true)
@@ -696,10 +705,25 @@ ho_live_output() {
   return "$any"
 }
 
-# harness session <run> status [name]: facts as JSON lines, one per session.
+# harness session <run> status [name | --role R | --all]: facts as JSON lines, one per session.
+# With no name, only the sessions that are not closed: a run keeps every record, and the facts of
+# a closed one cost as much as those of a live one (#240). --all adds the closed ones from their
+# records alone. --role: the newest record of that role (ho_session_newest_of), so a watcher finds
+# the orchestrator whatever a restart named it.
 ho_live_status() {
-  local rec f
-  if [ $# -gt 0 ]; then
+  local rec f list
+  case ${1-} in
+    --role)
+      [ $# -eq 2 ] || { ho_session_usage; return 64; }
+      ho_session_role_ok "$2" || return 65
+      rec=$(ho_sess_q 'select(type == "object" and .run == $run and .role == $role) | input_filename' --arg run "$HO_RUN_ID" --arg role "$2" | ho_session_newest_of)
+      [ -n "$rec" ] || { printf 'harness: no session with the role %s in run %s\n' "$2" "$HO_RUN_ID" >&2; return 66; }
+      ho_live_status_one "$rec"
+      return 0 ;;
+    --all) [ $# -eq 1 ] || { ho_session_usage; return 64; } ;;
+    -*) ho_session_usage; return 64 ;;
+  esac
+  if [ $# -gt 0 ] && [ "$1" != --all ]; then
     # A record that cannot be parsed reads as unknown (field note I1); another run's is refused.
     rec="$HO_RUN_DIR/sessions/$1.json"
     if ho_session_name_ok "$1" 2>/dev/null && [ -f "$rec" ] && ! jq -e 'type == "object"' "$rec" >/dev/null 2>&1; then
@@ -710,10 +734,17 @@ ho_live_status() {
     ho_live_status_one "$rec"
     return 0
   fi
+  # Every record but the closed ones; one that cannot be read is listed and reads unknown.
+  list=$(ho_sess_q 'select(type == "object" and .run == $run and .status == "closed") | input_filename' --arg run "$HO_RUN_ID")
   for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
+    case $'\n'$list$'\n' in *$'\n'"$f"$'\n'*) continue ;; esac
     ho_live_status_one "$f"
   done
+  [ "${1-}" = --all ] || return 0
+  ho_sess_q 'select(type == "object" and .run == $run and .status == "closed")
+    | {name, role, session_id, record_status: .status, liveness: "closed", pid, process: "gone", account, cwd, handle, backend,
+       mode: (.mode // "interactive"), headless: (.headless // false), checked: $now} | tojson' --arg run "$HO_RUN_ID" --arg now "$(ho_now)"
 }
 
 # ho_live_fence_filter: stdin -> stdout. Any line that names the fence sentinel ("begin" or

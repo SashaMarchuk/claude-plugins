@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_deps.sh}"
 # F23 of home#253 (claude-plugins#194, home#278): ticket dependencies. A "Depends on: #N" line in
 # a ticket's description holds the ready ticket, unclaimed and with no worker slot, until every
 # ticket it names is done. A line that names the ticket itself, a ticket that does not exist or
@@ -104,3 +105,54 @@ label alice "$t6" ready
 out=$(HO_FAKE_GH_FAIL_ISSUE=$blocker tick --max 1)
 assert_contains "F23: a dependency that cannot be read holds the ticket" "$out" "held $t6 ticket #$blocker cannot be read"
 assert_eq "F23: and the ticket stays ready, unclaimed" '["harness:ready"]' "$(labels "$t6")"
+
+# Finding 25 of the Codex run of 26.12 (home#401): one failed read of the ticket's own text let a
+# held ticket go to its pickup, which does not look at the Depends on line again, so it started
+# with its dependency still open. The text is read once more by the pickup, so only the first
+# read fails here (one failure, then the tracker answers).
+mkdir -p "$base/once"
+cat > "$base/once/gh" <<SHIM
+#!/usr/bin/env bash
+# The first read of the text of #$t6 fails (or prints nothing, with T_ONCE=empty); later calls pass.
+case " \$* " in *" issue view $t6 "*body*) hit=1 ;; *) hit="" ;; esac
+if [ -n "\$hit" ] && [ ! -e "$base/once/used" ]; then
+  : > "$base/once/used"
+  [ "\${T_ONCE:-}" = empty ] && exit 0
+  echo "simulated outage" >&2; exit 1
+fi
+exec "$HO_TESTS_DIR/fake-bin/gh" "\$@"
+SHIM
+chmod +x "$base/once/gh"
+out=$(tick --max 1)
+assert_eq "Codex run finding 25: the ticket has a hold record before the failed read" "$blocker " "$(held_rec "$t6")"
+for how in fail empty; do
+  rm -f "$base/once/used"
+  out=$(T_ONCE=$how PATH="$base/once:$PATH" tick --max 1 2>/dev/null)
+  assert_eq "Codex run finding 25: the read of the ticket's text did fail ($how)" yes "$([ -e "$base/once/used" ] && echo yes || echo no)"
+  assert_eq "Codex run finding 25: a held ticket whose text cannot be read is not started ($how)" "" "$(printf '%s\n' "$out" | grep "^start $t6" || true)"
+  assert_contains "Codex run finding 25: the tick reports the failed read ($how)" "$out" "error $t6"
+  assert_eq "Codex run finding 25: it stays ready, unclaimed ($how)" '["harness:ready"]' "$(labels "$t6")"
+  assert_eq "Codex run finding 25: its hold record stays ($how)" "$blocker " "$(held_rec "$t6")"
+done
+assert_contains "Codex run finding 25: the failed read is in the ledger" \
+  "$(jq -c --arg t "$t6" 'select(.kind == "pickup-error" and .ticket == $t)' "$run/ledger.jsonl")" '"step":"depends-on"'
+out=$(tick --max 1)
+assert_contains "Codex run finding 25: the next good read holds it as before" "$out" "held $t6 waits on #$blocker"
+as alice issue edit "$blocker" --repo fake/repo --add-label harness:done >/dev/null
+out=$(tick --max 1)
+assert_contains "Codex run finding 25: once the dependency is done it starts" "$out" "start $t6"
+
+# home#460: on local tickets only the description counts too, not the log below it.
+ldeps() { ( export HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local"; cd "$proj"; for l in common config select files run tickets intake; do . "$HO_PLUGIN_ROOT/lib/$l.sh"; done; ho_tk_settings; ho_in_deps "$1" | paste -sd ' ' - ); }
+mkdir -p "$base/local"
+body 'Depends on: #7' > "$base/b.md"
+l1=$(HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets add "Local one" "$base/b.md" ready | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+printf 'Reason: see below.\nDepends on: #12\n' > "$base/c.md"
+HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets comment "$l1" "$base/c.md" >/dev/null
+assert_eq "home#460: a line in a local ticket's log is no dependency" 7 "$(ldeps "$l1")"
+printf 'Depends on: #9\n' > "$base/b.md"; body '' > "$base/l2.md"
+l2=$(HO_TICKETS_SOURCE=local HO_TICKETS_DIR="$base/local" "$h" tickets add "Local two" "$base/l2.md" ready | sed -n 's/^OK created ticket \([0-9]*\).*/\1/p')
+cat "$base/b.md" >> "$(ls "$base/local/$l2"-*.md)"
+assert_eq "home#460: a line added by hand under the description counts" 9 "$(ldeps "$l2")"
+sed -i.bak '/^body-lines:/d' "$base/local/$l1"-*.md && rm -f "$base/local"/*.bak
+assert_eq "home#460: a ticket written by hand keeps its dependencies" "7 12" "$(ldeps "$l1")"

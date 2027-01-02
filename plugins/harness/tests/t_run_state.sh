@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_state.sh}"
 # Design Rebuild reuse list: the STOP file, decision log and owner-action log merged into one
 # append-only run ledger; every marker carries the run ID. S8-27 (run IDs in stale markers),
 # PR-1 (a foreign marker is ignored), field note D1 (appended lines survive),

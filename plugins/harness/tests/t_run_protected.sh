@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_protected.sh}"
 # The run wiring when an earlier ticket of the run touches an always-a-human path (H-047,
 # S8-08b, H-045, release review finding): under the full profile a later ticket's branch is cut
 # from the run's integration branch, which already holds the earlier ticket merged locally while

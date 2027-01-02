@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_auto_noexec.sh}"
 # home#216 item 3: an automatic corrective round goes back to the execution step. A flow with no
 # execution step has none to go back to: a failed first step blocks the ticket as before, under
 # the shipped profile full (3 rounds), and spends no automatic round.

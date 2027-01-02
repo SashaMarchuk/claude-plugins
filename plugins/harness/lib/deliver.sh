@@ -110,7 +110,7 @@ ho_deliver_not_above_project() {
     while :; do
       [ ! "$a" -ef "$d" ] || return 1
       [ "$a" != / ] || break
-      a=$(dirname "$a")
+      a=${a%/*}; a=${a:-/} # no process: this runs per level, root and PATH folder (#293)
     done
   done <<EOF_ROOTS
 $roots
@@ -406,7 +406,8 @@ HO_SCREEN_JUDGED_LINES=60
 #   - A session launched with a name shows it at the right end of the top rule. That rule
 #     opens the box only when the name is the session's own launch name from its record
 #     (ho_screen_named_rule); it then stands for the plain rule of the same width, which the
-#     closing line must equal. Another name, or a named closing line, is no frame.
+#     closing line must equal. A title of the runtime itself in that place (screen.rule_titles) counts
+#     as the name does. Another name, or a named closing line, is no frame.
 #   - The lines above the opening frame are read by the screen reader once more, so a hold
 #     above a box that already holds typed text is still a hold (the check before Enter).
 #   - The box is empty only if the input line holds no text (dim suggested text in the
@@ -453,8 +454,9 @@ ho_deliver_screen() {
   # home#231: the screen this read judged, kept for the caller that asked (HO_DELIVER_KEEP), so a
   # refusal can be checked later; the run's screen folder holds the session's captures already.
   [ -z "${HO_DELIVER_KEEP-}" ] || (umask 077 && printf '%s\n' "$plain" > "$HO_DELIVER_KEEP") 2>/dev/null || true
-  local class box
+  local class box titles
   box=$(ho_screen_box_name "$rec")
+  titles=$(ho_screen_rule_titles "$profile")
   class=$(ho_deliver_classify "$profile" "$plain" "$box")
   [ "$class" != limit ] || ! ho_deliver_limit_stale "$rec" || class=none
   case $class in
@@ -512,7 +514,7 @@ EOF_PFX0
       [ -n "$p" ] || continue
       case $line in
         "$p"* | "${p% }")
-          if ho_deliver_rule "${P[i - 1]}" "$rc" || ho_screen_named_rule "${P[i - 1]}" "$rc" "$box" >/dev/null; then
+          if ho_deliver_rule "${P[i - 1]}" "$rc" || ho_screen_top_rule "${P[i - 1]}" "$rc" "$box" "$titles" >/dev/null; then
             k=$i; pfx=$p; C[cand]=$i; cand=$((cand + 1)); break
           fi
           ;;
@@ -552,10 +554,10 @@ EOF_PFX2
   # with text, or with a text line under its empty input line, still reads as a draft.
   local floor=0
   if [ "$unframed" -eq 0 ] && [ "$cand" -gt 1 ]; then
-    local c j ctop live=1 stale st0 sl si
+    local c j ctop live=1 stale st0 sl si lead
     c=0
     while [ "$c" -lt $((cand - 1)) ]; do
-      ctop=$(ho_screen_named_rule "${P[C[c] - 1]}" "$rc" "$box") || ctop=${P[C[c] - 1]}
+      ctop=$(ho_screen_top_rule "${P[C[c] - 1]}" "$rc" "$box" "$titles") || ctop=${P[C[c] - 1]}
       stale=0
       st0=${P[C[c]]}
       while IFS= read -r p; do
@@ -572,15 +574,23 @@ EOF_PFX3
       # any text between its rule characters starts like a line of the live status area (the
       # runtime draws its status into a kept box's rule). A rule of another width, or other text
       # in it, is a person's text (PR #208 review).
+      # In a real run the runtime also drew its status line over the start of that rule, two spaces
+      # included, so the line starts with the status text and ends with the rest of the rule
+      # (home#408). It counts by the same rules; its leading spaces are part of its width.
       si=$sl
       while case $si in "$rc"*) true ;; *) false ;; esac; do si=${si#"$rc"}; done
       while case $si in *"$rc") true ;; *) false ;; esac; do si=${si%"$rc"}; done
-      if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc") true ;; *) false ;; esac \
-        && [ "$(ho_deliver_cols "$sl")" = "$(ho_deliver_cols "$ctop")" ] \
+      lead=0
+      case $sl in
+        "$rc"*) ;;
+        *"$rc$rc$rc") lead=${P[C[c] + 1]%%[! ]*}; lead=${#lead} ;;
+      esac
+      if [ -z "$st0" ] && case $sl in "$rc$rc"*"$rc" | *"$rc$rc$rc") true ;; *) false ;; esac \
+        && [ $(($(ho_deliver_cols "$sl") + lead)) -eq "$(ho_deliver_cols "$ctop")" ] \
         && { [ -z "$si" ] || ho_deliver_like_status "$si"; }; then
         stale=3
       else
-        ho_screen_named_rule "${P[C[c + 1] - 1]}" "$rc" "$box" >/dev/null || stale=2
+        ho_screen_top_rule "${P[C[c + 1] - 1]}" "$rc" "$box" "$titles" >/dev/null || stale=2
       fi
       j=$((C[c] + 1))
       while [ "$stale" -lt 2 ] && [ "$j" -lt $((C[c + 1] - 1)) ]; do
@@ -588,6 +598,14 @@ EOF_PFX3
         j=$((j + 1))
       done
       [ "$stale" -ne 0 ] || ! ho_deliver_like_status "$st0" || stale=1
+      # The same frame with an empty input line and the status text over its whole closing rule
+      # (home#408): no rule character is left in it, or single ones inside the text, where the runtime
+      # skipped a space (issue #318). A line that starts or ends with one, or has two side by side,
+      # still holds a part of the rule and must have the right width, above (review of PR #274).
+      case $sl in
+        "$rc"* | *"$rc" | *"$rc$rc"*) ;;
+        *) [ "$stale" -ne 0 ] || [ -n "$st0" ] || ! ho_deliver_like_status "${sl//"$rc"/ }" || stale=1 ;;
+      esac
       case $stale in
         1) floor=$((C[c] + 1)) ;;
         3)
@@ -620,7 +638,7 @@ EOF_PFX3
   # reads as a draft (validator B6).
   # A top rule that carries the session's own launch name stands for the plain rule of the
   # same width; the closing line must be that plain rule (real end-to-end check).
-  top=$(ho_screen_named_rule "${P[k - 1]}" "$rc" "$box") || top=${P[k - 1]}
+  top=$(ho_screen_top_rule "${P[k - 1]}" "$rc" "$box" "$titles") || top=${P[k - 1]}
   kend=-1
   i=$((k + 1))
   while [ "$i" -lt "$n" ]; do
@@ -1478,7 +1496,7 @@ ho_deliver_headless() {
 # has ended, with every instruction of its queue, and wait for the proof. Exit 0 when <id> (or,
 # with no id, every queued one) is proven delivered; 1 otherwise.
 ho_deliver_turn() {
-  local rec=$1 profile=$2 want=${3-} name sid q ids i tr off prompt new rc=0 a ac st all=0 role cwd
+  local rec=$1 profile=$2 want=${3-} name sid q ids i tr off prompt new other rc=0 a ac st all=0 role cwd
   local -a args=()
   name=$(jq -r .name "$rec"); sid=$(jq -r .session_id "$rec")
   q="$HO_RUN_DIR/queue/$sid"
@@ -1529,6 +1547,23 @@ ho_deliver_turn() {
     # threshold, works later). A close of the record ends the hold.
     ho_session_set "$rec" '.turn_held = true | del(.turn_next)' || true
     ho_ledger_append deliver-turn-failed name "$name" new "$new" rc "$rc"
+    # The continue after a limit reset is sent once and nothing sends it again, so a launch refused for
+    # now keeps it in the queue, which the held turn takes later.
+    if [ -n "$want" ] && [ -n "${HO_DELIVER_LIMIT_RESET:-}" ]; then
+      case $rc in 73 | 74 | 75 | 76)
+        ho_deliver_not "$want" "$name" "the next turn cannot start now (launch exit $rc); the instruction stays queued and goes in when it can" "" state held || true
+        return 1 ;;
+      esac
+    fi
+    # The watch script's drain started the next turn of this queue at the same moment: that turn has the
+    # instruction, or the next drain sends it. It stays queued; "sent none" made the caller send it twice.
+    other=$(ho_deliver_newest_turn "$sid")
+    # A refused launch takes its own record back, so one with the name of this turn is the other's.
+    if [ -n "$want" ] && [ "$rc" -eq 65 ] && { [ -e "$HO_RUN_DIR/sessions/$new.json" ] \
+      || { [ -n "$other" ] && [ "$other" != "$rec" ] && [ "$(jq -r '.status // ""' "$other" 2>/dev/null)" != closed ]; }; }; then
+      ho_deliver_not "$want" "$name" "another turn of the session started at the same moment; the instruction stays in the queue" "" state queued
+      return 1
+    fi
     ho_deliver_turn_fail "the next turn could not start (launch exit $rc)"
     return 1
   fi
@@ -1563,13 +1598,9 @@ ho_deliver_turn() {
 # the rest the latest .created wins, and on a tie (one second) an open record beats a closed one.
 ho_deliver_newest_turn() {
   local f
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    jq -c --arg sid "$1" --arg f "$f" 'select(type == "object" and .session_id == $sid)
-      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
-  done | jq -rs '(map(.name)) as $names
-    | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
-    | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
+  ho_sess_q 'select(type == "object" and .session_id == $sid) | input_filename' --arg sid "$1" | while IFS= read -r f; do
+    [ -L "$f" ] || printf '%s\n' "$f"
+  done | ho_session_newest_of
 }
 
 # ho_deliver_queue_drain: the watch script's pass over the queues: each queue whose session's

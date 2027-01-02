@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_auto_stop.sh}"
 # home#216 item 3: a stop of the run spends no automatic corrective round. A step that records
 # its failure while a stop is in force (here the STOP file, a soft step stop) blocks the ticket as
 # before, under the shipped profile full (3 rounds); a person's ready label takes it again.

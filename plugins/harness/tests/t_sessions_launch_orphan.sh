@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_launch_orphan.sh}"
 # home#186 (finding 14): an iTerm2 open that fails after the tab was made (here: another tab
 # opens in the window at the same time, so no single new session is seen) left the launcher
 # running in an untagged tab, with a record that said launch-failed and no handle. Now the

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_guards.sh}"
 # Acceptance (issue #40): a launcher with a wrong role, account or folder cannot be produced.
 # Design "Rebuild" reuse list: guarded cd, per-role account. Account mismatch rules are the
 # agent decision recorded for T7 (accounts come from the user config only).
@@ -41,6 +42,7 @@ refused 'Bad Name' "Rebuild launcher bad session name" 65 --role worker --cwd "$
 # A folder name with shell text is inside the project, so it is allowed, but it can only
 # ever be a literal folder name in the launcher.
 HO_FAKE_CLAUDE_SHOW_ENV=PWD "$h" session "$run" launch --role worker --name f9 --cwd "$proj/src/a\$(id)" --prompt "$p" >/dev/null
+logged "env PWD="
 assert_eq "Rebuild launcher guarded cd: shell text in a folder name stays literal" "env PWD=$(cd -P "$proj/src/a\$(id)" && pwd)" \
   "$(grep '^env PWD=' "$HO_FAKE_CLAUDE_LOG" | tail -n 1)"
 

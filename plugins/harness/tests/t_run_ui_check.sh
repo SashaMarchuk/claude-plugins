@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_ui_check.sh}"
 # The UI-check step on a change with no UI (A/B finding 1; H-003 cycle, worker Report contract):
 # the step prompt says that the result line is exactly `pass` or `fail: <reason>` and that the
 # "no UI change" reason goes on a later line. A worker that still writes "no UI change" as its

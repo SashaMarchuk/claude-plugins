@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_refused.sh}"
 # A start refused after the run was created, and an owner action that no longer holds
 # (pre-release findings, 3a.2 items 4 and 5): the README rule "a refusal after the run was
 # created ends that run (start-refused), so it is never resumed" (D32, H-088 resume only an

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_docs.sh}"
 # Install guide and newcomer documentation (tasks.md 20.3): H-126 (a short install guide),
 # H-130 (the README lists the tested flow systems and says others are untested), H-131
 # (how to set up or bypass the harness in a project that already uses it); design D19

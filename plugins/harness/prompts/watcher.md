@@ -9,7 +9,9 @@ another `harness` on PATH may be another build. The run folder is `$HO_RUN_DIR`.
 
 Repeat until `"@HARNESS@" state "$HO_RUN_DIR" stopped` and the run end say the run is over:
 
-1. `"@HARNESS@" session "$HO_RUN_DIR" status` and find the session with the role `orchestrator`.
+1. `"@HARNESS@" session "$HO_RUN_DIR" status --role orchestrator` prints the newest orchestrator,
+   whatever its name is. Run it in the foreground and wait for it; never start a second call while
+   one runs, and never ask for the status of every session.
 2. If it reads `dead` or `closed`, run the one restart command: `"@HARNESS@" watch "$HO_RUN_DIR" restart`.
    It resumes the orchestrator by its ID, or starts it from the handoff file, at most 3 times an
    hour (design D23). Never start an orchestrator another way.

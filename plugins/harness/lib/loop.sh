@@ -138,7 +138,8 @@ ho_loop_author_ok() {
   local sid=$1 worker=$2 sdir="$HO_RUN_DIR/sessions" f roles
   [ -n "$sid" ] || { echo "the verdict names no author session"; return 1; }
   [ -d "$sdir" ] && [ ! -L "$sdir" ] || { echo "run $HO_RUN_ID has no session registry"; return 1; }
-  roles=$(for f in "$sdir"/*.json; do
+  # Every record file with that ID counts, whatever its name.
+  roles=$(ho_sess_q 'select(type == "object" and .session_id == $sid) | input_filename' --arg sid "$sid" | while IFS= read -r f; do
       [ -f "$f" ] && [ ! -L "$f" ] || continue
       jq -r --arg sid "$sid" --arg run "$HO_RUN_ID" \
         'select(type == "object" and .session_id == $sid) | if .run == $run then (.role | tostring) else "of another run" end' "$f" 2>/dev/null || true
@@ -156,13 +157,236 @@ ho_loop_vdir_ok() {
   done
 }
 
+# ---- planning-merge: a conflict in the flow's shared planning files only (issue #248) ----
+# Such a conflict needs no worker and no new validation. The engine merges the integration tip into
+# the lane by rule (lib/planmerge.sh) and the lane goes on at that commit:
+#   parents: the judged finalize commit, then the integration tip
+#   subject: finalize(<lane>): planning files merged with <tip>
+# H-055 says that a verdict covers one exact commit. The verdict of the first parent counts for
+# this commit only on proof, worked out from git at every use: the second parent is on the
+# integration branch's own line, and the same merge, done again, gives exactly this tree. So the
+# commit holds what a clean merge of the judged commit would hold, except for the listed files.
+HO_LOOP_PM_MAX=5
+HO_LOOP_PM_SUBJECT="planning files merged with"
+
+# ---- base-merge: a waiting pull request takes its moved base (issue #319) ----
+# A pull request can hold commits of another one in an older form. Once that one is merged, GitHub
+# can report a conflict where git itself merges the two cleanly, and it starts no checks. The engine
+# then makes that merge in the lane:
+#   parents: the lane's commit, then the base's tip as the remote has it
+#   subject: finalize(<lane>): base merged with <tip>
+# The verdict of the first parent counts for it only on proof, worked out from git at every use: the
+# second parent is on the remote base, the two merge with no conflict, that merge gives exactly this
+# tree, and the tree is one that was checked already: the tree of the first parent, or the tree of
+# the engine's own confirmed merge of the lane into the integration branch, on which the gate passed.
+HO_LOOP_BM_SUBJECT="base merged with"
+
+# ho_loop_made <repo> <lane> <sha>: 0 when the commit says that the engine made it as one of these two
+# merges; HO_LOOP_MADE is then "planning" or "base". It proves nothing.
+HO_LOOP_MADE=""
+ho_loop_made() {
+  HO_LOOP_MADE=""
+  case $(git -C "$1" log -1 --format=%s "$3" 2>/dev/null) in
+    "finalize($2): $HO_LOOP_PM_SUBJECT "*) HO_LOOP_MADE=planning ;;
+    "finalize($2): $HO_LOOP_BM_SUBJECT "*) HO_LOOP_MADE=base ;;
+    *) return 1 ;;
+  esac
+}
+
+# ho_loop_under_base <repo> <lane> <sha>: the commit under the lane's base merges: the one the engine
+# merged into the integration branch. It proves nothing.
+ho_loop_under_base() {
+  local x=$3 n=0
+  while ho_loop_made "$1" "$2" "$x" && [ "$HO_LOOP_MADE" = base ] && [ "$n" -lt "$HO_LOOP_PM_MAX" ]; do
+    x=$(ho_loop_ref "$1" "$x^1") || return 1
+    n=$((n + 1))
+  done
+  printf '%s\n' "$x"
+}
+
+# ho_loop_base_tree <repo> <lane> <commit> <base commit> [store]: the tree of their merge, when the
+# rule above holds for it; 1 with why on stderr when it does not.
+ho_loop_base_tree() {
+  local repo=$1 lane=$2 c=$3 u=$4 remote base tree x tip m rc=0
+  remote=$(ho_ship_remote) && base=$(ho_ship_base) || return 1
+  git -C "$repo" merge-base --is-ancestor "$u" "refs/remotes/$remote/$base" 2>/dev/null || { echo "$u is not on $remote/$base" >&2; return 1; }
+  tree=$(ho_pm_tree "$repo" "$u" "$c" '{}' ${5:+"$5"}) || rc=$?
+  [ "$rc" -eq 2 ] && [ -n "$tree" ] || { [ "$rc" -eq 1 ] || echo "the merge failed" >&2; return 1; }
+  if [ "$tree" != "$(git -C "$repo" rev-parse -q --verify "$c^{tree}" 2>/dev/null)" ]; then
+    x=$(ho_loop_under_base "$repo" "$lane" "$c") && tip=$(ho_loop_field "$HO_RUN_DIR/integration.json" tip) || return 1
+    m=$(git -C "$repo" rev-list --first-parent --parents "$tip" 2>/dev/null | awk -v x="$x" 'NF == 3 && $3 == x && !n { print $1; n = 1 }') || m=""
+    [ -n "$m" ] && [ "$tree" = "$(git -C "$repo" rev-parse -q --verify "$m^{tree}" 2>/dev/null)" ] \
+      || { echo "the merge with the base gives files that were not checked together" >&2; return 1; }
+  fi
+  printf '%s\n' "$tree"
+}
+
+# ho_loop_judged <lane> <sha>: the commit whose verdict and test results count for <sha>: itself, or
+# the judged commit under proven planning and base merges. 1 when <sha> says it is one and the proof fails,
+# or when that cannot be read. HO_LOOP_PROVEN holds what this process has proven already
+# (ho_loop_prove), never anything from a file or the caller's environment.
+HO_LOOP_PROVEN=""
+ho_loop_judged() {
+  local lane=$1 sha=$2 n=0 ij="$HO_RUN_DIR/integration.json" repo branch rules="" p1 p2 p3 tree
+  [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || { printf '%s\n' "$sha"; return 0; }
+  case $HO_LOOP_PROVEN in *" $lane/$sha="*) tree=${HO_LOOP_PROVEN#*" $lane/$sha="}; printf '%s\n' "${tree%% *}"; return 0 ;; esac
+  repo=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && ho_loop_ref "$repo" "$sha" >/dev/null || return 1
+  while ho_loop_made "$repo" "$lane" "$sha"; do
+    [ ! -f "$HO_RUN_DIR/verdicts/$lane/$sha.json" ] || break
+    [ "$n" -lt "$HO_LOOP_PM_MAX" ] || return 1
+    n=$((n + 1))
+    read -r _ p1 p2 p3 < <(git -C "$repo" rev-list --parents -n 1 "$sha" 2>/dev/null) || return 1
+    [ -n "$p2" ] && [ -z "$p3" ] || return 1
+    if [ "$HO_LOOP_MADE" = base ]; then
+      tree=$(ho_loop_base_tree "$repo" "$lane" "$p1" "$p2" 2>/dev/null) || return 1
+    else
+      git -C "$repo" rev-list --first-parent "refs/heads/$branch" 2>/dev/null | grep -x "$p2" >/dev/null || return 1
+      [ -n "$rules" ] || rules=$(ho_pm_rules) || return 1
+      tree=$(ho_pm_tree "$repo" "$p2" "$p1" "$rules" 2>/dev/null) || return 1
+    fi
+    [ -n "$tree" ] && [ "$tree" = "$(git -C "$repo" rev-parse -q --verify "$sha^{tree}" 2>/dev/null)" ] || return 1
+    sha=$p1
+  done
+  printf '%s\n' "$sha"
+}
+
+# ho_loop_prove <lane> <sha>: remember the answer of ho_loop_judged for the rest of this process, when
+# it is another commit. A tick asks for it many times (each pull request asks about every other).
+ho_loop_prove() {
+  local j
+  j=$(ho_loop_judged "$1" "$2") && [ "$j" != "$2" ] || return 0
+  HO_LOOP_PROVEN="$HO_LOOP_PROVEN $1/$2=$j "
+}
+
+# ho_loop_adopt <lane>: the lane moved to a planning or base merge of its recorded commit and the record did
+# not follow (a cut-off between the two writes): the record takes it, on the same proof.
+ho_loop_adopt() {
+  local lj="$HO_RUN_DIR/lanes/$1.json" lwt lsha head a b
+  lwt=$(ho_loop_field "$lj" worktree) && lsha=$(ho_loop_field "$lj" sha) || return 0
+  head=$(ho_loop_ref "$lwt" HEAD) || return 0
+  [ "$head" != "$lsha" ] && [ "$(ho_loop_ref "$lwt" "$head^1")" = "$lsha" ] && ho_loop_made "$lwt" "$1" "$head" || return 0
+  a=$(ho_loop_judged "$1" "$head") && b=$(ho_loop_judged "$1" "$lsha") && [ "$a" = "$b" ] || return 0
+  ho_loop_pm_record "$1" "$lsha" "$head"
+}
+
+# ho_loop_pm_record <lane> <old commit> <new commit>
+ho_loop_pm_record() {
+  local lj="$HO_RUN_DIR/lanes/$1.json" new why="only the flow's shared planning files were in conflict; the engine merged them by rule"
+  ho_loop_made "$HO_PROJECT_DIR" "$1" "$3" || return 1
+  [ "$HO_LOOP_MADE" = planning ] || why="the pull request's base moved; it merges with no conflict into files that were checked already"
+  new=$(jq --arg s "$3" '.sha = $s' "$lj") || return 1
+  printf '%s\n' "$new" | ho_atomic_write "$lj" || return 1
+  ho_loop_ledger "$HO_LOOP_MADE-merged" lane "$1" from "$2" sha "$3" base "$(ho_loop_ref "$HO_PROJECT_DIR" "$3^2")" reason "$why"
+}
+
+ho_loop_planning_refuse() { ho_loop_ledger planning-merge-refused lane "$1" sha "$2" reason "$3"; ho_loop_err "planning-merge refused: $3"; return 65; }
+
+# planning-merge <lane>: see above. 0 the lane is at the new commit, 65 it is not and nothing changed.
+ho_loop_planning_merge_locked() {
+  local lane=$1 ij="$HO_RUN_DIR/integration.json" lj="$HO_RUN_DIR/lanes/$1.json" stopped=0 rc=0
+  local iwt branch tip lwt lbranch lsha worker rules tree new why tmp
+  ho_stop_gate "$(jq -r '.ticket // ""' "$lj" 2>/dev/null || true)" || stopped=$?
+  [ "$stopped" -eq 0 ] && [ "$ho_loop_sig" -eq 0 ] || { ho_loop_err "the run is stopped (or its stop state is unknown); no planning merge"; return 75; }
+  iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && tip=$(ho_loop_field "$ij" tip) || { ho_loop_err "integration.json is unreadable"; return 65; }
+  ho_loop_adopt "$lane" || return 1
+  lwt=$(ho_loop_field "$lj" worktree) && lbranch=$(ho_loop_field "$lj" branch) && lsha=$(ho_loop_field "$lj" sha) || { ho_loop_err "lane record of $lane is unreadable"; return 65; }
+  worker=$(jq -r '.worker_session // ""' "$lj" 2>/dev/null) || worker=""
+  rules=$(ho_pm_rules) || { ho_loop_planning_refuse "$lane" "$lsha" "the flow cannot be read"; return; }
+  [ "$rules" != '{}' ] || { ho_loop_err "the flow names no shared planning files"; return 65; }
+  ho_loop_verdict_check "$lane" "$lsha" "$worker" || { ho_loop_planning_refuse "$lane" "$lsha" "$HO_LOOP_VWHY"; return; }
+  [ "$(ho_loop_ref "$iwt" "refs/heads/$branch")" = "$tip" ] || { ho_loop_planning_refuse "$lane" "$lsha" "$branch is not at its confirmed tip"; return; }
+  [ "$(git -C "$lwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$lbranch" ] && [ "$(ho_loop_ref "$lwt" HEAD)" = "$lsha" ] && ho_loop_clean "$lwt" \
+    || { ho_loop_planning_refuse "$lane" "$lsha" "the lane is not clean at its recorded commit"; return; }
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
+  # The merge that was refused ran with the repository's own attributes and drivers. A conflict it
+  # saw in another file, where the plain text merge sees none, stays a conflict.
+  why=$(git -C "$iwt" merge-tree --write-tree --name-only --no-messages "$tip" "$lsha" 2>/dev/null | tail -n +2 \
+    | while IFS= read -r why; do printf '%s' "$rules" | jq -e --arg p "$why" 'has($p)' >/dev/null || { printf '%s\n' "$why"; break; }; done)
+  [ -z "$why" ] || { rm -f "$tmp"; ho_loop_planning_refuse "$lane" "$lsha" "a conflict in $why"; return; }
+  tree=$(ho_pm_tree "$iwt" "$tip" "$lsha" "$rules" store 2>"$tmp") || rc=$?
+  why=$(head -n 3 "$tmp" | tr '\n' ' '); rm -f "$tmp"
+  [ "$rc" -ne 2 ] || why="git merges the two with no conflict"
+  [ "$rc" -eq 0 ] && [ -n "$tree" ] || { ho_loop_planning_refuse "$lane" "$lsha" "${why:-the merge failed}"; return; }
+  new=$(git -C "$lwt" commit-tree "$tree" -p "$lsha" -p "$tip" -m "finalize($lane): $HO_LOOP_PM_SUBJECT $tip" \
+      -m "Made by the harness. Only shared planning files were in conflict and they were merged by rule; the validator judged the first parent.") \
+    || { ho_loop_planning_refuse "$lane" "$lsha" "git commit-tree failed"; return; }
+  [ "$(ho_loop_judged "$lane" "$new")" = "$(ho_loop_judged "$lane" "$lsha")" ] || { ho_loop_planning_refuse "$lane" "$lsha" "the new commit does not prove itself"; return; }
+  [ "$ho_loop_sig" -eq 0 ] || return 75
+  if ! git -C "$lwt" -c core.hooksPath=/dev/null merge -q --ff-only "$new" >/dev/null 2>&1 || [ "$(ho_loop_ref "$lwt" HEAD)" != "$new" ]; then
+    ho_loop_planning_refuse "$lane" "$lsha" "the lane cannot move to $new"; return
+  fi
+  ho_loop_pm_record "$lane" "$lsha" "$new" || return 1
+  printf 'planning files of lane %s merged with %s: %s\n' "$lane" "$tip" "$new"
+}
+
+ho_loop_planning_merge() {
+  [ $# -eq 1 ] || { ho_loop_usage; return 64; }
+  ho_loop_lane_ok "$1" || return 65
+  ho_loop_locked ho_loop_planning_merge_locked "$1"
+}
+
+# ho_loop_base_refuse <lane> <sha> <base tip> <reason>: 65, with one ledger line per commit, tip and
+# reason: the pull request asks again at every tick.
+ho_loop_base_refuse() {
+  ho_ledger_events | jq -e --arg l "$1" --arg s "$2" --arg b "$3" --arg r "$4" \
+    'select(.kind == "base-merge-refused" and .lane == $l and .sha == $s and .base == $b and .reason == $r)' >/dev/null 2>&1 \
+    || ho_loop_ledger base-merge-refused lane "$1" sha "$2" base "$3" reason "$4"
+  ho_loop_err "base-merge refused: $4"
+  return 65
+}
+
+# base-merge <lane>: see above. 0 the lane is at the new commit, 65 it is not and nothing changed,
+# 69 the lane holds the base already, 70 the base cannot be fetched.
+ho_loop_base_merge_locked() {
+  local lane=$1 lj="$HO_RUN_DIR/lanes/$1.json" sj="$HO_RUN_DIR/ship/$1.json" stopped=0
+  local lwt lbranch lsha worker remote base up tree new why tmp
+  ho_stop_gate "$(jq -r '.ticket // ""' "$lj" 2>/dev/null || true)" || stopped=$?
+  [ "$stopped" -eq 0 ] && [ "$ho_loop_sig" -eq 0 ] || { ho_loop_err "the run is stopped (or its stop state is unknown); no base merge"; return 75; }
+  ho_loop_adopt "$lane" || return 1
+  lwt=$(ho_loop_field "$lj" worktree) && lbranch=$(ho_loop_field "$lj" branch) && lsha=$(ho_loop_field "$lj" sha) || { ho_loop_err "lane record of $lane is unreadable"; return 65; }
+  worker=$(jq -r '.worker_session // ""' "$lj" 2>/dev/null) || worker=""
+  remote=$(ho_ship_remote) && base=$(ho_ship_base) || return 78
+  [ "$(jq -r '"\(.remote) \(.base) \(.pr // "")"' "$sj" 2>/dev/null)" = "$remote $base $(jq -r '.pr // "none"' "$sj" 2>/dev/null)" ] \
+    || { ho_loop_err "lane $lane has no pull request on $remote/$base"; return 65; }
+  git -C "$lwt" fetch -q "$remote" "+refs/heads/$base:refs/remotes/$remote/$base" 2>/dev/null && up=$(ho_loop_ref "$lwt" "refs/remotes/$remote/$base") \
+    || { ho_loop_err "cannot fetch $base from $remote"; return 70; }
+  # A merge that was cut off before its push: the lane has it already.
+  [ "$(ho_loop_field "$sj" sha)" = "$lsha" ] || { ho_loop_made "$lwt" "$lane" "$lsha" && ho_loop_judged "$lane" "$lsha" >/dev/null && return 0; ho_loop_err "lane $lane is at $lsha, which is not the pushed commit"; return 65; }
+  ! git -C "$lwt" merge-base --is-ancestor "$up" "$lsha" 2>/dev/null || { ho_loop_err "lane $lane holds $remote/$base already"; return "$HO_EXIT_NOOP"; }
+  ho_loop_verdict_check "$lane" "$lsha" "$worker" || { ho_loop_base_refuse "$lane" "$lsha" "$up" "$HO_LOOP_VWHY"; return; }
+  [ "$(git -C "$lwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$lbranch" ] && [ "$(ho_loop_ref "$lwt" HEAD)" = "$lsha" ] && ho_loop_clean "$lwt" \
+    || { ho_loop_base_refuse "$lane" "$lsha" "$up" "the lane is not clean at its recorded commit"; return; }
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ho-pm.XXXXXX") || return 1
+  tree=$(ho_loop_base_tree "$lwt" "$lane" "$lsha" "$up" store 2>"$tmp") || tree=""
+  why=$(head -n 3 "$tmp" | tr '\n' ' '); rm -f "$tmp"
+  [ -n "$tree" ] || { ho_loop_base_refuse "$lane" "$lsha" "$up" "${why:-the merge failed}"; return; }
+  new=$(git -C "$lwt" commit-tree "$tree" -p "$lsha" -p "$up" -m "finalize($lane): $HO_LOOP_BM_SUBJECT $up" \
+      -m "Made by the harness. The base of the pull request moved; the two merge with no conflict into files that were checked already. The validator judged the lane's own commit.") \
+    || { ho_loop_base_refuse "$lane" "$lsha" "$up" "git commit-tree failed"; return; }
+  [ "$(ho_loop_judged "$lane" "$new")" = "$(ho_loop_judged "$lane" "$lsha")" ] || { ho_loop_base_refuse "$lane" "$lsha" "$up" "the new commit does not prove itself"; return; }
+  [ "$ho_loop_sig" -eq 0 ] || return 75
+  if ! git -C "$lwt" -c core.hooksPath=/dev/null merge -q --ff-only "$new" >/dev/null 2>&1 || [ "$(ho_loop_ref "$lwt" HEAD)" != "$new" ]; then
+    ho_loop_base_refuse "$lane" "$lsha" "$up" "the lane cannot move to the merge"; return
+  fi
+  ho_loop_pm_record "$lane" "$lsha" "$new" || return 1
+  printf 'lane %s took its base %s: %s\n' "$lane" "$up" "$new"
+}
+
+ho_loop_base_merge() {
+  [ $# -eq 1 ] || { ho_loop_usage; return 64; }
+  ho_loop_lane_ok "$1" || return 65
+  ho_loop_locked ho_loop_base_merge_locked "$1"
+}
+
 # ho_loop_verdict_check <lane> <sha> <lane worker session>: 0 when the verdict allows a merge;
 # then HO_LOOP_VSNAP holds the record exactly as read (one snapshot). Otherwise 1, and
 # HO_LOOP_VWHY says why.
 ho_loop_verdict_check() {
-  local lane=$1 sha=$2 worker=$3 vf="$HO_RUN_DIR/verdicts/$1/$2.json" snap why first sid
+  local lane=$1 sha worker=$3 vf snap why first sid
   HO_LOOP_VSNAP=""
   HO_LOOP_VWHY=""
+  sha=$(ho_loop_judged "$lane" "$2") || { HO_LOOP_VWHY="no verdict file for $2"; ! ho_loop_made "$HO_PROJECT_DIR" "$lane" "$2" || HO_LOOP_VWHY="$2 says it only merges $([ "$HO_LOOP_MADE" = planning ] && echo "planning files" || echo "the base") into a judged commit, and git does not prove it; it needs a verdict of its own"; return 1; }
+  vf="$HO_RUN_DIR/verdicts/$lane/$sha.json"
   why=$(ho_loop_vdir_ok "$lane") || { HO_LOOP_VWHY=$why; return 1; }
   if [ -L "$vf" ] || [ ! -f "$vf" ]; then HO_LOOP_VWHY="no verdict file for $sha (a link does not count)"; return 1; fi
   snap=$(cat "$vf" 2>/dev/null) || { HO_LOOP_VWHY="the verdict for $sha cannot be read"; return 1; }
@@ -335,11 +559,19 @@ ho_loop_undo() {
 #     the first the recorded tip, the subject "merge(<lane>): <second parent> into <branch>". It
 #     is rolled back the safe way (ho_loop_rollback), and this merge then runs every check again,
 #     the gate included. A rollback that cannot run leaves it to the tip check, which refuses.
+#   - a refresh was cut off (.refreshing names the commit it took): the branch tip is that commit itself
+#     (a fast-forward) or its merge onto the recorded tip. It is rolled back; the next refresh takes it.
 # Anything else is left to the tip check. Returns 1 only when a write fails.
 ho_loop_recover() {
-  local cur p2 subj line r=0
+  local cur p2 subj line up r=0
   [ "$(git -C "$iwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$branch" ] || return 0
   cur=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 0
+  up=$(jq -r '.refreshing // ""' "$ij" 2>/dev/null) || up=""
+  # A refresh that was cut off in a conflict, before its own abort.
+  if [ "$cur" = "$old" ] && [ -n "$up" ] && [ "$(ho_loop_ref "$iwt" MERGE_HEAD)" = "$up" ]; then
+    git -C "$iwt" merge --abort >/dev/null 2>&1 || return 0
+    ho_loop_ledger refresh-recovered branch "$branch" base "$old" tip "$cur" upstream "$up" || return 1
+  fi
   [ "$cur" != "$old" ] || return 0
   line=$(ho_ledger_events | jq -c --arg b "$old" --arg t "$cur" --arg br "$branch" \
     'select(.kind == "merge-confirmed" and .base == $b and .tip == $t and .branch == $br)' 2>/dev/null | tail -n 1) || line=""
@@ -347,6 +579,14 @@ ho_loop_recover() {
     jq --arg tip "$cur" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
     ho_loop_ledger merge-tip-recovered lane "$(printf '%s' "$line" | jq -r '.lane // ""')" branch "$branch" base "$old" tip "$cur" || return 1
     old=$cur
+    return 0
+  fi
+  # A merge commit of the two whose files are not git's own clean merge is a person's work: it stays.
+  if [ -n "$up" ] && { [ "$cur" = "$up" ] || { [ "$(ho_loop_ref "$iwt" "$cur^1")" = "$old" ] && [ "$(ho_loop_ref "$iwt" "$cur^2")" = "$up" ] \
+    && [ "$(git -C "$iwt" merge-tree --write-tree "$old" "$up" 2>/dev/null)" = "$(git -C "$iwt" rev-parse "$cur^{tree}")" ]; }; }; then
+    ho_loop_rollback "$iwt" "$branch" "$old" "$cur" || return 0
+    jq 'del(.refreshing)' "$ij" | ho_atomic_write "$ij" || return 1
+    ho_loop_ledger refresh-recovered branch "$branch" base "$old" tip "$cur" upstream "$up" || return 1
     return 0
   fi
   [ "$(ho_loop_ref "$iwt" "$cur^1")" = "$old" ] || return 0
@@ -361,10 +601,19 @@ ho_loop_recover() {
   return 0
 }
 
+# ho_loop_ij_guard <file> <snapshot>: 0 while the integration record is a plain file with the text it
+# had before the gate. Under the merge lock only the merge itself writes it, so any change came from
+# the gate's code (issue #260): the record is put back from the snapshot and 1 is returned.
+ho_loop_ij_guard() {
+  [ -L "$1" ] || [ ! -f "$1" ] || [ "$(cat "$1" 2>/dev/null)" != "$2" ] || return 0
+  printf '%s\n' "$2" | ho_atomic_write "$1" || true
+  return 1
+}
+
 # ---- merge <lane> ------------------------------------------------------------------------
 ho_loop_merge_locked() {
   local lane=$1 ij="$HO_RUN_DIR/integration.json" lj="$HO_RUN_DIR/lanes/$1.json"
-  local iwt branch old lwt lbranch lsha worker why vsnap gate mc stopped=0 rc=0 new gw log grc=0 gpid prof lticket
+  local iwt branch old lwt lbranch lsha worker why vsnap gate mc stopped=0 rc=0 new gw log grc=0 gpid prof lticket isnap touched=0
   # A stop refuses the merge, except for the lane of a ticket that a soft:ticket stop lets run to
   # its end (H-086, D25a); a lane with no ticket counts as new work.
   lticket=$(jq -r '.ticket // ""' "$lj" 2>/dev/null || true)
@@ -375,6 +624,7 @@ ho_loop_merge_locked() {
   [ -f "$lj" ] || ho_loop_refuse 65 "$lane" "lane is not ready (no finalize commit recorded)" || return
   iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && old=$(ho_loop_field "$ij" tip) \
     || ho_loop_refuse 65 "$lane" "integration.json is unreadable" || return
+  ho_loop_adopt "$lane" || return 1
   lwt=$(ho_loop_field "$lj" worktree) && lbranch=$(ho_loop_field "$lj" branch) && lsha=$(ho_loop_field "$lj" sha) \
     || ho_loop_refuse 65 "$lane" "lane record is unreadable" || return
   worker=$(jq -r '.worker_session // ""' "$lj" 2>/dev/null) || worker=""
@@ -470,7 +720,10 @@ ho_loop_merge_locked() {
     git -C "$iwt" worktree prune >/dev/null 2>&1 || true
     ho_loop_undo 75 "$lane" "the merge was stopped by a signal before the gate started" "$new"; return
   fi
-  ho_group_start /bin/bash -c 'cd "$1" && exec /bin/bash -c "$2"' ho-gate "$gw" "$gate" < /dev/null > "$log" 2>&1
+  isnap=$(cat "$ij") || { ho_loop_undo "$HO_EXIT_UNCONFIRMED" "$lane" "integration.json cannot be read before the gate" "$new"; return; }
+  local -a HO_LOW=()
+  ho_low_priority
+  ho_group_start ${HO_LOW[@]+"${HO_LOW[@]}"} /bin/bash -c 'cd "$1" && exec /bin/bash -c "$2"' ho-gate "$gw" "$gate" < /dev/null > "$log" 2>&1
   gpid=$HO_GROUP_PID
   while :; do
     grc=0; wait "$gpid" || grc=$?
@@ -478,8 +731,11 @@ ho_loop_merge_locked() {
     # wait was cut short by a signal while the gate still runs.
     [ "$ho_loop_sig" -eq 0 ] || { ho_group_stop "$gpid"; grc=143; break; }
   done
+  # What the gate left behind in its own process group (a server) would hold its port for the next gate.
+  ho_deliver_stop_group "$gpid" pid-gone
   git -C "$iwt" worktree remove --force "$gw" >/dev/null 2>&1 || rm -rf "$gw"
   git -C "$iwt" worktree prune >/dev/null 2>&1 || true
+  ho_loop_ij_guard "$ij" "$isnap" || { touched=1; ho_loop_ledger merge-record-restored lane "$lane" file integration.json reason "it changed while the gate ran"; }
   [ "$ho_loop_sig" -eq 0 ] || { ho_loop_undo 75 "$lane" "the merge was stopped by a signal while the gate ran" "$new"; return; }
   if [ "$grc" -ne 0 ]; then
     ho_loop_undo "$HO_EXIT_GATE" "$lane" "the gate failed on the merged tree (exit $grc, log $log)" "$new"; return
@@ -488,6 +744,7 @@ ho_loop_merge_locked() {
   if [ "$(ho_loop_ref "$iwt" "refs/heads/$branch")" != "$new" ] || ! ho_loop_pristine "$iwt" >/dev/null; then
     ho_loop_refuse "$HO_EXIT_UNCONFIRMED" "$lane" "$branch moved or got dirty while the gate ran; the merge is not confirmed and the branch is left for a person"; return
   fi
+  [ "$touched" -eq 0 ] || { ho_loop_undo 65 "$lane" "integration.json changed while the gate ran; the record was put back" "$new"; return; }
   # H-055 again, under the merge lock after the gate: the verdict is the same one, still passed.
   if ! ho_loop_verdict_check "$lane" "$lsha" "$worker" || [ "$HO_LOOP_VSNAP" != "$vsnap" ]; then
     ho_loop_undo 65 "$lane" "the verdict for $lsha changed while the gate ran${HO_LOOP_VWHY:+ ($HO_LOOP_VWHY)}" "$new"; return
@@ -509,7 +766,7 @@ ho_loop_merge_locked() {
     for l in common files config run; do . "$HO_ROOT/lib/$l.sh"; done
     ho_run_open "$2"; shift 2; ho_ledger_append "$@"' ho-ledger "$HO_ROOT" "$HO_RUN_DIR" \
     merge-confirmed lane "$lane" sha "$lsha" branch "$branch" base "$old" tip "$new" || return 1
-  jq --arg tip "$new" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
+  printf '%s\n' "$isnap" | jq --arg tip "$new" '.tip = $tip' | ho_atomic_write "$ij" || return 1
   printf 'merged lane %s (%s) into %s at %s\n' "$lane" "$lsha" "$branch" "$new"
 }
 
@@ -617,6 +874,7 @@ ho_loop_refresh_locked() {
   iwt=$(ho_loop_field "$ij" worktree) && branch=$(ho_loop_field "$ij" branch) && old=$(ho_loop_field "$ij" tip) \
     || { ho_loop_err "integration.json is unreadable"; return 65; }
   [ "$(git -C "$iwt" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$branch" ] || { ho_loop_err "$branch is not checked out in $iwt"; return 70; }
+  ho_loop_recover || return 70
   cur=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 70
   [ "$cur" = "$old" ] || { ho_loop_err "$branch is at $cur, not at its recorded tip $old; no refresh"; return 70; }
   [ -z "$(git -C "$iwt" status --porcelain 2>/dev/null)" ] || { ho_loop_err "the integration worktree is not clean; no refresh"; return 70; }
@@ -625,14 +883,17 @@ ho_loop_refresh_locked() {
   git -C "$iwt" fetch -q "$remote" "refs/heads/$target" 2>/dev/null || { ho_loop_err "cannot fetch $target from $remote"; return 70; }
   up=$(git -C "$iwt" rev-parse -q --verify FETCH_HEAD) || return 70
   if git -C "$iwt" merge-base --is-ancestor "$up" "$old" 2>/dev/null; then return 69; fi
-  if ! git -C "$iwt" merge -q --no-edit -m "refresh: $remote/$target at $up into $branch" "$up" >/dev/null 2>&1; then
+  # A kill between the merge and the write of the tip below is repaired from this (ho_loop_recover).
+  jq --arg u "$up" '.refreshing = $u' "$ij" | ho_atomic_write "$ij" || return 1
+  if ! git -C "$iwt" merge -q --ff --no-edit -m "refresh: $remote/$target at $up into $branch" "$up" >/dev/null 2>&1; then
     git -C "$iwt" merge --abort >/dev/null 2>&1 || git -C "$iwt" reset -q --hard "$old" >/dev/null 2>&1 || true
+    jq 'del(.refreshing)' "$ij" | ho_atomic_write "$ij" || true
     ho_loop_ledger integration-refresh-conflict branch "$branch" tip "$old" upstream "$up" || true
     ho_loop_err "$remote/$target does not merge cleanly into $branch; the branch stays at $old"
     return 70
   fi
   new=$(ho_loop_ref "$iwt" "refs/heads/$branch") || return 70
-  jq --arg tip "$new" '.tip = $tip' "$ij" | ho_atomic_write "$ij" || return 1
+  jq --arg tip "$new" '.tip = $tip | del(.refreshing)' "$ij" | ho_atomic_write "$ij" || return 1
   ho_loop_ledger integration-refreshed branch "$branch" base "$old" tip "$new" upstream "$up" || return 1
   printf 'refreshed %s from %s/%s: %s\n' "$branch" "$remote" "$target" "$new"
 }
@@ -655,6 +916,12 @@ usage: harness loop <run-dir> <verb> [args]
   merge <lane>                                 merge only on a "passed" verdict of the validator,
                                                clean trees and checked tips; confirmed through
                                                git; gate re-run
+  planning-merge <lane>                        a passed lane conflicts with the integration branch
+                                               only in the flow's shared planning files: merge
+                                               them by rule into the lane, which keeps its verdict
+  base-merge <lane>                            the base of the lane's waiting pull request moved: merge
+                                               it into the lane, which keeps its verdict, only when
+                                               the result holds files that were checked already
   refresh                                      merge the remote target's new commits into the
                                                integration branch (before a new lane)
   status                                       the integration tip and the confirmed merges
@@ -677,6 +944,8 @@ ho_loop_main() {
     ready) ho_loop_ready "$@" || rc=$? ;;
     verdict) ho_loop_verdict "$@" || rc=$? ;;
     merge) ho_loop_merge "$@" || rc=$? ;;
+    planning-merge) ho_loop_planning_merge "$@" || rc=$? ;;
+    base-merge) ho_loop_base_merge "$@" || rc=$? ;;
     refresh) [ $# -eq 0 ] || { ho_loop_usage; exit 64; }; ho_loop_locked ho_loop_refresh_locked || rc=$? ;;
     status) ho_loop_status || rc=$? ;;
     *) ho_loop_usage; rc=64 ;;

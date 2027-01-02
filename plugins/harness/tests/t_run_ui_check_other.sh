@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_ui_check_other.sh}"
 # A/B finding 1, the other side: "no UI change" passes only the UI-check step. On any other
 # step it is not a result line, so the step does not pass and the ticket is blocked, as before.
 RUN_STEPS='["plan","ui-check"]'

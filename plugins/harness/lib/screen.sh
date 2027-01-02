@@ -470,6 +470,30 @@ ho_screen_named_rule() {
   printf '%s\n' "$head$fill$tail"
 }
 
+# ho_screen_rule_titles <runtime-profile>: the titles the runtime itself may show in that place instead
+# of the session's name (screen.rule_titles), as one pattern for a whole title; nothing when it has none.
+ho_screen_rule_titles() {
+  jq -r '[.screen.rule_titles // [] | .[] | strings | "(" + . + ")"] | if length == 0 then empty else "^(" + join("|") + ")$" end' "$1" 2>/dev/null || true
+}
+
+# ho_screen_top_rule <line> <rule-char> <name> <titles>: ho_screen_named_rule, also for a line with one
+# of the runtime's own titles in the place of the name (issue #318: a hint how to see the session's
+# agents). The same shape holds: three rule characters or more, one space, the title, one space, rule
+# characters only. A title is printable ASCII, so its width is its length.
+ho_screen_top_rule() {
+  local l=$1 c=$2 head t tail fill="" i=0
+  ho_screen_named_rule "$1" "$2" "$3" && return 0
+  [ -n "$c" ] && [ -n "$4" ] || return 1
+  case $l in "$c$c$c"*" "*" $c"*) ;; *) return 1 ;; esac
+  head=${l%% *} tail=${l##* }
+  t=${l#"$head "}; t=${t%" $tail"}
+  [ -z "${head//"$c"/}" ] && [ -z "${tail//"$c"/}" ] || return 1
+  case $t in *[!\ -~]*) return 1 ;; esac
+  [[ $t =~ $4 ]] || return 1
+  while [ "$i" -lt $((${#t} + 2)) ]; do fill=$fill$c; i=$((i + 1)); done
+  printf '%s\n' "$head$fill$tail"
+}
+
 # ho_screen_box_name <record>: the name a session was launched with (ho-<role>-<name>), from its
 # record; nothing when the record does not give both parts.
 ho_screen_box_name() {
@@ -486,8 +510,8 @@ ho_screen_box_name() {
 #   unknown                   the capture cannot be read, holds no text, or there is no data
 # Exit 0 when the result is decided (including "none"), 66 for an unreadable or empty
 # capture, 78 when the profile holds no screen patterns, 70 when the match could not run.
-# With <box-name> (the session's launch name), a top rule that carries exactly that name
-# (ho_screen_named_rule) is read as the plain rule it stands for, so the runtime's own tail
+# With <box-name> (the session's launch name), a top rule that carries exactly that name, or a title
+# of the runtime itself (ho_screen_top_rule), is read as the plain rule it stands for, so the runtime's own tail
 # is still set aside and a dialog above a named box is still seen.
 ho_screen_classify() {
   local file=${1-} profile=${2-} box=${3-} data n i shape rc
@@ -499,17 +523,18 @@ ho_screen_classify() {
   data=$(ho_screen_profile_data "$profile") || { echo unknown; return 78; }
   ho_screen_selftest "$data" || { echo unknown; return 70; }
   if [ -n "$box" ]; then
-    local rprof rch line plainl norm
+    local rprof rch line plainl norm titles
     rprof=$profile
     [ -n "$rprof" ] || rprof=$(ho_runtime_profile 2>/dev/null) || rprof=""
     rch=$(jq -r '.screen.rule_char // "" | strings' "$rprof" 2>/dev/null) || rch=""
+    titles=$(ho_screen_rule_titles "$rprof")
     norm=$(umask 077 && mktemp "$(dirname "$file")/.named.XXXXXX" 2>/dev/null) || { echo unknown; return 70; }
     # The copy holds screen text: it is removed if this step is stopped (callers run this in
     # a command substitution, so the trap is this subshell's own).
     HO_SCREEN_NORM=$norm
     trap 'rm -f "$HO_SCREEN_NORM"' EXIT HUP INT TERM
     while IFS= read -r line || [ -n "$line" ]; do
-      if plainl=$(ho_screen_named_rule "$line" "$rch" "$box"); then printf '%s\n' "$plainl"; else printf '%s\n' "$line"; fi
+      if plainl=$(ho_screen_top_rule "$line" "$rch" "$box" "$titles"); then printf '%s\n' "$plainl"; else printf '%s\n' "$line"; fi
     done < "$file" > "$norm"
     rc=0
     ho_screen_classify "$norm" "$profile" || rc=$?
@@ -974,9 +999,11 @@ ho_screen_watch() {
   chmod 700 "$dir" 2>/dev/null || true
   ho_session_capture "$name" "$dir/$name.txt" || return $?
   # The matched block goes to a private file next to the capture, for the notice digest.
-  local nf
+  local nf prof
   nf=$(umask 077 && mktemp "$dir/.notice.XXXXXX") || return 70
-  class=$(HO_SCREEN_NOTICE_OUT=$nf ho_screen_classify "$dir/$name.txt" "" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
+  # The patterns are those of the session's own runtime, which need not be runtime.main.
+  prof=$(ho_deliver_profile "$HO_RUN_DIR/sessions/$name.json" 2>/dev/null) || prof=""
+  class=$(HO_SCREEN_NOTICE_OUT=$nf ho_screen_classify "$dir/$name.txt" "$prof" "$(ho_screen_box_name "$HO_RUN_DIR/sessions/$name.json")") || rc=$?
   # A limit notice is told by the notice itself (H-114): the status area under the box and
   # the rest of the screen may redraw while the same notice stays. The look reads this digest.
   rm -f "$dir/$name.notice"

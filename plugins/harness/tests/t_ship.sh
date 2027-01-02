@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_ship.sh}"
 # H-043 (push and PR only when the settings allow), H-044 (the draft PR opening point), H-045 (a
 # confirmed merge closes the ticket after its post-merge steps), H-046 (every merge is confirmed
 # through git), H-050 (stage release with an automatic smoke test), H-051 (revert or fix after a
@@ -30,10 +31,33 @@ assert_eq "H-056: no PR without a test result for the pushed commit (65)" 65 "$(
 "$h" verify "$run" tests "$lane" --total 2 --passed 1 --failed 1 --skipped 0 >/dev/null || true
 assert_eq "H-056: no PR while the test check failed (65)" 65 "$(ship_rc pr "$lane")"
 "$h" verify "$run" tests "$lane" --total 1 --passed 1 --failed 0 --skipped 0 >/dev/null
+mkdir -p "$run/orch/$t"
+printf 'pass\nTitle: Fix the login\nBody:\nWhat changed.\n\nCloses #%s\nCloses #99999\n' "$t" > "$run/orch/$t/ship.result"
 assert_eq "D10: after a passed verdict the PR opens" 0 "$(ship_rc pr "$lane")"
 pr=$(jq -r .pr "$run/ship/$lane.json")
 assert_eq "D10: the PR is a draft on the ticket branch into main" "true harness/$t-fix-the-login main" "$(prf "$pr" '"\(.isDraft) \(.headRefName) \(.baseRefName)"')"
 assert_contains "S8-07: the PR links its ticket and, on GitHub, closes it" "$(prf "$pr" .body)" "Closes #$t"
+assert_eq "operator 163 (home#401): the PR closes its ticket in one line, also when the ship step wrote that line" 1 "$(prf "$pr" .body | grep -c "^Closes #$t\$" || true)"
+assert_contains "operator 163: the rest of the step's text stays" "$(prf "$pr" .body)" "What changed."
+assert_contains "operator 163: a line about another ticket stays" "$(prf "$pr" .body)" "Closes #99999"
+# Issue #277: the ship step's closing line with a short note after it ("Closes #1 (dependency
+# audit)."), the form of the Codex-only run, slipped past the drop, so the body closed the ticket
+# twice. close_refs <ship.result text>: the closing lines of the PR body the engine builds from it.
+close_refs() {
+  printf '%b' "$1" > "$run/orch/$t/ship.result"
+  ship push "$lane" --ticket "$t" --title "Fix the login!" >/dev/null 2>&1
+  prf "$pr" .body | grep -iE '^[-* ]*(close[sd]?|fix(es|ed)?|resolve[sd]?):? #[0-9]+' || true
+}
+for l in "Closes #$t (dependency audit)." "Closes #$t (dependency audit)" "**Fixes #$t** (login)." "- Closes #$t"; do
+  assert_eq "#277: one closing line when the ship step wrote: $l" "Closes #$t" "$(close_refs "pass\nTitle: x\nBody:\n$l\n\nWhat changed.\n")"
+done
+assert_contains "#277: the rest of the step's text stays" "$(prf "$pr" .body)" "What changed."
+assert_eq "#277: a body with no closing line gets one" "Closes #$t" "$(close_refs 'pass\nBody:\nWhat changed.\n')"
+assert_eq "#277: a line about #${t}2 does not count for #$t and stays" "Closes #$t|Closes #${t}2 (another ticket)." \
+  "$(close_refs "pass\nBody:\nCloses #${t}2 (another ticket).\n" | paste -sd '|' -)"
+for l in "Closes #$t (also closes #99999)." "Closes #$t (also closes https://github.com/o/r/issues/99999)." "Closes #$t (also closes GH-99999)." "Closes #$t, closes #99999"; do
+  assert_contains "#277: a line that names another ticket too stays: $l" "$(close_refs "pass\nBody:\n$l\n")" "$l"
+done
 assert_eq "F14: a PR that adds no media has no Media section" "" "$(prf "$pr" .body | grep -F '### Media' || true)"
 assert_eq "D10: a profile that never merges does not mark the PR ready" "" "$(grep '^pr	ready' "$HO_FAKE_GH_DIR/calls.log" || true)"
 

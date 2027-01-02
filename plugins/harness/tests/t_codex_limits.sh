@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_limits.sh}"
 # Codex limits and the control plane at a hit limit (C1, C2, E2 of the 1.0.4 evaluation on
 # Codex; H-109, H-111, H-114, D23, D28c). Codex gives no status line; it writes the account's
 # usage into each rollout file. The reader takes the newest rollout files of the session's
@@ -68,9 +69,9 @@ printf '{"type":"session_meta","payload":{}}\n' > "$day/rollout-f.jsonl"
 assert_eq "C1: Codex limits are read from the newest rollout files (highest use, premium lines skipped, a passed reset ignored)" "95%" "$(status_row)"
 # PR #192 review: a cached status-line reading whose reset has passed never wins the merge.
 mkdir -p "$run/limits"
-jq -cn --argjson now "$now" '{schemaVersion: 2, account: "default", ts: $now, windows: {seven_day: {used: 100, resets_at: ($now - 60)}}}' > "$run/limits/default.json"
+jq -cn --argjson now "$now" '{schemaVersion: 2, account: "default", ts: $now, windows: {seven_day: {used: 100, resets_at: ($now - 60)}}}' > "$run/limits/default@codex.json"
 assert_eq "PR #192: an expired 100% cached reading does not hide the current 95% one" "95%" "$(status_row)"
-rm -f "$run/limits/default.json"
+rm -f "$run/limits/default@codex.json"
 assert_eq "C1: the window is named by its length (10080 minutes: seven_day) with its reset time" "$((now + 3600))" \
   "$("$h" limits "$run" status | awk -F '\t' '$2 == "seven_day" { print $4 }' | xargs -I{} jq -rn --arg d {} '$d | fromdateiso8601')"
 out=$("$h" limits "$run" check 2>&1)

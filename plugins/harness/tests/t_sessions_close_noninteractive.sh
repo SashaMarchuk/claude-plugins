@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_close_noninteractive.sh}"
 # home#186 E3: closing a session that runs without a terminal (mode noninteractive, such as a
 # Codex review step through codex exec) never reads a screen and never types an exit command.
 # It waits for that exact process to end, then marks it closed; one still running at the close

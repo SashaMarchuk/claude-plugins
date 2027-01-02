@@ -25,7 +25,6 @@ SID
 
 --permission-mode
 plan
-PROMPT
 ## tool-less judge, model [haiku]
 claude
 -p
@@ -41,4 +40,3 @@ haiku
 
 --permission-mode
 plan
-PROMPT

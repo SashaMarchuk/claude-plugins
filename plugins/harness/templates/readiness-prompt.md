@@ -5,6 +5,10 @@ A ticket is ready when you can state each item below from its text, and no quest
 Required content:
 @REQUIRED@
 
+Look also for two faults in the acceptance criteria. Each one is a gap; name the criterion.
+- It can be checked only after the merge, on the pull request or in the released product (for example "the audit job passes on the pull request"). The harness checks the work before its pull request exists. Say which check in the repository would prove the same.
+- It contradicts another criterion, or a requirement in the ticket or in the files after it. Only a person can settle that: give both texts.
+
 @MODE@
 
 @BRIEF@

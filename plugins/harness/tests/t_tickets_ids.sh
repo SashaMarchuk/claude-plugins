@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_tickets_ids.sh}"
 # H-017: unique local ticket numbers under concurrent adds (approved hand patch: ids under a lock).
 h="$HO_PLUGIN_ROOT/bin/harness"
 printf '## Outcome\nx\n\n## Scope\ny\n\n## Acceptance criteria\nz\n' > body.md

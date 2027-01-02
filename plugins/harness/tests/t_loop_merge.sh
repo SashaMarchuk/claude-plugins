@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_loop_merge.sh}"
 # H-055 (merge requires an independent "passed" verdict), H-046 (every merge is confirmed
 # through git), design Rebuild reuse list (local integration branch per run with the gate
 # re-run on the merged tree; the finalize commit is the only completion signal), D11, PR-4,
@@ -354,6 +355,18 @@ assert_eq "H-046 tip after the gate: a branch moved while the gate ran is not co
 assert_eq "H-046 tip after the gate: the branch is left where it was moved" "moved by the gate" "$(git -C "$proj" log -1 --format=%s "$(tip)")"
 assert_eq "H-046 tip after the gate: the recorded tip does not move" "$cur" "$(jq -r .tip "$run/integration.json")"
 git -C "$int" reset -q --hard "$cur"
+
+# Issue #260: the gate's code edits the integration record.
+for k in '.worktree = "/evil" | .branch = "evil"' '.base = "0"'; do
+  case $k in .base*) n=ijb ;; *) n=ija ;; esac
+  keep=$(cat "$run/integration.json"); ibr=$(jq -r .branch "$run/integration.json")
+  lane $n $n.txt "from $n"; verdict $n passed
+  setgate "f='$run/integration.json'; jq '$k' \$f > \$f.x && mv \$f.x \$f"
+  assert_eq "#260 [$k]: refused" 65 "$(merge_rc $n)"
+  assert_eq "#260 [$k]: the record is put back" "$keep" "$(cat "$run/integration.json")"
+  assert_eq "#260 [$k]: rolled back" "$cur" "$(git -C "$proj" rev-parse "refs/heads/$ibr")"
+  printf '%s\n' "$keep" > "$run/integration.json"; git -C "$int" reset -q --hard "$cur"
+done
 
 # The git confirmation block (concern 8): a merge that git does not show is rolled back.
 user_gate

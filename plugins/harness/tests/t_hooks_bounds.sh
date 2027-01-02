@@ -1,9 +1,13 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_hooks_bounds.sh}"
 # Bounds of the liveness hook and its reader (H-089, D42l, D37-SESSIONS-2; wave-4 follow-ups #110).
 # - The hook parses at most 1 MiB of its stdin; a larger payload still records the event and
 #   its session ID, and the rest is read and dropped (proved by bytes, never by a clock).
 # - The reader ignores a hook line timed in the future, so a forged far-future time cannot
 #   hold the quiet flag off for ever.
 # - The reader judges a session by the hook events it was launched with, not by today's config.
+# This file writes the hook log itself: the fake session's own Stop line, which comes a moment
+# after its launch, would end the open calls it writes.
+export HO_FAKE_CLAUDE_STOP_HOOK=0
 # shellcheck source=sessions-setup.sh
 . "$HO_TESTS_DIR/sessions-setup.sh"
 script="$HO_PLUGIN_ROOT/hooks/liveness-hook.sh"

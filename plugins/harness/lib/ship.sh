@@ -34,7 +34,8 @@
 #
 #   <run>/ship/<lane>.json   {lane, ticket, title, branch, remote, sha, worktree, pr, url, base}
 #
-# Exit codes: 64 usage, 65 refused (missing record, bad name, no pass or tests), 70 not confirmed by
+# Exit codes: 64 usage, 65 refused (missing record, bad name, no pass or tests), 69 the remote cannot
+# be reached (push and pr: nothing was refused, so the caller tries again later), 70 not confirmed by
 # git, 72 the smoke test failed, 75 a stop refuses it, 76 waits for a human (the profile runs no post-merge steps), 77 the
 # autonomy profile does not allow it, 78 config error.
 # Requires lib/run.sh, lib/config.sh, lib/autonomy.sh, lib/loop.sh, lib/tickets.sh, lib/sessions.sh
@@ -49,7 +50,7 @@ usage: harness ship <run-dir> push <lane> --ticket N --title T
        harness ship <run-dir> merge <lane> --facts FILE
        harness ship <run-dir> merged <lane>
        harness ship <run-dir> status
-exit: 0 done, 64 usage, 65 refused, 70 not confirmed by git, 72 smoke test failed,
+exit: 0 done, 64 usage, 65 refused, 69 the remote cannot be reached, 70 not confirmed by git, 72 smoke test failed,
       76 waits for a human, 77 not allowed by the autonomy profile, 78 config error
 USAGE
 }
@@ -104,6 +105,21 @@ ho_ship_base() {
   printf '%s\n' "$b"
 }
 
+# ho_ship_away <worktree> <remote>: 0 when git cannot read the remote now (issue #287). The error text
+# of a failed push differs between git versions and hosts, so the engine asks again: a remote that
+# answers a read has refused the push; one that does not answer is away.
+ho_ship_away() { ! git -C "$1" ls-remote -q "$2" HEAD >/dev/null 2>&1; }
+
+# ho_ship_api_away <error-file> <branch>: 0 when a failed gh call says that GitHub did not answer it (a server
+# error, a rate limit, no connection). Git can work while the API does not, so the look at the git remote
+# alone took such a call for a refusal (home#460). The branch's own name is left out: it can hold any word.
+ho_ship_api_away() {
+  local log
+  log=$(cat "$1" 2>/dev/null) || return 1
+  [ -z "${2-}" ] || log=${log//"$2"/}
+  printf '%s\n' "$log" | grep -qiE 'HTTP (429|5[0-9][0-9])|rate limit|error connecting|timed? ?out|no such host|connection (refused|reset)|network is unreachable|(unexpected |: )EOF|something went wrong'
+}
+
 # ---- push -------------------------------------------------------------------------------------
 ho_ship_push() {
   local lane=${1-} ticket="" title="" lj wt sha prefix branch remote rc got
@@ -130,12 +146,26 @@ ho_ship_push() {
   branch="$prefix$ticket-$(ho_ship_slug "$title")"
   git check-ref-format --branch "$branch" >/dev/null 2>&1 || { ho_ship_err "not a branch name: $branch (git.branch_prefix)"; return 78; }
   remote=$(ho_ship_remote) || return $?
-  if ! git -C "$wt" push -q "$remote" "$sha:refs/heads/$branch" 2>"$HO_RUN_DIR/logs/ship-push.log"; then
+  # A network that comes back between the push and the read looks like a refusal, so a push that
+  # failed is tried once more before it counts as refused.
+  local try pushed=0
+  for try in 1 2; do
+    if git -C "$wt" push -q "$remote" "$sha:refs/heads/$branch" 2>"$HO_RUN_DIR/logs/ship-push.log"; then pushed=1; break; fi
+    if ho_ship_away "$wt" "$remote"; then
+      ho_ship_err "$remote cannot be reached; $branch is not pushed yet (try $try, see $HO_RUN_DIR/logs/ship-push.log)"
+      return 69
+    fi
+  done
+  if [ "$pushed" -eq 0 ]; then
     ho_ledger_append ship-push-failed lane "$lane" branch "$branch"
     ho_ship_err "git push of $branch to $remote failed (see $HO_RUN_DIR/logs/ship-push.log)"
     return 70
   fi
-  got=$(git -C "$wt" ls-remote "$remote" "refs/heads/$branch" 2>/dev/null | cut -f1)
+  got=$(git -C "$wt" ls-remote "$remote" "refs/heads/$branch" 2>/dev/null) || {
+    ho_ship_err "$remote cannot be read after the push of $branch; the push is not confirmed yet"
+    return 69
+  }
+  got=${got%%[[:space:]]*}
   if [ "$got" != "$sha" ]; then
     ho_ledger_append ship-push-unconfirmed lane "$lane" branch "$branch" sha "$sha" remote_sha "${got:-none}"
     ho_ship_err "git does not show $branch at $sha on $remote; the push is not confirmed"
@@ -157,13 +187,19 @@ ho_ship_push() {
     # The PR body follows the new head: its Verification block is built again (H-053).
     ho_ship_load "$lane" || return $?
     ho_ship_body "$lane" || return $?
-    if gh pr edit "$pr" --body-file "$HO_RUN_DIR/ship/$lane.body.md" $(ho_ship_gh_repo) >/dev/null 2>&1; then
+    if gh pr edit "$pr" --body-file "$HO_RUN_DIR/ship/$lane.body.md" $(ho_ship_gh_repo) >/dev/null 2>"$HO_RUN_DIR/logs/ship-pr.log"; then
       ho_ledger_append ship-pr-body lane "$lane" pr "$pr" sha "$sha"
       printf 'PR #%s now shows the Verification block for %s\n' "$pr" "$sha"
-    else
-      ho_ship_err "the body of PR #$pr could not be updated; its Verification block is for the old commit"
-      return 70
+      return 0
     fi
+    # The push itself is done, so the record keeps what is left of it (ho_orch_ship reads this).
+    ho_ship_set "$lane" '.body_due = true' || return 1
+    if ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" "$branch" || ho_ship_away "$wt" "$remote"; then
+      ho_ship_err "$remote or its API cannot be reached; the body of PR #$pr is updated later"
+      return 69
+    fi
+    ho_ship_err "the body of PR #$pr could not be updated; its Verification block is for the old commit"
+    return 70
   fi
 }
 
@@ -202,6 +238,19 @@ ho_ship_body() {
 # Verification block. It is the text of the session that wrote the commits, which the push
 # publishes anyway; it is cut at HO_SHIP_TEXT_MAX characters. Nothing when the step wrote none.
 HO_SHIP_TEXT_MAX=40000
+# The engine writes the "Closes" line itself, always, so the PR never depends on the worker's text
+# for it. A line of the worker that says only that (with the ticket's own number) is dropped: a PR
+# of the evaluation run closed one ticket twice (home#401). A short note in brackets after the
+# number goes with it ("Closes #172 (dependency audit).", issue #277), unless the note names
+# another ticket. A line that says more, or names another ticket, stays.
+ho_ship_no_closing_line() {
+  [ "${HO_TICKETS_SOURCE:-local}" = github ] || { cat; return; }
+  awk -v n="$S_TICKET" '{ x = tolower($0); sub(/^[[:space:]]*-[[:space:]]/, "", x); gsub(/[[:space:]*.]/, "", x)
+    if (x ~ /^(close[sd]?|fix(es|ed)?|resolve[sd]?):?#[0-9]+(\([^()]*\))?$/) {
+      sub(/^[^#]*#/, "", x); note = x; sub(/^[0-9]+/, "", note); sub(/\(.*$/, "", x)
+      if (x == n && note !~ /#|:\/\/|gh-[0-9]/) next }
+    print }'
+}
 ho_ship_worker_text() {
   local f="$HO_RUN_DIR/orch/$S_TICKET/ship.result" txt
   [ -f "$f" ] && [ ! -L "$f" ] || return 0
@@ -210,7 +259,7 @@ ho_ship_worker_text() {
     !b && /^[[:space:]]*\**Body:?\**[[:space:]]*$/ { b = 1; n = 0; delete l; next }
     { l[++n] = $0 }
     END { for (i = 1; i <= n; i++) if (b || l[i] !~ /^[[:space:]]*\**Title:/) print l[i] }' \
-    | sed -e '/./,$!d') || return 0
+    | ho_ship_no_closing_line | sed -e '/./,$!d') || return 0
   [ -n "${txt//[[:space:]]/}" ] || return 0
   if [ "${#txt}" -gt "$HO_SHIP_TEXT_MAX" ]; then
     txt="${txt:0:$HO_SHIP_TEXT_MAX}
@@ -233,7 +282,7 @@ ho_ship_media() {
   git -C "$S_WT" fetch -q "$S_REMOTE" "refs/heads/$base" 2>/dev/null || return 0
   tip=$(git -C "$S_WT" rev-parse -q --verify FETCH_HEAD 2>/dev/null) || return 0
   names=$(git -C "$S_WT" diff --name-only --no-renames --diff-filter=AM "$tip...$S_SHA" 2>/dev/null \
-    | grep -iE '^[A-Za-z0-9._/-]+\.(png|jpe?g|gif|webp|mp4|webm|mov)$' | awk -v m="$HO_SHIP_MEDIA_MAX" 'NR <= m') || return 0
+    | LC_ALL=C grep -iE '^[A-Za-z0-9._/-]+\.(png|jpe?g|gif|webp|mp4|webm|mov)$' | awk -v m="$HO_SHIP_MEDIA_MAX" 'NR <= m') || return 0
   [ -n "$names" ] || return 0
   # https://github.com/<owner>/<repo>, from the remote the lane was pushed to.
   url=$(git -C "$S_WT" config --get "remote.$S_REMOTE.url" 2>/dev/null \
@@ -251,6 +300,21 @@ ho_ship_media() {
 }
 
 # ---- pr ---------------------------------------------------------------------------------------
+# ho_ship_pr_found <base> <body-file>: the URL of the open PR of this branch at this exact commit, with its
+# body set (a file <body-file>.due says that the body is still to come); 1 when there is none or when it
+# cannot be read, with the error in the log of the create. GitHub can open a PR and the answer be lost; every later try was then
+# refused because the PR exists, and the ticket blocked for good (home#460).
+ho_ship_pr_found() {
+  local u
+  # shellcheck disable=SC2046 # "--repo <repo>" is two words, or none
+  u=$(gh pr list --head "$S_BRANCH" --base "$1" --state open --json url,headRefOid,isCrossRepository $(ho_ship_gh_repo) 2>>"$HO_RUN_DIR/logs/ship-pr.log" \
+    | jq -r --arg s "$S_SHA" '[.[] | select(.headRefOid == $s and (.isCrossRepository | not))][0].url // ""' 2>/dev/null) || return 1
+  [ -n "$u" ] || return 1
+  # shellcheck disable=SC2046
+  gh pr edit "${u##*/}" --body-file "$2" $(ho_ship_gh_repo) >/dev/null 2>&1 || : > "$2.due"
+  printf '%s\n' "$u"
+}
+
 ho_ship_pr() {
   local lane=${1-} prof open worker base body url n rc
   [ $# -eq 1 ] || { ho_ship_usage; return 64; }
@@ -289,12 +353,20 @@ ho_ship_pr() {
   base=$(ho_ship_base) || return $?
   ho_ship_body "$lane" || return $?
   body="$HO_RUN_DIR/ship/$lane.body.md"
+  rm -f "$body.due"
   url=$(gh pr create --draft --head "$S_BRANCH" --base "$base" --title "$S_TITLE" --body-file "$body" $(ho_ship_gh_repo) 2>"$HO_RUN_DIR/logs/ship-pr.log") \
-    || { ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
+    || url=$(ho_ship_pr_found "$base" "$body") \
+    || { # "already exists" with no PR at this commit: GitHub does not show the pushed head yet, unless
+         # someone pushed to the branch since.
+         if { grep -qi 'already exists' "$HO_RUN_DIR/logs/ship-pr.log" \
+             && [ "$(git -C "$S_WT" ls-remote "$S_REMOTE" "refs/heads/$S_BRANCH" 2>/dev/null | cut -f 1)" = "$S_SHA" ]; } \
+           || ho_ship_api_away "$HO_RUN_DIR/logs/ship-pr.log" "$S_BRANCH" || ho_ship_away "$S_WT" "$S_REMOTE"; then ho_ship_err "$S_REMOTE or its API cannot be reached; the PR of $S_BRANCH is not open yet"; return 69; fi
+         ho_ledger_append ship-pr-failed lane "$lane"; ho_ship_err "gh pr create failed (see $HO_RUN_DIR/logs/ship-pr.log)"; return 70; }
   url=$(printf '%s\n' "$url" | tail -n 1)
   n=${url##*/}
   case $n in '' | *[!0-9]*) ho_ship_err "gh pr create gave no PR number: $url"; return 70 ;; esac
   ho_ship_set "$lane" '.pr = ($n | tonumber) | .url = $u | .base = $b' --arg n "$n" --arg u "$url" --arg b "$base" || return 1
+  if [ -e "$body.due" ]; then rm -f "$body.due"; ho_ship_set "$lane" '.body_due = true' || return 1; fi
   ho_ledger_append ship-pr-opened lane "$lane" ticket "$S_TICKET" pr "$n" base "$base" draft true
   printf 'draft PR #%s opened: %s (base %s)\n' "$n" "$url" "$base"
   # D10: only a profile that may merge marks it ready.
@@ -421,7 +493,9 @@ ho_ship_merged() {
     log="$HO_RUN_DIR/logs/smoke-$lane.log"
     ho_ledger_append smoke-start lane "$lane" ticket "$S_TICKET" base "$S_BASE" tip "$tip"
     rc=0
-    (cd "$HO_PROJECT_DIR" && HO_SMOKE_BRANCH=$S_BASE HO_SMOKE_SHA=$tip bash -c "$cmd") > "$log" 2>&1 || rc=$?
+    local -a HO_LOW=()
+    ho_low_priority
+    (cd "$HO_PROJECT_DIR" && HO_SMOKE_BRANCH=$S_BASE HO_SMOKE_SHA=$tip ${HO_LOW[@]+"${HO_LOW[@]}"} bash -c "$cmd") > "$log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
       react=$(ho_cfg '.smoke.on_fail' fix) || return 78
       ho_ledger_append smoke-failed lane "$lane" ticket "$S_TICKET" exit "$rc" reaction "$react"
@@ -461,7 +535,23 @@ ho_ship_merged() {
   if [ "$close" = false ]; then ho_tickets done "$S_TICKET" --keep-open >/dev/null || return $?
   else ho_tickets done "$S_TICKET" >/dev/null || return $?; fi
   ho_ledger_append ship-ticket-done lane "$lane" ticket "$S_TICKET" closed "$([ "$close" = false ] && echo false || echo true)"
+  ho_ship_resolve_actions "$S_TICKET"
   printf 'ticket %s done%s\n' "$S_TICKET" "$([ "$close" = false ] && echo ' (left open: close_on_merge false)')"
+}
+
+# ho_ship_resolve_actions <ticket>: the ticket is done, so the open owner actions about its
+# merge ("merge PR #N of ticket T", a review bot or a check on its PR) no longer hold: one
+# owner-action-resolved line each, so run status stops listing them (night finding 9: a PR a
+# person merged by hand kept its "merge PR" action after the ticket was done).
+ho_ship_resolve_actions() {
+  local title
+  ho_ledger_events | jq -rs --arg t "$1" '. as $all | to_entries[] | .key as $i | .value
+    | select(.kind == "owner-action" and ((.title // "") | endswith("of ticket " + $t) or contains("of ticket " + $t + " "))) | .title as $x
+    | select(any($all[$i + 1:][]; .kind == "owner-action-resolved" and .title == $x) | not) | $x' 2>/dev/null \
+    | awk '!seen[$0]++' | while IFS= read -r title; do
+      [ -n "$title" ] && ho_ledger_append owner-action-resolved title "$title" reason "ticket $1 is done"
+    done
+  return 0
 }
 
 # ---- merge <lane> --facts F: the remote merge under a profile that may merge -------------------

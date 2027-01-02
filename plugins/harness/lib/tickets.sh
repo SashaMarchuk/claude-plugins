@@ -287,21 +287,29 @@ ho_tk_gh_state() { # <id> -> the state labels present, without prefix, space-sep
   done
   printf '%s\n' "${out# }"
 }
-# The one GitHub state change (H-030, D2, S8-27): in one edit, add the new state label
-# and remove every other state label present. Labels that are not state labels stay.
+# The one GitHub state change (H-030, D2, S8-27): the new state label first, then every other state
+# label present goes. Labels that are not state labels stay. Two edits, in this order: gh sends the
+# added and the removed labels of one edit as separate requests, and a time-out between them left a
+# claimed ticket with no state label at all, which no poll ever sees (home#401, lead finding 30).
+# Now a first edit that fails leaves the old state; a second one that fails is tried again, and
+# leaves both labels, which every reader takes as the state furthest on.
+HO_TK_GH_TRIES=${HO_TK_GH_TRIES:-3}
 ho_tk_gh_set_state() { # <id> <state> [extra gh edit args...]
-  local id=$1 new=$2 labels s
+  local id=$1 new=$2 labels s i=1
+  local -a old=()
   shift 2
   labels=$(ho_tk_gh_labels "$id") || { ho_tk_err "cannot read the labels of #$id"; return 1; }
   for s in $HO_STATES; do
     [ "$s" = "$new" ] && continue
-    if printf '%s\n' "$labels" | grep -qxF "$HO_TK_PREFIX:$s"; then
-      set -- "$@" --remove-label "$HO_TK_PREFIX:$s"
-    fi
+    if printf '%s\n' "$labels" | grep -qxF "$HO_TK_PREFIX:$s"; then old+=(--remove-label "$HO_TK_PREFIX:$s"); fi
   done
   printf '%s\n' "$labels" | grep -qxF "$HO_TK_PREFIX:$new" || set -- "$@" --add-label "$HO_TK_PREFIX:$new"
-  [ $# -eq 0 ] && return 0
-  gh issue edit "$id" --repo "$HO_TK_REPO" "$@" >/dev/null
+  [ $# -eq 0 ] || gh issue edit "$id" --repo "$HO_TK_REPO" "$@" >/dev/null || return 1
+  [ "${#old[@]}" -gt 0 ] || return 0
+  until gh issue edit "$id" --repo "$HO_TK_REPO" "${old[@]}" >/dev/null; do
+    [ "$i" -lt "$HO_TK_GH_TRIES" ] || return 1
+    i=$((i + 1)); sleep 2
+  done
 }
 ho_tk_gh_require() { # <id> <state>
   local have
@@ -343,13 +351,21 @@ ho_tk_gh_show() {
   # a network or gh failure never reads as a missing ticket (#88).
   local verr
   verr=$(mktemp "${TMPDIR:-/tmp}/ho-gh-err.XXXXXX") || return 1
-  if ! json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>"$verr"); then
+  # HO_TK_SHOW_JSON_FILE: show this answer of gh, whose comments the caller has judged (issue #252).
+  if [ -n "${HO_TK_SHOW_JSON_FILE:-}" ] && [ -s "$HO_TK_SHOW_JSON_FILE" ]; then
+    json=$(cat "$HO_TK_SHOW_JSON_FILE") || json=""
+  elif ! json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json number,title,body,labels,comments 2>"$verr"); then
     if grep -qiE 'Could not resolve to an issue|HTTP 404|Not Found' "$verr"; then
       rm -f "$verr"; ho_tk_err "no ticket #$id"; return 66
     fi
     rm -f "$verr"; ho_tk_err "cannot read ticket #$id from $HO_TK_REPO (gh failed; the tracker may be down)"; return 69
   fi
   rm -f "$verr"
+  # An answer that is no ticket (empty, cut off) is an outage too, never a ticket with no text
+  # (home#401: it read as a ticket with no Depends on line).
+  if ! printf '%s' "$json" | jq -e 'type == "object" and (.labels | type) == "array" and (.comments | type) == "array"' >/dev/null 2>&1; then
+    ho_tk_err "cannot read ticket #$id from $HO_TK_REPO (the answer is no ticket)"; return 69
+  fi
   # Only the five state names reach the header line; any other label text stays out.
   state=$(printf '%s' "$json" | jq -r --arg p "$HO_TK_PREFIX:" --arg s "$HO_STATES" \
     '[.labels[].name | select(startswith($p)) | ltrimstr($p) | select(. as $x | $s | split(" ") | index($x))] | join(" ")')
@@ -399,7 +415,7 @@ EOF_WHO
     printf '%s' "$json" | jq -r --arg own "$own" --arg re "$HO_TK_MACHINE_RE" --argjson ok "$ok" --argjson drop "$drop" \
       "$HO_TK_JQ_MLINE$HO_TK_JQ_WHO"'
       def mlast: (.body // "") | gsub("\r"; "") | split("\n") | map(select(test("\\S"))) | last // "" | mline($re);
-      [.comments | to_entries[] | (.value.author.login // "") as $l | (.value | mlast) as $m
+      [.comments | to_entries[] | select(.value.gone != true) | (.value.author.login // "") as $l | (.value | mlast) as $m
         | (if $own == "" or $l == "" then null
            elif $l != $own then (.value | who($own; $re)) as $w
              | if ($w | length) > 0 and all($w[]; $ok[.] == true) then $l else null end
@@ -417,7 +433,7 @@ EOF_WHO
       else "" end;
     ([.comments | to_entries[] | select(.value | ev == "working-brief") | .key] | last) as $lastbrief
     | "Title: \(.title)", "", (.body // ""),
-    (.comments | to_entries[] | (.value | who($own; $re)) as $w | (.value | ev) as $e
+    (.comments | to_entries[] | select(.value.gone != true) | (.value | who($own; $re)) as $w | (.value | ev) as $e
       | if ($briefs == "none" and ($e == "working-brief" or $e == "change"))
           or ($briefs == "latest" and $e == "working-brief" and .key != $lastbrief) then
           "", "--- comment \(.key + 1) by \(.value.author.login): an earlier \(if $e == "change" then "change notice" else "working brief" end) of the harness, left out (the brief is rebuilt from the description and the comments of people) ---"
@@ -776,6 +792,14 @@ ho_tk_l_rows() { # <state> -> number<TAB>title, oldest first
     printf '%s\t%s\n' "$n" "$(ho_tk_l_title "$f")"
   done | sort -n
 }
+ho_tk_l_below() { # <file> <line, or 0>: the text under the header, up to the first log entry at or after that line
+  LC_ALL=C awk -v c="$2" '
+    !on { on = ($0 == ""); next }
+    held { held = 0; if ($0 ~ /^[0-9T:Z-]+ harness log:$/) exit; print "---" }
+    c > 0 && NR >= c && $0 == "---" { held = 1; next }
+    { print }
+    END { if (held) print "---" }' "$1"
+}
 ho_tk_l_show() {
   local f
   f=$(ho_tk_l_file "$1") || return
@@ -785,7 +809,12 @@ ho_tk_l_show() {
     printf 'No comment of a person on this ticket.\n' | ho_tk_fence "$1"
     return
   fi
-  { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; sed '1,/^$/d' "$f"; } | ho_tk_fence "$1"
+  # Only the description, where a caller looks for the person's own lines (ho_in_deps). A file with no
+  # body-lines field has no trusted log, so it is shown whole. Lines that a person added by hand under the
+  # description make that count too small, so the cut is at the first log entry from there on.
+  local cut=""
+  [ "${HO_TK_SHOW_BODY_ONLY:-}" != 1 ] || cut=$(ho_tk_l_log_start "$f")
+  { printf 'Title: %s\n\n' "$(ho_tk_l_title "$f")"; ho_tk_l_below "$f" "${cut:-0}"; } | ho_tk_fence "$1"
 }
 
 # ---------------------------------------------------------------- comment format
@@ -879,6 +908,32 @@ ho_tk_l_body_text() { # <file> <body-file> <log-start>
   [ -z "$(tail -c 1 "$2")" ] || printf '\n'
   LC_ALL=C awk -v s="$3" 'NR >= s' "$1"
 }
+# ho_tk_raw_body <id>, ho_tk_raw_title <id>, ho_tk_state_of <id>: the description, the title and the
+# state as the tracker holds them, for a person's own command (issue #244). Untrusted text: never
+# for a prompt. Local and GitHub.
+ho_tk_raw_body() {
+  local f start
+  if ho_tk_gh; then
+    f=$(gh issue view "$1" --repo "$HO_TK_REPO" --json body 2>/dev/null) && [ -n "$f" ] || return 1
+    printf '%s' "$f" | jq -er 'select(type == "object") | .body // ""'
+  else
+    f=$(ho_tk_l_file "$1") || return 1
+    start=$(ho_tk_l_log_start "$f")
+    [ -n "$start" ] || return 1
+    LC_ALL=C awk -v s="$start" 'NR >= s { exit } f { print } /^$/ { f = 1 }' "$f"
+  fi
+}
+ho_tk_raw_title() { ho_tk_l_title "$(ho_tk_l_file "$1")"; } # local only
+ho_tk_state_of() {
+  if ho_tk_gh; then ho_tk_gh_state "$1"; else ho_tk_l_state "$(ho_tk_l_file "$1")"; fi
+}
+# ho_tk_supersede_close <id>: GitHub: closed as not planned, with no state label, so it never counts
+# as done. A local ticket has no such state and stays blocked.
+ho_tk_supersede_close() {
+  ho_tk_gh || return 0
+  gh issue close "$1" --repo "$HO_TK_REPO" --reason "not planned" >/dev/null || return 1
+  gh issue edit "$1" --repo "$HO_TK_REPO" --remove-label "$HO_TK_PREFIX:blocked" >/dev/null || true
+}
 # ho_tk_set_state <id> <state>: the one state change on every backend (H-030).
 ho_tk_set_state() {
   if ho_tk_gh; then ho_tk_gh_set_state "$1" "$2"
@@ -944,12 +999,14 @@ ho_tk_last_labeled() {
 # ---------------------------------------------------------------- reading comments
 # ho_tk_comments <id>: one JSON object per comment, oldest first:
 #   {n, login, own, author, machine}
+# With HO_TK_OWN_STRICT an account that cannot be read is an error; else no comment counts as own then.
 # machine is the parsed last line only on the harness's own comments, else null; author is the
 # machine author field on an own comment that has one (H-034), else the platform author.
 ho_tk_comments() {
   local id=$1 own json f start
   if ho_tk_gh; then
     own=$(ho_tk_own_login)
+    [ -n "$own" ] || [ -z "${HO_TK_OWN_STRICT:-}" ] || { ho_tk_err "cannot read the signed-in account"; return 1; }
     json=$(gh issue view "$id" --repo "$HO_TK_REPO" --json comments) || { ho_tk_err "cannot read ticket #$id (it may not exist, or the tracker may be down)"; return 66; }
     printf '%s' "$json" | jq -c --arg own "$own" --arg re "$HO_TK_MACHINE_RE" "$HO_TK_JQ_MLINE"'
       .comments | to_entries[] | (.value.author.login // "") as $login
@@ -1009,7 +1066,8 @@ ho_tk_clarify_state() {
     def used_up: .own and .machine != null and .machine.event == "question" and .machine.clarify == "rounds-used-up";
     def question: .own and .machine != null and .machine.event == "question" and (used_up | not);
     def reply: (.own | not) or (.machine != null and .machine.event == "answer");
-    def person: reply or (.machine != null and .machine.event == "status");
+    # A ready label that the harness refused (from blocked to blocked) is no act of a person who may return it.
+    def person: reply or (.machine != null and .machine.event == "status" and ((.machine.from == "blocked" and .machine.to == "blocked") | not));
     map(select(type == "object")) as $c
     | ([range(0; $c | length) | select($c[.] | used_up)] | last) as $u
     | if $u != null and ([$c[$u + 1:][] | select(person)] | length) == 0 then "held"
@@ -1021,6 +1079,15 @@ ho_tk_clarify_state() {
         | length as $used
         | if $max > 0 and $used >= $max then "used-up" else "ask" end
       end'
+}
+
+# ho_tk_told_last <id> <event>: 0 when this session's own comment of that event is the newest own question,
+# status or blocked comment on the ticket; 1 when not; 2 when the comments cannot be read.
+ho_tk_told_last() {
+  local cs
+  cs=$(HO_TK_OWN_STRICT=1 ho_tk_comments "$1") || return 2
+  printf '%s\n' "$cs" | jq -se --arg s "${HO_SESSION_NAME:-}" --arg e "$2" '[.[] | select(.own and .machine != null) | .machine
+    | select(.event == "question" or .event == "status" or .event == "blocked")] | last | . != null and .event == $e and (.session // "") == $s' >/dev/null 2>&1 || return 1
 }
 
 # ho_tk_ask <id> <questions-file> [role]: numbered questions in one new comment, then the ticket
@@ -1041,6 +1108,18 @@ ho_tk_ask() {
       printf "%d. %s\n", n, $0 }' > "$tmp"
   n=$(wc -l < "$tmp" | tr -d ' ')
   if [ "$n" -eq 0 ]; then rm -f "$tmp"; ho_tk_err "no question in $qf; nothing was posted"; return 64; fi
+  # HO_TK_ASK_AGAIN: this session asked before and the ask failed. Its question may be on the ticket with
+  # only the label missing: then it is not posted twice, so an answer given since then still counts.
+  if [ -n "${HO_TK_ASK_AGAIN:-}" ]; then
+    rc=0; ho_tk_told_last "$id" question || rc=$?
+    [ "$rc" -ne 2 ] || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
+    if [ "$rc" -eq 0 ]; then
+      rm -f "$tmp"
+      HO_NT_ASKING=1 ho_tk_set_state "$id" blocked || return 1
+      HO_TK_ASKED=$n HO_TK_CLARIFY=asked
+      return 0
+    fi
+  fi
   max=$(ho_cfg_int '.clarify.max_rounds' 3 2>/dev/null) || max=3
   cs=$(ho_tk_clarify_state "$id" "$max") || { rm -f "$tmp"; ho_tk_err "cannot read the comments of $id; nothing was posted"; return 1; }
   case $cs in
@@ -1074,8 +1153,9 @@ ho_tk_ask() {
   HO_TK_ASKED=$n HO_TK_CLARIFY=asked
 }
 # ho_tk_step_records <id>: "<step>\t<result>" for each trusted step record, oldest first.
+# With no answer on the harness's own account every comment would read as another person's, and no step as done.
 ho_tk_step_records() {
-  ho_tk_comments "$1" | jq -r 'select(.own and .machine != null and .machine.event == "step-done")
+  HO_TK_OWN_STRICT=1 ho_tk_comments "$1" | jq -r 'select(.own and .machine != null and .machine.event == "step-done")
     | .machine | select((.step | type) == "string" and (.result | type) == "string") | "\(.step)\t\(.result)"'
 }
 # ho_tk_result_exists <repo> <result>: the step's real result is there (D2).
@@ -1220,8 +1300,11 @@ ho_tickets() {
       local brole
       ho_tk_need_file "${2:-}" || return
       brole=$(ho_tk_role "") || return 64
-      # The reason first: a block never leaves a ticket blocked with no reason (#88).
-      ho_tk_post "$1" "$brole" blocked blocked "$2" || return
+      # The reason first: a block never leaves a ticket blocked with no reason (#88). HO_TK_ASK_AGAIN: a
+      # block that failed is made again; when its reason is there already, only the label was missing.
+      if [ -z "${HO_TK_ASK_AGAIN:-}" ] || ! ho_tk_told_last "$1" blocked; then
+        ho_tk_post "$1" "$brole" blocked blocked "$2" || return
+      fi
       ho_tk_set_state "$1" blocked || return
       echo "OK blocked $1" ;;
     ask)

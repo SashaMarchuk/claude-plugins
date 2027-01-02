@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_stop_soft.sh}"
 # H-086 (soft stop variants, the current step as the default), H-085 (one stop category reused
 # by the slot and launch gates), design D25 (soft:step, soft:task, soft:ticket), D25a (a soft stop
 # takes no new ticket or step), D25b (the STOP file applies soft:step). tasks.md 17.1, soft part.

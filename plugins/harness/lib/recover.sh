@@ -51,11 +51,15 @@ ho_rec_settings() {
 }
 
 # ho_rec_wait_open: 0 while a limit wait or an outage is open in the ledger (D21 clock stops).
-# Waits of different reasons may overlap (an outage inside a limit wait): each reason counts its
-# own begins and ends, and any reason with more begins than ends keeps the clock stopped.
+# Waits of different reasons, or of different accounts, may overlap (an outage inside a limit wait):
+# each is open while its newest line is a begin. Counted, two begins of one wait (the watch script and a
+# tick at the same moment) with its one end stopped the clock for the rest of the run (home#460). An end with
+# no runtime (from before #339) closes the waits of its account on each runtime.
 ho_rec_wait_open() {
-  ho_ledger_events | jq -se 'map(select(.kind == "wait-begin" or .kind == "wait-end"))
-    | group_by(.reason // "") | any(.[]; (map(select(.kind == "wait-begin")) | length) > (map(select(.kind == "wait-end")) | length))' >/dev/null 2>&1
+  ho_ledger_events | jq -se 'reduce (.[] | select(.kind == "wait-begin" or .kind == "wait-end")) as $e ([];
+      [$e.reason // "", $e.account // "", $e.runtime // ""] as $k
+      | if $e.kind == "wait-begin" then . + [$k]
+        else map(select(.[0:2] != $k[0:2] or ($k[2] != "" and .[2] != $k[2]))) end) | length > 0' >/dev/null 2>&1
 }
 
 # A launch refused for now (73 no slot, 74 spawns paused, 75 stopped, 76 outage) is not an
@@ -75,11 +79,13 @@ ho_rec_save() { mkdir -p "$(ho_rec_dir)" && printf '%s\n' "$2" | ho_atomic_write
 # ho_rec_h <args>: the engine itself, as a child process (its own exits stay its own).
 ho_rec_h() { HO_PROJECT_DIR=$HO_PROJECT_DIR "$HO_ROOT/bin/harness" "$@"; }
 
-# ho_rec_ticket_state <ticket>: in-progress, blocked, ... or unknown.
+# ho_rec_ticket_state <ticket>: in-progress, blocked, ..., unknown when no state lists it, or unread when
+# the tracker did not answer: that says nothing about the ticket.
 ho_rec_ticket_state() {
-  local s
+  local s ids
   for s in in-progress blocked ready needs-review done; do
-    ho_rec_h tickets ids "$s" 2>/dev/null | grep -qx -- "$1" && { echo "$s"; return 0; }
+    ids=$(ho_rec_h tickets ids "$s" 2>/dev/null) || { echo unread; return 0; }
+    printf '%s\n' "$ids" | grep -qx -- "$1" && { echo "$s"; return 0; }
   done
   echo unknown
 }
@@ -106,13 +112,19 @@ ho_rec_human_exit() {
     | gsub("^\\s+|\\s+$"; "") == $x' "$tr" >/dev/null 2>&1
 }
 
+# ho_rec_gave_up <ticket>: 0 when recovery does no more for the ticket.
+ho_rec_gave_up() {
+  case $(jq -r '.phase // ""' "$(ho_rec_dir)/$1.json" 2>/dev/null) in blocked | stopped | late) return 0 ;; esac
+  return 1
+}
+
 # ho_rec_human_stop <ticket> <record>: print the signal and return 0 when a human stopped it.
 ho_rec_human_stop() {
   local st=0 ts
   ho_stopped 2>/dev/null || st=$?
   [ "$st" -ne 1 ] && { echo "stop"; return 0; }
   ts=$(ho_rec_ticket_state "$1")
-  case $ts in in-progress) ;; *) echo "ticket state $ts"; return 0 ;; esac
+  case $ts in in-progress) ;; unread) echo unread; return 0 ;; *) echo "ticket state $ts"; return 0 ;; esac
   ho_rec_human_exit "$2" && { echo "exit typed by a human"; return 0; }
   return 1
 }
@@ -160,9 +172,11 @@ ho_rec_base() { printf '%s\n' "$1" | sed -E 's/-r[0-9]+$//'; }
 
 # ho_rec_step_open <ticket>: 0 when the ticket's last step that reached a worker (orch-step-start)
 # has no result file yet: that worker was cut off in its step. A done step, or no step, is 1.
+# A step whose send or launch was cut off with its tick has no such line yet: the record names it (#336).
 ho_rec_step_open() {
   local s
-  s=$(ho_ledger_events | jq -rs --arg t "$1" '[.[] | select(.kind == "orch-step-start" and ((.ticket // "") | tostring) == $t)] | last | .step // empty' 2>/dev/null) || s=""
+  s=$(jq -r 'if (.session // "") == "" then .delivery.step // ((.launching // "") | split(" ")[0]) // "" else "" end' "$HO_RUN_DIR/orch/$1.json" 2>/dev/null) || s=""
+  [ -n "$s" ] || s=$(ho_ledger_events | jq -rs --arg t "$1" '[.[] | select(.kind == "orch-step-start" and ((.ticket // "") | tostring) == $t)] | last | .step // empty' 2>/dev/null) || s=""
   case $s in '' | */* | .*) return 1 ;; esac
   [ ! -e "$HO_RUN_DIR/orch/$1/$s.result" ]
 }
@@ -185,9 +199,9 @@ ho_rec_continue() {
     outcome=$(ho_limits_continue_outcome "$id" "$rc")
   done
   ho_ledger_append worker-continue name "$n" outcome "$outcome" tries "$i"
-  [ "$outcome" = delivered ] || ho_ledger_append owner-action title "worker $n did not take the continue instruction" \
+  [ "$outcome" = delivered ] || ho_ledger_append owner-action title "session $n did not take the continue instruction" \
     why "it was resumed by its ID and waits at an empty input line; the continue instruction ended $outcome after $i tries" \
-    command "harness session $HO_RUN_DIR deliver $n --file $HO_RUN_DIR/continue.md" verify "the worker goes on with its step and writes its result"
+    command "harness session $HO_RUN_DIR deliver $n --file $HO_RUN_DIR/continue.md" verify "the session goes on with its task"
   return 0
 }
 
@@ -195,7 +209,9 @@ ho_rec_continue() {
 ho_rec_launch() {
   local t=$1 rec=$2 how=$3 n=$4 name new cwd pack rc=0
   name=$(jq -r .name "$rec"); cwd=$(jq -r '.cwd // ""' "$rec")
-  new="$(ho_rec_base "$name")-r$n"
+  # A new count of attempts (a ready label) meets the names of the earlier one.
+  local k=$n
+  while new="$(ho_rec_base "$name")-r$k"; [ -e "$HO_RUN_DIR/sessions/$new.json" ]; do k=$((k + 1)); done
   # H-075: a new attempt runs on the runtime of the session it replaces, read-only if that was.
   local -a rtargs=()
   local rrt
@@ -219,25 +235,36 @@ ho_rec_launch() {
   return "$rc"
 }
 
+# ho_rec_live <record>: the liveness "session status" gives. A closed record of this run is
+# closed whatever its processes do (ho_live_verdict), so only the others cost a status call.
+ho_rec_live() {
+  local v
+  v=$(jq -r --arg run "$HO_RUN_ID" 'select(type == "object" and .run == $run and .status == "closed") | "closed"' "$1" 2>/dev/null) || v=""
+  [ -z "$v" ] || { echo closed; return 0; }
+  v=$(ho_rec_h session "$HO_RUN_DIR" status "$(jq -r '.name // ""' "$1" 2>/dev/null)" 2>/dev/null < /dev/null | jq -r '.liveness // "unknown"' 2>/dev/null) || v=""
+  printf '%s\n' "${v:-unknown}"
+}
+
 # ho_rec_newest <ticket>: the newest worker record of the ticket.
 ho_rec_newest() {
   local f best="" bt="" c
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
-    [ -f "$f" ] || continue
-    jq -e --arg t "$1" 'type == "object" and .role == "worker" and ((.ticket // "") | tostring) == $t' "$f" >/dev/null 2>&1 || continue
-    c=$(jq -r '.created // ""' "$f")
+  while IFS=$'\t' read -r c f; do
+    [ -n "$f" ] || continue
     if [ -z "$best" ] || [[ "$c" > "$bt" ]] || { [ "$c" = "$bt" ] && [[ "$f" > "$best" ]]; }; then best=$f; bt=$c; fi
-  done
+  done < <(ho_sess_q 'select(type == "object" and .role == "worker" and ((.ticket // "") | tostring) == $t)
+    | "\(.created // "-")\t\(input_filename)"' --arg t "$1")
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
-# ho_rec_block <ticket> <reason>: escalate: blocked with one comment (H-094, D20).
+# ho_rec_block <ticket> <reason> [again]: escalate: blocked with one comment (H-094, D20). 1 when the tracker did
+# not take it: the caller then tries again at the next pass ("again": a reason that is there already is
+# not posted twice).
 ho_rec_block() {
   local t=$1 why f
   f=$(mktemp "${TMPDIR:-/tmp}/ho-rec.XXXXXX")
   why=$2
   printf '%s\n' "$why" > "$f"
-  ho_rec_h tickets block "$t" "$f" >/dev/null 2>&1 || ho_ledger_append recover-block-failed ticket "$t"
+  HO_TK_ASK_AGAIN=${3:-} ho_rec_h tickets block "$t" "$f" >/dev/null 2>&1 || { rm -f "$f"; return 1; }
   rm -f "$f"
   ho_ledger_append recover-blocked ticket "$t" reason "$why"
 }
@@ -265,14 +292,17 @@ ho_rec_tick_one() {
   ho_rec_wait_open && delta=0
   s=$(jq -c --argjson d "$delta" --argjson now "$now" '.clock += $d | .last_tick = $now' <<<"$s")
   rec=$(ho_rec_newest "$t") || { ho_rec_save "$t" "$s"; return 0; }
-  live=$(ho_rec_h session "$HO_RUN_DIR" status "$(jq -r .name "$rec")" 2>/dev/null | jq -r '.liveness // "unknown"' 2>/dev/null) || live=unknown
+  live=$(ho_rec_live "$rec")
   case $(jq -r .phase <<<"$s") in
     blocked)
       # The late attempt (D37-SESSIONS-1).
       if [ "$(jq -r '.late_done' <<<"$s")" != true ] && [ "$(jq -r '.late_due // "null"' <<<"$s")" != null ] \
         && jq -e '.clock >= .late_due' <<<"$s" >/dev/null && [ "$live" != working ]; then
+        local ts
+        ts=$(ho_rec_ticket_state "$t")
+        [ "$ts" != unread ] || { ho_rec_save "$t" "$s"; echo "late attempt for ticket $t waits: the tracker does not answer"; return 0; }
         s=$(jq -c '.late_done = true' <<<"$s"); ho_rec_save "$t" "$s"
-        if [ "$(ho_rec_ticket_state "$t")" != blocked ] || [ "$(ho_ledger_events | jq -r --arg t "$t" 'select(.ticket == $t and (.kind == "recover-blocked" or .kind == "recover-unblocked")) | .kind' | tail -n 1)" != recover-blocked ]; then
+        if [ "$ts" != blocked ] || [ "$(ho_ledger_events | jq -r --arg t "$t" 'select(.ticket == $t and (.kind == "recover-blocked" or .kind == "recover-unblocked")) | .kind' | tail -n 1)" != recover-blocked ]; then
           ho_ledger_append recover-late-skipped ticket "$t" reason "the ticket is no longer blocked for the same reason"
           echo "late attempt skipped for ticket $t"; return 0
         fi
@@ -291,6 +321,7 @@ ho_rec_tick_one() {
       if [ "$live" = dead ] && [ "$(jq -r '.late_failed // false' <<<"$s")" != true ]; then
         ho_ledger_append recover-late-failed ticket "$t" name "$(jq -r .name "$rec")"
         s=$(jq -c '.late_failed = true' <<<"$s")
+        ho_slot_give_all "$(jq -r .name "$rec")"
       fi
       ho_rec_save "$t" "$s"; return 0 ;;
     stopped) ho_rec_save "$t" "$s"; return 0 ;;
@@ -319,6 +350,7 @@ ho_rec_tick_one() {
   fi
   # A dead session: the fixed order (D20).
   if sig=$(ho_rec_human_stop "$t" "$rec"); then
+    if [ "$sig" = unread ]; then ho_rec_save "$t" "$s"; echo "ticket $t waits: the tracker does not answer"; return 0; fi
     if [ "$sig" = stop ]; then
       # A run-level stop is not sticky: after a resume the ticket is recovered as usual. One
       # ledger line per stop.
@@ -332,18 +364,31 @@ ho_rec_tick_one() {
       return 0
     fi
     s=$(jq -c '.phase = "stopped"' <<<"$s"); ho_rec_save "$t" "$s"
+    ho_slot_give_all "$(jq -r .name "$rec")"
     ho_ledger_append recover-left ticket "$t" name "$(jq -r .name "$rec")" reason "human stop: $sig"
     echo "ticket $t left stopped ($sig)"
     return 0
   fi
   n=$(jq -r .attempts <<<"$s")
   if [ "$n" -ge "$HO_REC_ATTEMPTS" ]; then
-    s=$(jq -c --argjson late "$HO_REC_LATE" '.phase = "blocked" | .late_due = (if $late > 0 then .clock + $late * 3600 else null end)' <<<"$s")
-    ho_rec_save "$t" "$s"
     local cause=""
     ho_ledger_events | jq -e --arg t "$t" 'select(.kind == "oom-check" and .ticket == $t and .result == "confirmed")' >/dev/null 2>&1 \
       && cause=" The cause was a confirmed out-of-memory stop of its container (D37-LIMITS-4)."
-    ho_rec_block "$t" "Recovery attempts ran out: $n attempts failed for this ticket's session.$cause The ticket is blocked; set the ready label to try again."
+    ho_rec_block "$t" "Recovery attempts ran out: $n attempts failed for this ticket's session.$cause The ticket is blocked; set the ready label to try again." "$(jq -r 'if .block_failed then "1" else "" end' <<<"$s")" || {
+      local bf
+      bf=$(( $(jq -r '.block_failed // 0' <<<"$s") + 1 ))
+      [ "$bf" -ne 1 ] || ho_ledger_append recover-block-failed ticket "$t"
+      [ "$bf" -ne 10 ] || ho_ledger_append owner-action title "ticket $t is blocked, but the tracker does not take it" \
+        why "its session could not be recovered, and the block failed $bf times in a row" command "harness tickets show $t" verify "the ticket is blocked; the next passes try again by themselves"
+      ho_rec_save "$t" "$(jq -c --argjson n "$bf" '.block_failed = $n' <<<"$s")"
+      echo "ticket $t: attempts ran out, and the tracker does not take the block; the next pass tries again"
+      return 0
+    }
+    s=$(jq -c --argjson late "$HO_REC_LATE" '.phase = "blocked" | del(.block_failed) | .late_due = (if $late > 0 then .clock + $late * 3600 else null end)' <<<"$s")
+    ho_rec_save "$t" "$s"
+    # The session is proven dead, and nothing starts it again by itself: its worker place is free, or a run
+    # with one worker takes no ticket any more.
+    ho_slot_give_all "$(jq -r .name "$rec")"
     echo "ticket $t blocked: attempts ran out"
     return 0
   fi
@@ -391,7 +436,7 @@ ho_rec_tick() {
   local t
   ho_rec_settings || return 78
   ho_tk_bind_project_dir
-  for t in $(for f in "$HO_RUN_DIR"/sessions/*.json; do [ -f "$f" ] && jq -r 'select(type == "object" and .role == "worker") | .ticket // empty | tostring' "$f" 2>/dev/null; done | sort -u); do
+  for t in $(ho_sess_q 'select(type == "object" and .role == "worker") | .ticket // empty | tostring' | sort -u); do
     case $t in '' | *[!0-9]*) continue ;; esac
     ho_rec_tick_one "$t"
   done
@@ -420,10 +465,18 @@ ho_rec_reopen() {
     echo "harness: recovery.ask_first is on; run again with --yes to resume the run's sessions" >&2
     return "$HO_REC_EXIT_ASK"
   fi
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  # Of the closed records only two kinds can still be reopened (below): a worker that a hard stop
+  # closed, and one whose earlier reopen failed. The rest are left out in one read: with a few
+  # hundred closed records this pass took over 8 minutes and found nothing (home#401).
+  local list again
+  again=$(ho_ledger_events | jq -cs '[.[] | select(.kind == "reopen" and .rc != "0") | .from // empty] | unique' 2>/dev/null) || again='[]'
+  list=$(ho_sess_q 'select(type == "object") | select((.status // "") != "closed"
+      or (.role == "worker" and .closed_reason == "force-closed") or (.name as $n | $again | index([$n]) != null))
+    | input_filename' --argjson again "${again:-[]}")
+  while IFS= read -r f <&9; do
     [ -f "$f" ] || continue
     name=$(jq -r '.name // ""' "$f" 2>/dev/null); [ -n "$name" ] || continue
-    live=$(ho_rec_h session "$HO_RUN_DIR" status "$name" 2>/dev/null | jq -r '.liveness // "unknown"') || live=unknown
+    live=$(ho_rec_live "$f")
     # A session closed by an earlier reopen whose launch failed is tried again.
     if [ "$live" = closed ] && ho_ledger_events | jq -e --arg n "$name" 'select(.kind == "reopen" and .from == $n and .rc != "0")' >/dev/null 2>&1; then live=dead; fi
     # home#231: a worker that a hard stop closed while its ticket's last step had begun with no
@@ -436,16 +489,50 @@ ho_rec_reopen() {
     # A session that a later reopen or recovery already replaced is not reopened twice.
     ho_ledger_events | jq -e --arg n "$name" 'select((.kind == "recover-attempt" or .kind == "reopen") and .from == $n and .rc == "0")' >/dev/null 2>&1 && continue
     role=$(jq -r .role "$f"); sid=$(jq -r '.session_id // ""' "$f"); cwd=$(jq -r '.cwd // ""' "$f"); ticket=$(jq -r '.ticket // "" | tostring' "$f")
+    # Issue #309: an orchestrator that saw the run end is not resumed; its own restart starts a new one.
+    [ "$role" != orchestrator ] || ! ho_session_saw_end "$name" "$sid" || continue
+    # home#468: nor is one whose instructions name another engine version; the next tick starts a new watcher.
+    case $role in
+      orchestrator) ! ho_session_old_engine "$HO_RUN_DIR/handoff.md" "$name" || continue ;;
+      watcher) ! ho_session_old_engine "$HO_RUN_DIR/watcher.md" "$name" || continue ;;
+    esac
+    # Issue #154: a session ID exists only in its own runtime, so the reopen runs on the runtime
+    # of the session it resumes, read-only if that was (as ho_rec_launch does, H-075); a step on a
+    # second runtime is never resumed on the main one.
+    local -a rtargs=()
+    local rrt
+    rrt=$(jq -r '.runtime // "" | strings' "$f" 2>/dev/null) || rrt=""
+    [ -z "$rrt" ] || rtargs=(--runtime "$rrt")
+    [ "$(jq -r '.read_only // false' "$f" 2>/dev/null)" != true ] || rtargs+=(--read-only)
     n=$((n + 1))
     rc=0
     ho_rec_h session "$HO_RUN_DIR" close "$name" >/dev/null 2>&1 || true
     nn="$(ho_rec_base "$name")-o$(date +%s)$n"
     ho_rec_h session "$HO_RUN_DIR" launch --role "$role" --name "$nn" --cwd "$cwd" --resume "$sid" \
-      ${ticket:+--ticket "$ticket"} >/dev/null 2>&1 || rc=$?
+      ${ticket:+--ticket "$ticket"} ${rtargs[@]+"${rtargs[@]}"} >/dev/null 2>&1 || rc=$?
     ho_ledger_append reopen from "$name" session_id "$sid" rc "$rc"
-    { [ "$rc" -ne 0 ] || [ "$role" != worker ] || ! ho_rec_step_open "$ticket"; } || ho_rec_continue "$nn"
+    # A session resumed by its ID in a terminal waits at an empty input line (home#460: after a reboot
+    # the orchestrator sat there and nothing ran a tick). The orchestrator gets its instruction from
+    # the watch script, which starts after this loop: told here, its tick could start the recovery of
+    # a worker that the loop is still to reopen.
+    if [ "$rc" -eq 0 ]; then
+      case $role in
+        worker) ! ho_rec_step_open "$ticket" || ho_rec_continue "$nn" ;;
+        orchestrator)
+          [ "$(jq -r '.headless // false' "$HO_RUN_DIR/sessions/$nn.json" 2>/dev/null)" = true ] \
+            || ho_watch_save "$(ho_watch_state | jq -c --arg n "$nn" '.continue_pending = $n | .continue_tries = 0')" ;;
+        *) # A validator whose verdict is recorded has nothing left to do.
+          [ "$role" = validator ] && [ -n "$ticket" ] \
+            && [ -f "$HO_RUN_DIR/verdicts/$(ho_orch_get "$ticket" lane)/$(ho_orch_get "$ticket" sha).json" ] || ho_rec_continue "$nn" ;;
+      esac
+    elif [ "$role" = worker ] && [ -n "$ticket" ] && ho_rec_step_open "$ticket"; then
+      # Its record is closed now, and recovery acts on a closed one only when its state names it.
+      ho_rec_save "$ticket" "$(ho_rec_state "$ticket" | jq -c --arg n "$name" '.pending_from = $n')" || true
+    fi
     printf 'reopen %s session %s rc %s\n' "$name" "$sid" "$rc"
-  done
+  done 9<<EOF_LIST
+$list
+EOF_LIST
   [ "$n" -gt 0 ] || echo "nothing to reopen"
 }
 

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_step_fastexit.sh}"
 # A step on a runtime with no terminal session that ends at once, with no result, fails closed
 # after one launch (H-075, D37-RUNTIME-2: the proof is the exit result plus the log): the
 # engine does not wait for a boot that cannot come, and never launches the step again.

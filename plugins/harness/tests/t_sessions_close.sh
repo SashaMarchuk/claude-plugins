@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_sessions_close.sh}"
 # Graceful close (design "Rebuild" reuse list), S8-27 (close by process ID plus session ID),
 # H-103 (stop only the exact process ID), PR-3 (a gone session is marked closed and no
 # terminal is touched). Acceptance (issue #40): close refuses a session of another run.

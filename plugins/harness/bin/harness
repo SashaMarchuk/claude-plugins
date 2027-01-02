@@ -48,6 +48,8 @@ fi
 . "$HO_ROOT/lib/slots.sh"
 # shellcheck source=../lib/flow.sh
 . "$HO_ROOT/lib/flow.sh"
+# shellcheck source=../lib/planmerge.sh
+. "$HO_ROOT/lib/planmerge.sh"
 # shellcheck source=../lib/loop.sh
 . "$HO_ROOT/lib/loop.sh"
 # shellcheck source=../lib/autonomy.sh
@@ -82,6 +84,14 @@ fi
 . "$HO_ROOT/lib/notify.sh"
 # shellcheck source=../lib/orch.sh
 . "$HO_ROOT/lib/orch.sh"
+# shellcheck source=../lib/overrule.sh
+. "$HO_ROOT/lib/overrule.sh"
+# shellcheck source=../lib/supersede.sh
+. "$HO_ROOT/lib/supersede.sh"
+# shellcheck source=../lib/sendback.sh
+. "$HO_ROOT/lib/sendback.sh"
+# shellcheck source=../lib/clean.sh
+. "$HO_ROOT/lib/clean.sh"
 # shellcheck source=../lib/doctor.sh
 . "$HO_ROOT/lib/doctor.sh"
 

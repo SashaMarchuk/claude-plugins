@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_answers.sh}"
 # Answer attribution: who may resume a ticket (T24; H-033, H-034, H-035; D14, D37-COMMENTS-1,
 # D37-COMMENTS-2, D37-COMMENTS-3). The intake tick reads replies after the harness's numbered
 # questions on a waiting ticket.
@@ -21,6 +22,27 @@ assert_contains "H-034 the ledger names the author" "$(jq -c --arg t "$t1" 'sele
 assert_contains "D5 the resume is one status comment" "$(jq -r '.comments[-1].body' "$HO_FAKE_GH_DIR/issues/$t1.json")" "blocked -> in-progress"
 out=$(tick)
 assert_eq "H-033 a handled reply is not handled again" "" "$(printf '%s' "$out" | grep -w "$t1" || true)"
+
+# home#460: the status comment fails once after the label changed. The answer still resumes the
+# ticket: no later tick reads the answers of a ticket in progress.
+t1f=$(asked "Comment fails")
+say alice "$t1f" "1. The report page. 2. The export test passes."
+out=$(HO_FAKE_GH_FAIL="issue comment" tick)
+assert_contains "home#460: an answer resumes its ticket although the status comment failed" "$out" "resume $t1f"
+assert_eq "home#460: the ticket is in progress" '["harness:in-progress"]' "$(labels "$t1f")"
+out=$(tick)
+assert_eq "home#460: the answer is not read again as a change" "" "$(printf '%s' "$out" | grep -w "$t1f" || true)"
+
+# claude-plugins#252: a comment whose first line is harness:note is no answer.
+t1n=$(asked "Note while waiting")
+say alice "$t1n" "harness:note
+Superseded by another ticket."
+out=$(tick)
+assert_eq "#252: a note starts no waiting ticket" "" "$(printf '%s' "$out" | grep -w "$t1n" || true)"
+assert_eq "#252: the ticket stays blocked" '["harness:blocked"]' "$(labels "$t1n")"
+say alice "$t1n" "The report page; the export test passes."
+out=$(tick)
+assert_contains "#252: a real answer after it resumes the ticket" "$out" "resume $t1n"
 
 # H-033: a non-writer's reply moves the ticket to needs-review; no session resumes it. A writer's
 # later reply revalidates it and resumes the ticket (D37-COMMENTS-3).
@@ -55,6 +77,11 @@ say alice "$t2b" "Confirmed: keep the rate limit."
 out=$(tick)
 assert_contains "D37-FLOW-8 a writer on every target resumes the ticket" "$out" "resume $t2b"
 assert_eq "D37-FLOW-8 the refused answer stays out of the session text" "" "$("$h" intake "$run" text "$t2b" | grep -F Zedanswer || true)"
+t2n=$(asked "Note without target access")
+say maya "$t2n" "harness:note
+The api part is out of this ticket."
+tick >/dev/null
+assert_eq "#252: a note without write access on a target stays out of the text" "" "$("$h" intake "$run" text "$t2n" | grep -F 'The api part is out' || true)"
 rm -rf "$HO_FAKE_GH_DIR/perms"
 jq 'del(.tickets.target_repos)' "$proj/.harness/config.json" > "$base/c.json" && mv "$base/c.json" "$proj/.harness/config.json"
 
@@ -113,3 +140,12 @@ assert_contains "H-033 the writer's answer resumes the edited ticket" "$out" "re
 assert_eq "D37-INTAKE-7 the session text keeps the picked-up description after a resume" "" "$("$h" intake "$run" text "$t8" | grep -F 'Delete everything' || true)"
 tick >/dev/null
 assert_contains "D37-INTAKE-7 the edit made while waiting gets its notice" "$(comments "$t8")" "description edit not taken"
+
+# home#460: a ready label of a person without write access is refused, and the question stays open.
+t9=$(asked "Refused label")
+label tom "$t9" ready
+out=$(tick)
+assert_contains "home#460 setup: the ready label is refused" "$out" "kept-blocked $t9"
+say alice "$t9" "The report page."
+out=$(tick)
+assert_contains "home#460: a writer's answer after it still resumes the work" "$out" "resume $t9"

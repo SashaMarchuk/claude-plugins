@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_hooks.sh}"
 # The liveness hooks (H-089; design S8-SESSIONS, D37-SESSIONS-2, D42l): one short script for
 # eight events, declared with a 2 s limit. It appends one short line per event to the run's
 # hook log, prints nothing, always exits 0 and stores no tool input, output or failure text.

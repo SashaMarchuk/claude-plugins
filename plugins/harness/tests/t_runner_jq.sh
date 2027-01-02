@@ -1,10 +1,11 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_runner_jq.sh}"
 # The test runner runs against a chosen jq (issue #117): HO_TEST_JQ names the jq binary, the
 # scrubbed run finds exactly that jq first on PATH, and a bad value stops the runner instead of
 # falling back to another jq. A copy of run.sh runs in a scratch tree with one probe test file.
 base=$(cd -P "$PWD" && pwd)
 tree="$base/tree/tests"
 mkdir -p "$tree/fake-bin" "$base/jqs"
-cp "$HO_TESTS_DIR/run.sh" "$HO_TESTS_DIR/lib.sh" "$tree/"
+cp "$HO_TESTS_DIR/run.sh" "$HO_TESTS_DIR/slot.sh" "$HO_TESTS_DIR/lib.sh" "$tree/"
 probe_out="$base/probe.txt"
 # The probe records which jq the scrubbed run sees and passes one assertion. The scrubbed run
 # keeps no caller variable, so the probe's output path is written into the probe itself.

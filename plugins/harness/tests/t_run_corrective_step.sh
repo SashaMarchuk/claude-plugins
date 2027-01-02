@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_corrective_step.sh}"
 # home#186 (M6, ticket #73): a ticket set ready again after a failed step result (here GSD's
 # verify step) runs one corrective round: the execution step first, with the failed step's
 # findings, then the failed step again. The steps between them do not run again. Before, the
@@ -38,6 +39,7 @@ p=$(cat "$run/orch/$t/execute.prompt.md")
 assert_contains "M6: the corrective worker gets the failed step's findings" "$p" "The regression tests are absent."
 assert_contains "M6: the prompt names the failed step" "$p" "## Corrective round: step verify did not pass"
 assert_contains "M6: the findings are fenced as data, longer than their own backticks" "$p" '````text'
+assert_contains "night finding 14: a failed step's round also fixes the rule, not only the example" "$p" "Fix the rule it breaks, not only that example"
 
 printf 'HELLO\n' > "$wt/greeting.txt"; git -C "$wt" commit -qam "fix the findings"
 pass execute; out=$(tick)

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_jq_version.sh}"
 # The lowest supported jq is 1.7 (issue #117): the entry point refuses an older jq with one clear
 # message that names the found version and the minimum (exit 78), before any verb runs. help
 # works with any jq. Fake jq binaries report the version; every other call goes to the real jq.

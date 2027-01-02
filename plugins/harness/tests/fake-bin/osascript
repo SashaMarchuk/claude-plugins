@@ -5,6 +5,8 @@
 # window) and <h>.var.<name> (its session variables: user.ho_run, user.ho_session and
 # user.ho_session_id).
 # HO_FAKE_ITERM_NO_VARS=1 acts out an iTerm2 that cannot set session variables.
+# HO_FAKE_ITERM_READ_FAIL=<n>: a tab closes during each of the next n reads of the stored window, so
+# iTerm2 answers -1719 to them (home#422). The script must read again, and stop when no read works.
 # HO_FAKE_ITERM_INSERT=1 opens another session in the same window between the create and the
 # read of the new session's ID, at the new tab's position.
 # The backend reaches a window by "first window whose id is <W>" and a session by "first
@@ -85,6 +87,21 @@ case $script in
     cmd=$(quoted_after 'command ')
     [ -n "$cmd" ] || exit 2
     w=""
+    if [ -n "$winid" ] && [ "${HO_FAKE_ITERM_READ_FAIL:-0}" -gt 0 ]; then
+      case $script in
+        *'on ho_own_window(cand)'*'if (count of s1) > 0 and s1 = s2 then return "none"'*'return "unread"'*'if own is "unread" then return "unread"'*)
+          tries=$(printf '%s\n' "$script" | sed -n 's/^ *repeat \([0-9]*\) times$/\1/p' | head -n 1)
+          if [ "$HO_FAKE_ITERM_READ_FAIL" -ge "${tries:-1}" ]; then ft_log "osascript unread $winid"; echo unread; exit 0; fi ;;
+        *) winid="" ;; # the error is swallowed, and the script goes on as if there were no window
+      esac
+    fi
+    # A window whose last tab closed stays in the list with no tab: every read of its sessions fails for good.
+    if [ -n "$winid" ] && grep -qxF -- "$winid" "$ft_dir/windows" 2>/dev/null && [ -z "$(ft_tabs "$winid")" ]; then
+      case $script in
+        *'if (count of tabs of (first window whose id is cand)) is 0 then'*'if bare is 3 then return "none"'*) ;;
+        *) ft_log "osascript unread $winid"; echo unread; exit 0 ;;
+      esac
+    fi
     if [ -n "$winid" ] && grep -qxF -- "$winid" "$ft_dir/windows" 2>/dev/null; then
       # Reuse the window only while it holds a live session whose user.ho_run matches.
       run=$(quoted_after 'if (variable named "user.ho_run") is ')

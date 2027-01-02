@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_<name>.sh}"
 # Shared setup for the orchestrator tests that drive "run start" and "run tick" with the fake
 # runtime, the fake terminal and the fake gh (t_run_changes.sh, t_run_step_runtime.sh).
 # Before sourcing, set RUN_STEPS to a jq array of the step ids of the own flow "mini" (copied
@@ -13,6 +14,8 @@ user="$base/user"
 mkdir -p "$proj/.harness" "$user" "$base/bin"
 printf '.harness/\n' >> "$proj/.git/info/exclude"
 printf 'base\n' > "$proj/README.txt"
+# RUN_BASE_FILES: a function that writes and stages more files of the first commit, in $proj.
+[ -z "${RUN_BASE_FILES:-}" ] || "$RUN_BASE_FILES"
 git -C "$proj" add README.txt && git -C "$proj" commit -qm base && git -C "$proj" push -q origin main
 export HO_PROJECT_DIR="$proj" HO_USER_DIR="$user" HO_TICKETS_SOURCE=local
 export HO_FAKE_GH_DIR="$base/gh" HO_FAKE_GH_REMOTE="$base/remote.git"

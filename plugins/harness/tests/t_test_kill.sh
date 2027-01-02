@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_test_kill.sh}"
 # home#186: a test's cleanup signals only its own processes. A PID kept in a session record or a
 # PID file can outlive its process; the system may then give the number to another process, such
 # as a test of another suite running at the same time. Before, every cleanup sent SIGTERM to such

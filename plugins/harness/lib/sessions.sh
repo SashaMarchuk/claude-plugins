@@ -66,9 +66,13 @@ usage: harness session <run-dir> <verb> [args]
   deliver <name> (--text T | --file F) [--id ID] [--force-send]
                       send one instruction: message first, typing as a checked fallback
   proof <name> <id>   whether the session's transcript proves that instruction delivered
-  status [name]       liveness facts, one JSON line per session (working, starting, dead,
+  status [name | --role R | --all]
+                      liveness facts, one JSON line per session (working, starting, dead,
                       closed, unknown); a silent session with a live process reads as working,
-                      and its "activity" (idle, busy, unknown) says whether its turn has ended
+                      and its "activity" (idle, busy, unknown) says whether its turn has ended.
+                      Without a name: the sessions that are not closed. --role: the newest
+                      session of that role, whatever its name is now. --all: the closed ones too,
+                      from their records alone
   read <name> transcript|screen|output [--lines N]
                       the tail of the session's transcript, screen (by default the 60 lines
                       delivery and close judge), or output files (a session
@@ -406,6 +410,13 @@ ho_session_account_env_lines() {
   done
 }
 
+# ho_session_names_of <sid>: the names (the record files' names, which hold no space) of this run's
+# records with that session ID, one per line, in the order of the names.
+ho_session_names_of() {
+  ho_sess_q 'select(type == "object" and .session_id == $sid) | input_filename | sub(".*/"; "") | sub("\\.json$"; "")' --arg sid "$1" \
+    | LC_ALL=C grep -Ex '[A-Za-z0-9._-]+' || true
+}
+
 # ho_session_resume_account <sid> <account> <account-env>: the reader of the record's account and
 # account_env fields (issue #119). A resume must run on the account folder the session ran on,
 # or the runtime does not find its transcript. Every earlier record of this run with that
@@ -415,7 +426,8 @@ ho_session_account_env_lines() {
 ho_session_resume_account() {
   local sid=$1 acct=$2 aenv=$3 f now bad
   now=$(printf '%s\n' "$aenv" | jq -Rn '[inputs | select(length > 0) | split("\t") | {key: .[0], value: .[1]}] | from_entries')
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  for f in $(ho_session_names_of "$sid"); do
+    f="$HO_RUN_DIR/sessions/$f.json"
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     bad=$(jq -r --arg sid "$sid" --arg acct "$acct" --argjson now "$now" '
       select(type == "object" and .session_id == $sid and has("account_env"))
@@ -437,9 +449,9 @@ ho_session_resume_account() {
 # runtime tells it only once the session has taken its first prompt) or when they differ.
 ho_session_resume_rsid() {
   local sid=$1 f r found=""
-  for f in "$HO_RUN_DIR"/sessions/*.json; do
+  for f in $(ho_session_names_of "$sid"); do
+    f="$HO_RUN_DIR/sessions/$f.json"
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    [ "$(jq -r '.session_id // ""' "$f" 2>/dev/null)" = "$sid" ] || continue
     r=$(ho_live_runtime_sid "$f")
     [ -n "$r" ] || continue
     if [ -n "$found" ] && [ "$r" != "$found" ]; then
@@ -686,7 +698,7 @@ ho_session_under_roots() {
     while :; do
       [ "$a" -ef "$root" ] && return 0
       [ "$a" = / ] && break
-      a=$(dirname "$a")
+      a=${a%/*}; a=${a:-/} # no process: this runs per level, root and PATH folder (#293)
     done
   done <<EOF_ROOTS
 $2
@@ -723,7 +735,7 @@ ho_session_runtime_path_ok() {
           return 65
         fi
         [ "$a" = / ] && break
-        a=$(dirname "$a")
+        a=${a%/*}; a=${a:-/} # no process: this runs per level, root and PATH folder (#293)
       done
     done <<EOF_ROOTS
 $roots
@@ -830,9 +842,9 @@ ho_session_live_pid() {
 # other record of that session ID that knows its transcript folder; nothing when none is found.
 ho_session_transcript_size() {
   local sid=$1 self=$2 f best tr
-  best=$(for f in "$HO_RUN_DIR"/sessions/*.json; do
+  best=$(for f in $(ho_session_names_of "$sid"); do
+    f="$HO_RUN_DIR/sessions/$f.json"
     [ -f "$f" ] && [ "$f" != "$self" ] || continue
-    [ "$(jq -r 'if type == "object" then .session_id // "" else "" end' "$f" 2>/dev/null)" = "$sid" ] || continue
     [ -n "$(jq -r '.transcript_root // ""' "$f" 2>/dev/null)" ] || [ -s "${f%.json}.transcript_root" ] || continue
     printf '%s\n' "$f"
   done | ho_session_newest_of)
@@ -848,11 +860,13 @@ ho_session_transcript_size() {
 # on a tie (.created has whole seconds) an open record beats a closed one. Prints nothing for none.
 ho_session_newest_of() {
   local f
+  local -a recs=()
   while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$f" ] || continue
-    jq -c --arg f "$f" 'select(type == "object")
-      | {f: $f, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")}' "$f" 2>/dev/null
-  done | jq -rs '(map(.name)) as $names
+    [ -z "$f" ] || [ ! -f "$f" ] || recs+=("$f")
+  done
+  [ "${#recs[@]}" -gt 0 ] || return 0
+  ho_jq_recs 'select(type == "object")
+      | {f: input_filename, name: (.name // ""), next: (.turn_next // ""), created: (.created // ""), open: ((.status // "") != "closed")} | tojson' -- "${recs[@]}" | jq -rs '(map(.name)) as $names
     | map(select(.next == "" or (.next as $n | $names | index($n)) == null))
     | sort_by([.created, (if .open then 1 else 0 end)]) | last | .f // empty'
 }
@@ -892,9 +906,15 @@ ho_session_launcher_text() {
   # terminal tab opens a clean shell. The other ticket variables are passed on when the caller
   # set them (an override; the adapter program only ever comes from the caller, D61).
   printf 'export HO_TICKETS_SOURCE=%s HO_TICKETS_REPO=%s\n' "$(ho_q "${HO_TICKETS_SOURCE-}")" "$(ho_q "${HO_TICKETS_REPO-}")"
-  local tv
+  # Issue #179: the launcher changes to the session's working folder, so a relative adapter path
+  # or ticket folder is made absolute against the caller's folder first (the launch checked the
+  # adapter there; it is always a path, never a name looked up on PATH).
+  local tv tval
   for tv in HO_TICKETS_ADAPTER HO_TICKETS_DIR HO_STATE_PREFIX; do
-    [ -z "${!tv-}" ] || printf 'export %s=%s\n' "$tv" "$(ho_q "${!tv}")"
+    tval=${!tv-}
+    [ -n "$tval" ] || continue
+    case $tv:$tval in HO_STATE_PREFIX:*|*:/*) ;; *) tval=$PWD/$tval ;; esac
+    printf 'export %s=%s\n' "$tv" "$(ho_q "$tval")"
   done
   # H-089 (D37-SESSIONS-2): the mark the liveness hook needs; without it the hook does nothing.
   # A config read that fails keeps every event on, never silently none.
@@ -955,12 +975,15 @@ ho_session_launcher_text() {
     # proof (<name>.out, <name>.exit), and its error output for the fail line (<name>.out.err,
     # home#173: a refused model name was invisible). The runtime runs as a child that a TERM or
     # HUP to the wrapper (the recorded process, which a hard stop signals by its exact PID) is
-    # passed on to, so no runtime outlives its wrapper. A headless session (session.mode
+    # passed on to, and one that is still there a second later gets a KILL, so no runtime outlives
+    # its wrapper (#337). The same for the runtime's own children: what was started can be a small parent
+    # process with the real runtime below it. They are read when the TERM comes, and a child gets the KILL only while it is in
+    # the wrapper's own process group. A headless session (session.mode
     # headless) also exports HO_SESSION_PID, the wrapper's PID, which the liveness hook writes
     # next to the runtime's own session ID, as a terminal session does.
     local nspid=""
     [ "${HO_SL_HEADLESS-}" != 1 ] || nspid=' HO_SESSION_PID=$$; export HO_SESSION_PID;'
-    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; trap "kill -TERM $c 2>/dev/null" TERM HUP; wait "$c"; rc=$?; if kill -0 "$c" 2>/dev/null; then wait "$c"; rc=$?; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
+    printf '  /bin/sh -c '"'"'printf "%%s %%s %%s\\n" "$$" "$1" "$2" > "$3.tmp" && mv -f "$3.tmp" "$3" || exit 70; [ -e "$4" ] && exit 0; o=$5; x=$6; shift 6; rm -f "$x";%s "$@" < /dev/null > "$o" 2> "$o.err" & c=$!; t=0; k=; term() { t=1; [ -n "$k" ] || k=$(ps -axo pid=,ppid= | while read -r p q; do [ "$q" != "$c" ] || echo "$p"; done); kill -TERM "$c" 2>/dev/null; }; grp() { echo $(ps -o pgid= -p "$1" 2>/dev/null); }; up() { for p in $c $k; do ! kill -0 "$p" 2>/dev/null || return 0; done; return 1; }; trap term TERM HUP; wait "$c"; rc=$?; n=0; while [ "$t" = 1 ] && [ "$n" -lt 10 ] && up; do sleep 0.1; n=$((n + 1)); done; if [ "$t" = 1 ]; then for p in $c $k; do [ "$p" != "$c" ] && [ "$(grp "$p")" != "$(grp $$)" ] || kill -KILL "$p" 2>/dev/null; done; wait "$c"; r=$?; [ "$r" = 127 ] || rc=$r; fi; printf "%%s\\n" "$rc" > "$x"; exit "$rc"'"'"' ho-session %s %s %s %s %s %s "$@"\n' \
       "$nspid" "$(ho_q "$HO_RUN_ID")" "$(ho_q "$sid")" "$(ho_q "$pidfile")" "$(ho_q "$closing")" "$(ho_q "${pidfile%.pid}.out")" "$(ho_q "${pidfile%.pid}.exit")"
   else
     # A runtime that chooses its own session ID (hooks_argv) also gets HO_SESSION_PID, this
@@ -1238,9 +1261,28 @@ ho_session_headless_ok() {
   return 78
 }
 
+# ho_session_saw_end <name> <session-id>: 0 when the run ended after this session was launched. When a
+# person opens the run again, such an orchestrator still has "the run ended" in its context: resumed
+# by its ID it said so and ended its turn, seven times in a row (issue #309). It is replaced by a new
+# one from the handoff prompt.
+ho_session_saw_end() {
+  ho_ledger_events | jq -se --arg n "$1" --arg sid "$2" '
+    (map(.kind == "session-launch" and (.name == $n or ($sid != "" and .session_id == $sid))) | index(true)) as $at
+    | $at != null and any(.[$at:][]; .kind == "run-end")' >/dev/null 2>&1
+}
+
+# ho_session_old_engine <prompt-file> <name>: 0 when that prompt of this run names another engine than this one,
+# or when a restart already found so for this session (.old_engine: it has written the prompt again since).
+# A session keeps the engine path of its first prompt: resumed by its ID after an update, an orchestrator
+# or a context watcher went on with the old version beside the new watch script (home#468).
+ho_session_old_engine() {
+  [ "$(ho_watch_state | jq -r '.old_engine // ""')" != "$2" ] || return 0
+  grep -q '/bin/harness' "$1" 2>/dev/null && ! grep -qF -- "$HO_ROOT/bin/harness" "$1"
+}
+
 # ho_session_continue_prompt: the prompt file of a headless turn that resumes a session with no
 # instruction of its own (the orchestrator after its turn ended, a recovery resume).
-HO_SESSION_CONTINUE_TEXT="Continue from where you stopped. Your first prompt in this session still holds your task and its rules; follow it until the task is done (the orchestrator: until the run ends)."
+HO_SESSION_CONTINUE_TEXT="Continue from where you stopped. Your first prompt in this session still holds your task and its rules; follow it until the task is done (the orchestrator: the run is open, so go on with run tick and run wait until a tick says that it ended)."
 ho_session_continue_prompt() {
   local f="$HO_RUN_DIR/continue.md"
   [ -s "$f" ] || printf '%s\n' "$HO_SESSION_CONTINUE_TEXT" | ho_atomic_write "$f" || return 1
@@ -1268,6 +1310,21 @@ ho_session_detach() {
 $(jq -r '.headless.scrub_env_prefixes // [] | .[] | strings | select(test("^[A-Z_][A-Z0-9_]*$"))' "$3" 2>/dev/null)
 EOF_P
   ( nohup env ${un[@]+"${un[@]}"} ${det[@]+"${det[@]}"} /bin/bash "$1" >> "$2" 2>&1 < /dev/null & ) || return 70
+}
+
+# ho_session_term_away <1|0>: one owner action while the terminal app does not answer the launches
+# (issue #291), resolved by the next open that works.
+ho_session_term_away() {
+  local title="the terminal app does not answer" last want=owner-action
+  last=$(ho_ledger_events | jq -r --arg t "$title" 'select((.kind == "owner-action" or .kind == "owner-action-resolved") and .title == $t) | .kind' | tail -n 1) || last=""
+  if [ "$1" = 1 ]; then
+    [ "$last" = "$want" ] || ho_ledger_append owner-action title "$title" \
+      why "a session could not open, because the terminal app gave no answer in time; the harness tries again at each pass" \
+      command "check that iTerm2 reacts (a dialog may be open, or the machine is overloaded)" verify "a new session opens"
+  elif [ "$last" = "$want" ]; then
+    ho_ledger_append owner-action-resolved title "$title" reason "a session opened"
+  fi
+  return 0
 }
 
 ho_session_launch() {
@@ -1323,7 +1380,7 @@ ho_session_launch_one() {
   # H-110 (D28): a limit threshold whose action pauses spawns refuses a worker start (74). An
   # unreadable limit never refuses (H-111). It runs first, so a soft stop it records is seen below.
   local lrc=0
-  ho_limits_gate "$role" || lrc=$?
+  ho_limits_gate "$role" "$runtime" || lrc=$?
   [ "$lrc" -eq 0 ] || return "$lrc"
   # D22: no new session while the service is down.
   if ho_watch_outage_open; then echo "harness: the service is down (an outage is open in the run ledger); no session is launched" >&2; return "$HO_EXIT_OUTAGE"; fi
@@ -1497,7 +1554,7 @@ ho_session_launch_one() {
   fi
   # PR-5 (H-114, D28c): no session of an account that waits for a limit reset starts (74).
   local lwait
-  if lwait=$(ho_limits_wait_active "${acct_name:-default}"); then
+  if lwait=$(ho_limits_wait_active "$(ho_limits_key "${acct_name:-default}" "$(basename "$profile" .json)")"); then
     printf 'harness: account %s waits for a limit reset (until %s); the session was not launched\n' "${acct_name:-default}" "$lwait" >&2
     return "$HO_EXIT_PAUSED"
   fi
@@ -1567,6 +1624,18 @@ ho_session_launch_one() {
       echo "harness: the run ended while the launch waited; no session is launched" >&2
       return 75
     fi
+  else
+    # The record is there, so a stop from now on finds this launch; one recorded since the first look ends it here.
+    stopped=0
+    case $role in
+      orchestrator | watcher) ho_stop_gate_soft || stopped=$? ;;
+      *) ho_stop_gate "$ticket" || stopped=$? ;;
+    esac
+    if [ "$stopped" -ne 0 ]; then
+      rm -f "$rec"
+      echo "harness: the run was stopped (or its stop state is unknown) meanwhile; no session is launched" >&2
+      return 75
+    fi
   fi
 
   local sid tag ldir launcher title pidfile closing group attempts
@@ -1585,7 +1654,8 @@ ho_session_launch_one() {
         launch_pid: $lp, launch_start: $ls, pid_ns: $ns, ticket: (if $ticket == "" then null else $ticket end)}' \
       | ho_atomic_write "$rec" || { rm -f "$rec"; return 1; }
     local f other=""
-    for f in "$sdir"/*.json; do
+    for f in $(ho_session_names_of "$sid"); do
+      f="$sdir/$f.json"
       [ -f "$f" ] && [ "$f" != "$rec" ] || continue
       if [ "$(jq -r --arg sid "$sid" 'if type == "object" and .session_id == $sid and .status != "closed" then "yes" else "" end' "$f" 2>/dev/null)" = yes ]; then
         other=$(basename "$f" .json)
@@ -1669,8 +1739,8 @@ ho_session_launch_one() {
   # check, the trust owner action of an earlier refusal in this run no longer holds. One line
   # records that, and "run status" stops listing it; the ledger keeps the owner action.
   if [ "$trust_rc" -eq 0 ] && [ "$(ho_ledger_events | jq -r 'select((.kind == "owner-action" or .kind == "owner-action-resolved")
-      and .title == "project not trusted in the runtime") | .kind' | tail -n 1)" = owner-action ]; then
-    ho_ledger_append owner-action-resolved title "project not trusted in the runtime" name "$name"
+      and .title == ("project not trusted in the runtime" + $w)) | .kind' --arg w "$trust_where" | tail -n 1)" = owner-action ]; then
+    ho_ledger_append owner-action-resolved title "project not trusted in the runtime$trust_where" name "$name"
   fi
   # Project hooks found (above): one ledger line per launch, naming the files and their digests
   # (never their commands), and one owner action per set of file contents.
@@ -1788,7 +1858,7 @@ ho_session_launch_one() {
   fi
   # A resume appends to the transcript of the session's earlier launches: the size it had now is
   # where this launch starts, so a limit hit read from it is this launch's own (ho_limits_session_hit).
-  if [ -n "$rsid" ]; then
+  if [ -n "$rsid" ] || [ -n "$resume" ]; then
     local toff
     toff=$(ho_session_transcript_size "$sid" "$rec") || toff=""
     [ -z "$toff" ] || ho_session_set "$rec" '.transcript_offset = ($o | tonumber)' --arg o "$toff" || { rm -f "$rec"; return 1; }
@@ -1813,6 +1883,14 @@ ho_session_launch_one() {
     handle=$(ho_term_open "$group" "$title" "$launcher" "$tag" "$sid" 2>"$oerr") || rc=$?
     owhy=$(tail -n 1 "$oerr" 2>/dev/null | sed 's/^harness: //' | tr -d '\r' | cut -c1-200)
     cat "$oerr" >&2; rm -f "$oerr"
+  fi
+  # Issue #291: the terminal app gave no answer, so nothing was asked of it. This launch leaves no
+  # record: it is no failed attempt, and the caller tries again under the same name.
+  if [ -z "$headless" ] && [ "$rc" -eq "$HO_EXIT_TERM_AWAY" ]; then
+    rm -f "$rec" "$launcher"
+    ho_ledger_append session-launch-waits name "$name" reason "${owhy:-the terminal app did not answer}"
+    ho_session_term_away 1
+    return "$rc"
   fi
   if [ "$rc" -ne 0 ]; then
     # home#186 (finding 14): an open can fail after the terminal made the tab (no single new
@@ -1845,6 +1923,7 @@ ho_session_launch_one() {
     fi
   fi
   if [ -z "$headless" ]; then
+    ho_session_term_away 0
     ho_session_set "$rec" '.handle = $h' --arg h "$handle" || { printf 'harness: session %s opened as %s but its record could not be written\n' "$name" "$handle" >&2; return 1; }
   fi
 
@@ -1863,6 +1942,10 @@ ho_session_launch_one() {
     if [ -n "$pid" ] && ho_session_identity "$pid" "$sid"; then
       if [ "$pid" = "$last" ]; then stable=$((stable + 1)); else stable=0; last=$pid; fi
       [ "$stable" -ge 2 ] && break
+    # Issue #291: the launcher recorded its own end and no process of the session runs, so none
+    # will. The rest of the boot time only held up the caller.
+    elif [ "$mode" != noninteractive ] && { [ -e "${pidfile%.pid}.failed" ] || [ -e "${pidfile%.pid}.ended" ]; }; then
+      break
     fi
     sleep 0.2
   done
@@ -2046,6 +2129,23 @@ ho_session_close_keeper_ended() {
   [ "$(jq -r '.run // ""' "$1" 2>/dev/null)" = "$HO_RUN_ID" ] && ho_run_ended
 }
 
+# ho_session_close_holder_live <held>: 0 when <held>, the text of a close lock's "pid" file
+# ("<pid> <process start>"), names a process that still runs with that same start time.
+ho_session_close_holder_live() {
+  local held=${1-} hpid hstart=""
+  hpid=${held%% *}
+  [ "$hpid" = "$held" ] || hstart=${held#* }
+  case $hpid in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$hpid" 2>/dev/null && [ "$(ho_proc_start "$hpid")" = "$hstart" ]
+}
+
+# ho_session_close_under_way <name>: 0 while a close of that session runs: its close lock names
+# a live closer (ho_session_close_holder_live). A lock whose closer is gone, or one with no
+# closer written yet, does not count (night finding 19: such a close records the end itself).
+ho_session_close_under_way() {
+  ho_session_close_holder_live "$(cat "$HO_RUN_DIR/sessions/$1.close.lock/pid" 2>/dev/null || true)"
+}
+
 # ho_session_close_lock <name> <me>: take the close lock of that session, a folder
 # <run>/sessions/<name>.close.lock whose file "pid" names the closer: its process ID and start
 # time. 0 taken; 1 another close that still runs holds it (its PID goes to standard output).
@@ -2053,15 +2153,14 @@ ho_session_close_keeper_ended() {
 # time), or one with no closer after a minute, is taken over in place under a takeover folder, as
 # the merge lock does (lib/loop.sh), with one ledger line. Never waits.
 ho_session_close_lock() {
-  local lock="$HO_RUN_DIR/sessions/$1.close.lock" me=$2 held hpid hstart n=0
+  local lock="$HO_RUN_DIR/sessions/$1.close.lock" me=$2 held hpid n=0
   while ! mkdir "$lock" 2>/dev/null; do
     n=$((n + 1))
     [ "$n" -le 3 ] || { printf '%s\n' "${hpid:-unknown}"; return 1; }
     held=$(cat "$lock/pid" 2>/dev/null || true)
-    hpid=${held%% *} hstart=""
-    [ "$hpid" = "$held" ] || hstart=${held#* }
+    hpid=${held%% *}
     case $hpid in '' | *[!0-9]*) hpid="" ;; esac
-    if [ -n "$hpid" ] && kill -0 "$hpid" 2>/dev/null && [ "$(ho_proc_start "$hpid")" = "$hstart" ]; then
+    if ho_session_close_holder_live "$held"; then
       printf '%s\n' "$hpid"
       return 1
     fi
@@ -2466,14 +2565,29 @@ ho_session_bind_project() {
 
 # For a running session, list shows the process that runs now: after a model fallback that is
 # the newer process the launcher reported, and the record is brought up to date.
+# One jq reads every record (issue #293): a run keeps the record of every session it had, and two
+# processes for each made the list slower as the run got older. A record that jq gives nothing for
+# reads "unreadable". The fields are joined by a unit separator, so an empty one stays in its place.
 ho_session_list() {
-  local f line cur
+  local f line cur rf st head pid tail i=0
+  local -a rows=()
   printf 'NAME\tROLE\tSTATUS\tPID\tSESSION\tHANDLE\n'
+  while IFS= read -r line; do rows+=("$line"); done < <(ho_sess_q 'select(type == "object")
+    | [input_filename, (.status // "" | tostring), ([.name, .role, .status] | @tsv), (.pid // "-" | tostring), ([.session_id, (.handle // "-")] | @tsv)]
+    | join("\u001f")')
   for f in "$HO_RUN_DIR"/sessions/*.json; do
     [ -f "$f" ] || continue
-    cur=""
-    [ "$(jq -r '.status // ""' "$f" 2>/dev/null)" = running ] && cur=$(ho_session_live_pid "$f" 2>/dev/null)
-    line=$(jq -r --arg cur "$cur" '[.name, .role, .status, (if $cur != "" then $cur else (.pid // "-" | tostring) end), .session_id, (.handle // "-")] | @tsv' "$f" 2>/dev/null || true)
+    line="" rf=""
+    # The rows come in the order of the files.
+    if [ "$i" -lt "${#rows[@]}" ]; then IFS=$'\037' read -r rf st head pid tail <<<"${rows[$i]}"; fi
+    if [ "$rf" = "$f" ]; then
+      i=$((i + 1))
+      if [ "$st" = running ]; then
+        cur=$(ho_session_live_pid "$f" 2>/dev/null) || cur=""
+        pid=${cur:-$pid}
+      fi
+      line="$head	$pid	$tail"
+    fi
     [ -n "$line" ] || line="$(basename "$f" .json)	-	unreadable"
     # A launcher that could not start its session leaves a .failed note.
     [ -f "${f%.json}.failed" ] && line="$line	(start failed: $(head -n 1 "${f%.json}.failed"))"

@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_skills.sh}"
 # home#186 A3: the Codex entry point. The skills live in skills/ (the default folder of every host);
 # each skill reads codex/README.md and the Claude Code command file it stands for, so both call
 # the same engine verbs. The repository's Codex marketplace lists the plugin.

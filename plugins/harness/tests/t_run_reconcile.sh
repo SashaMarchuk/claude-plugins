@@ -1,8 +1,9 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_run_reconcile.sh}"
 # home#186 (finding 5): a merge refused by a conflict with the integration branch gets one
 # reconcile step per pass of the ticket: a worker merges the pinned integration tip into the
 # lane and resolves the conflicts, then a new finalize commit, a fresh validator and the
-# engine-checked merge with its gate follow. A second conflict in the same pass blocks the
-# ticket as before; a person's ready label starts a new pass with its own reconcile step.
+# engine-checked merge with its gate follow. A later conflict in the pass is reconciled again when
+# the integration branch moved, at most three times (home#401), then it blocks the ticket; a person's ready label starts a new pass with its own reconcile step.
 RUN_STEPS='["plan","execute","code-review"]'
 . "$HO_TESTS_DIR/run-setup.sh"
 assert_contains "setup: the first step runs" "$out" "launched $t plan"
@@ -54,12 +55,22 @@ assert_contains "finding 5: after the reconcile the lane is ready again" "$out" 
 assert_contains "finding 5: a fresh validator judges the reconciled commit" "$out" "launched $t validator v$t-2"
 assert_eq "finding 5: the new commit holds the pinned tip" 0 "$(git -C "$wt" merge-base --is-ancestor "$tip" "$(rec "$t" .sha)"; echo $?)"
 
-# A second conflict in the same pass blocks, as before.
+# home#401: a second conflict, on a newer tip of the integration branch, is reconciled too.
 verdict "v$t-2" 'passed\nfine\n'
 other "hi again from a third lane"
 out=$(tick)
-assert_contains "finding 5: a second conflict in the same pass blocks the ticket" "$out" "refused the lane again after its reconcile step"
-assert_eq "finding 5: no second reconcile in the pass" 1 "$(ledger_n orch-reconcile)"
+assert_contains "home#401: a second conflict on a newer tip is reconciled again" "$out" "launched $t reconcile"
+assert_eq "home#401: two reconciles in the pass" 2 "$(ledger_n orch-reconcile)"
+# At the limit of the pass (three) the next conflict blocks the ticket.
+jq '.reconciles = 3' "$run/orch/$t.json" > "$base/o.json" && mv "$base/o.json" "$run/orch/$t.json"
+resolve "hello, hi and hi again"
+out=$(tick)
+vn=$(printf '%s\n' "$out" | sed -n "s/^launched $t validator //p")
+verdict "$vn" 'passed\nfine\n'
+other "hi from a fourth lane"
+out=$(tick)
+assert_contains "finding 5: a conflict past the limit blocks the ticket" "$out" "refused the lane again after its reconcile step"
+assert_eq "finding 5: no reconcile past the limit" 2 "$(ledger_n orch-reconcile)"
 assert_eq "H-046: nothing merged yet" 0 "$(ledger_n merge-confirmed)"
 
 # A person's ready label starts a new pass, with its own reconcile step.

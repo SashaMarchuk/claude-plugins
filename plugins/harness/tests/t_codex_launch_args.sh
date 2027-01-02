@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_codex_launch_args.sh}"
 # home#186 D1 and the hook trust switch: a Codex session launches with its role's reasoning
 # effort (-c model_reasoning_effort="<effort>", Codex has no effort flag), and with
 # --dangerously-bypass-hook-trust unless the user config turns that off. The path vote's
@@ -6,6 +7,16 @@
 export CODEX_HOME="$base/codex-home" HO_FAKE_CODEX_LOG="$base/codex.log" HO_FAKE_CODEX_HOLD_MAX=600
 mkdir -p "$CODEX_HOME"
 printf '{"schemaVersion": 2, "runtime": {"main": "codex"}, "terminal": {"enter_delay_seconds": 0}}\n' > "$user/config.json"
+# The fake runtime logs its arguments a moment after the launch returns: wait for that line.
+ui_n() { grep -c -- '--no-alt-screen' "$HO_FAKE_CODEX_LOG" 2>/dev/null || true; }
+eval "ho_t_$(declare -f launch)"
+launch() {
+  local n rc=0 i=0
+  n=$(ui_n)
+  ho_t_launch "$@" || rc=$?
+  while [ "$rc" -eq 0 ] && [ "$(ui_n)" = "$n" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  return "$rc"
+}
 lastui() { grep -- '--no-alt-screen' "$HO_FAKE_CODEX_LOG" | tail -n 1; }
 effort_of() { jq -r --arg r "$1" '.roles[$r].codex.effort' "$HO_PLUGIN_ROOT/models.json"; }
 
@@ -49,7 +60,7 @@ vote_argv() {
 }
 assert_contains "home#186 D1: a strong voter runs at the strong effort, outside git, with the reduced-tools flags" \
   "$(vote_argv strong)" "codex exec --skip-git-repo-check -c model_reasoning_effort=\"$(effort_of strong)\" --sandbox read-only --ignore-user-config --ignore-rules -c web_search=\"disabled\" --disable shell_tool "
-assert_contains "PR #192 (second review): a voter switches the listed features off, right before the prompt" "$(vote_argv strong)" '--disable hooks PROMPT '
+assert_contains "PR #192 (second review): a voter switches the listed features off, right before the prompt" "$(vote_argv strong)" '--disable hooks - '
 assert_contains "home#186 D1: a checker voter runs at the checker effort" "$(vote_argv checker)" "model_reasoning_effort=\"$(effort_of checker)\""
 
 # D86: an optional per-role service tier, from the user config only. The shipped models.json sets

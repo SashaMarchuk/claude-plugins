@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_intake_no_slot.sh}"
 # The readiness check does not wait for a worker slot (H-012 at every pickup, H-105 the worker
 # cap; A/B re-run of the 1.0.1 candidate: a vague ticket waited 26 min for a slot before its
 # 7 s check). The check is tool-less and short, so with no slot free intake still judges a ready

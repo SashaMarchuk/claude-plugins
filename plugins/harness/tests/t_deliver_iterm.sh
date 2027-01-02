@@ -1,3 +1,5 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_deliver_iterm.sh}"
+# Locales: C en_US.UTF-8
 # The typed fallback on iTerm2 (owner decision 2026-11-29): H-101 "The session runs in iTerm2"
 # and "Typed but not sent", H-099 "Idle on iTerm2", design D37-SESSIONS-6 and D42g. The message
 # route goes first. Only a proven failure of the message falls back to typing. iTerm2 keeps no

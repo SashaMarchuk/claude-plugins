@@ -1,3 +1,4 @@
+: "${HO_TESTS_DIR:?start this file with tests/run.sh t_flow_edit.sh}"
 # H-065, H-066, H-067, H-068 (tasks 7.1, editing part): a flow config is a flow folder with one
 # step list (S8-15). Own flows live in <project>/.harness/flows/<name>/. Steps can be reordered,
 # added, switched off and given a runner. A chosen system owns its steps (D17, D37-FLOW-2).

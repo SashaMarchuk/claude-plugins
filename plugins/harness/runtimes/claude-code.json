@@ -39,6 +39,7 @@
       "--resume",
       "{session_id}"
     ],
+    "prompt_stdin": [],
     "prompt": [
       "{prompt}"
     ]

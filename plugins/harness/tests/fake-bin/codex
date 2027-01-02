@@ -9,6 +9,8 @@ line=""
 for a in "$@"; do
   if [ -z "$line" ]; then line=$a; else line="$line	$a"; fi
 done
+# A last argument "-": the prompt comes on standard input; it is logged in the place of the "-".
+case $line in *"	-") line="${line%-}$(cat)" ;; esac
 printf '%s\n' "$line" >> "$log"
 # HO_FAKE_CODEX_PIDFILE=<f>: write its PID there. HO_FAKE_CODEX_TRAP_TERM=1: ignore TERM.
 [ -z "${HO_FAKE_CODEX_PIDFILE:-}" ] || echo $$ > "$HO_FAKE_CODEX_PIDFILE"

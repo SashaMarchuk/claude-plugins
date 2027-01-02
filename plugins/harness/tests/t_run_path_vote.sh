@@ -70,8 +70,9 @@ cat > "$base/bin/claude" <<SH
 #!/bin/bash
 p=0; m=""; vote=0
 prev=""
-for a in "\$@"; do [ "\$a" = -p ] && p=1; [ "\$prev" = --model ] && m=\$a; case \$a in *'"path"'*) vote=1 ;; esac; prev=\$a; done
+for a in "\$@"; do [ "\$a" = -p ] && p=1; [ "\$prev" = --model ] && m=\$a; prev=\$a; done
 if [ "\$p" = 1 ]; then
+  in=\$(cat); case \$in in *'"path"'*) vote=1 ;; esac
   unset HO_FAKE_CLAUDE_HOLD
   case \$m in opus | sonnet) v=quick ;; *) v=full ;; esac
   [ "\$vote" = 1 ] && [ "\$m" = opus ] && export HO_FAKE_CLAUDE_EXIT=1
@@ -79,6 +80,7 @@ if [ "\$p" = 1 ]; then
   export HO_FAKE_CLAUDE_STDOUT="{\"path\": \"\$v\", \"why\": \"test\"}
 {\"ready\": true, \"questions\": []}"
 fi
+[ "\$p" != 1 ] || exec "$real" "\$@" <<< "\$in"
 exec "$real" "\$@"
 SH
 chmod +x "$base/bin/claude"

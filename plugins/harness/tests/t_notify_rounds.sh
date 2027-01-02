@@ -63,6 +63,14 @@ assert_eq "D37-NOTIFICATIONS-4: a second ask after the used-up comment posts not
 assert_eq "D37-NOTIFICATIONS-4: and sends nothing" "$bq" "$(wc -l < "$HO_FAKE_CHANNEL_DIR/tg/sent.jsonl")"
 assert_contains "D37-NOTIFICATIONS-4: the session is told nothing was posted" "$out" "nothing was posted"
 
+# #340: a ready label that is refused (a reader set it) is no act of a person who may return the ticket.
+label rita "$t" ready
+out=$(tick)
+assert_contains "setup: the reader's ready label is refused" "$out" "kept-blocked $t"
+b=$(ncomments "$t")
+out=$(ask "$t" "$base/missing.md") || true
+assert_eq "#340: after a refused ready label nothing is posted either" "$b" "$(ncomments "$t")"
+
 # A writer returns the ticket in the usual way (a tracker reply); a new clarification may begin.
 answered "$t"
 assert_eq "D37-NOTIFICATIONS-4: a writer's reply returns the ticket to work" "harness:in-progress" "$(state_of "$t")"

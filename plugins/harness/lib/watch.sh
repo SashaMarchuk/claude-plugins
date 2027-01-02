@@ -751,14 +751,16 @@ ho_watch_hard_stopped() {
   return 1
 }
 
-# ho_watch_end <reason>: end this run's watch script and its wake assertion by the exact process
+# ho_watch_end <reason>: end this run's watch script with its guard and its wake assertion by the exact process
 # IDs recorded at start (H-138 "the run ends or is stopped", H-087; A/B finding 5). Each PID is
 # ended only while its start time still matches the record; one ledger line each.
 ho_watch_end() {
   local what f pid start
-  for what in watch awake; do
+  # The guard first, or it would start the loop again. The loop's own end leaves the guard, its parent, alone.
+  for what in guard watch awake; do
     f="$(ho_watch_dir)/$what.pid"
     read -r pid start 2>/dev/null < "$f" || continue
+    [ "$pid" != "$PPID" ] || continue
     case $pid in '' | *[!0-9]*) rm -f "$f"; continue ;; esac
     if [ "$pid" != "$$" ] && [ -n "$start" ] && [ "$(ho_proc_start "$pid")" = "$start" ]; then
       ho_signal TERM "$pid" || true
@@ -829,6 +831,8 @@ ho_watch_loop() {
 # ends the loop by a signal too), and when another loop runs: a tick started that one, with its own guard.
 ho_watch_guard() {
   local rc
+  mkdir -p "$(ho_watch_dir)"
+  printf '%s %s\n' "$$" "$(ho_proc_start "$$")" | ho_atomic_write "$(ho_watch_dir)/guard.pid"
   while :; do
     rc=0
     "$HO_ROOT/bin/harness" watch "$HO_RUN_DIR" loop || rc=$?

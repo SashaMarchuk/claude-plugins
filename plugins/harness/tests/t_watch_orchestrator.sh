@@ -128,6 +128,7 @@ loop_pid() { cut -d' ' -f1 "$r/watch/watch.pid" 2>/dev/null || true; }
 up() { local i=0; while { [ -z "$(loop_pid)" ] || [ "$(loop_pid)" = "${1-}" ] || ! alive "$(loop_pid)"; } && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done; loop_pid; }
 p1=$(up); ho_test_kill -KILL "$p1"; p2=$(up "$p1")
 assert_eq "a killed watch script is started again" "yes 1" "$([ -n "$p2" ] && [ "$p1" != "$p2" ] && alive "$p2" && echo yes || echo no) $(events watch-restarted)"
-jq -cn '{ts: (now | todate), kind: "stop", type: "hard:now", tickets: "all", stop_id: "stop-guard"}' >> "$r/ledger.jsonl"
-ho_test_kill "$p2"; wait_gone "$guard" || true
-assert_eq "a hard stop ends the guard too" "ended 1" "$(alive "$guard" && echo runs || echo ended) $(events watch-restarted)"
+"$h" state "$r" stop --type hard:now "test" > /dev/null 2>&1 || true
+wait_gone "$guard" || true
+assert_eq "a hard stop ends the guard and the watch script" "ended ended 1" \
+  "$(alive "$guard" && echo runs || echo ended) $(wait_gone "$p2" && echo ended || echo runs) $(events watch-restarted)"

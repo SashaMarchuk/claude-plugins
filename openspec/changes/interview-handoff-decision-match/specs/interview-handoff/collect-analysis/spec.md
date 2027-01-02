@@ -9,11 +9,11 @@
 
 #### Scenario: Drafted row
 - **WHEN** the helper drafts a row
-- **THEN** collect checks that row against its turn
+- **THEN** collect SHALL check that row against its turn
 
 #### Scenario: Low-confidence draft
 - **WHEN** the helper drafts a turn with a confidence under `check.threshold`, or marks it `off`
-- **THEN** collect matches that turn by hand
+- **THEN** collect SHALL match that turn by hand
 
 ## MODIFIED Requirements
 

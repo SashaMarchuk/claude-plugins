@@ -34,7 +34,11 @@ The plugin SHALL live in the `SashaMarchuk/claude-plugins` marketplace and SHALL
 - **THEN** it is the `SashaMarchuk/claude-plugins` marketplace
 
 ### Requirement: IH-058 No connector or method named in code
-No file under `commands/`, `skills/` or `scripts/` SHALL name a connector, a method or a requirements format. The skill SHALL name the sources it needs and read what answers them from the resolved config. Concrete tool and method names SHALL appear only in `config/recommended.json`. A requirements format, a session record format and an outside check SHALL each be named only inside its own file under `references/`.
+No file under `commands/`, `skills/` or `scripts/` SHALL name a connector, a method or a requirements format. Concrete tool and method names SHALL appear only in `config/recommended.json`, a requirements format SHALL be named only inside its own file under `references/formats/`, a session record format only inside its own file under `references/records/`, and an outside check only inside its own file under `references/checks/`.
+
+#### Scenario: Source needed
+- **WHEN** a run needs a source
+- **THEN** the skill SHALL name the source it needs and SHALL read what answers it from the resolved config
 
 #### Scenario: Source searched for names
 - **WHEN** the files under `commands/`, `skills/` and `scripts/` are searched for a connector, method or format name

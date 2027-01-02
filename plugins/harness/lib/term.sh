@@ -391,13 +391,15 @@ end ho_own_window
 --   "failed"   a split was sent and its end is not known: nothing more may start the launcher
 on ho_split(wid)
   set best to ""
+  set places to {}
+  set wide to 0
   try
     tell application "iTerm2"
       set s1 to (unique ID of every session of every tab of (first window whose id is wid))
       repeat with k from 1 to (count of s1)
         set us to (item k of s1)
         set n to (count of us)
-        if best is "" and n > 0 and n < $per then
+        if n > 0 then
           set allours to true
           set cand to ""
           set bestsize to 0
@@ -417,20 +419,29 @@ on ho_split(wid)
               set cand to u1
             end if
           end repeat
-          set sideways to (n < $cols)
-          if sideways then
-            set roomy to (allcols div (n + 1) >= $HO_TERM_PANE_MIN_COLS)
-          else
-            set roomy to (bestrows div 2 >= $HO_TERM_PANE_MIN_ROWS)
-          end if
-          if allours and roomy then
-            set best to cand
-            set bk to k
-            set us0 to us
-          end if
+          -- A tab in the background keeps the old size of its panes after a close, and all tabs of a
+          -- window are equally wide: the widest row of panes tells the width.
+          if n <= $cols and allcols > wide then set wide to allcols
+          if allours and n < $per then set end of places to {cand, k, n, bestrows, us}
         end if
       end repeat
     end tell
+    repeat with i from 1 to (count of places)
+      set p1 to (item i of places)
+      if best is "" then
+        set sideways to ((item 3 of p1) < $cols)
+        if sideways then
+          set roomy to (wide div ((item 3 of p1) + 1) >= $HO_TERM_PANE_MIN_COLS)
+        else
+          set roomy to ((item 4 of p1) div 2 >= $HO_TERM_PANE_MIN_ROWS)
+        end if
+        if roomy then
+          set best to (item 1 of p1)
+          set bk to (item 2 of p1)
+          set us0 to (item 5 of p1)
+        end if
+      end if
+    end repeat
   on error
     return "none"
   end try

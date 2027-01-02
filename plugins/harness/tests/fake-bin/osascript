@@ -128,12 +128,12 @@ case $script in
     f=$(ft_file "$h")
     # Which tab: the pane rules of ho_split, else a tab of its own.
     tab=$h beside="" dir=""
-    per=$(printf '%s\n' "$script" | sed -n 's/^ *if best is "" and n > 0 and n < \([0-9]*\) then$/\1/p')
-    cols=$(printf '%s\n' "$script" | sed -n 's/^ *set sideways to (n < \([0-9]*\))$/\1/p')
-    minc=$(printf '%s\n' "$script" | sed -n 's/^ *set roomy to (allcols div (n + 1) >= \([0-9]*\))$/\1/p')
+    per=$(printf '%s\n' "$script" | sed -n 's/^ *if allours and n < \([0-9]*\) then set end of places to .*/\1/p')
+    cols=$(printf '%s\n' "$script" | sed -n 's/^ *set sideways to ((item 3 of p1) < \([0-9]*\))$/\1/p')
+    minc=$(printf '%s\n' "$script" | sed -n 's/^ *set roomy to (wide div ((item 3 of p1) + 1) >= \([0-9]*\))$/\1/p')
     case $script in
       *'set did to my ho_split(wid)'*'if did is "failed" then return "nosplit"'*'if did is "none" then'*'set us0 to (unique ID of every session of every tab)'*'create tab with'*)
-        case $script in *'if (variable named "user.ho_run") is not "'*'then set allours to false'*'if allours and roomy then'*'return "failed"'*) ;; *) exit 2 ;; esac
+        case $script in *'if (variable named "user.ho_run") is not "'*'then set allours to false'*'if allours and n < '*'if roomy then'*'return "failed"'*) ;; *) exit 2 ;; esac
         if [ "$neww" = 0 ] && [ "$per" -gt 1 ]; then
           run=$(quoted_after 'if (variable named "user.ho_run") is not ')
           for x in $(for y in $before; do cat "$(ft_file "$y").tab"; done | awk '!seen[$0]++'); do

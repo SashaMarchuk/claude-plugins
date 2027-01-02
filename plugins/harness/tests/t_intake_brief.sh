@@ -5,13 +5,14 @@
 mkdir -p "$base/judge"
 cat > "$base/judge/claude" <<SHIM
 #!/usr/bin/env bash
-case "\$*" in
+in=\$(cat)
+case "\$in" in
   *"Title: Thin one"*) export HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Which page?", "What proves it done?"], "assumptions": [], "brief": ""}' ;;
   *"Title: Gaps"*) export HO_FAKE_CLAUDE_STDOUT='{"ready": true, "questions": [], "assumptions": ["The export goes to out/", "UTF-8 encoding"], "brief": "## Outcome\nCSV export.\n\n## Checks\n- The export test passes."}' ;;
   *"Title: Human gap"*) export HO_FAKE_CLAUDE_STDOUT='{"ready": false, "questions": ["Which customer gets it first?"], "assumptions": ["UTF-8 encoding"], "brief": ""}' ;;
   *) export HO_FAKE_CLAUDE_STDOUT='{"ready": true, "questions": [], "assumptions": [], "brief": "## Outcome\nCSV export.\n\n## Scope\nsrc/report.sh\n\n## Acceptance criteria\n- One report exports.\n\n## Checks\n- The export test passes (inferred)."}' ;;
 esac
-exec "$HO_TESTS_DIR/fake-bin/claude" "\$@"
+exec "$HO_TESTS_DIR/fake-bin/claude" "\$@" <<< "\$in"
 SHIM
 chmod +x "$base/judge/claude"
 jtick() { PATH="$base/judge:$PATH" tick "$@"; }

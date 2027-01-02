@@ -908,6 +908,14 @@ ho_orch_corrective() {
   ho_ledger_append orch-corrective ticket "$t" step "$x" failed_step "${fst:-validator}" sha "$sha" round "$(ho_orch_get "$t" corrective)" auto "$auto" "${budget[@]}"
 }
 
+# ho_orch_step_limited <ticket>: 0 while the session of its step waits for a limit reset. That can be another
+# runtime than the main one (#339), and what a session says at its limit is no finding.
+ho_orch_step_limited() {
+  local n
+  n=$(ho_orch_session "$(ho_orch_get "$1" session)")
+  [ -n "$n" ] && ho_limits_wait_active "$(ho_limits_session_account "$n")" >/dev/null 2>&1
+}
+
 # ho_orch_auto_round <ticket> <from> <reason> [failed step]: home#216 (item 3). After a failed
 # verdict (ho_orch_failed_verdict) or a failed step from the execution step on
 # (ho_orch_failed_step), the run starts the corrective round itself, as a person's ready label
@@ -930,7 +938,7 @@ ho_orch_auto_round() {
   if [ "$max" -gt 0 ]; then
     ho_stopped >/dev/null 2>&1 || sst=$?
     if [ "$sst" -ne 1 ]; then why="$why; no automatic corrective round while the run is stopped"; max=0
-    elif ho_limits_any_wait_active >/dev/null 2>&1; then why="$why; no automatic corrective round during a limit wait"; max=0
+    elif ho_limits_any_wait_active >/dev/null 2>&1 || ho_orch_step_limited "$t"; then why="$why; no automatic corrective round during a limit wait"; max=0
     elif [ -z "$(ho_orch_exec_step "$t" strict)" ]; then max=0; fi
   fi
   if [ "$max" -gt 0 ] && { if [ -n "$fst" ]; then ho_orch_failed_step "$t"; else ho_orch_failed_verdict "$t"; fi; }; then

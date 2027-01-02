@@ -322,7 +322,10 @@ end ho_flat
 -- moves during the walk makes a read fail, or name nothing. That says nothing about the window
 -- (home#422), so the list of sessions is read before and after the walk, and only a walk with no
 -- error between two equal lists may say "none". Anything else is read again.
+-- A window whose last tab closed can stay in the list with no tab (home#468): every read of its
+-- sessions fails for good. Three looks in a row that find no tab say "none": it holds no session.
 on ho_own_window(cand)
+  set bare to 0
   repeat 10 times
     try
       tell application "iTerm2"
@@ -330,7 +333,12 @@ on ho_own_window(cand)
         if ws1 does not contain cand then
           set ws2 to (id of every window)
           if ws1 = ws2 then return "none"
+          set bare to 0
+        else if (count of tabs of (first window whose id is cand)) is 0 then
+          set bare to bare + 1
+          if bare is 3 then return "none"
         else
+          set bare to 0
           set s1 to (unique ID of every session of every tab of (first window whose id is cand))
           repeat with k from 1 to (count of s1)
             set us to (item k of s1)
@@ -345,6 +353,8 @@ on ho_own_window(cand)
           if (count of s1) > 0 and s1 = s2 then return "none"
         end if
       end tell
+    on error
+      set bare to 0
     end try
     delay 0.2
   end repeat

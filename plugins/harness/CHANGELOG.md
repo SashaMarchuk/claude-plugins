@@ -1,6 +1,8 @@
 # Changelog — harness
 
 ## 1.0.14 — corrective rounds, verdicts and stop rules of the Codex-only runs (home#408)
+- **A deleted comment no longer shifts the ones after it (#338).** The run names a comment by its number, and on GitHub a deleted comment moves the later ones up: a new comment was skipped, and the text of a change that had become its own ticket reached the worker. The run now keeps the IDs of the comments in the order it first saw them (`<run>/intake/comments/<id>.json`), and a deleted comment keeps its number.
+- **A person's comment just before a status comment of the harness is read (#338).** When an answer resumed a ticket or was refused, the harness counted its own comment as read too, so a comment that came in between was never read.
 - **A tick that dies during a pickup leaves no ticket in progress with no work (#335).** The claim came before the readiness check and the run's own record, which takes minutes. The next tick now goes on with a claim whose check had passed and blocks any other one with the reason; a claim that fails three times blocks too.
 - **A step sent into the kept session is not sent again after a cut-off tick (#336).** The next tick asks for the proof of that send first. Before, it deleted the step's result, even a finished one, and sent the step a second time.
 - **A hard stop ends a session without a terminal (#337).** Its launcher waited for the runtime, so the stop ran out of time and the runtime worked on. The launcher now ends its own runtime process, and the stop waits long enough for it.

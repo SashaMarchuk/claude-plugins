@@ -56,7 +56,7 @@ ho_rec_settings() {
 # tick at the same moment) with its one end stopped the clock for the rest of the run (home#460).
 ho_rec_wait_open() {
   ho_ledger_events | jq -se 'map(select(.kind == "wait-begin" or .kind == "wait-end"))
-    | group_by([.reason // "", .account // ""]) | any(.[]; last.kind == "wait-begin")' >/dev/null 2>&1
+    | group_by([.reason // "", .account // "", .runtime // ""]) | any(.[]; last.kind == "wait-begin")' >/dev/null 2>&1
 }
 
 # A launch refused for now (73 no slot, 74 spawns paused, 75 stopped, 76 outage) is not an

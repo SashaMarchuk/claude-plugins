@@ -1368,7 +1368,7 @@ ho_session_launch_one() {
   # H-110 (D28): a limit threshold whose action pauses spawns refuses a worker start (74). An
   # unreadable limit never refuses (H-111). It runs first, so a soft stop it records is seen below.
   local lrc=0
-  ho_limits_gate "$role" || lrc=$?
+  ho_limits_gate "$role" "$(basename "$profile" .json)" || lrc=$?
   [ "$lrc" -eq 0 ] || return "$lrc"
   # D22: no new session while the service is down.
   if ho_watch_outage_open; then echo "harness: the service is down (an outage is open in the run ledger); no session is launched" >&2; return "$HO_EXIT_OUTAGE"; fi
@@ -1542,7 +1542,7 @@ ho_session_launch_one() {
   fi
   # PR-5 (H-114, D28c): no session of an account that waits for a limit reset starts (74).
   local lwait
-  if lwait=$(ho_limits_wait_active "${acct_name:-default}"); then
+  if lwait=$(ho_limits_wait_active "$(ho_limits_key "${acct_name:-default}" "$(basename "$profile" .json)")"); then
     printf 'harness: account %s waits for a limit reset (until %s); the session was not launched\n' "${acct_name:-default}" "$lwait" >&2
     return "$HO_EXIT_PAUSED"
   fi

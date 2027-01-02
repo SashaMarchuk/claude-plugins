@@ -421,7 +421,7 @@ on ho_split(wid)
           end repeat
           -- A tab in the background keeps the old size of its panes after a close, and all tabs of a
           -- window are equally wide: the widest row of panes tells the width.
-          if n <= $cols and allcols > wide then set wide to allcols
+          if allours and n <= $cols and allcols > wide then set wide to allcols
           if allours and n < $per then set end of places to {cand, k, n, bestrows, us}
         end if
       end repeat
@@ -464,6 +464,13 @@ on ho_split(wid)
     if en is -1728 or en is -1719 then return "none"
     return "failed"
   end try
+  -- An empty answer leaves made undefined, and reading it is then an error (-2753).
+  set nothing to false
+  try
+    if made is missing value then set nothing to true
+  on error number en
+    if en is -2753 then set nothing to true
+  end try
   try
     tell application "iTerm2"
       set s1 to (unique ID of every session of every tab of (first window whose id is wid))
@@ -475,7 +482,7 @@ on ho_split(wid)
             set u1 to (item j of us)
             if us0 does not contain u1 then set end of fresh to u1
           end repeat
-          if (count of fresh) is 0 and made is missing value then return "none"
+          if (count of fresh) is 0 and nothing then return "none"
           if (count of fresh) is 1 then return "new " & (item 1 of fresh)
         end if
       end repeat

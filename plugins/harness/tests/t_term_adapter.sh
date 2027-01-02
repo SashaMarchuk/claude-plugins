@@ -172,6 +172,17 @@ rc=0; err=$(HO_FAKE_ITERM_READ_FAIL=99 ho_term_open work ho-worker-r2 "$launcher
 assert_eq "home#422: a window that cannot be read opens nothing, in no window" "70 $opens $wins" "$rc $(grep -c 'osascript open' "$HO_FAKE_TERM_DIR/calls.log") $(wc -l < "$HO_FAKE_TERM_DIR/windows" | tr -d ' ')"
 assert_contains "home#422: and the reason is said" "$err" "could not be read, so nothing was opened"
 
+# home#468: the last tab of the run's window closed, and iTerm2 keeps the window in its list with no tab.
+# Seen on the real app: every later launch of the run was refused as "could not be read".
+cp "$HO_RUN_DIR/terminal/windows.json" "$base/w.keep"
+printf 'W66\n' >> "$HO_FAKE_TERM_DIR/windows"
+jq '.work = "W66"' "$base/w.keep" > "$HO_RUN_DIR/terminal/windows.json"
+rc=0; ie=$(ho_term_open work ho-worker-r3 "$launcher" "$o1" "$s1" 2>/dev/null) || rc=$?
+iw=$(cat "$(it_file "${ie:-none}").window" 2>/dev/null || true)
+assert_eq "home#468: a window with no tab left is given up, and the run opens a new one" "0 W yes" \
+  "$rc ${iw:0:1} $([ "$iw" != W66 ] && echo yes || echo no)"
+cp "$base/w.keep" "$HO_RUN_DIR/terminal/windows.json"
+
 # (c) After an app restart the stored window ID names the person's window W77.
 jq '.work = "W77"' "$HO_RUN_DIR/terminal/windows.json" > "$base/w.json" && mv "$base/w.json" "$HO_RUN_DIR/terminal/windows.json"
 ic=$(ho_term_open work ho-worker-c "$launcher" "$o2" "$s2")

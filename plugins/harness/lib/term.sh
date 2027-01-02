@@ -280,6 +280,10 @@ ho_term_sessions_per_tab() {
   printf '%s\n' "$n"
 }
 
+# The smallest pane a split may leave; with less room the session gets a tab.
+HO_TERM_PANE_MIN_COLS=45
+HO_TERM_PANE_MIN_ROWS=18
+
 HO_EXIT_TERM_AWAY=76
 
 ho_term_iterm2_open() {
@@ -315,7 +319,6 @@ ho_term_iterm2_open() {
   # cannot be set, it is closed the same way.
   # A pane is opened only in a tab where every session carries this run's tag, so a pane of a
   # person never gets a neighbour. Up to three sessions stand side by side; more make two rows.
-  # When the split makes no session (no room for a pane), a tab is opened instead.
   out=$(ho_osa <<OSA
 -- No "contents of" and no "repeat with x in" inside the iTerm2 tell: there "contents"
 -- compiles to the session property of iTerm2 and fails with -1728 on the real app.
@@ -380,44 +383,93 @@ end ho_own_window
 
 -- Open the launcher as a pane in the first tab of window wid that has room for it. Only a tab where
 -- every session carries the tag of this run counts. The largest pane is split, so the panes stay even
--- after one of them closed. An error, or no such tab, opens nothing here: the caller reads the list
--- of sessions again and opens a tab when no new one is there.
+-- after one of them closed. A pane too small to read is never made: the screen reader matches whole
+-- lines. The answer says what was done, and the caller never guesses it from the sessions of the
+-- window, because a person can open or close one there at any moment:
+--   "none"     nothing was opened: a tab is the next step
+--   "new <ID>" the pane, found in the split tab by its ID
+--   "failed"   a split was sent and its end is not known: nothing more may start the launcher
 on ho_split(wid)
+  set best to ""
   try
     tell application "iTerm2"
       set s1 to (unique ID of every session of every tab of (first window whose id is wid))
       repeat with k from 1 to (count of s1)
         set us to (item k of s1)
         set n to (count of us)
-        if n > 0 and n < $per then
+        if best is "" and n > 0 and n < $per then
           set allours to true
-          set best to ""
+          set cand to ""
           set bestsize to 0
+          set bestrows to 0
+          set allcols to 0
           repeat with j from 1 to n
             set u1 to (item j of us)
             tell (first session of (tab k of (first window whose id is wid)) whose unique ID is u1)
               if (variable named "user.ho_run") is not "$HO_RUN_ID" then set allours to false
-              set sz to (columns) * (rows)
+              set c1 to (columns)
+              set r1 to (rows)
             end tell
-            if sz > bestsize then
-              set bestsize to sz
-              set best to u1
+            set allcols to allcols + c1
+            if c1 * r1 > bestsize then
+              set bestsize to c1 * r1
+              set bestrows to r1
+              set cand to u1
             end if
           end repeat
-          if allours and best is not "" then
-            tell (first session of (tab k of (first window whose id is wid)) whose unique ID is best)
-              if n < $cols then
-                split vertically with default profile command "/bin/bash $launcher"
-              else
-                split horizontally with default profile command "/bin/bash $launcher"
-              end if
-            end tell
-            return
+          set sideways to (n < $cols)
+          if sideways then
+            set roomy to (allcols div (n + 1) >= $HO_TERM_PANE_MIN_COLS)
+          else
+            set roomy to (bestrows div 2 >= $HO_TERM_PANE_MIN_ROWS)
+          end if
+          if allours and roomy then
+            set best to cand
+            set bk to k
+            set us0 to us
           end if
         end if
       end repeat
     end tell
+  on error
+    return "none"
   end try
+  if best is "" then return "none"
+  try
+    with timeout of 30 seconds
+      tell application "iTerm2"
+        tell (first session of (tab bk of (first window whose id is wid)) whose unique ID is best)
+          if sideways then
+            split vertically with default profile command "/bin/bash $launcher"
+          else
+            split horizontally with default profile command "/bin/bash $launcher"
+          end if
+        end tell
+      end tell
+    end timeout
+  on error number en
+    -- -1728 and -1719: the pane or its tab was gone, so the split reached nothing.
+    if en is -1728 or en is -1719 then return "none"
+    return "failed"
+  end try
+  try
+    tell application "iTerm2"
+      set s1 to (unique ID of every session of every tab of (first window whose id is wid))
+      repeat with k from 1 to (count of s1)
+        set us to (item k of s1)
+        if us contains best then
+          set fresh to {}
+          repeat with j from 1 to (count of us)
+            set u1 to (item j of us)
+            if us0 does not contain u1 then set end of fresh to u1
+          end repeat
+          if (count of fresh) is 0 then return "none"
+          if (count of fresh) is 1 then return "new " & (item 1 of fresh)
+        end if
+      end repeat
+    end tell
+  end try
+  return "failed"
 end ho_split
 
 tell application "iTerm2"
@@ -428,7 +480,8 @@ tell application "iTerm2"
     if own is "unread" then return "unread"
     if own is "ours" then set wid to cand
   end if
-  if wid is missing value then
+  set isnew to (wid is missing value)
+  if isnew then
     set ws0 to (id of every window)
     create window with default profile command "/bin/bash $launcher"
     set ws1 to (id of every window)
@@ -444,21 +497,18 @@ tell application "iTerm2"
       set us1 to (unique ID of every session of every tab)
     end tell
   else
-    tell (first window whose id is wid)
-      set us0 to (unique ID of every session of every tab)
-    end tell
-    set us1 to us0
-    if $per > 1 then
-      my ho_split(wid)
+    set did to "none"
+    if $per > 1 then set did to my ho_split(wid)
+    if did is "failed" then return "nosplit"
+    if did is "none" then
       tell (first window whose id is wid)
-        set us1 to (unique ID of every session of every tab)
-      end tell
-    end if
-    if my ho_flat(us1) = my ho_flat(us0) then
-      tell (first window whose id is wid)
+        set us0 to (unique ID of every session of every tab)
         create tab with default profile command "/bin/bash $launcher"
         set us1 to (unique ID of every session of every tab)
       end tell
+    else
+      set us0 to {}
+      set us1 to {text 5 thru -1 of did}
     end if
   end if
   set f0 to my ho_flat(us0)
@@ -497,6 +547,13 @@ tell application "iTerm2"
         try
           set name to "$title"
         end try
+        -- A new window has the size of the profile, often 80 columns: too narrow for panes.
+        if isnew and $per > 1 then
+          try
+            if (columns) < $((cols * 60)) then set columns to $((cols * 60))
+            if (rows) < 50 then set rows to 50
+          end try
+        end if
       end tell
       return (wid as string) & " " & u
     end if
@@ -513,6 +570,10 @@ OSA
   case $out in
     unread)
       printf 'harness: the tabs of iTerm2 window %s could not be read, so nothing was opened; a second window of this run is never opened on a guess\n' "$winid" >&2
+      return 70
+      ;;
+    nosplit)
+      echo "harness: iTerm2 did not confirm the new pane, so no tab was opened in its place; the launcher must not start twice" >&2
       return 70
       ;;
     notag)

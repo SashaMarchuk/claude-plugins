@@ -9,8 +9,11 @@
 # iTerm2 answers -1719 to them (home#422). The script must read again, and stop when no read works.
 # A tab can hold several sessions as panes: <h>.tab names the tab of a session. An open whose script
 # has the handler ho_split adds a pane to the first tab of the window that has room and whose sessions
-# all carry the run's tag, as the handler does; HO_FAKE_ITERM_NO_SPLIT=1 acts out an iTerm2 that has
-# no room for a pane. The log line is "osascript split <new> beside <old> vertically|horizontally".
+# all carry the run's tag, as the handler does (beside the last one, not the largest). HO_FAKE_ITERM_COLS
+# is the width of the window (180). HO_FAKE_ITERM_SPLIT=none: the split makes no pane; =late: it gives no
+# answer in time. HO_FAKE_ITERM_WALK_OPEN=1 and HO_FAKE_ITERM_WALK_CLOSE=<h>: a person opens a tab, or
+# <h> closes, while the script looks for a place. The log line is
+# "osascript split <new> beside <old> vertically|horizontally".
 # HO_FAKE_ITERM_INSERT=1 opens another session in the same window between the create and the
 # read of the new session's ID, at the new tab's position.
 # The backend reaches a window by "first window whose id is <W>" and a session by "first
@@ -125,12 +128,13 @@ case $script in
     f=$(ft_file "$h")
     # Which tab: the pane rules of ho_split, else a tab of its own.
     tab=$h beside="" dir=""
-    per=$(printf '%s\n' "$script" | sed -n 's/^ *if n > 0 and n < \([0-9]*\) then$/\1/p')
-    cols=$(printf '%s\n' "$script" | sed -n 's/^ *if n < \([0-9]*\) then$/\1/p')
+    per=$(printf '%s\n' "$script" | sed -n 's/^ *if best is "" and n > 0 and n < \([0-9]*\) then$/\1/p')
+    cols=$(printf '%s\n' "$script" | sed -n 's/^ *set sideways to (n < \([0-9]*\))$/\1/p')
+    minc=$(printf '%s\n' "$script" | sed -n 's/^ *set roomy to (allcols div (n + 1) >= \([0-9]*\))$/\1/p')
     case $script in
-      *'my ho_split(wid)'*'if my ho_flat(us1) = my ho_flat(us0) then'*)
-        case $script in *'if (variable named "user.ho_run") is not "'*'then set allours to false'*'if allours and best is not "" then'*) ;; *) exit 2 ;; esac
-        if [ "$neww" = 0 ] && [ "$per" -gt 1 ] && [ -z "${HO_FAKE_ITERM_NO_SPLIT:-}" ]; then
+      *'set did to my ho_split(wid)'*'if did is "failed" then return "nosplit"'*'if did is "none" then'*'set us0 to (unique ID of every session of every tab)'*'create tab with'*)
+        case $script in *'if (variable named "user.ho_run") is not "'*'then set allours to false'*'if allours and roomy then'*'return "failed"'*) ;; *) exit 2 ;; esac
+        if [ "$neww" = 0 ] && [ "$per" -gt 1 ]; then
           run=$(quoted_after 'if (variable named "user.ho_run") is not ')
           for x in $(for y in $before; do cat "$(ft_file "$y").tab"; done | awk '!seen[$0]++'); do
             n=0 ours=1
@@ -139,12 +143,29 @@ case $script in
               n=$((n + 1)) last=$y
               [ "$(cat "$(ft_file "$y").var.user.ho_run" 2>/dev/null || true)" = "$run" ] || ours=0
             done
+            [ "$n" -ge "$cols" ] || [ $(( ${HO_FAKE_ITERM_COLS:-180} / (n + 1) )) -ge "$minc" ] || ours=0
             if [ "$ours" = 1 ] && [ "$n" -lt "$per" ]; then
               tab=$x beside=$last dir=horizontally
               [ "$n" -ge "$cols" ] || dir=vertically
               break
             fi
           done
+          # A person opens or closes a tab while the script walks the window.
+          if [ -n "${HO_FAKE_ITERM_WALK_OPEN:-}" ]; then
+            x="FAKE-ITERM-$(ft_next)"
+            printf '%s\n' "$x" >> "$ft_dir/order"
+            printf '%s\n' "$w" > "$(ft_file "$x").window"; printf '%s\n' "$x" > "$(ft_file "$x").tab"
+            printf '/dev/tty%s\n' "$x" > "$(ft_file "$x").tty"
+            ft_start "$x" "sleep 30"; ft_log "osascript insert $x in $w"
+          fi
+          [ -z "${HO_FAKE_ITERM_WALK_CLOSE:-}" ] || : > "$(ft_file "$HO_FAKE_ITERM_WALK_CLOSE").closed"
+          before=$(ft_tabs "$w")
+          if [ -n "$beside" ]; then
+            case ${HO_FAKE_ITERM_SPLIT:-} in
+              none) tab=$h beside="" ;;                       # iTerm2 answers and makes no pane
+              late) ft_log "osascript split-late"; echo nosplit; exit 0 ;;  # no answer in time
+            esac
+          fi
         fi ;;
     esac
     printf '%s\n' "$tab" > "$f.tab"
@@ -180,6 +201,7 @@ case $script in
           fresh=$(ft_tabs "$w")
         else
           fresh=$(ft_tabs "$w" | grep -vxF -- "$before" || true)
+          [ -z "$beside" ] || fresh=$h
           [ -n "$before" ] || exit 2
         fi
         n=$(printf '%s' "$fresh" | grep -c . || true)

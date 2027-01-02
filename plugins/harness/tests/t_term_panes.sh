@@ -57,8 +57,28 @@ assert_eq "home#446: a tab that holds a pane of a person gets no session of the 
 assert_eq "home#446: the pane of the person is not tagged" "" "$(ls "$p".var.* 2>/dev/null || true)"
 
 fresh nosplit; open_n 1
-H[1]=$(HO_FAKE_ITERM_NO_SPLIT=1 ho_term_open work ho-w-1 "$launcher" "$(uid 1)" "$(uid 1)")
-assert_eq "home#446: with no room for a pane the session opens as a tab" "1 1 yes" "$(tabs) $([ -n "${H[1]}" ] && echo yes || echo no)"
+H[1]=$(HO_FAKE_ITERM_SPLIT=none ho_term_open work ho-w-1 "$launcher" "$(uid 1)" "$(uid 1)")
+assert_eq "home#446: when the split makes no pane, the session opens as a tab" "1 1 yes" "$(tabs) $([ -n "${H[1]}" ] && echo yes || echo no)"
+# A split with no answer may still come true later, so nothing else may start the same launcher.
+opens=$(grep -c 'osascript open' "$HO_FAKE_TERM_DIR/calls.log")
+rc=0; err=$(HO_FAKE_ITERM_SPLIT=late ho_term_open work ho-w-2 "$launcher" "$(uid 2)" "$(uid 2)" 2>&1) || rc=$?
+assert_eq "home#446: a split with no answer fails the open and opens no tab" "70 $opens" "$rc $(grep -c 'osascript open' "$HO_FAKE_TERM_DIR/calls.log")"
+assert_contains "home#446: and the reason is said" "$err" "did not confirm the new pane"
+
+fresh small; HO_FAKE_ITERM_COLS=80 open_n 2
+assert_eq "home#446: a window too narrow for two readable panes gets tabs" "1 1" "$(tabs)"
+
+# Every tab is full, and the window changes while the script looks for a place.
+fresh walk; open_n 3
+H[3]=$(HO_FAKE_ITERM_WALK_OPEN=1 ho_term_open work ho-w-3 "$launcher" "$(uid 3)" "$(uid 3)")
+x=$(sed -n 's/^osascript insert \([^ ]*\) .*/\1/p' "$HO_FAKE_TERM_DIR/calls.log")
+assert_eq "home#446: a tab that a person opens meanwhile is not taken for ours" "yes " \
+  "$([ -n "$x" ] && [ "$x" != "${H[3]}" ] && echo yes || echo no) $(ls "$(it_file "$x")".var.* 2>/dev/null || true)"
+i=0; while ! grep -q ready "$(it_file "${H[3]}").out" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "home#446: and the session runs its launcher in a tab of its own" "ready" "$(ho_term_capture "${H[3]}" "$(uid 3)" "$(uid 3)" 1)"
+fresh walkclose; open_n 3
+H[3]=$(HO_FAKE_ITERM_WALK_CLOSE=${H[0]} ho_term_open work ho-w-3 "$launcher" "$(uid 3)" "$(uid 3)")
+assert_eq "home#446: a pane that closes meanwhile does not fail the open" "2 1" "$(tabs)"
 
 fresh groups; open_n 2 control; open_n 2
 assert_eq "home#446: the control sessions and the workers keep their own windows" "2 2 2" "$(tabs) $(wc -l < "$HO_FAKE_TERM_DIR/windows" | tr -d ' ')"

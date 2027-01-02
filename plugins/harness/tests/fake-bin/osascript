@@ -7,6 +7,10 @@
 # HO_FAKE_ITERM_NO_VARS=1 acts out an iTerm2 that cannot set session variables.
 # HO_FAKE_ITERM_READ_FAIL=<n>: a tab closes during each of the next n reads of the stored window, so
 # iTerm2 answers -1719 to them (home#422). The script must read again, and stop when no read works.
+# A tab can hold several sessions as panes: <h>.tab names the tab of a session. An open whose script
+# has the handler ho_split adds a pane to the first tab of the window that has room and whose sessions
+# all carry the run's tag, as the handler does; HO_FAKE_ITERM_NO_SPLIT=1 acts out an iTerm2 that has
+# no room for a pane. The log line is "osascript split <new> beside <old> vertically|horizontally".
 # HO_FAKE_ITERM_INSERT=1 opens another session in the same window between the create and the
 # read of the new session's ID, at the new tab's position.
 # The backend reaches a window by "first window whose id is <W>" and a session by "first
@@ -14,7 +18,7 @@
 # session or fail. This fake acts those out by identity, and refuses an open or an action
 # without them, or an action that does not check the tag inside the same tell.
 # Window order: <dir>/windows lists window IDs front to back; <dir>/order lists sessions in the
-# order they opened (one session per tab). A reference such as "item 1 of every session of
+# order they opened. A reference such as "item 1 of every session of
 # item 1 of every tab of item 1 of every window" names a position, so iTerm2 resolves it again
 # on every event. HO_FAKE_ITERM_REORDER=1 brings the back window to the front between the tag
 # check and the action, as a click on that window would.
@@ -118,7 +122,34 @@ case $script in
     before=$(ft_tabs "$w")
     h="FAKE-ITERM-$(ft_next)"
     printf '%s\n' "$h" >> "$ft_dir/order"
+    f=$(ft_file "$h")
+    # Which tab: the pane rules of ho_split, else a tab of its own.
+    tab=$h beside="" dir=""
+    per=$(printf '%s\n' "$script" | sed -n 's/^ *if n > 0 and n < \([0-9]*\) then$/\1/p')
+    cols=$(printf '%s\n' "$script" | sed -n 's/^ *if n < \([0-9]*\) then$/\1/p')
+    case $script in
+      *'my ho_split(wid)'*'if my ho_flat(us1) = my ho_flat(us0) then'*)
+        case $script in *'if (variable named "user.ho_run") is not "'*'then set allours to false'*'if allours and best is not "" then'*) ;; *) exit 2 ;; esac
+        if [ "$neww" = 0 ] && [ "$per" -gt 1 ] && [ -z "${HO_FAKE_ITERM_NO_SPLIT:-}" ]; then
+          run=$(quoted_after 'if (variable named "user.ho_run") is not ')
+          for x in $(for y in $before; do cat "$(ft_file "$y").tab"; done | awk '!seen[$0]++'); do
+            n=0 ours=1
+            for y in $before; do
+              [ "$(cat "$(ft_file "$y").tab")" = "$x" ] || continue
+              n=$((n + 1)) last=$y
+              [ "$(cat "$(ft_file "$y").var.user.ho_run" 2>/dev/null || true)" = "$run" ] || ours=0
+            done
+            if [ "$ours" = 1 ] && [ "$n" -lt "$per" ]; then
+              tab=$x beside=$last dir=horizontally
+              [ "$n" -ge "$cols" ] || dir=vertically
+              break
+            fi
+          done
+        fi ;;
+    esac
+    printf '%s\n' "$tab" > "$f.tab"
     ft_log "osascript open $h in $w"
+    [ -z "$beside" ] || ft_log "osascript split $h beside $beside $dir"
     ft_start "$h" "$cmd"
     f=$(ft_file "$h")
     printf '%s\n' "$w" > "$f.window"
@@ -134,6 +165,7 @@ case $script in
       mv "$ft_dir/order.tmp" "$ft_dir/order"
       printf '%s\n' "$w" > "$(ft_file "$x").window"
       printf '/dev/tty%s\n' "$x" > "$(ft_file "$x").tty"
+      printf '%s\n' "$x" > "$(ft_file "$x").tab"
       ft_start "$x" "sleep 30"
       ft_log "osascript insert $x in $w"
       last=$x
